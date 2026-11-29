@@ -3,7 +3,7 @@
 //! from <https://www.unicode.org/Public/12.0.0/ucd/>, with `DerivedJoiningType.txt` from its
 //! `extracted/` directory. They keep their Unicode notice and come under the Unicode License v3
 //! in `ucd/12.0.0/LICENSE`. The rules come from RFC 5892 §2 and §3, NFC from UAX #15, and the
-//! joining types from what RFC 5892 Appendix A.1 reads.
+//! joining types and scripts from what RFC 5892 Appendix A reads.
 
 mod derive;
 mod normalize;
@@ -23,6 +23,7 @@ const UNICODE_DATA: &str = "UnicodeData.txt";
 const NORMALIZATION_PROPS: &str = "DerivedNormalizationProps.txt";
 const CASE_FOLDING: &str = "CaseFolding.txt";
 const JOINING_TYPES: &str = "DerivedJoiningType.txt";
+const SCRIPTS: &str = "Scripts.txt";
 
 /// Why the files don't load, or the table can't be written.
 #[derive(Debug)]
@@ -60,14 +61,18 @@ pub struct Ucd {
     /// The categories of RFC 5892 §2 that the property files give.
     sets: derive::Sets,
     /// The Joining_Type values L, D, R and T, from the first code point of each range to its last
-    /// code point and the value. Every other code point is U or C, which RFC 5892 Appendix A.1
-    /// treats alike.
-    joining: BTreeMap<u32, (u32, char)>,
+    /// code point and the name of the value in the table. Every other code point is U or C,
+    /// which RFC 5892 Appendix A.1 treats alike.
+    joining: BTreeMap<u32, (u32, &'static str)>,
+    /// The Script values Greek, Hebrew, Hiragana, Katakana and Han, which RFC 5892 Appendix A.4
+    /// to A.7 read, in the same form.
+    scripts: BTreeMap<u32, (u32, &'static str)>,
 }
 
 impl Ucd {
     /// Reads `UnicodeData.txt`, `DerivedNormalizationProps.txt`, `CaseFolding.txt`,
-    /// `DerivedJoiningType.txt` and the property files of the categories of RFC 5892 §2 in `dir`.
+    /// `DerivedJoiningType.txt`, `Scripts.txt` and the property files of the categories of
+    /// RFC 5892 §2 in `dir`.
     ///
     /// # Errors
     ///
@@ -85,13 +90,18 @@ impl Ucd {
             general: BTreeMap::new(),
             sets: derive::Sets::load(dir)?,
             joining: BTreeMap::new(),
+            scripts: BTreeMap::new(),
         };
-        let text = read(dir, JOINING_TYPES)?;
-        for (name, value) in [("L", 'L'), ("D", 'D'), ("R", 'R'), ("T", 'T')] {
-            for range in property_ranges(&text, name, JOINING_TYPES)? {
-                ucd.joining.insert(*range.start(), (*range.end(), value));
-            }
-        }
+        let values = [("L", "JL"), ("D", "JD"), ("R", "JR"), ("T", "JT")];
+        ucd.joining = value_ranges(&read(dir, JOINING_TYPES)?, &values, JOINING_TYPES)?;
+        let values = [
+            ("Greek", "GR"),
+            ("Hebrew", "HE"),
+            ("Hiragana", "HI"),
+            ("Katakana", "KA"),
+            ("Han", "HA"),
+        ];
+        ucd.scripts = value_ranges(&read(dir, SCRIPTS)?, &values, SCRIPTS)?;
         let text = read(dir, UNICODE_DATA)?;
         let mut previous = "";
         for (index, line) in text.lines().enumerate() {
@@ -205,6 +215,22 @@ fn property_ranges(
         };
         if name == property {
             ranges.push(range);
+        }
+    }
+    Ok(ranges)
+}
+
+/// The ranges of the property values `values` in the property file `text`, from the first code
+/// point of each range to its last code point and the name that `values` gives the value.
+fn value_ranges(
+    text: &str,
+    values: &[(&str, &'static str)],
+    file: &'static str,
+) -> Result<BTreeMap<u32, (u32, &'static str)>, UcdError> {
+    let mut ranges = BTreeMap::new();
+    for (property, name) in values {
+        for range in property_ranges(text, property, file)? {
+            ranges.insert(*range.start(), (*range.end(), *name));
         }
     }
     Ok(ranges)

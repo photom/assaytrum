@@ -1,12 +1,14 @@
 //! The checks of RFC 5891 §5.4 on a putative U-label that the generated table answers: NFC, the
 //! hyphens in the third and fourth positions, a leading combining mark, DISALLOWED and
-//! UNASSIGNED code points, and the contextual rules of CONTEXTJ code points. The checks for
-//! CONTEXTO and the Bidi Rule need more Unicode data and come later.
+//! UNASSIGNED code points, and the contextual rules of CONTEXTJ and CONTEXTO code points. The
+//! check for the Bidi Rule needs more Unicode data and comes later.
 
 #![cfg_attr(not(test), expect(dead_code, reason = "the lookup form comes later"))]
 
 use super::nfc::is_nfc;
-use super::unicode::{Derived, Joining, combining_class, combining_mark, derived, joining_type};
+use super::unicode::{
+    Derived, Joining, Script, combining_class, combining_mark, derived, joining_type, script,
+};
 
 /// The Canonical_Combining_Class Virama (UAX #44 §5.7.4).
 const VIRAMA: u8 = 9;
@@ -30,6 +32,8 @@ pub(crate) enum Broken {
     Unassigned(char),
     /// `contextj`: the first CONTEXTJ code point whose contextual rule fails.
     ContextJ(char),
+    /// `contexto`: the first CONTEXTO code point whose contextual rule fails.
+    ContextO(char),
 }
 
 /// Checks the putative U-label `label` against the rules of RFC 5891 §5.4 that this module
@@ -63,7 +67,86 @@ pub(crate) fn check(label: &[char]) -> Result<(), Broken> {
             return Err(Broken::ContextJ(*c));
         }
     }
+    check_contexto(label)
+}
+
+/// Applies the rule of each CONTEXTO code point of `label`, and gives the first that fails. The
+/// facts of the whole label that some rules read are gathered only for a label that holds a
+/// CONTEXTO code point.
+fn check_contexto(label: &[char]) -> Result<(), Broken> {
+    let mut first = None;
+    for (at, c) in label.iter().enumerate() {
+        if derived(*c) == Derived::ContextO {
+            first = Some(at);
+            break;
+        }
+    }
+    let Some(first) = first else {
+        return Ok(());
+    };
+    let whole = Whole::of(label);
+    for (at, c) in label.iter().enumerate().skip(first) {
+        if derived(*c) == Derived::ContextO && !contexto_holds(label, at, &whole) {
+            return Err(Broken::ContextO(*c));
+        }
+    }
     Ok(())
+}
+
+/// What the rules of KATAKANA MIDDLE DOT and the Arabic-Indic digits read from the whole label
+/// (RFC 5892 Appendix A.7 to A.9), gathered in one pass, so each occurrence of those code points
+/// costs constant time, not a scan of the label (ADR 0064).
+#[derive(Debug, Clone, Copy)]
+struct Whole {
+    /// A code point of the script Hiragana, Katakana or Han.
+    japanese: bool,
+    /// An ARABIC-INDIC DIGIT, U+0660 to U+0669.
+    arabic_indic: bool,
+    /// An EXTENDED ARABIC-INDIC DIGIT, U+06F0 to U+06F9.
+    extended_arabic_indic: bool,
+}
+
+impl Whole {
+    /// The facts of `label`.
+    fn of(label: &[char]) -> Self {
+        let mut whole = Self {
+            japanese: false,
+            arabic_indic: false,
+            extended_arabic_indic: false,
+        };
+        for c in label {
+            whole.japanese |= matches!(
+                script(*c),
+                Script::Hiragana | Script::Katakana | Script::Han
+            );
+            whole.arabic_indic |= matches!(c, '\u{660}'..='\u{669}');
+            whole.extended_arabic_indic |= matches!(c, '\u{6F0}'..='\u{6F9}');
+        }
+        whole
+    }
+}
+
+/// Whether the contextual rule of the CONTEXTO code point at `at` holds (RFC 5892 Appendix A.3
+/// to A.9, each occurrence apart as erratum 3312 says): MIDDLE DOT between two `l`, KERAIA
+/// before a Greek code point, GERESH and GERSHAYIM after a Hebrew one, KATAKANA MIDDLE DOT in a
+/// label with Hiragana, Katakana or Han, and each set of Arabic-Indic digits in a label without
+/// the other. A code point before the first or after the last is Undefined, and the rule fails.
+fn contexto_holds(label: &[char], at: usize, whole: &Whole) -> bool {
+    let before = match at.checked_sub(1) {
+        Some(index) => label.get(index),
+        None => None,
+    };
+    let after = label.get(at + 1);
+    match label.get(at) {
+        Some('\u{B7}') => before == Some(&'l') && after == Some(&'l'),
+        Some('\u{375}') => matches!(after, Some(c) if script(*c) == Script::Greek),
+        Some('\u{5F3}' | '\u{5F4}') => matches!(before, Some(c) if script(*c) == Script::Hebrew),
+        Some('\u{30FB}') => whole.japanese,
+        Some('\u{660}'..='\u{669}') => !whole.extended_arabic_indic,
+        Some('\u{6F0}'..='\u{6F9}') => !whole.arabic_indic,
+        // A CONTEXTO code point with no rule fails (RFC 5891 §5.4). Unicode 12.0.0 has none.
+        _ => false,
+    }
 }
 
 /// Whether the contextual rule of the CONTEXTJ code point at `at` holds (RFC 5892 Appendix A.1
@@ -165,5 +248,43 @@ mod tests {
         for (label, expected) in cases {
             assert_eq!(check(&chars(label)), expected, "{label:?}");
         }
+    }
+
+    /// RFC 5892 Appendix A.3 to A.9, with erratum 3312.
+    #[test]
+    fn dom_046_contexto_code_points_need_their_context() {
+        let cases = [
+            ("l\u{B7}l", Ok(())),
+            ("a\u{B7}b", Err(Broken::ContextO('\u{B7}'))),
+            ("\u{B7}l", Err(Broken::ContextO('\u{B7}'))),
+            ("\u{375}\u{3B1}", Ok(())),
+            ("\u{375}a", Err(Broken::ContextO('\u{375}'))),
+            ("\u{3B1}\u{375}", Err(Broken::ContextO('\u{375}'))),
+            ("\u{5D0}\u{5F3}", Ok(())),
+            ("a\u{5F4}", Err(Broken::ContextO('\u{5F4}'))),
+            ("\u{5F3}\u{5D0}", Err(Broken::ContextO('\u{5F3}'))),
+            ("\u{30A2}\u{30FB}\u{30A2}", Ok(())),
+            ("\u{30FB}\u{4E00}", Ok(())),
+            ("\u{3042}\u{30FB}", Ok(())),
+            ("a\u{30FB}b", Err(Broken::ContextO('\u{30FB}'))),
+            ("\u{661}\u{662}", Ok(())),
+            ("\u{6F1}\u{6F2}", Ok(())),
+            ("\u{661}\u{6F1}", Err(Broken::ContextO('\u{661}'))),
+            ("a\u{200C}\u{B7}", Err(Broken::ContextJ('\u{200C}'))),
+        ];
+        for (label, expected) in cases {
+            assert_eq!(check(&chars(label)), expected, "{label:?}");
+        }
+    }
+
+    /// ADR 0064: the rules of the Arabic-Indic digits read facts of the whole label gathered
+    /// once. A scan of the label for each of 100,000 digits would take 10^10 steps, which would
+    /// stop the test run.
+    #[test]
+    fn dom_047_a_long_label_of_digits_is_scanned_once() {
+        let mut label = vec!['\u{661}'; 100_000];
+        assert_eq!(check(&label), Ok(()));
+        label.push('\u{6F1}');
+        assert_eq!(check(&label), Err(Broken::ContextO('\u{661}')));
     }
 }

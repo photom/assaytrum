@@ -1,21 +1,22 @@
 //! The source of the table in the `hallmark` crate (ADR 0012, ADR 0045).
 
 use crate::{Derived, UNICODE_VERSION, Ucd};
+use std::collections::BTreeMap;
 
 /// The path of the table, from the directory of this crate.
 pub const TABLE_PATH: &str = "../hallmark/src/idna/unicode/tables.rs";
 
 /// The lines of the table before its arrays, where `{VERSION}` stands for the Unicode version.
-const HEADER: [&str; 24] = [
+const HEADER: [&str; 31] = [
     "//! The Unicode data of IDNA for Unicode {VERSION}: the derived property value of each code",
     "//! point (RFC 5892 §2 and §3), the combining marks, the data that Normalization Form C needs",
-    "//! (UAX #15), and the joining types that the contextual rule of ZERO WIDTH NON-JOINER reads",
-    "//! (RFC 5892 Appendix A.1). `crates/hallmark-tables` writes it from the Unicode Character",
-    "//! Database. Don't edit it: `cargo run -p hallmark-tables` writes it again, and a test of",
-    "//! that crate fails when the two differ. The data is © Unicode, Inc. and comes under the",
-    "//! Unicode License v3 in `UNICODE-LICENSE`, beside this file.",
+    "//! (UAX #15), and the joining types and scripts that the contextual rules read (RFC 5892",
+    "//! Appendix A). `crates/hallmark-tables` writes it from the Unicode Character Database.",
+    "//! Don't edit it: `cargo run -p hallmark-tables` writes it again, and a test of that crate",
+    "//! fails when the two differ. The data is © Unicode, Inc. and comes under the Unicode",
+    "//! License v3 in `UNICODE-LICENSE`, beside this file.",
     "",
-    "use super::{Derived, Joining};",
+    "use super::{Derived, Joining, Script};",
     "",
     "/// The Unicode version of the table (ADR 0055).",
     "pub(crate) const UNICODE_VERSION: &str = \"{VERSION}\";",
@@ -31,13 +32,20 @@ const HEADER: [&str; 24] = [
     "const JR: Joining = Joining::Right;",
     "const JT: Joining = Joining::Transparent;",
     "const JN: Joining = Joining::Other;",
+    "",
+    "const GR: Script = Script::Greek;",
+    "const HE: Script = Script::Hebrew;",
+    "const HI: Script = Script::Hiragana;",
+    "const KA: Script = Script::Katakana;",
+    "const HA: Script = Script::Han;",
+    "const OT: Script = Script::Other;",
 ];
 
 impl Ucd {
     /// The Rust source of the table: the runs of derived property values (RFC 5892 §3), the
     /// ranges of the combining marks, the runs of combining classes, the canonical
     /// decompositions and the primary composites that NFC needs (UAX #15), then the runs of
-    /// joining types (RFC 5892 Appendix A.1).
+    /// joining types and scripts (RFC 5892 Appendix A).
     #[must_use]
     pub fn table(&self) -> String {
         let mut source = String::new();
@@ -60,7 +68,16 @@ impl Ucd {
         let declaration = format!("MARKS: [(u32, u32); {}]", marks.len());
         push_array(&mut source, &doc, &declaration, &marks, 4);
         self.push_nfc_arrays(&mut source);
-        self.push_joining_arrays(&mut source);
+        let what = "Joining_Type values, with U and C as `JN` (RFC 5892 Appendix A.1)";
+        push_value_runs(
+            &mut source,
+            &self.joining,
+            "JN",
+            ["JOINING", "Joining"],
+            what,
+        );
+        let what = "Script values, with others as `OT` (RFC 5892 Appendix A.4 to A.7)";
+        push_value_runs(&mut source, &self.scripts, "OT", ["SCRIPT", "Script"], what);
         source
     }
 
@@ -124,46 +141,6 @@ impl Ucd {
             "COMPOSITES: [u32; COMPOSITE_COUNT]",
             &composites,
             9,
-        );
-    }
-
-    /// Appends the runs of Joining_Type values, with U and C as one value, which RFC 5892
-    /// Appendix A.1 reads. The two arrays share a length constant.
-    fn push_joining_arrays(&self, source: &mut String) {
-        let (mut starts, mut values) = (Vec::new(), Vec::new());
-        // The value of the current run, none before U+0000.
-        let mut last = None;
-        for code in 0..=0x10_FFFF {
-            let value = match self.joining.range(..=code).next_back() {
-                Some((_, (end, value))) if code <= *end => *value,
-                _ => 'N',
-            };
-            if last != Some(value) {
-                starts.push(format!("0x{code:06X},"));
-                values.push(format!("J{value},"));
-                last = Some(value);
-            }
-        }
-        let doc = "The number of runs of Joining_Type values (RFC 5892 Appendix A.1).";
-        push_length(source, doc, "JOINING_RUNS", starts.len());
-        let doc = [
-            "The first code point of each run of code points that share a Joining_Type value, in",
-            "ascending order. The first run starts at U+0000.",
-        ];
-        push_array(
-            source,
-            &doc,
-            "JOINING_STARTS: [u32; JOINING_RUNS]",
-            &starts,
-            9,
-        );
-        let doc = ["The Joining_Type value of each run of `JOINING_STARTS`, with U and C as `JN`."];
-        push_array(
-            source,
-            &doc,
-            "JOININGS: [Joining; JOINING_RUNS]",
-            &values,
-            16,
         );
     }
 
@@ -247,6 +224,44 @@ impl Ucd {
         }
         (pairs, composites)
     }
+}
+
+/// Appends the runs of the values in `ranges`, `default` for the code points they don't hold:
+/// the constant `{PREFIX}_RUNS` and the arrays `{PREFIX}_STARTS` and `{PREFIX}_VALUES` of the
+/// type `names`, where `names` is the prefix and the type, and `what` names the values.
+fn push_value_runs(
+    source: &mut String,
+    ranges: &BTreeMap<u32, (u32, &str)>,
+    default: &str,
+    names: [&str; 2],
+    what: &str,
+) {
+    let [prefix, kind] = names;
+    let (mut starts, mut values) = (Vec::new(), Vec::new());
+    // The value of the current run, none before U+0000.
+    let mut last = None;
+    for code in 0..=0x10_FFFF {
+        let value = match ranges.range(..=code).next_back() {
+            Some((_, (end, value))) if code <= *end => *value,
+            _ => default,
+        };
+        if last != Some(value) {
+            starts.push(format!("0x{code:06X},"));
+            values.push(format!("{value},"));
+            last = Some(value);
+        }
+    }
+    let doc = format!("The number of runs of {what}.");
+    push_length(source, &doc, &format!("{prefix}_RUNS"), starts.len());
+    let doc = [
+        "The first code point of each run of code points that share a value of the next array,",
+        "in ascending order. The first run starts at U+0000.",
+    ];
+    let declaration = format!("{prefix}_STARTS: [u32; {prefix}_RUNS]");
+    push_array(source, &doc, &declaration, &starts, 9);
+    let doc = format!("The value of each run of `{prefix}_STARTS`.");
+    let declaration = format!("{prefix}_VALUES: [{kind}; {prefix}_RUNS]");
+    push_array(source, &[doc.as_str()], &declaration, &values, 16);
 }
 
 /// Appends a blank line and the doc line `doc`, then the constant `name` with the value `count`,

@@ -1,12 +1,12 @@
 //! The Unicode data of IDNA for Unicode 12.0.0: the derived property value of each code
 //! point (RFC 5892 §2 and §3), the combining marks, the data that Normalization Form C needs
-//! (UAX #15), and the joining types that the contextual rule of ZERO WIDTH NON-JOINER reads
-//! (RFC 5892 Appendix A.1). `crates/hallmark-tables` writes it from the Unicode Character
-//! Database. Don't edit it: `cargo run -p hallmark-tables` writes it again, and a test of
-//! that crate fails when the two differ. The data is © Unicode, Inc. and comes under the
-//! Unicode License v3 in `UNICODE-LICENSE`, beside this file.
+//! (UAX #15), and the joining types and scripts that the contextual rules read (RFC 5892
+//! Appendix A). `crates/hallmark-tables` writes it from the Unicode Character Database.
+//! Don't edit it: `cargo run -p hallmark-tables` writes it again, and a test of that crate
+//! fails when the two differ. The data is © Unicode, Inc. and comes under the Unicode
+//! License v3 in `UNICODE-LICENSE`, beside this file.
 
-use super::{Derived, Joining};
+use super::{Derived, Joining, Script};
 
 /// The Unicode version of the table (ADR 0055).
 pub(crate) const UNICODE_VERSION: &str = "12.0.0";
@@ -22,6 +22,13 @@ const JD: Joining = Joining::Dual;
 const JR: Joining = Joining::Right;
 const JT: Joining = Joining::Transparent;
 const JN: Joining = Joining::Other;
+
+const GR: Script = Script::Greek;
+const HE: Script = Script::Hebrew;
+const HI: Script = Script::Hiragana;
+const KA: Script = Script::Katakana;
+const HA: Script = Script::Han;
+const OT: Script = Script::Other;
 
 /// The first code point of each run of code points that share a derived property value,
 /// with that value, in ascending order. The first run starts at U+0000.
@@ -1674,11 +1681,11 @@ pub(super) static COMPOSITES: [u32; COMPOSITE_COUNT] = [
     0x0114BB, 0x0114BE, 0x0115BA, 0x0115BB,
 ];
 
-/// The number of runs of Joining_Type values (RFC 5892 Appendix A.1).
+/// The number of runs of Joining_Type values, with U and C as `JN` (RFC 5892 Appendix A.1).
 pub(super) const JOINING_RUNS: usize = 806;
 
-/// The first code point of each run of code points that share a Joining_Type value, in
-/// ascending order. The first run starts at U+0000.
+/// The first code point of each run of code points that share a value of the next array,
+/// in ascending order. The first run starts at U+0000.
 #[rustfmt::skip]
 pub(super) static JOINING_STARTS: [u32; JOINING_RUNS] = [
     0x000000, 0x0000AD, 0x0000AE, 0x000300, 0x000370, 0x000483, 0x00048A, 0x000591, 0x0005BE,
@@ -1773,9 +1780,9 @@ pub(super) static JOINING_STARTS: [u32; JOINING_RUNS] = [
     0x0E0002, 0x0E0020, 0x0E0080, 0x0E0100, 0x0E01F0,
 ];
 
-/// The Joining_Type value of each run of `JOINING_STARTS`, with U and C as `JN`.
+/// The value of each run of `JOINING_STARTS`.
 #[rustfmt::skip]
-pub(super) static JOININGS: [Joining; JOINING_RUNS] = [
+pub(super) static JOINING_VALUES: [Joining; JOINING_RUNS] = [
     JN, JT, JN, JT, JN, JT, JN, JT, JN, JT, JN, JT, JN, JT, JN, JT,
     JN, JT, JN, JT, JN, JD, JN, JR, JD, JR, JD, JR, JD, JR, JD, JN,
     JD, JR, JD, JT, JN, JD, JT, JR, JN, JR, JD, JR, JD, JR, JD, JR,
@@ -1827,4 +1834,45 @@ pub(super) static JOININGS: [Joining; JOINING_RUNS] = [
     JN, JT, JN, JT, JN, JT, JN, JT, JN, JT, JN, JT, JN, JT, JN, JT,
     JN, JT, JN, JT, JN, JT, JN, JT, JN, JT, JN, JT, JN, JD, JT, JN,
     JT, JN, JT, JN, JT, JN,
+];
+
+/// The number of runs of Script values, with others as `OT` (RFC 5892 Appendix A.4 to A.7).
+pub(super) const SCRIPT_RUNS: usize = 152;
+
+/// The first code point of each run of code points that share a value of the next array,
+/// in ascending order. The first run starts at U+0000.
+#[rustfmt::skip]
+pub(super) static SCRIPT_STARTS: [u32; SCRIPT_RUNS] = [
+    0x000000, 0x000370, 0x000374, 0x000375, 0x000378, 0x00037A, 0x00037E, 0x00037F, 0x000380,
+    0x000384, 0x000385, 0x000386, 0x000387, 0x000388, 0x00038B, 0x00038C, 0x00038D, 0x00038E,
+    0x0003A2, 0x0003A3, 0x0003E2, 0x0003F0, 0x000400, 0x000591, 0x0005C8, 0x0005D0, 0x0005EB,
+    0x0005EF, 0x0005F5, 0x001D26, 0x001D2B, 0x001D5D, 0x001D62, 0x001D66, 0x001D6B, 0x001DBF,
+    0x001DC0, 0x001F00, 0x001F16, 0x001F18, 0x001F1E, 0x001F20, 0x001F46, 0x001F48, 0x001F4E,
+    0x001F50, 0x001F58, 0x001F59, 0x001F5A, 0x001F5B, 0x001F5C, 0x001F5D, 0x001F5E, 0x001F5F,
+    0x001F7E, 0x001F80, 0x001FB5, 0x001FB6, 0x001FC5, 0x001FC6, 0x001FD4, 0x001FD6, 0x001FDC,
+    0x001FDD, 0x001FF0, 0x001FF2, 0x001FF5, 0x001FF6, 0x001FFF, 0x002126, 0x002127, 0x002E80,
+    0x002E9A, 0x002E9B, 0x002EF4, 0x002F00, 0x002FD6, 0x003005, 0x003006, 0x003007, 0x003008,
+    0x003021, 0x00302A, 0x003038, 0x00303C, 0x003041, 0x003097, 0x00309D, 0x0030A0, 0x0030A1,
+    0x0030FB, 0x0030FD, 0x003100, 0x0031F0, 0x003200, 0x0032D0, 0x0032FF, 0x003300, 0x003358,
+    0x003400, 0x004DB6, 0x004E00, 0x009FF0, 0x00AB65, 0x00AB66, 0x00F900, 0x00FA6E, 0x00FA70,
+    0x00FADA, 0x00FB1D, 0x00FB37, 0x00FB38, 0x00FB3D, 0x00FB3E, 0x00FB3F, 0x00FB40, 0x00FB42,
+    0x00FB43, 0x00FB45, 0x00FB46, 0x00FB50, 0x00FF66, 0x00FF70, 0x00FF71, 0x00FF9E, 0x010140,
+    0x01018F, 0x0101A0, 0x0101A1, 0x01B000, 0x01B001, 0x01B11F, 0x01B150, 0x01B153, 0x01B164,
+    0x01B168, 0x01D200, 0x01D246, 0x01F200, 0x01F201, 0x020000, 0x02A6D7, 0x02A700, 0x02B735,
+    0x02B740, 0x02B81E, 0x02B820, 0x02CEA2, 0x02CEB0, 0x02EBE1, 0x02F800, 0x02FA1E,
+];
+
+/// The value of each run of `SCRIPT_STARTS`.
+#[rustfmt::skip]
+pub(super) static SCRIPT_VALUES: [Script; SCRIPT_RUNS] = [
+    OT, GR, OT, GR, OT, GR, OT, GR, OT, GR, OT, GR, OT, GR, OT, GR,
+    OT, GR, OT, GR, OT, GR, OT, HE, OT, HE, OT, HE, OT, GR, OT, GR,
+    OT, GR, OT, GR, OT, GR, OT, GR, OT, GR, OT, GR, OT, GR, OT, GR,
+    OT, GR, OT, GR, OT, GR, OT, GR, OT, GR, OT, GR, OT, GR, OT, GR,
+    OT, GR, OT, GR, OT, GR, OT, HA, OT, HA, OT, HA, OT, HA, OT, HA,
+    OT, HA, OT, HA, OT, HI, OT, HI, OT, KA, OT, KA, OT, KA, OT, KA,
+    OT, KA, OT, HA, OT, HA, OT, GR, OT, HA, OT, HA, OT, HE, OT, HE,
+    OT, HE, OT, HE, OT, HE, OT, HE, OT, KA, OT, KA, OT, GR, OT, GR,
+    OT, KA, HI, OT, HI, OT, KA, OT, GR, OT, HI, OT, HA, OT, HA, OT,
+    HA, OT, HA, OT, HA, OT, HA, OT,
 ];
