@@ -3,7 +3,10 @@
 //! from <https://www.unicode.org/Public/12.0.0/ucd/>. They keep their Unicode notice and come
 //! under the Unicode License v3 in `ucd/12.0.0/LICENSE`. The rules come from RFC 5892 §2 and §3.
 
+mod derive;
 mod normalize;
+
+pub use derive::Derived;
 
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;

@@ -7,6 +7,13 @@ name = "hallmark"
 version = "0.1.0"
 
 [[package]]
+name = "hallmark-conformance"
+version = "0.1.0"
+dependencies = [
+ "hallmark-tables",
+]
+
+[[package]]
 name = "hallmark-tables"
 version = "0.1.0"
 

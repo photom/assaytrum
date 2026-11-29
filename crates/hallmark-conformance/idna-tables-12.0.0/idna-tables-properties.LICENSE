@@ -1,0 +1,14 @@
+idna-tables-properties.csv is the IDNA derived property value table for
+Unicode 12.0.0 from the IANA registry "IDNA Rules and Derived Property
+Values" (RFC 5892 §5.1), copied unchanged from
+https://www.iana.org/assignments/idna-tables-12.0.0/idna-tables-properties.csv
+The registry was last updated on 2024-04-26.
+
+IANA and the IETF Trust dedicate the Protocol Registries to the public
+domain under the Creative Commons CC0 1.0 Universal Public Domain
+Dedication, in the "Joint Statement of IANA and IETF Concerning Copyright
+Rights in the Protocol Registries" of 10 November 2021:
+https://www.iana.org/help/licensing-terms
+
+The CC0 1.0 legal code:
+https://creativecommons.org/publicdomain/zero/1.0/legalcode

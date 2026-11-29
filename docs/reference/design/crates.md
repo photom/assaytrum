@@ -17,6 +17,7 @@ flowchart LR
     milter["hallmark-milter, another repository"] -->|"crates.io"| core["hallmark"]
     wasm["hallmark-wasm"] --> core
     conformance["hallmark-conformance"] -->|"tests only"| core
+    conformance -->|"compares with the IANA registry"| tables
     tables["hallmark-tables"] -->|"writes the IDNA tables into"| core
     demo["demo/"] -->|"WebAssembly"| wasm
 ```
@@ -25,7 +26,7 @@ flowchart LR
 |---|---|---|---|---|
 | `hallmark` | The core, the drivers, the snapshot resolver, the signer for keys in memory and the blocking adapters | The crates of [Outside crates](#outside-crates) | crates.io | REP-001, STB-001 |
 | `hallmark-wasm` | `wasm-bindgen` bindings, a DNS-over-HTTPS resolver, the Public Suffix List parser of the demo, and its own loop over the requests of a check or a signing ([ADR 0048](../../adr/0048-the-resolver-the-suffix-source-and-the-signer-return-futures-that-are-send.md)) | `hallmark` | Not at first | WSM-002, DEM-009 |
-| `hallmark-conformance` | Tests that run published conformance data, with the data and its license files | `hallmark` | Never | TST-002 |
+| `hallmark-conformance` | Tests that run published conformance data, with the data and its license files | `hallmark`, and `hallmark-tables` for the IANA comparison of DOM-014 | Never | TST-002 |
 | `hallmark-tables` | The generator of the IDNA tables and the Unicode data files it reads | Nothing | Never | ADS-002, STB-002 |
 
 Fuzz targets (SAF-003) live in `fuzz/`, outside the workspace members, as `cargo fuzz` expects.
