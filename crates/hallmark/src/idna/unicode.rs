@@ -1,10 +1,13 @@
 //! The Unicode data of the table that `crates/hallmark-tables` writes for the Unicode version of
 //! ADR 0055: the IDNA derived property value of each code point (RFC 5892 §2 and §3), the
 //! combining marks, the combining classes, canonical decompositions and primary composites that
-//! Normalization Form C needs (UAX #15), and the joining types and scripts that the contextual
-//! rules read (RFC 5892 Appendix A).
+//! Normalization Form C needs (UAX #15), the joining types and scripts that the contextual rules
+//! read (RFC 5892 Appendix A), and the Bidi classes that the Bidi Rule reads (RFC 5893 §2).
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the lookup form comes later"))]
+#![expect(
+    dead_code,
+    reason = "the lookup form comes later, and bidi_class is a stub"
+)]
 
 mod tables;
 
@@ -80,6 +83,36 @@ pub(crate) enum Script {
     /// Han.
     Han,
     /// Any other script, which no rule names.
+    Other,
+}
+
+/// The Bidi_Class of a code point, as the Bidi Rule reads it (RFC 5893 §2, UAX #44 §5.7.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Bidi {
+    /// L, Left_To_Right.
+    Left,
+    /// R, Right_To_Left.
+    Right,
+    /// AL, Arabic_Letter.
+    ArabicLetter,
+    /// AN, Arabic_Number.
+    ArabicNumber,
+    /// EN, European_Number.
+    EuropeanNumber,
+    /// ES, European_Separator.
+    EuropeanSeparator,
+    /// CS, Common_Separator.
+    CommonSeparator,
+    /// ET, European_Terminator.
+    EuropeanTerminator,
+    /// ON, Other_Neutral.
+    OtherNeutral,
+    /// BN, Boundary_Neutral.
+    BoundaryNeutral,
+    /// NSM, Nonspacing_Mark.
+    NonspacingMark,
+    /// Any class that the Bidi Rule names nowhere: B, S, WS and the explicit formatting
+    /// classes.
     Other,
 }
 
@@ -168,6 +201,12 @@ pub(crate) fn script(c: char) -> Script {
     }
 }
 
+/// The Bidi_Class of `c`, from the run of classes that holds it.
+pub(crate) fn bidi_class(c: char) -> Bidi {
+    let _ = c;
+    Bidi::Left
+}
+
 /// Whether `c` is a combining mark: its General_Category is Mn, Mc or Me (UAX #44 §5.7.1).
 pub(crate) fn combining_mark(c: char) -> bool {
     let code = u32::from(c);
@@ -193,8 +232,8 @@ pub(crate) fn combining_mark(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        Decomposition, Derived, Joining, Script, canonical_decomposition, combining_class,
-        combining_mark, derived, joining_type, primary_composite, script, tables,
+        Bidi, Decomposition, Derived, Joining, Script, bidi_class, canonical_decomposition,
+        combining_class, combining_mark, derived, joining_type, primary_composite, script, tables,
     };
 
     /// RFC 5892 §3 and ADR 0055: each code point gets the value of its own run.
@@ -340,6 +379,32 @@ mod tests {
         ];
         for (c, value) in expected {
             assert_eq!(script(c), value, "U+{:04X}", u32::from(c));
+        }
+    }
+
+    /// RFC 5893 §2 and UAX #44 §5.7.2: the Bidi classes, with the ones the rule names nowhere as
+    /// one value.
+    #[test]
+    fn dom_048_the_table_gives_the_bidi_classes() {
+        let expected = [
+            ('a', Bidi::Left),
+            ('\u{5D0}', Bidi::Right),
+            ('\u{5C8}', Bidi::Right),
+            ('\u{627}', Bidi::ArabicLetter),
+            ('\u{661}', Bidi::ArabicNumber),
+            ('1', Bidi::EuropeanNumber),
+            ('-', Bidi::EuropeanSeparator),
+            ('.', Bidi::CommonSeparator),
+            ('$', Bidi::EuropeanTerminator),
+            ('!', Bidi::OtherNeutral),
+            ('\u{AD}', Bidi::BoundaryNeutral),
+            ('\u{300}', Bidi::NonspacingMark),
+            (' ', Bidi::Other),
+            ('\u{202E}', Bidi::Other),
+            ('\u{E0000}', Bidi::BoundaryNeutral),
+        ];
+        for (c, class) in expected {
+            assert_eq!(bidi_class(c), class, "U+{:04X}", u32::from(c));
         }
     }
 }

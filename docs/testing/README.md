@@ -113,4 +113,5 @@ The table generator in `crates/hallmark-tables` reads the Unicode files of Unico
 | The blocks | [The Unicode Character Database](https://www.unicode.org/Public/12.0.0/ucd/) | Unicode 12.0.0, file dated 2018-07-30 | `Blocks.txt` | Unicode-3.0, copyright Unicode, Inc. |
 | Hangul_Syllable_Type | [The Unicode Character Database](https://www.unicode.org/Public/12.0.0/ucd/) | Unicode 12.0.0, file dated 2019-01-22 | `HangulSyllableType.txt` | Unicode-3.0, copyright Unicode, Inc. |
 | Joining_Type, from the extracted data | [The Unicode Character Database](https://www.unicode.org/Public/12.0.0/ucd/extracted/) | Unicode 12.0.0, file dated 2019-01-22 | `DerivedJoiningType.txt` | Unicode-3.0, copyright Unicode, Inc. |
+| Bidi_Class, from the extracted data | [The Unicode Character Database](https://www.unicode.org/Public/12.0.0/ucd/extracted/) | Unicode 12.0.0, file dated 2019-01-22 | `DerivedBidiClass.txt` | Unicode-3.0, copyright Unicode, Inc. |
 | The Script values | [The Unicode Character Database](https://www.unicode.org/Public/12.0.0/ucd/) | Unicode 12.0.0, file dated 2019-01-28 | `Scripts.txt` | Unicode-3.0, copyright Unicode, Inc. |

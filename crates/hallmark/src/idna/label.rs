@@ -1,13 +1,14 @@
 //! The checks of RFC 5891 §5.4 on a putative U-label that the generated table answers: NFC, the
 //! hyphens in the third and fourth positions, a leading combining mark, DISALLOWED and
-//! UNASSIGNED code points, and the contextual rules of CONTEXTJ and CONTEXTO code points. The
-//! check for the Bidi Rule needs more Unicode data and comes later.
+//! UNASSIGNED code points, and the contextual rules of CONTEXTJ and CONTEXTO code points; and
+//! the Bidi Rule of RFC 5893, which applies to each label of a domain name with an RTL label.
 
 #![cfg_attr(not(test), expect(dead_code, reason = "the lookup form comes later"))]
 
 use super::nfc::is_nfc;
 use super::unicode::{
-    Derived, Joining, Script, combining_class, combining_mark, derived, joining_type, script,
+    Bidi, Derived, Joining, Script, bidi_class, combining_class, combining_mark, derived,
+    joining_type, script,
 };
 
 /// The Canonical_Combining_Class Virama (UAX #44 §5.7.4).
@@ -34,6 +35,8 @@ pub(crate) enum Broken {
     ContextJ(char),
     /// `contexto`: the first CONTEXTO code point whose contextual rule fails.
     ContextO(char),
+    /// `bidi`: the label breaks the Bidi Rule.
+    Bidi,
 }
 
 /// Checks the putative U-label `label` against the rules of RFC 5891 §5.4 that this module
@@ -68,6 +71,80 @@ pub(crate) fn check(label: &[char]) -> Result<(), Broken> {
         }
     }
     check_contexto(label)
+}
+
+/// Whether `label` is an RTL label: it holds a code point of Bidi_Class R, AL or AN (RFC 5893
+/// §1.4). A domain name with an RTL label is a Bidi domain name, each of whose labels the Bidi
+/// Rule applies to.
+pub(crate) fn is_rtl(label: &[char]) -> bool {
+    for c in label {
+        let class = bidi_class(*c);
+        if matches!(class, Bidi::Right | Bidi::ArabicLetter | Bidi::ArabicNumber) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Checks `label`, a label of a Bidi domain name, against the six conditions of the Bidi Rule
+/// (RFC 5893 §2), in one pass over the label.
+pub(crate) fn check_bidi(label: &[char]) -> Result<(), Broken> {
+    // Condition 1: the first code point decides whether the label is RTL or LTR.
+    let rtl = match label.first() {
+        Some(c) => match bidi_class(*c) {
+            Bidi::Left => false,
+            Bidi::Right | Bidi::ArabicLetter => true,
+            _ => return Err(Broken::Bidi),
+        },
+        None => return Err(Broken::Bidi),
+    };
+    let (mut european, mut arabic) = (false, false);
+    // The class of the last code point that isn't NSM, for conditions 3 and 6. The first code
+    // point isn't NSM, so the label always has one.
+    let mut last = Bidi::Left;
+    for c in label {
+        let class = bidi_class(*c);
+        if !allowed(class, rtl) {
+            return Err(Broken::Bidi);
+        }
+        european |= class == Bidi::EuropeanNumber;
+        arabic |= class == Bidi::ArabicNumber;
+        if class != Bidi::NonspacingMark {
+            last = class;
+        }
+    }
+    let holds = if rtl {
+        // Conditions 3 and 4.
+        let ends_well = matches!(
+            last,
+            Bidi::Right | Bidi::ArabicLetter | Bidi::EuropeanNumber | Bidi::ArabicNumber
+        );
+        ends_well && !(european && arabic)
+    } else {
+        // Condition 6.
+        matches!(last, Bidi::Left | Bidi::EuropeanNumber)
+    };
+    if holds { Ok(()) } else { Err(Broken::Bidi) }
+}
+
+/// Whether condition 2, in an RTL label, or condition 5, in an LTR label, allows a code point of
+/// `class` (RFC 5893 §2).
+fn allowed(class: Bidi, rtl: bool) -> bool {
+    let shared = matches!(
+        class,
+        Bidi::EuropeanNumber
+            | Bidi::EuropeanSeparator
+            | Bidi::CommonSeparator
+            | Bidi::EuropeanTerminator
+            | Bidi::OtherNeutral
+            | Bidi::BoundaryNeutral
+            | Bidi::NonspacingMark
+    );
+    if rtl {
+        shared || matches!(class, Bidi::Right | Bidi::ArabicLetter | Bidi::ArabicNumber)
+    } else {
+        shared || class == Bidi::Left
+    }
 }
 
 /// Applies the rule of each CONTEXTO code point of `label`, and gives the first that fails. The
@@ -187,7 +264,7 @@ fn first_not_transparent<'a>(chars: impl Iterator<Item = &'a char>) -> Option<Jo
 
 #[cfg(test)]
 mod tests {
-    use super::{Broken, check};
+    use super::{Broken, check, check_bidi, is_rtl};
 
     /// The code points of `text`.
     fn chars(text: &str) -> Vec<char> {
@@ -286,5 +363,45 @@ mod tests {
         assert_eq!(check(&label), Ok(()));
         label.push('\u{6F1}');
         assert_eq!(check(&label), Err(Broken::ContextO('\u{661}')));
+    }
+
+    /// RFC 5893 §2: the six conditions of the Bidi Rule.
+    #[test]
+    fn dom_049_a_label_of_a_bidi_domain_name_meets_the_bidi_rule() {
+        let cases = [
+            ("\u{5D0}\u{5D1}", Ok(())),
+            ("a\u{5D0}", Err(Broken::Bidi)),
+            ("\u{5D0}a", Err(Broken::Bidi)),
+            ("1\u{5D0}", Err(Broken::Bidi)),
+            ("\u{5D0}1", Ok(())),
+            ("\u{5D0}\u{661}", Ok(())),
+            ("\u{5D0}1\u{661}", Err(Broken::Bidi)),
+            ("\u{5D0}-", Err(Broken::Bidi)),
+            ("\u{5D0}\u{5B4}", Ok(())),
+            ("\u{627}\u{628}", Ok(())),
+            ("abc", Ok(())),
+            ("ab1", Ok(())),
+            ("a-", Err(Broken::Bidi)),
+            ("a\u{300}", Ok(())),
+        ];
+        for (label, expected) in cases {
+            assert_eq!(check_bidi(&chars(label)), expected, "{label:?}");
+        }
+    }
+
+    /// RFC 5893 §1.4: an RTL label holds a code point of Bidi_Class R, AL or AN.
+    #[test]
+    fn dom_050_an_rtl_label_holds_r_al_or_an() {
+        let cases = [
+            ("abc", false),
+            ("1", false),
+            ("\u{5D0}", true),
+            ("a\u{5D0}", true),
+            ("\u{627}", true),
+            ("\u{661}", true),
+        ];
+        for (label, expected) in cases {
+            assert_eq!(is_rtl(&chars(label)), expected, "{label:?}");
+        }
     }
 }
