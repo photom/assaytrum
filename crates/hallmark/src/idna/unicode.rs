@@ -1,9 +1,13 @@
 //! The Unicode data of the table that `crates/hallmark-tables` writes for the Unicode version of
 //! ADR 0055: the IDNA derived property value of each code point (RFC 5892 §2 and §3), the
-//! combining marks, and the combining classes, canonical decompositions and primary composites
-//! that Normalization Form C needs (UAX #15).
+//! combining marks, the combining classes, canonical decompositions and primary composites that
+//! Normalization Form C needs (UAX #15), and the joining types that the contextual rule of ZERO
+//! WIDTH NON-JOINER reads (RFC 5892 Appendix A.1).
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the lookup form comes later"))]
+#![expect(
+    dead_code,
+    reason = "the lookup form comes later, and joining_type is a stub"
+)]
 
 mod tables;
 
@@ -47,6 +51,22 @@ pub(crate) fn derived(c: char) -> Derived {
         return *value;
     }
     *first
+}
+
+/// The Joining_Type of a code point, as the contextual rule of ZERO WIDTH NON-JOINER reads it
+/// (RFC 5892 Appendix A.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Joining {
+    /// L, Left_Joining.
+    Left,
+    /// D, Dual_Joining.
+    Dual,
+    /// R, Right_Joining.
+    Right,
+    /// T, Transparent.
+    Transparent,
+    /// U, Non_Joining, or C, Join_Causing, which the rule treats alike.
+    Other,
 }
 
 /// The canonical decomposition of a code point one level deep (UAX #44 §5.7.3).
@@ -102,6 +122,12 @@ pub(crate) fn primary_composite(first: char, second: char) -> Option<char> {
     char::from_u32(*COMPOSITES.get(index)?)
 }
 
+/// The Joining_Type of `c`, from the run of joining types that holds it.
+pub(crate) fn joining_type(c: char) -> Joining {
+    let _ = c;
+    Joining::Other
+}
+
 /// Whether `c` is a combining mark: its General_Category is Mn, Mc or Me (UAX #44 §5.7.1).
 pub(crate) fn combining_mark(c: char) -> bool {
     let code = u32::from(c);
@@ -127,8 +153,8 @@ pub(crate) fn combining_mark(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        Decomposition, Derived, canonical_decomposition, combining_class, combining_mark, derived,
-        primary_composite, tables,
+        Decomposition, Derived, Joining, canonical_decomposition, combining_class, combining_mark,
+        derived, joining_type, primary_composite, tables,
     };
 
     /// RFC 5892 §3 and ADR 0055: each code point gets the value of its own run.
@@ -236,5 +262,24 @@ mod tests {
         assert_eq!(primary_composite('\u{915}', '\u{93C}'), None);
         assert_eq!(primary_composite('\u{308}', '\u{301}'), None);
         assert_eq!(primary_composite('\u{1100}', '\u{1161}'), None);
+    }
+
+    /// RFC 5892 Appendix A.1: the joining types, with U and C as one value.
+    #[test]
+    fn dom_043_the_table_gives_the_joining_types() {
+        let expected = [
+            ('\u{628}', Joining::Dual),
+            ('\u{627}', Joining::Right),
+            ('\u{A872}', Joining::Left),
+            ('\u{64E}', Joining::Transparent),
+            ('\u{300}', Joining::Transparent),
+            ('\u{200C}', Joining::Other),
+            ('\u{200D}', Joining::Other),
+            ('\u{640}', Joining::Other),
+            ('A', Joining::Other),
+        ];
+        for (c, joining) in expected {
+            assert_eq!(joining_type(c), joining, "U+{:04X}", u32::from(c));
+        }
     }
 }

@@ -6,15 +6,16 @@ use crate::{Derived, UNICODE_VERSION, Ucd};
 pub const TABLE_PATH: &str = "../hallmark/src/idna/unicode/tables.rs";
 
 /// The lines of the table before its arrays, where `{VERSION}` stands for the Unicode version.
-const HEADER: [&str; 17] = [
+const HEADER: [&str; 24] = [
     "//! The Unicode data of IDNA for Unicode {VERSION}: the derived property value of each code",
-    "//! point (RFC 5892 §2 and §3), the combining marks, and the data that Normalization Form C",
-    "//! needs (UAX #15). `crates/hallmark-tables` writes it from the Unicode Character Database.",
-    "//! Don't edit it: `cargo run -p hallmark-tables` writes it again, and a test of that crate",
-    "//! fails when the two differ. The data is © Unicode, Inc. and comes under the Unicode",
-    "//! License v3 in `UNICODE-LICENSE`, beside this file.",
+    "//! point (RFC 5892 §2 and §3), the combining marks, the data that Normalization Form C needs",
+    "//! (UAX #15), and the joining types that the contextual rule of ZERO WIDTH NON-JOINER reads",
+    "//! (RFC 5892 Appendix A.1). `crates/hallmark-tables` writes it from the Unicode Character",
+    "//! Database. Don't edit it: `cargo run -p hallmark-tables` writes it again, and a test of",
+    "//! that crate fails when the two differ. The data is © Unicode, Inc. and comes under the",
+    "//! Unicode License v3 in `UNICODE-LICENSE`, beside this file.",
     "",
-    "use super::Derived;",
+    "use super::{Derived, Joining};",
     "",
     "/// The Unicode version of the table (ADR 0055).",
     "pub(crate) const UNICODE_VERSION: &str = \"{VERSION}\";",
@@ -24,12 +25,19 @@ const HEADER: [&str; 17] = [
     "const O: Derived = Derived::ContextO;",
     "const D: Derived = Derived::Disallowed;",
     "const U: Derived = Derived::Unassigned;",
+    "",
+    "const JL: Joining = Joining::Left;",
+    "const JD: Joining = Joining::Dual;",
+    "const JR: Joining = Joining::Right;",
+    "const JT: Joining = Joining::Transparent;",
+    "const JN: Joining = Joining::Other;",
 ];
 
 impl Ucd {
     /// The Rust source of the table: the runs of derived property values (RFC 5892 §3), the
-    /// ranges of the combining marks, then the runs of combining classes, the canonical
-    /// decompositions and the primary composites that NFC needs (UAX #15).
+    /// ranges of the combining marks, the runs of combining classes, the canonical
+    /// decompositions and the primary composites that NFC needs (UAX #15), then the runs of
+    /// joining types (RFC 5892 Appendix A.1).
     #[must_use]
     pub fn table(&self) -> String {
         let mut source = String::new();
@@ -52,6 +60,7 @@ impl Ucd {
         let declaration = format!("MARKS: [(u32, u32); {}]", marks.len());
         push_array(&mut source, &doc, &declaration, &marks, 4);
         self.push_nfc_arrays(&mut source);
+        self.push_joining_arrays(&mut source);
         source
     }
 
@@ -115,6 +124,46 @@ impl Ucd {
             "COMPOSITES: [u32; COMPOSITE_COUNT]",
             &composites,
             9,
+        );
+    }
+
+    /// Appends the runs of Joining_Type values, with U and C as one value, which RFC 5892
+    /// Appendix A.1 reads. The two arrays share a length constant.
+    fn push_joining_arrays(&self, source: &mut String) {
+        let (mut starts, mut values) = (Vec::new(), Vec::new());
+        // The value of the current run, none before U+0000.
+        let mut last = None;
+        for code in 0..=0x10_FFFF {
+            let value = match self.joining.range(..=code).next_back() {
+                Some((_, (end, value))) if code <= *end => *value,
+                _ => 'N',
+            };
+            if last != Some(value) {
+                starts.push(format!("0x{code:06X},"));
+                values.push(format!("J{value},"));
+                last = Some(value);
+            }
+        }
+        let doc = "The number of runs of Joining_Type values (RFC 5892 Appendix A.1).";
+        push_length(source, doc, "JOINING_RUNS", starts.len());
+        let doc = [
+            "The first code point of each run of code points that share a Joining_Type value, in",
+            "ascending order. The first run starts at U+0000.",
+        ];
+        push_array(
+            source,
+            &doc,
+            "JOINING_STARTS: [u32; JOINING_RUNS]",
+            &starts,
+            9,
+        );
+        let doc = ["The Joining_Type value of each run of `JOINING_STARTS`, with U and C as `JN`."];
+        push_array(
+            source,
+            &doc,
+            "JOININGS: [Joining; JOINING_RUNS]",
+            &values,
+            16,
         );
     }
 

@@ -20,6 +20,7 @@ pub const UNICODE_VERSION: &str = "12.0.0";
 const UNICODE_DATA: &str = "UnicodeData.txt";
 const NORMALIZATION_PROPS: &str = "DerivedNormalizationProps.txt";
 const CASE_FOLDING: &str = "CaseFolding.txt";
+const JOINING_TYPES: &str = "DerivedJoiningType.txt";
 
 /// Why the files don't load, or the table can't be written.
 #[derive(Debug)]
@@ -56,11 +57,15 @@ pub struct Ucd {
     general: BTreeMap<u32, (u32, [u8; 2])>,
     /// The categories of RFC 5892 §2 that the property files give.
     sets: derive::Sets,
+    /// The Joining_Type values L, D, R and T, from the first code point of each range to its last
+    /// code point and the value. Every other code point is U or C, which RFC 5892 Appendix A.1
+    /// treats alike.
+    joining: BTreeMap<u32, (u32, char)>,
 }
 
 impl Ucd {
-    /// Reads `UnicodeData.txt`, `DerivedNormalizationProps.txt`, `CaseFolding.txt` and the
-    /// property files of the categories of RFC 5892 §2 in `dir`.
+    /// Reads `UnicodeData.txt`, `DerivedNormalizationProps.txt`, `CaseFolding.txt`,
+    /// `DerivedJoiningType.txt` and the property files of the categories of RFC 5892 §2 in `dir`.
     ///
     /// # Errors
     ///
@@ -77,7 +82,14 @@ impl Ucd {
             folding: BTreeMap::new(),
             general: BTreeMap::new(),
             sets: derive::Sets::load(dir)?,
+            joining: BTreeMap::new(),
         };
+        let text = read(dir, JOINING_TYPES)?;
+        for (name, value) in [("L", 'L'), ("D", 'D'), ("R", 'R'), ("T", 'T')] {
+            for range in property_ranges(&text, name, JOINING_TYPES)? {
+                ucd.joining.insert(*range.start(), (*range.end(), value));
+            }
+        }
         let text = read(dir, UNICODE_DATA)?;
         let mut previous = "";
         for (index, line) in text.lines().enumerate() {
