@@ -69,10 +69,12 @@ impl Ucd {
             sets: derive::Sets::load(dir)?,
         };
         let text = read(dir, UNICODE_DATA)?;
+        let mut previous = "";
         for (index, line) in text.lines().enumerate() {
-            if ucd.unicode_data_line(line, &excluded).is_none() {
+            if ucd.unicode_data_line(line, previous, &excluded).is_none() {
                 return Err(malformed(UNICODE_DATA, index));
             }
+            previous = line;
         }
         let text = read(dir, CASE_FOLDING)?;
         for (index, line) in text.lines().enumerate() {
@@ -88,7 +90,12 @@ impl Ucd {
     /// `<tag>` marks a compatibility one, of the 15 fields (UAX #44 §5.3). The first and last
     /// lines of a range, such as those of the surrogates, carry neither a class nor a
     /// decomposition, so their code points needn't be scalar values.
-    fn unicode_data_line(&mut self, line: &str, excluded: &[RangeInclusive<u32>]) -> Option<()> {
+    fn unicode_data_line(
+        &mut self,
+        line: &str,
+        previous: &str,
+        excluded: &[RangeInclusive<u32>],
+    ) -> Option<()> {
         if line.split(';').count() != 15 {
             return None;
         }
@@ -96,9 +103,14 @@ impl Ucd {
         let code = hex(fields.next()?)?;
         let name = fields.next()?;
         let category: [u8; 2] = fields.next()?.as_bytes().try_into().ok()?;
-        if name.ends_with(", Last>") {
-            // The line before, `<..., First>`, starts the range (UAX #44 §4.2.3).
-            self.general.last_entry()?.get_mut().0 = code;
+        if let Some(range) = name.strip_suffix(", Last>") {
+            // The line before opens the range, with the same name and `First` (UAX #44 §4.2.3).
+            let opening = previous.split(';').nth(1)?;
+            let mut first = self.general.last_entry()?;
+            if opening.strip_suffix(", First>") != Some(range) || code <= *first.key() {
+                return None;
+            }
+            first.get_mut().0 = code;
         } else {
             self.general.insert(code, (code, category));
         }

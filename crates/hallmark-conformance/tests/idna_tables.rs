@@ -7,7 +7,7 @@ use std::path::Path;
 /// RFC 5892 §5.1. Each line of the registry gives a code point or a range, its value, a status
 /// and a description, and the lines cover every code point in ascending order.
 #[test]
-fn dom_014_the_derived_values_match_the_iana_registry() {
+fn dom_032_the_derived_values_match_the_iana_registry() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let ucd = Ucd::load(&root.join("../hallmark-tables/ucd/12.0.0")).unwrap();
     let registry = root.join("idna-tables-12.0.0/idna-tables-properties.csv");
