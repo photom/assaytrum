@@ -11,6 +11,7 @@ Scenarios based on the examples in RFC 5322 Appendix A keep the structure of the
 - [Addresses in tag values](#addresses-in-tag-values)
 - [Envelope paths](#envelope-paths)
 - [HELO names](#helo-names)
+- [IP addresses](#ip-addresses)
 - [SPF](#spf)
 - [DKIM2 chain of custody](#dkim2-chain-of-custody)
 - [Domain names](#domain-names)
@@ -84,6 +85,18 @@ Scenarios based on the examples in RFC 5322 Appendix A keep the structure of the
 | PATH-021 | unit | The HELO name `localhost` | SPF checks the HELO identity | `none`: the name isn't a multi-label domain name | [ADS-023](../reference/requirements.md#addresses-and-domain-names), [RFC 7208 §2.3](https://www.rfc-editor.org/rfc/rfc7208.html#section-2.3), [RFC 7208 §4.3](https://www.rfc-editor.org/rfc/rfc7208.html#section-4.3) |
 | PATH-022 | unit | The HELO name `[192.0.2.1]` | it is parsed, and SPF checks the HELO identity | an address literal, and `none` from SPF: a literal isn't a domain name | [ADS-022](../reference/requirements.md#addresses-and-domain-names), [ADS-023](../reference/requirements.md#addresses-and-domain-names), [RFC 5321 §4.1.1.1](https://www.rfc-editor.org/rfc/rfc5321.html#section-4.1.1.1), [RFC 7208 §4.3](https://www.rfc-editor.org/rfc/rfc7208.html#section-4.3) |
 | PATH-023 | unit | The HELO name `例え.test`, in UTF-8 | it is parsed, and SPF checks the HELO identity | a malformed HELO name, because an internationalized HELO name must already be in A-labels, and `none` from SPF | [ADS-022](../reference/requirements.md#addresses-and-domain-names), [RFC 8616 §4](https://www.rfc-editor.org/rfc/rfc8616.html#section-4), [RFC 7208 §4.3](https://www.rfc-editor.org/rfc/rfc7208.html#section-4.3) |
+
+## IP addresses
+
+The address-literal grammar of RFC 5321 §4.1.3 and the `ip4` and `ip6` grammars of SPF (RFC 7208 §5.6, with RFC 4291 §2.2) read the same text forms with two differences: an `ip4` term reads `qnum`, which has no leading zeros, where an address literal reads `Snum`, and RFC 5321 lets `::` stand only for two or more groups of zeros, while RFC 4291 lets it stand for one.
+
+| ID | Level | Given | When | Then | Spec |
+|----|-------|-------|------|------|------|
+| IP-001 | unit | The texts `192.0.2.1`, `192.0.2.01`, `192.0.2`, `192.0.2.256` and `192.0.2.1234` | each is read as the IPv4 address of an address literal | the first two give 192.0.2.1, since `Snum` allows leading zeros. `192.0.2` breaks the IPv4 rule at its end, and the other two break `Snum` at offset 8 | [ADS-005](../reference/requirements.md#addresses-and-domain-names), [RFC 5321 §4.1.3](https://www.rfc-editor.org/rfc/rfc5321.html#section-4.1.3) |
+| IP-002 | unit | The texts `192.0.2.1` and `192.0.2.01` | each is read as the address of an SPF `ip4` term | the first gives 192.0.2.1, and the second breaks `qnum` at offset 8 | [REC-012](../reference/requirements.md#dns-records), [RFC 7208 §5.6](https://www.rfc-editor.org/rfc/rfc7208.html#section-5.6) |
+| IP-003 | unit | The texts `2001:db8::1`, `2001:db8::192.0.2.1`, `::`, `::ffff:192.0.2.1`, `1:2:3:4:5:6:7:8` and `1:2:3:4:5:6:192.0.2.1` | each is read as an IPv6 address, by both grammars | 2001:db8::1, 2001:db8::c000:201, the address of all zeros, ::ffff:c000:201, 1:2:3:4:5:6:7:8 and 1:2:3:4:5:6:c000:201 | [ADS-005](../reference/requirements.md#addresses-and-domain-names), [REC-012](../reference/requirements.md#dns-records), [RFC 5321 §4.1.3](https://www.rfc-editor.org/rfc/rfc5321.html#section-4.1.3), [RFC 4291 §2.2](https://www.rfc-editor.org/rfc/rfc4291.html#section-2.2) |
+| IP-004 | unit | The texts `2001:db8::1::2`, `fe80::1%eth0`, `:1`, `12345::` and `1:2:3:4:5:6:7` | each is read as an IPv6 address, by both grammars | no address: `::` appears twice (the second at offset 11), a zone follows the address (offset 6), a group is empty (offset 0), a group has five digits (offset 0), and seven groups without `::` are too few | [ADS-005](../reference/requirements.md#addresses-and-domain-names), [REC-012](../reference/requirements.md#dns-records), [RFC 5321 §4.1.3](https://www.rfc-editor.org/rfc/rfc5321.html#section-4.1.3), [RFC 4291 §2.2](https://www.rfc-editor.org/rfc/rfc4291.html#section-2.2) |
+| IP-005 | unit | The texts `1:2:3:4:5:6:7::`, `1:2:3:4:5::192.0.2.1` and `::ffff:192.0.2.01`, and a text of 10,000 `1:` followed by `1` | each is read by the address-literal grammar and by the SPF grammar | SPF gives 1:2:3:4:5:6:7:0 and 1:2:3:4:5:0:c000:201, where `::` stands for one group, and the address-literal grammar gives none, because it allows at most six groups besides `::`, counting the dotted quad as two. Both give ::ffff:c000:201 for the third: the dotted quad of an IPv6 address follows RFC 4291, and `qnum` belongs to `ip4` alone. The long text breaks the IPv6 rule where its ninth group begins, at offset 16 | [ADS-005](../reference/requirements.md#addresses-and-domain-names), [REC-012](../reference/requirements.md#dns-records), [RFC 5321 §4.1.3](https://www.rfc-editor.org/rfc/rfc5321.html#section-4.1.3), [RFC 4291 §2.2](https://www.rfc-editor.org/rfc/rfc4291.html#section-2.2) |
 
 ## SPF
 

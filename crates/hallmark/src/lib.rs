@@ -197,6 +197,7 @@ mod header;
 mod idna;
 #[cfg(doc)]
 pub mod io;
+mod ip;
 mod json;
 #[cfg(doc)]
 mod keys;
