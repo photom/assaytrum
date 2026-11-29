@@ -3,7 +3,10 @@
 //! UNASSIGNED code points, and the contextual rules of CONTEXTJ and CONTEXTO code points; and
 //! the Bidi Rule of RFC 5893, which applies to each label of a domain name with an RTL label.
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the lookup form comes later"))]
+#![cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the address parsers come later")
+)]
 
 use super::nfc::is_nfc;
 use super::unicode::{
