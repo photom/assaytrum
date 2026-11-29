@@ -4,16 +4,13 @@
 //! Normalization Form C needs (UAX #15), and the joining types and scripts that the contextual
 //! rules read (RFC 5892 Appendix A).
 
-#![expect(
-    dead_code,
-    reason = "the lookup form comes later, and script is a stub"
-)]
+#![cfg_attr(not(test), expect(dead_code, reason = "the lookup form comes later"))]
 
 mod tables;
 
 use tables::{
     CLASS_STARTS, CLASSES, COMPOSITES, COMPOSITION_PAIRS, JOINING_STARTS, JOINING_VALUES, MARKS,
-    PAIR_CODES, PAIRS, RUNS, SINGLE_CODES, SINGLES,
+    PAIR_CODES, PAIRS, RUNS, SCRIPT_STARTS, SCRIPT_VALUES, SINGLE_CODES, SINGLES,
 };
 
 /// The derived property value of a code point (RFC 5892 §3).
@@ -157,8 +154,18 @@ pub(crate) fn joining_type(c: char) -> Joining {
 
 /// The Script of `c`, from the run of scripts that holds it.
 pub(crate) fn script(c: char) -> Script {
-    let _ = c;
-    Script::Other
+    let index = match SCRIPT_STARTS.binary_search(&u32::from(c)) {
+        Ok(index) => index,
+        // The first run starts at U+0000, so a code point between two starts is in the run
+        // before.
+        Err(index) => index.saturating_sub(1),
+    };
+    // SCRIPT_STARTS and SCRIPT_VALUES share the length SCRIPT_RUNS, so the index always holds a
+    // value.
+    match SCRIPT_VALUES.get(index) {
+        Some(script) => *script,
+        None => Script::Other,
+    }
 }
 
 /// Whether `c` is a combining mark: its General_Category is Mn, Mc or Me (UAX #44 §5.7.1).

@@ -115,9 +115,21 @@ impl Whole {
 /// label with Hiragana, Katakana or Han, and each set of Arabic-Indic digits in a label without
 /// the other. A code point before the first or after the last is Undefined, and the rule fails.
 fn contexto_holds(label: &[char], at: usize, whole: &Whole) -> bool {
-    let _ = (label, at, whole.japanese, whole.arabic_indic);
-    let _ = whole.extended_arabic_indic;
-    true
+    let before = match at.checked_sub(1) {
+        Some(index) => label.get(index),
+        None => None,
+    };
+    let after = label.get(at + 1);
+    match label.get(at) {
+        Some('\u{B7}') => before == Some(&'l') && after == Some(&'l'),
+        Some('\u{375}') => matches!(after, Some(c) if script(*c) == Script::Greek),
+        Some('\u{5F3}' | '\u{5F4}') => matches!(before, Some(c) if script(*c) == Script::Hebrew),
+        Some('\u{30FB}') => whole.japanese,
+        Some('\u{660}'..='\u{669}') => !whole.extended_arabic_indic,
+        Some('\u{6F0}'..='\u{6F9}') => !whole.arabic_indic,
+        // A CONTEXTO code point with no rule fails (RFC 5891 §5.4). Unicode 12.0.0 has none.
+        _ => false,
+    }
 }
 
 /// Whether the contextual rule of the CONTEXTJ code point at `at` holds (RFC 5892 Appendix A.1
