@@ -76,7 +76,7 @@ impl Ucd {
             ["JOINING", "Joining"],
             what,
         );
-        let what = "Script values, with all but five scripts as `OT` (RFC 5892 A.4 to A.7)";
+        let what = "Script values, with others as `OT` (RFC 5892 Appendix A.4 to A.7)";
         push_value_runs(&mut source, &self.scripts, "OT", ["SCRIPT", "Script"], what);
         source
     }

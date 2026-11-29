@@ -67,8 +67,25 @@ pub(crate) fn check(label: &[char]) -> Result<(), Broken> {
             return Err(Broken::ContextJ(*c));
         }
     }
-    let whole = Whole::of(label);
+    check_contexto(label)
+}
+
+/// Applies the rule of each CONTEXTO code point of `label`, and gives the first that fails. The
+/// facts of the whole label that some rules read are gathered only for a label that holds a
+/// CONTEXTO code point.
+fn check_contexto(label: &[char]) -> Result<(), Broken> {
+    let mut first = None;
     for (at, c) in label.iter().enumerate() {
+        if derived(*c) == Derived::ContextO {
+            first = Some(at);
+            break;
+        }
+    }
+    let Some(first) = first else {
+        return Ok(());
+    };
+    let whole = Whole::of(label);
+    for (at, c) in label.iter().enumerate().skip(first) {
         if derived(*c) == Derived::ContextO && !contexto_holds(label, at, &whole) {
             return Err(Broken::ContextO(*c));
         }
@@ -242,10 +259,13 @@ mod tests {
             ("\u{B7}l", Err(Broken::ContextO('\u{B7}'))),
             ("\u{375}\u{3B1}", Ok(())),
             ("\u{375}a", Err(Broken::ContextO('\u{375}'))),
+            ("\u{3B1}\u{375}", Err(Broken::ContextO('\u{375}'))),
             ("\u{5D0}\u{5F3}", Ok(())),
             ("a\u{5F4}", Err(Broken::ContextO('\u{5F4}'))),
+            ("\u{5F3}\u{5D0}", Err(Broken::ContextO('\u{5F3}'))),
             ("\u{30A2}\u{30FB}\u{30A2}", Ok(())),
             ("\u{30FB}\u{4E00}", Ok(())),
+            ("\u{3042}\u{30FB}", Ok(())),
             ("a\u{30FB}b", Err(Broken::ContextO('\u{30FB}'))),
             ("\u{661}\u{662}", Ok(())),
             ("\u{6F1}\u{6F2}", Ok(())),
@@ -258,10 +278,11 @@ mod tests {
     }
 
     /// ADR 0064: the rules of the Arabic-Indic digits read facts of the whole label gathered
-    /// once, so a label of 20,000 digits costs no scan of the label for each digit.
+    /// once. A scan of the label for each of 100,000 digits would take 10^10 steps, which would
+    /// stop the test run.
     #[test]
     fn dom_047_a_long_label_of_digits_is_scanned_once() {
-        let mut label = vec!['\u{661}'; 20_000];
+        let mut label = vec!['\u{661}'; 100_000];
         assert_eq!(check(&label), Ok(()));
         label.push('\u{6F1}');
         assert_eq!(check(&label), Err(Broken::ContextO('\u{661}')));

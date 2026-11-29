@@ -1836,7 +1836,7 @@ pub(super) static JOINING_VALUES: [Joining; JOINING_RUNS] = [
     JT, JN, JT, JN, JT, JN,
 ];
 
-/// The number of runs of Script values, with all but five scripts as `OT` (RFC 5892 A.4 to A.7).
+/// The number of runs of Script values, with others as `OT` (RFC 5892 Appendix A.4 to A.7).
 pub(super) const SCRIPT_RUNS: usize = 152;
 
 /// The first code point of each run of code points that share a value of the next array,
