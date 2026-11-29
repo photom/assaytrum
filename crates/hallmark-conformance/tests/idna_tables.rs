@@ -60,7 +60,8 @@ fn dom_014_the_generated_table_matches_the_iana_registry() {
     let expected = registry(root).unwrap();
     let table = root.join("../hallmark-tables").join(TABLE_PATH);
     let text = std::fs::read_to_string(table).unwrap();
-    let (_, body) = text.split_once("] = [\n").unwrap();
+    let (_, after) = text.split_once("Derived); ").unwrap();
+    let (body, _) = after.split_once("\n];\n").unwrap();
     let mut runs: Vec<(u32, Derived)> = Vec::new();
     for entry in body.split(" (0x").skip(1) {
         let (start, rest) = entry.split_once(", ").unwrap();

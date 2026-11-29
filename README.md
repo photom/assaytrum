@@ -35,4 +35,4 @@ Report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The IDNA table generated from the Unicode Character Database comes under the Unicode License v3, see [UNICODE-LICENSE](crates/hallmark/src/idna/derived/UNICODE-LICENSE), so the `hallmark` package is licensed `MIT AND Unicode-3.0`.
+MIT, see [LICENSE](LICENSE). The IDNA table generated from the Unicode Character Database comes under the Unicode License v3, see [UNICODE-LICENSE](crates/hallmark/src/idna/unicode/UNICODE-LICENSE), so the `hallmark` package is licensed `MIT AND Unicode-3.0`.

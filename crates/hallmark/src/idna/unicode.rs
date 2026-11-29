@@ -1,11 +1,12 @@
-//! The IDNA derived property value of each code point (RFC 5892 §2 and §3), from the table that
-//! `crates/hallmark-tables` writes for the Unicode version of ADR 0055.
+//! The Unicode data of the table that `crates/hallmark-tables` writes for the Unicode version of
+//! ADR 0055: the IDNA derived property value of each code point (RFC 5892 §2 and §3), and the
+//! combining marks.
 
 #![cfg_attr(not(test), expect(dead_code, reason = "the lookup form comes later"))]
 
 mod tables;
 
-use tables::RUNS;
+use tables::{MARKS, RUNS};
 
 /// The derived property value of a code point (RFC 5892 §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,9 +45,31 @@ pub(crate) fn derived(c: char) -> Derived {
     *first
 }
 
+/// Whether `c` is a combining mark: its General_Category is Mn, Mc or Me (UAX #44 §5.7.1).
+pub(crate) fn combining_mark(c: char) -> bool {
+    let code = u32::from(c);
+    // The ranges are in ascending order and don't touch, so a binary search finds the one that
+    // could hold `code`.
+    let (mut low, mut high) = (0, MARKS.len());
+    while low < high {
+        let middle = low + (high - low) / 2;
+        let Some((first, last)) = MARKS.get(middle) else {
+            return false;
+        };
+        if code < *first {
+            high = middle;
+        } else if code > *last {
+            low = middle + 1;
+        } else {
+            return true;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Derived, derived, tables};
+    use super::{Derived, combining_mark, derived, tables};
 
     /// RFC 5892 §3 and ADR 0055: each code point gets the value of its own run.
     #[test]
@@ -78,6 +101,40 @@ mod tests {
                 run += 1;
             }
             assert_eq!(derived(c), tables::RUNS[run].1, "U+{code:04X}");
+        }
+    }
+
+    /// UAX #44 §5.7.1: the combining marks are the code points of the categories Mn, Mc and Me.
+    #[test]
+    fn dom_035_the_table_gives_the_combining_marks() {
+        let marks = [
+            '\u{300}',
+            '\u{36F}',
+            '\u{903}',
+            '\u{20DD}',
+            '\u{1D165}',
+            '\u{E01EF}',
+        ];
+        for c in marks {
+            assert!(combining_mark(c), "U+{:04X}", u32::from(c));
+        }
+        for c in ['\u{41}', '\u{2FF}', '\u{370}', '\u{E01F0}'] {
+            assert!(!combining_mark(c), "U+{:04X}", u32::from(c));
+        }
+        // The lookup agrees with the ranges of the table at every code point.
+        let mut range = 0;
+        for c in '\0'..=char::MAX {
+            let code = u32::from(c);
+            if let Some((_, last)) = tables::MARKS.get(range)
+                && *last < code
+            {
+                range += 1;
+            }
+            let held = match tables::MARKS.get(range) {
+                Some((first, last)) => *first <= code && code <= *last,
+                None => false,
+            };
+            assert_eq!(combining_mark(c), held, "U+{code:04X}");
         }
     }
 }

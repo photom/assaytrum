@@ -117,6 +117,24 @@ impl Ucd {
         }
     }
 
+    /// The ranges of the combining marks, the code points whose General_Category is Mn, Mc or Me
+    /// (UAX #44 §5.7.1), in ascending order and joined where they touch. RFC 5891 §5.4 rejects a
+    /// label that begins with one.
+    #[must_use]
+    pub fn combining_marks(&self) -> Vec<RangeInclusive<u32>> {
+        let mut marks: Vec<RangeInclusive<u32>> = Vec::new();
+        for (first, (last, category)) in &self.general {
+            if !matches!(category, [b'M', _]) {
+                continue;
+            }
+            match marks.last_mut() {
+                Some(range) if *range.end() + 1 == *first => *range = *range.start()..=*last,
+                _ => marks.push(*first..=*last),
+            }
+        }
+        marks
+    }
+
     /// The General_Category of `code`, which is Cn for a code point that `UnicodeData.txt`
     /// doesn't list (UAX #44 §4.2.9).
     fn general_category(&self, code: u32) -> [u8; 2] {
@@ -170,5 +188,26 @@ mod tests {
         for (code, value) in expected {
             assert_eq!(ucd.derived(code), value, "U+{code:04X}");
         }
+    }
+
+    /// UAX #44 §5.7.1: the combining marks are the code points of the lines of `UnicodeData.txt`
+    /// whose General_Category is Mn, Mc or Me. No range of first and last lines is a mark.
+    #[test]
+    fn dom_037_the_combining_marks_are_the_lines_of_category_m() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("ucd/12.0.0");
+        let ucd = Ucd::load(&dir).unwrap();
+        let text = std::fs::read_to_string(dir.join("UnicodeData.txt")).unwrap();
+        let mut expected = Vec::new();
+        for line in text.lines() {
+            let fields: Vec<&str> = line.split(';').collect();
+            if fields[2].starts_with('M') {
+                expected.push(u32::from_str_radix(fields[0], 16).unwrap());
+            }
+        }
+        let mut marks = Vec::new();
+        for range in ucd.combining_marks() {
+            marks.extend(range);
+        }
+        assert_eq!(marks, expected);
     }
 }
