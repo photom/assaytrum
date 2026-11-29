@@ -4,16 +4,13 @@
 //! Normalization Form C needs (UAX #15), and the joining types that the contextual rule of ZERO
 //! WIDTH NON-JOINER reads (RFC 5892 Appendix A.1).
 
-#![expect(
-    dead_code,
-    reason = "the lookup form comes later, and joining_type is a stub"
-)]
+#![cfg_attr(not(test), expect(dead_code, reason = "the lookup form comes later"))]
 
 mod tables;
 
 use tables::{
-    CLASS_STARTS, CLASSES, COMPOSITES, COMPOSITION_PAIRS, MARKS, PAIR_CODES, PAIRS, RUNS,
-    SINGLE_CODES, SINGLES,
+    CLASS_STARTS, CLASSES, COMPOSITES, COMPOSITION_PAIRS, JOINING_STARTS, JOININGS, MARKS,
+    PAIR_CODES, PAIRS, RUNS, SINGLE_CODES, SINGLES,
 };
 
 /// The derived property value of a code point (RFC 5892 §3).
@@ -124,8 +121,18 @@ pub(crate) fn primary_composite(first: char, second: char) -> Option<char> {
 
 /// The Joining_Type of `c`, from the run of joining types that holds it.
 pub(crate) fn joining_type(c: char) -> Joining {
-    let _ = c;
-    Joining::Other
+    let index = match JOINING_STARTS.binary_search(&u32::from(c)) {
+        Ok(index) => index,
+        // The first run starts at U+0000, so a code point between two starts is in the run
+        // before.
+        Err(index) => index.saturating_sub(1),
+    };
+    // JOINING_STARTS and JOININGS share the length JOINING_RUNS, so the index always holds a
+    // value.
+    match JOININGS.get(index) {
+        Some(joining) => *joining,
+        None => Joining::Other,
+    }
 }
 
 /// Whether `c` is a combining mark: its General_Category is Mn, Mc or Me (UAX #44 §5.7.1).
