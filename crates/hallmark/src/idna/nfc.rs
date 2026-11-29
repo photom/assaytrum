@@ -3,10 +3,122 @@
 
 #![cfg_attr(not(test), expect(dead_code, reason = "the lookup form comes later"))]
 
+use super::unicode::{Decomposition, canonical_decomposition, combining_class, primary_composite};
+
+/// The constants of Hangul syllable composition (Unicode §3.12).
+const S_BASE: u32 = 0xAC00;
+const L_BASE: u32 = 0x1100;
+const V_BASE: u32 = 0x1161;
+const T_BASE: u32 = 0x11A7;
+const L_COUNT: u32 = 19;
+const V_COUNT: u32 = 21;
+const T_COUNT: u32 = 28;
+const N_COUNT: u32 = V_COUNT * T_COUNT;
+const S_COUNT: u32 = L_COUNT * N_COUNT;
+
 /// Whether `label` is in Normalization Form C: toNFC leaves it as it is.
 pub(crate) fn is_nfc(label: &[char]) -> bool {
-    let _ = label;
-    true
+    let mut decomposed = Vec::with_capacity(label.len());
+    for c in label {
+        decompose(*c, &mut decomposed);
+    }
+    reorder(&mut decomposed);
+    compose(&decomposed) == label
+}
+
+/// Appends the full canonical decomposition of `c`, which applies every canonical mapping again
+/// to its result, and decomposes Hangul syllables (Unicode §3.12).
+fn decompose(c: char, output: &mut Vec<char>) {
+    if let Some(index) = u32::from(c).checked_sub(S_BASE)
+        && index < S_COUNT
+    {
+        push_code(output, L_BASE + index / N_COUNT);
+        push_code(output, V_BASE + index % N_COUNT / T_COUNT);
+        if !index.is_multiple_of(T_COUNT) {
+            push_code(output, T_BASE + index % T_COUNT);
+        }
+        return;
+    }
+    match canonical_decomposition(c) {
+        Some(Decomposition::Two(first, second)) => {
+            decompose(first, output);
+            decompose(second, output);
+        }
+        Some(Decomposition::One(single)) => decompose(single, output),
+        None => output.push(c),
+    }
+}
+
+/// Sorts each run of code points whose combining class isn't 0 by class, keeping the order of
+/// equal classes (the canonical ordering algorithm, Unicode §3.11).
+fn reorder(chars: &mut [char]) {
+    let mut at = 1;
+    while let (Some(before), Some(here)) = (chars.get(at - 1), chars.get(at)) {
+        let class = combining_class(*here);
+        if class != 0 && combining_class(*before) > class {
+            chars.swap(at - 1, at);
+            at = at.saturating_sub(1).max(1);
+        } else {
+            at += 1;
+        }
+    }
+}
+
+/// The canonical composition algorithm (Unicode §3.11): each code point that isn't blocked from
+/// the last starter and forms a primary composite with it replaces the starter.
+fn compose(chars: &[char]) -> Vec<char> {
+    let mut output: Vec<char> = Vec::with_capacity(chars.len());
+    // The index in `output` of the last starter, none before the first one.
+    let mut starter = None;
+    // The combining class of the last code point in `output`.
+    let mut last_class = 0;
+    for c in chars {
+        let class = combining_class(*c);
+        // Not blocked: next to the starter, or after code points of lower classes only, which
+        // the canonical ordering puts in ascending order.
+        if let Some(at) = starter
+            && (at + 1 == output.len() || (last_class != 0 && last_class < class))
+            && let Some(base) = output.get_mut(at)
+            && let Some(composite) = composite(*base, *c)
+        {
+            *base = composite;
+            continue;
+        }
+        if class == 0 {
+            starter = Some(output.len());
+        }
+        output.push(*c);
+        last_class = class;
+    }
+    output
+}
+
+/// The primary composite of `base` and `c`: a Hangul syllable (Unicode §3.12) or a pair of the
+/// table.
+fn composite(base: char, c: char) -> Option<char> {
+    let (base_code, code) = (u32::from(base), u32::from(c));
+    if let (Some(l), Some(v)) = (base_code.checked_sub(L_BASE), code.checked_sub(V_BASE))
+        && l < L_COUNT
+        && v < V_COUNT
+    {
+        return char::from_u32(S_BASE + (l * V_COUNT + v) * T_COUNT);
+    }
+    if let (Some(s), Some(t)) = (base_code.checked_sub(S_BASE), code.checked_sub(T_BASE))
+        && s < S_COUNT
+        && s.is_multiple_of(T_COUNT)
+        && t > 0
+        && t < T_COUNT
+    {
+        return char::from_u32(base_code + t);
+    }
+    primary_composite(base, c)
+}
+
+/// Appends the code point `code`, which the Hangul arithmetic keeps within U+1100..U+11FF.
+fn push_code(output: &mut Vec<char>, code: u32) {
+    if let Some(c) = char::from_u32(code) {
+        output.push(c);
+    }
 }
 
 #[cfg(test)]
