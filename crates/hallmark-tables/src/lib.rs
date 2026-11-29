@@ -5,22 +5,29 @@
 
 mod derive;
 mod normalize;
+mod write;
 
 pub use derive::Derived;
+pub use write::TABLE_PATH;
 
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 use std::path::Path;
 
+/// The Unicode version of the files that the generator reads (ADR 0055).
+pub const UNICODE_VERSION: &str = "12.0.0";
+
 const UNICODE_DATA: &str = "UnicodeData.txt";
 const NORMALIZATION_PROPS: &str = "DerivedNormalizationProps.txt";
 const CASE_FOLDING: &str = "CaseFolding.txt";
 
-/// Why the files don't load.
+/// Why the files don't load, or the table can't be written.
 #[derive(Debug)]
 pub enum UcdError {
     /// A file can't be read.
     Read(std::io::Error),
+    /// The table can't be written.
+    Write(std::io::Error),
     /// A line doesn't hold the fields that the format of its file gives.
     Malformed {
         /// The name of the file.
