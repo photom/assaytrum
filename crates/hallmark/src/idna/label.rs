@@ -39,10 +39,11 @@ pub(crate) enum Broken {
     Bidi,
 }
 
-/// Checks the putative U-label `label` against the rules of RFC 5891 §5.4 that this module
-/// holds, rule by rule in the order of the domain name rules, and gives the first one it breaks.
-/// Each rule looks at the whole label before the next one, so the result doesn't depend on the
-/// order of the code points (TRC-012).
+/// Checks the putative U-label `label` against the rules of RFC 5891 §5.4 from `not_nfc` to
+/// `contexto`, rule by rule in the order of the domain name rules, and gives the first one it
+/// breaks. Each rule looks at the whole label before the next one, so the result doesn't depend
+/// on the order of the code points (TRC-012). The Bidi Rule depends on the other labels of the
+/// domain name, so the caller applies it with [`is_rtl`] and [`check_bidi`].
 pub(crate) fn check(label: &[char]) -> Result<(), Broken> {
     if !is_nfc(label) {
         return Err(Broken::NotNfc);
@@ -383,6 +384,10 @@ mod tests {
             ("ab1", Ok(())),
             ("a-", Err(Broken::Bidi)),
             ("a\u{300}", Ok(())),
+            ("", Err(Broken::Bidi)),
+            ("\u{300}a", Err(Broken::Bidi)),
+            ("\u{5D0}\u{202E}", Err(Broken::Bidi)),
+            ("a\u{202E}", Err(Broken::Bidi)),
         ];
         for (label, expected) in cases {
             assert_eq!(check_bidi(&chars(label)), expected, "{label:?}");

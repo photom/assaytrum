@@ -1,10 +1,10 @@
 //! The generator of hallmark's IDNA tables (ADR 0012, ADR 0045). It reads the Unicode
 //! Character Database files of Unicode 12.0.0 (ADR 0055) in `ucd/12.0.0`, copied unchanged
 //! from <https://www.unicode.org/Public/12.0.0/ucd/>, with `DerivedJoiningType.txt` and
-//! `DerivedBidiClass.txt` from its `extracted/` directory. They keep their Unicode notice and come under the Unicode License v3
-//! in `ucd/12.0.0/LICENSE`. The rules come from RFC 5892 §2 and §3, NFC from UAX #15, and the
-//! joining types and scripts from what RFC 5892 Appendix A reads, and the Bidi classes from
-//! what the Bidi Rule of RFC 5893 reads.
+//! `DerivedBidiClass.txt` from its `extracted/` directory. They keep their Unicode notice and
+//! come under the Unicode License v3 in `ucd/12.0.0/LICENSE`. The rules come from RFC 5892 §2
+//! and §3, NFC from UAX #15, the joining types and scripts from what RFC 5892 Appendix A reads,
+//! and the Bidi classes from what the Bidi Rule of RFC 5893 reads.
 
 mod derive;
 mod normalize;
