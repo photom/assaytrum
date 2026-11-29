@@ -86,8 +86,11 @@ pub(crate) fn decode(input: &[u8]) -> Result<Vec<char>, PunycodeError> {
 
 /// Appends the Punycode of `input`, with no `xn--` prefix, to `output` (§6.3): the basic code
 /// points as they are, a delimiter if there are any, then the deltas in lowercase digits. On
-/// an overflow it appends nothing.
+/// an overflow it appends nothing. Its counts fit in 32 bits because the input does.
 pub(crate) fn encode(input: &[char], output: &mut Vec<u8>) -> Result<(), PunycodeError> {
+    if u32::try_from(input.len()).is_err() {
+        return Err(PunycodeError::Overflow);
+    }
     let start = output.len();
     let mut basic: u32 = 0;
     for code_point in input {
@@ -117,9 +120,7 @@ fn encode_deltas(input: &[char], basic: u32, output: &mut Vec<u8>) -> Result<(),
     let mut bias = INITIAL_BIAS;
     let mut handled = basic;
     while let Some(m) = lowest_from(input, n) {
-        let Some(step) = (m - n).checked_mul(handled + 1) else {
-            return Err(overflow);
-        };
+        let step = (m - n).checked_mul(handled + 1).ok_or(overflow)?;
         delta = delta.checked_add(step).ok_or(overflow)?;
         n = m;
         for code_point in input {
@@ -159,9 +160,7 @@ fn read_integer(
             return Err(PunycodeError::NotDigit(at));
         };
         at += 1;
-        let Some(add) = digit.checked_mul(weight) else {
-            return Err(overflow);
-        };
+        let add = digit.checked_mul(weight).ok_or(overflow)?;
         i = i.checked_add(add).ok_or(overflow)?;
         let t = threshold(k, bias);
         if digit < t {
