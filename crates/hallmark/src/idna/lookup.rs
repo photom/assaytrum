@@ -3,12 +3,12 @@
 //! other ASCII labels stay as written (ADR 0014), and the labels and the name must fit RFC 1035
 //! §2.3.4. The domain name rules of the trace codes give the order of the checks.
 
-#![expect(
-    dead_code,
-    reason = "the address parsers come later, and lookup_form is a stub"
+#![cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the address parsers come later")
 )]
 
-use super::label::{Broken, check, check_bidi};
+use super::label::{Broken, check, check_bidi, is_rtl};
 use super::punycode::{decode, encode};
 
 /// The most octets in a label (RFC 1035 §2.3.4).
@@ -56,8 +56,43 @@ enum Form<'a> {
 
 /// The lookup form of `domain`, or the first rule that it breaks.
 pub(crate) fn lookup_form(domain: &str) -> Result<String, NoLookupForm> {
-    let _ = domain;
-    Err(NoLookupForm::NameLength)
+    // The root after a final dot is no label (RFC 1035 §3.1), and the lookup form keeps the dot.
+    let (name, rooted) = match domain.strip_suffix('.') {
+        Some(name) => (name, true),
+        None => (domain, false),
+    };
+    let mut forms = Vec::new();
+    for label in name.split('.') {
+        forms.push(form(label));
+    }
+    // A Bidi domain name has an RTL label, and only labels with a non-ASCII code point can be
+    // RTL (RFC 5893 §1.4).
+    let mut bidi = false;
+    for form in &forms {
+        if let Form::Unicode(chars) | Form::Ace(_, Some(chars)) = form {
+            bidi |= is_rtl(chars);
+        }
+    }
+    let mut lookup = String::with_capacity(domain.len());
+    for (index, form) in forms.iter().enumerate() {
+        if index > 0 {
+            lookup.push('.');
+        }
+        match label_lookup(form, bidi) {
+            Ok(part) => lookup.push_str(&part),
+            Err(rule) => {
+                let label = index + 1;
+                return Err(NoLookupForm::Label { label, rule });
+            }
+        }
+    }
+    if rooted {
+        lookup.push('.');
+    }
+    if lookup.len() > NAME_OCTETS {
+        return Err(NoLookupForm::NameLength);
+    }
+    Ok(lookup)
 }
 
 /// How the lookup form reads `label`. An `xn--` label of 63 octets or fewer is decoded (RFC 5891
