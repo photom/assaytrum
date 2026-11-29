@@ -1070,7 +1070,7 @@ A step that reads a domain name converts it to its lookup form (ADS-002) and che
 
 ### Domain name rules
 
-The rules from `a_label` to `bidi` apply only to a label that holds a non-ASCII character or begins with `xn--` in any case. Any other label stays as written ([ADR 0014](../adr/0014-hallmark-looks-up-header-domains-as-written-whatever-ascii-they-hold.md)), and the rules from `empty_label` to `name_length` apply to every label and to the whole name. A label that begins with `xn--` is decoded first, and the rules from `not_nfc` to `bidi` apply to the decoded label. A label that begins with `xn--` and holds more than 63 octets breaks `label_length` without being decoded: no label that long has a lookup form, and decoding Punycode takes time quadratic in the length of the label ([ADR 0064](../adr/0064-rust-code-is-procedural-and-lints-types-and-size-limits-keep-it-efficient-and-reviewable.md)). The labels go from left to right, each checked against the rules in the order of the table, and the step names the first rule broken, so the trace doesn't depend on the order in which the code runs its checks (TRC-012).
+The rules from `a_label` to `bidi` apply only to a label that holds a non-ASCII character or begins with `xn--` in any case. Any other label stays as written ([ADR 0014](../adr/0014-hallmark-looks-up-header-domains-as-written-whatever-ascii-they-hold.md)), and the rules from `empty_label` to `name_length` apply to every label and to the whole name. A label that begins with `xn--` is decoded first, and the rules from `not_nfc` to `bidi` apply to the decoded label. A label that begins with `xn--` and holds more than 63 octets breaks `label_length` without being decoded, and doesn't make the name a Bidi domain name: no label that long has a lookup form, and decoding Punycode takes time quadratic in the length of the label ([ADR 0064](../adr/0064-rust-code-is-procedural-and-lints-types-and-size-limits-keep-it-efficient-and-reviewable.md)). The labels go from left to right, each checked against the rules in the order of the table, and the step names the first rule broken, so the trace doesn't depend on the order in which the code runs its checks (TRC-012).
 
 | Keyword | A label breaks it when | Cites |
 |---|---|---|
@@ -1085,7 +1085,7 @@ The rules from `a_label` to `bidi` apply only to a label that holds a non-ASCII 
 | `bidi` | It breaks the Bidi Rule | `RFC 5891 §5.4`, `RFC 5893 §2` |
 | `empty_label` | It is empty, other than the root after a final dot | `RFC 1035 §2.3.4` |
 | `label_length` | Its lookup form has more than 63 octets | `RFC 1035 §2.3.4` |
-| `name_length` | The lookup form of the whole name has more than 255 octets | `RFC 1035 §2.3.4` |
+| `name_length` | The whole name takes more than 255 octets on the wire: the octets of its labels in lookup form, a length octet before each, and the root | `RFC 1035 §2.3.4`, `RFC 1035 §3.1` |
 
 A step that names a rule also gives `label`: count, the label that broke it, counted from 1 at the left, absent for `name_length`; and `code_point`: count, the scalar value of the first code point that broke it, for `leading_combining_mark`, `disallowed`, `unassigned`, `contextj` and `contexto`.
 

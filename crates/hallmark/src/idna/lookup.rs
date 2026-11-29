@@ -14,7 +14,8 @@ use super::punycode::{decode, encode};
 /// The most octets in a label (RFC 1035 §2.3.4).
 const LABEL_OCTETS: usize = 63;
 
-/// The most octets in the lookup form of a name (RFC 1035 §2.3.4).
+/// The most octets of a name on the wire: its labels, a length octet before each, and the root
+/// (RFC 1035 §2.3.4 and §3.1).
 const NAME_OCTETS: usize = 255;
 
 /// The ACE prefix of an A-label (RFC 5890 §2.3.2.1).
@@ -25,7 +26,7 @@ const ACE_PREFIX: &str = "xn--";
 pub(crate) enum NoLookupForm {
     /// A label broke `rule`. `label` counts from 1 at the left.
     Label { label: usize, rule: LabelRule },
-    /// `name_length`: the lookup form of the whole name has more than 255 octets.
+    /// `name_length`: the whole name takes more than 255 octets on the wire.
     NameLength,
 }
 
@@ -50,13 +51,20 @@ enum Form<'a> {
     /// A putative U-label: it holds a non-ASCII code point.
     Unicode(Vec<char>),
     /// A label with the `xn--` prefix in any case, lowercased, and its decoded code points, or
-    /// `None` when it isn't an A-label. A label over 63 octets isn't decoded.
+    /// `None` when it isn't an A-label.
     Ace(String, Option<Vec<char>>),
+    /// A label with the `xn--` prefix and more than 63 octets, which isn't decoded and so makes
+    /// no RTL label.
+    AceTooLong,
 }
 
 /// The lookup form of `domain`, or the first rule that it breaks.
 pub(crate) fn lookup_form(domain: &str) -> Result<String, NoLookupForm> {
     // The root after a final dot is no label (RFC 1035 §3.1), and the lookup form keeps the dot.
+    // A name that is only the root has no label at all.
+    if domain == "." {
+        return Ok(domain.to_owned());
+    }
     let (name, rooted) = match domain.strip_suffix('.') {
         Some(name) => (name, true),
         None => (domain, false),
@@ -86,11 +94,13 @@ pub(crate) fn lookup_form(domain: &str) -> Result<String, NoLookupForm> {
             }
         }
     }
+    // Each dot stands for the length octet of the label after it, and the first label's length
+    // octet and the root add two.
+    if lookup.len() + 2 > NAME_OCTETS {
+        return Err(NoLookupForm::NameLength);
+    }
     if rooted {
         lookup.push('.');
-    }
-    if lookup.len() > NAME_OCTETS {
-        return Err(NoLookupForm::NameLength);
     }
     Ok(lookup)
 }
@@ -108,10 +118,10 @@ fn form(label: &str) -> Form<'_> {
         }
         return Form::Unicode(label.chars().collect());
     }
-    let lowered = label.to_ascii_lowercase();
-    if lowered.len() > LABEL_OCTETS {
-        return Form::Ace(lowered, None);
+    if label.len() > LABEL_OCTETS {
+        return Form::AceTooLong;
     }
+    let lowered = label.to_ascii_lowercase();
     let decoded = a_label(&lowered);
     Form::Ace(lowered, decoded)
 }
@@ -154,20 +164,22 @@ fn label_lookup(form: &Form<'_>, bidi: bool) -> Result<String, LabelRule> {
             if chars.len() > LABEL_OCTETS - ACE_PREFIX.len() {
                 return Err(LabelRule::LabelLength);
             }
-            let mut encoded = ACE_PREFIX.as_bytes().to_vec();
-            if encode(chars, &mut encoded).is_err() || encoded.len() > LABEL_OCTETS {
+            // With 59 code points or fewer, no delta passes 32 bits, so the encoder doesn't
+            // overflow (RFC 3492 §6.4).
+            let mut encoded = Vec::new();
+            if encode(chars, &mut encoded).is_err()
+                || ACE_PREFIX.len() + encoded.len() > LABEL_OCTETS
+            {
                 return Err(LabelRule::LabelLength);
             }
-            // Punycode and the prefix are ASCII, so the octets are UTF-8.
-            match String::from_utf8(encoded) {
-                Ok(lookup) => Ok(lookup),
-                Err(_) => Err(LabelRule::LabelLength),
+            let mut lookup = String::from(ACE_PREFIX);
+            for octet in encoded {
+                lookup.push(char::from(octet));
             }
+            Ok(lookup)
         }
+        Form::AceTooLong => Err(LabelRule::LabelLength),
         Form::Ace(lowered, decoded) => {
-            if lowered.len() > LABEL_OCTETS {
-                return Err(LabelRule::LabelLength);
-            }
             let Some(chars) = decoded else {
                 return Err(LabelRule::ALabel);
             };
@@ -239,6 +251,21 @@ mod tests {
         assert_eq!(lookup_form(&long), Err(NoLookupForm::NameLength));
     }
 
+    /// RFC 1035 §2.3.4 and §3.1: a name takes its text and two more octets on the wire, with or
+    /// without the final dot, so 253 characters fit and 254 don't. The root alone has no label.
+    #[test]
+    fn dom_053_a_name_fits_in_255_octets_on_the_wire() {
+        let label = "a".repeat(61);
+        let fits = format!("{label}.{label}.{label}.{label}.{}", "a".repeat(5));
+        assert_eq!(fits.len(), 253);
+        assert_eq!(lookup_form(&fits), Ok(fits.clone()));
+        let rooted = format!("{fits}.");
+        assert_eq!(lookup_form(&rooted), Ok(rooted.clone()));
+        let over = format!("{fits}a");
+        assert_eq!(lookup_form(&over), Err(NoLookupForm::NameLength));
+        assert_eq!(lookup_form("."), Ok(".".to_owned()));
+    }
+
     /// RFC 5891 §5.3 and RFC 1035 §3.1: an A-label is lowercased, and the root after a final dot
     /// stays in the lookup form.
     #[test]
@@ -268,5 +295,13 @@ mod tests {
         assert_eq!(lookup_form(&huge_unicode), length);
         let fits = format!("{}.test", "a".repeat(63));
         assert_eq!(lookup_form(&fits), Ok(fits.clone()));
+        // A long xn-- label isn't decoded, so it makes no RTL label, and `ü-` breaks no Bidi
+        // Rule before it.
+        let ltr = format!("ü-.xn--{}.test", "a".repeat(60));
+        let second = Err(NoLookupForm::Label {
+            label: 2,
+            rule: LabelRule::LabelLength,
+        });
+        assert_eq!(lookup_form(&ltr), second);
     }
 }

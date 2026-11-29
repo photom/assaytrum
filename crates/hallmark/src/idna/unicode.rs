@@ -4,7 +4,10 @@
 //! Normalization Form C needs (UAX #15), the joining types and scripts that the contextual rules
 //! read (RFC 5892 Appendix A), and the Bidi classes that the Bidi Rule reads (RFC 5893 §2).
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the lookup form comes later"))]
+#![cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the address parsers come later")
+)]
 
 mod tables;
 
