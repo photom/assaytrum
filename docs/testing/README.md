@@ -96,6 +96,7 @@ hallmark's tests run this published conformance data (TST-002, [ADR 0039](../adr
 | Data | Source | Version | Files | License |
 |------|--------|---------|-------|---------|
 | The openspf test suite for RFC 7208: 203 cases | The [copy](https://github.com/sdgathman/pyspf/tree/4bf96ea63af4999663809bae9b5530bce25e6f16/test) that the suite's main author keeps in the pyspf repository | Commit `4bf96ea`, 2019-08-31 | `rfc7208-tests.yml`, `rfc7208-tests.LICENSE` | BSD-3-Clause, copyright Stuart D Gathman, Julian Mehnle and Scott Kitterman |
+| The IDNA derived property values of Unicode 12.0.0: 2,869 ranges that cover every code point | The IANA registry [IDNA Rules and Derived Property Values](https://www.iana.org/assignments/idna-tables-12.0.0/idna-tables-12.0.0.xhtml) (RFC 5892 §5.1) | Registry updated 2024-04-26 | `idna-tables-12.0.0/idna-tables-properties.csv`, `idna-tables-12.0.0/idna-tables-properties.LICENSE` | CC0-1.0, by the [joint statement of IANA and the IETF Trust](https://www.iana.org/help/licensing-terms) of 2021-11-10 |
 
 The openspf files come into the repository with the first test of the SPF check.
 
@@ -106,3 +107,8 @@ The table generator in `crates/hallmark-tables` reads the Unicode files of Unico
 | Combining classes and decomposition mappings | [The Unicode Character Database](https://www.unicode.org/Public/12.0.0/ucd/) | Unicode 12.0.0 | `UnicodeData.txt` | Unicode-3.0, copyright Unicode, Inc. |
 | The Full_Composition_Exclusion property | [The Unicode Character Database](https://www.unicode.org/Public/12.0.0/ucd/) | Unicode 12.0.0, file dated 2019-01-22 | `DerivedNormalizationProps.txt` | Unicode-3.0, copyright Unicode, Inc. |
 | The normalization tests: 18,819 test lines | [The Unicode Character Database](https://www.unicode.org/Public/12.0.0/ucd/) | Unicode 12.0.0, file dated 2019-01-22 | `NormalizationTest.txt` | Unicode-3.0, copyright Unicode, Inc. |
+| Full case foldings | [The Unicode Character Database](https://www.unicode.org/Public/12.0.0/ucd/) | Unicode 12.0.0, file dated 2019-01-22 | `CaseFolding.txt` | Unicode-3.0, copyright Unicode, Inc. |
+| White_Space, Noncharacter_Code_Point and Join_Control | [The Unicode Character Database](https://www.unicode.org/Public/12.0.0/ucd/) | Unicode 12.0.0, file dated 2019-01-22 | `PropList.txt` | Unicode-3.0, copyright Unicode, Inc. |
+| Default_Ignorable_Code_Point | [The Unicode Character Database](https://www.unicode.org/Public/12.0.0/ucd/) | Unicode 12.0.0, file dated 2019-01-22 | `DerivedCoreProperties.txt` | Unicode-3.0, copyright Unicode, Inc. |
+| The blocks | [The Unicode Character Database](https://www.unicode.org/Public/12.0.0/ucd/) | Unicode 12.0.0, file dated 2018-07-30 | `Blocks.txt` | Unicode-3.0, copyright Unicode, Inc. |
+| Hangul_Syllable_Type | [The Unicode Character Database](https://www.unicode.org/Public/12.0.0/ucd/) | Unicode 12.0.0, file dated 2019-01-22 | `HangulSyllableType.txt` | Unicode-3.0, copyright Unicode, Inc. |

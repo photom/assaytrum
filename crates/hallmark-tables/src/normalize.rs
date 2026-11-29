@@ -1,4 +1,5 @@
-//! toNFKC (UAX #15), one of the operations of the category Unstable (RFC 5892 §2.2).
+//! toNFKC (UAX #15) and toCaseFold (Unicode §3.13), the operations of the category Unstable
+//! (RFC 5892 §2.2).
 
 use crate::Ucd;
 
@@ -14,6 +15,28 @@ const N_COUNT: u32 = V_COUNT * T_COUNT;
 const S_COUNT: u32 = L_COUNT * N_COUNT;
 
 impl Ucd {
+    /// Whether `c` is in the category Unstable (B) of RFC 5892 §2.2:
+    /// toNFKC(toCaseFold(toNFKC(cp))) != cp.
+    #[must_use]
+    pub fn unstable(&self, c: char) -> bool {
+        let once = self.nfkc(&[c]);
+        let folded = self.case_fold(&once);
+        self.nfkc(&folded) != [c]
+    }
+
+    /// toCaseFold (Unicode §3.13), with the full foldings of `CaseFolding.txt`.
+    #[must_use]
+    pub fn case_fold(&self, input: &[char]) -> Vec<char> {
+        let mut output = Vec::with_capacity(input.len());
+        for c in input {
+            match self.folding.get(c) {
+                Some(folded) => output.extend_from_slice(folded),
+                None => output.push(*c),
+            }
+        }
+        output
+    }
+
     /// toNFKC (UAX #15): the full compatibility decomposition, the canonical ordering, then the
     /// canonical composition.
     #[must_use]
@@ -184,5 +207,25 @@ mod tests {
                 assert_eq!(ucd.nfkc(&[c]), [c], "U+{:04X}", u32::from(c));
             }
         }
+    }
+
+    /// RFC 5892 §2.2.
+    #[test]
+    fn dom_029_the_unstable_category() {
+        let ucd = Ucd::load(&dir()).unwrap();
+        for c in ['\u{61}', '\u{E5}'] {
+            assert!(!ucd.unstable(c), "U+{:04X}", u32::from(c));
+        }
+        for c in ['\u{41}', '\u{C5}', '\u{DF}', '\u{2126}', '\u{FB01}'] {
+            assert!(ucd.unstable(c), "U+{:04X}", u32::from(c));
+        }
+    }
+
+    /// RFC 5892 §2.2, with Unicode §3.13: toCaseFold uses the full foldings.
+    #[test]
+    fn dom_030_case_folding_takes_the_full_foldings() {
+        let ucd = Ucd::load(&dir()).unwrap();
+        assert_eq!(ucd.case_fold(&['\u{1E9E}']), ['s', 's']);
+        assert_eq!(ucd.case_fold(&['\u{130}']), ['i', '\u{307}']);
     }
 }
