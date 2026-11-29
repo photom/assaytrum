@@ -3,10 +3,7 @@
 //! combining marks, and the combining classes, canonical decompositions and primary composites
 //! that Normalization Form C needs (UAX #15).
 
-#![expect(
-    dead_code,
-    reason = "the lookup form comes later, and is_nfc is a stub"
-)]
+#![cfg_attr(not(test), expect(dead_code, reason = "the lookup form comes later"))]
 
 mod tables;
 
@@ -127,7 +124,10 @@ pub(crate) fn combining_mark(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Derived, combining_mark, derived, tables};
+    use super::{
+        Decomposition, Derived, canonical_decomposition, combining_class, combining_mark, derived,
+        primary_composite, tables,
+    };
 
     /// RFC 5892 §3 and ADR 0055: each code point gets the value of its own run.
     #[test]
@@ -194,5 +194,45 @@ mod tests {
             };
             assert_eq!(combining_mark(c), held, "U+{code:04X}");
         }
+    }
+
+    /// UAX #44 §5.7.3 and §5.7.4, and UAX #15: the data that NFC reads.
+    #[test]
+    fn dom_039_the_table_gives_the_data_of_nfc() {
+        let classes = [
+            ('\u{41}', 0),
+            ('\u{300}', 230),
+            ('\u{323}', 220),
+            ('\u{328}', 202),
+            ('\u{5AE}', 228),
+            ('\u{94D}', 9),
+            ('\u{1D165}', 216),
+            ('\u{10FFFF}', 0),
+        ];
+        for (c, class) in classes {
+            assert_eq!(combining_class(c), class, "U+{:04X}", u32::from(c));
+        }
+        let decompositions = [
+            ('\u{C5}', Some(Decomposition::Two('A', '\u{30A}'))),
+            ('\u{212B}', Some(Decomposition::One('\u{C5}'))),
+            ('\u{344}', Some(Decomposition::Two('\u{308}', '\u{301}'))),
+            ('\u{958}', Some(Decomposition::Two('\u{915}', '\u{93C}'))),
+            ('\u{1E0A}', Some(Decomposition::Two('D', '\u{307}'))),
+            ('\u{AC00}', None),
+            ('A', None),
+        ];
+        for (c, decomposition) in decompositions {
+            assert_eq!(
+                canonical_decomposition(c),
+                decomposition,
+                "U+{:04X}",
+                u32::from(c)
+            );
+        }
+        assert_eq!(primary_composite('A', '\u{30A}'), Some('\u{C5}'));
+        assert_eq!(primary_composite('D', '\u{307}'), Some('\u{1E0A}'));
+        assert_eq!(primary_composite('\u{915}', '\u{93C}'), None);
+        assert_eq!(primary_composite('\u{308}', '\u{301}'), None);
+        assert_eq!(primary_composite('\u{1100}', '\u{1161}'), None);
     }
 }

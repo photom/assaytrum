@@ -48,7 +48,7 @@ impl Ucd {
     /// canonical composition.
     #[must_use]
     pub fn nfc(&self, input: &[char]) -> Vec<char> {
-        input.to_vec()
+        self.normalize(input, false)
     }
 
     /// toNFKC when `compatibility` holds, and toNFC otherwise.
