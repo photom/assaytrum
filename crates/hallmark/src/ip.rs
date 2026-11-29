@@ -14,8 +14,9 @@ pub(crate) enum Grammar {
     /// The address literals of RFC 5321 §4.1.3: each number of a dotted quad is an `Snum` of
     /// one to three digits, and `::` stands for at least two groups of zeros.
     Smtp,
-    /// The `ip4` and `ip6` terms of SPF: each number of a dotted quad is a `qnum` without
-    /// leading zeros (RFC 7208 §5.6), and `::` stands for at least one group (RFC 4291 §2.2).
+    /// The `ip4` and `ip6` terms of SPF: each number of an `ip4` dotted quad is a `qnum` without
+    /// leading zeros (RFC 7208 §5.6), and in `ip6` `::` stands for at least one group (RFC 4291
+    /// §2.2).
     Spf,
 }
 
@@ -32,13 +33,13 @@ pub(crate) enum IpRule {
     Ipv6,
 }
 
-/// Why a text isn't an address: the rule it broke, and the offset of the first octet that broke
-/// it.
+/// Why a text isn't an address: the rule it broke, and where.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct IpError {
     /// The rule.
     pub(crate) rule: IpRule,
-    /// The offset in the text.
+    /// The offset in the text of the number or group that broke the rule, of the field where
+    /// `::` appears again or a ninth group begins, or the end of the text for too few groups.
     pub(crate) at: usize,
 }
 
@@ -49,7 +50,10 @@ pub(crate) fn ipv4(text: &[u8], grammar: Grammar) -> Result<Ipv4Addr, IpError> {
 }
 
 /// The IPv6 address that `text` writes: groups of hexadecimal digits between colons, `::` at
-/// most once for a run of zero groups, and perhaps a dotted quad for the last 32 bits.
+/// most once for a run of zero groups, and perhaps a dotted quad for the last 32 bits. The
+/// numbers of that dotted quad are decimal values up to 255 of one to three digits in both
+/// grammars: RFC 4291 §2.2 asks for the standard IPv4 representation, and RFC 7208 §5.6 keeps
+/// `qnum` for `ip4`.
 pub(crate) fn ipv6(text: &[u8], grammar: Grammar) -> Result<Ipv6Addr, IpError> {
     let (head, tail) = match double_colon(text, 0) {
         Some(at) => {
@@ -63,9 +67,9 @@ pub(crate) fn ipv6(text: &[u8], grammar: Grammar) -> Result<Ipv6Addr, IpError> {
         }
         None => (text, None),
     };
-    let head = groups(head, 0, tail.is_none(), grammar)?;
+    let head = groups(head, 0, tail.is_none())?;
     let tail = match tail {
-        Some((part, at)) => Some(groups(part, at, true, grammar)?),
+        Some((part, at)) => Some(groups(part, at, true)?),
         None => None,
     };
     let mut address = [0_u16; 8];
@@ -97,9 +101,10 @@ pub(crate) fn ipv6(text: &[u8], grammar: Grammar) -> Result<Ipv6Addr, IpError> {
 }
 
 /// The groups of `part`, which starts at offset `at` of the text. Its last field may be a dotted
-/// quad, which gives two groups, when `quad_last` holds.
-fn groups(part: &[u8], at: usize, quad_last: bool, grammar: Grammar) -> Result<Vec<u16>, IpError> {
-    let mut groups = Vec::new();
+/// quad, which gives two groups, when `quad_last` holds. A ninth group stops the reading, since
+/// no address has one.
+fn groups(part: &[u8], at: usize, quad_last: bool) -> Result<Vec<u16>, IpError> {
+    let mut groups = Vec::with_capacity(8);
     if part.is_empty() {
         return Ok(groups);
     }
@@ -113,8 +118,11 @@ fn groups(part: &[u8], at: usize, quad_last: bool, grammar: Grammar) -> Result<V
             return Err(error(IpRule::Group, at + start));
         };
         let last = end == part.len();
+        if groups.len() >= 8 {
+            return Err(error(IpRule::Ipv6, at + start));
+        }
         if last && quad_last && field.contains(&b'.') {
-            let [a, b, c, d] = quad(field, at + start, grammar)?;
+            let [a, b, c, d] = quad(field, at + start, Grammar::Smtp)?;
             groups.push(u16::from_be_bytes([a, b]));
             groups.push(u16::from_be_bytes([c, d]));
         } else {
@@ -308,6 +316,13 @@ mod tests {
             ("1:2:3:4:5:6:7::", "1:2:3:4:5:6:7:0"),
             ("1:2:3:4:5::192.0.2.1", "1:2:3:4:5:0:c000:201"),
         ];
+        // The dotted quad of an IPv6 address may have leading zeros in both grammars.
+        let zeros = Ok(v6("::ffff:c000:201"));
+        assert_eq!(ipv6(b"::ffff:192.0.2.01", Grammar::Spf), zeros);
+        assert_eq!(ipv6(b"::ffff:192.0.2.01", Grammar::Smtp), zeros);
+        // A ninth group stops the reading where it begins.
+        let long = "1:".repeat(10_000) + "1";
+        assert_eq!(ipv6(long.as_bytes(), Grammar::Spf), broke(IpRule::Ipv6, 16));
         for (text, address) in cases {
             assert_eq!(
                 ipv6(text.as_bytes(), Grammar::Spf),
