@@ -1,9 +1,9 @@
 //! The IPv4 and IPv6 text forms of address literals (RFC 5321 §4.1.3) and of the SPF `ip4` and
 //! `ip6` terms (RFC 7208 §5.6, with RFC 4291 §2.2).
 
-#![expect(
-    dead_code,
-    reason = "the address and SPF parsers come later, and both are stubs"
+#![cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the address and SPF parsers come later")
 )]
 
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -44,15 +44,56 @@ pub(crate) struct IpError {
 
 /// The IPv4 address that `text` writes as a dotted quad.
 pub(crate) fn ipv4(text: &[u8], grammar: Grammar) -> Result<Ipv4Addr, IpError> {
-    let _ = (text, grammar);
-    Err(error(IpRule::Ipv6, 0))
+    let octets = quad(text, 0, grammar)?;
+    Ok(Ipv4Addr::from(octets))
 }
 
 /// The IPv6 address that `text` writes: groups of hexadecimal digits between colons, `::` at
 /// most once for a run of zero groups, and perhaps a dotted quad for the last 32 bits.
 pub(crate) fn ipv6(text: &[u8], grammar: Grammar) -> Result<Ipv6Addr, IpError> {
-    let _ = (text, grammar);
-    Err(error(IpRule::Ipv6, 0))
+    let (head, tail) = match double_colon(text, 0) {
+        Some(at) => {
+            if let Some(again) = double_colon(text, at + 2) {
+                return Err(error(IpRule::Ipv6, again));
+            }
+            let (Some(head), Some(tail)) = (text.get(..at), text.get(at + 2..)) else {
+                return Err(error(IpRule::Ipv6, at));
+            };
+            (head, Some((tail, at + 2)))
+        }
+        None => (text, None),
+    };
+    let head = groups(head, 0, tail.is_none(), grammar)?;
+    let tail = match tail {
+        Some((part, at)) => Some(groups(part, at, true, grammar)?),
+        None => None,
+    };
+    let mut address = [0_u16; 8];
+    match tail {
+        None => {
+            if head.len() != 8 {
+                return Err(error(IpRule::Ipv6, text.len()));
+            }
+            address.copy_from_slice(&head);
+        }
+        Some(tail) => {
+            // `::` stands for at least two groups in RFC 5321 and at least one in RFC 4291.
+            let least = match grammar {
+                Grammar::Smtp => 2,
+                Grammar::Spf => 1,
+            };
+            if head.len() + tail.len() + least > 8 {
+                return Err(error(IpRule::Ipv6, text.len()));
+            }
+            for (slot, group) in address.iter_mut().zip(&head) {
+                *slot = *group;
+            }
+            for (slot, group) in address.iter_mut().rev().zip(tail.iter().rev()) {
+                *slot = *group;
+            }
+        }
+    }
+    Ok(Ipv6Addr::from(address))
 }
 
 /// The groups of `part`, which starts at offset `at` of the text. Its last field may be a dotted
