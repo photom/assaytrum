@@ -66,15 +66,16 @@ pub(crate) fn combining_class(c: char) -> u8 {
         // before.
         Err(index) => index.saturating_sub(1),
     };
+    // CLASS_STARTS and CLASSES share the length CLASS_RUNS, so the index always holds a class.
     match CLASSES.get(index) {
         Some(class) => *class,
-        // Not_Reordered, the default class (UAX #44 §4.2.9).
         None => 0,
     }
 }
 
 /// The canonical decomposition of `c` one level deep, if it has one. Hangul syllables
-/// decompose by arithmetic instead (Unicode §3.12).
+/// decompose by arithmetic instead (Unicode §3.12). Each key array shares its length with its
+/// value array, so a code point found in `PAIR_CODES` or `SINGLE_CODES` has its decomposition.
 pub(crate) fn canonical_decomposition(c: char) -> Option<Decomposition> {
     let code = u32::from(c);
     if let Ok(index) = PAIR_CODES.binary_search(&code)
@@ -93,7 +94,8 @@ pub(crate) fn canonical_decomposition(c: char) -> Option<Decomposition> {
 }
 
 /// The primary composite of `first` and `second`, if they have one (UAX #15). Hangul syllables
-/// compose by arithmetic instead (Unicode §3.12).
+/// compose by arithmetic instead (Unicode §3.12). `COMPOSITION_PAIRS` and `COMPOSITES` share
+/// their length, so a pair found has its composite.
 pub(crate) fn primary_composite(first: char, second: char) -> Option<char> {
     let pair = (u32::from(first), u32::from(second));
     let index = COMPOSITION_PAIRS.binary_search(&pair).ok()?;

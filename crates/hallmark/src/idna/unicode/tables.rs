@@ -577,10 +577,13 @@ pub(super) static MARKS: [(u32, u32); 280] = [
     (0x01E2EC, 0x01E2EF), (0x01E8D0, 0x01E8D6), (0x01E944, 0x01E94A), (0x0E0100, 0x0E01EF),
 ];
 
+/// The number of runs of Canonical_Combining_Class values (UAX #44 §5.7.4).
+pub(super) const CLASS_RUNS: usize = 538;
+
 /// The first code point of each run of code points that share a Canonical_Combining_Class,
 /// in ascending order. The first run starts at U+0000.
 #[rustfmt::skip]
-pub(super) static CLASS_STARTS: [u32; 538] = [
+pub(super) static CLASS_STARTS: [u32; CLASS_RUNS] = [
     0x000000, 0x000300, 0x000315, 0x000316, 0x00031A, 0x00031B, 0x00031C, 0x000321, 0x000323,
     0x000327, 0x000329, 0x000334, 0x000339, 0x00033D, 0x000345, 0x000346, 0x000347, 0x00034A,
     0x00034D, 0x00034F, 0x000350, 0x000353, 0x000357, 0x000358, 0x000359, 0x00035B, 0x00035C,
@@ -645,7 +648,7 @@ pub(super) static CLASS_STARTS: [u32; 538] = [
 
 /// The Canonical_Combining_Class of each run of `CLASS_STARTS`.
 #[rustfmt::skip]
-pub(super) static CLASSES: [u8; 538] = [
+pub(super) static CLASSES: [u8; CLASS_RUNS] = [
     0, 230, 232, 220, 232, 216, 220, 202, 220, 202, 220, 1, 220, 230, 240, 230,
     220, 230, 220, 0, 230, 220, 230, 232, 220, 230, 233, 234, 233, 234, 233, 230,
     0, 230, 0, 220, 230, 220, 230, 222, 220, 230, 220, 230, 220, 230, 222, 228,
@@ -682,10 +685,13 @@ pub(super) static CLASSES: [u8; 538] = [
     0, 230, 0, 230, 0, 220, 0, 230, 7, 0,
 ];
 
+/// The number of canonical decompositions into two code points (UAX #44 §5.7.3).
+pub(super) const PAIR_COUNT: usize = 1025;
+
 /// The code points whose canonical decomposition, one level deep, is two code points, in
-/// ascending order (UAX #44 §5.7.3).
+/// ascending order.
 #[rustfmt::skip]
-pub(super) static PAIR_CODES: [u32; 1025] = [
+pub(super) static PAIR_CODES: [u32; PAIR_COUNT] = [
     0x0000C0, 0x0000C1, 0x0000C2, 0x0000C3, 0x0000C4, 0x0000C5, 0x0000C7, 0x0000C8, 0x0000C9,
     0x0000CA, 0x0000CB, 0x0000CC, 0x0000CD, 0x0000CE, 0x0000CF, 0x0000D1, 0x0000D2, 0x0000D3,
     0x0000D4, 0x0000D5, 0x0000D6, 0x0000D9, 0x0000DA, 0x0000DB, 0x0000DC, 0x0000DD, 0x0000E0,
@@ -804,7 +810,7 @@ pub(super) static PAIR_CODES: [u32; 1025] = [
 
 /// The two code points of the decomposition of each code point of `PAIR_CODES`.
 #[rustfmt::skip]
-pub(super) static PAIRS: [(u32, u32); 1025] = [
+pub(super) static PAIRS: [(u32, u32); PAIR_COUNT] = [
     (0x000041, 0x000300), (0x000041, 0x000301), (0x000041, 0x000302), (0x000041, 0x000303),
     (0x000041, 0x000308), (0x000041, 0x00030A), (0x000043, 0x000327), (0x000045, 0x000300),
     (0x000045, 0x000301), (0x000045, 0x000302), (0x000045, 0x000308), (0x000049, 0x000300),
@@ -1064,9 +1070,12 @@ pub(super) static PAIRS: [(u32, u32); 1025] = [
     (0x01D1BC, 0x01D16F),
 ];
 
-/// The code points whose canonical decomposition is one other code point, in order.
+/// The number of canonical decompositions into one other code point.
+pub(super) const SINGLE_COUNT: usize = 1035;
+
+/// The code points whose canonical decomposition is one other code point, in ascending order.
 #[rustfmt::skip]
-pub(super) static SINGLE_CODES: [u32; 1035] = [
+pub(super) static SINGLE_CODES: [u32; SINGLE_COUNT] = [
     0x000340, 0x000341, 0x000343, 0x000374, 0x00037E, 0x000387, 0x001F71, 0x001F73, 0x001F75,
     0x001F77, 0x001F79, 0x001F7B, 0x001F7D, 0x001FBB, 0x001FBE, 0x001FC9, 0x001FCB, 0x001FD3,
     0x001FDB, 0x001FE3, 0x001FEB, 0x001FEE, 0x001FEF, 0x001FF9, 0x001FFB, 0x001FFD, 0x002000,
@@ -1186,7 +1195,7 @@ pub(super) static SINGLE_CODES: [u32; 1035] = [
 
 /// The code point of the decomposition of each code point of `SINGLE_CODES`.
 #[rustfmt::skip]
-pub(super) static SINGLES: [u32; 1035] = [
+pub(super) static SINGLES: [u32; SINGLE_COUNT] = [
     0x000300, 0x000301, 0x000313, 0x0002B9, 0x00003B, 0x0000B7, 0x0003AC, 0x0003AD, 0x0003AE,
     0x0003AF, 0x0003CC, 0x0003CD, 0x0003CE, 0x000386, 0x0003B9, 0x000388, 0x000389, 0x000390,
     0x00038A, 0x0003B0, 0x00038E, 0x000385, 0x000060, 0x00038C, 0x00038F, 0x0000B4, 0x002002,
@@ -1304,10 +1313,13 @@ pub(super) static SINGLES: [u32; 1035] = [
     0x009EBB, 0x004D56, 0x009EF9, 0x009EFE, 0x009F05, 0x009F0F, 0x009F16, 0x009F3B, 0x02A600,
 ];
 
+/// The number of primary composites (UAX #15).
+pub(super) const COMPOSITE_COUNT: usize = 940;
+
 /// The pairs that compose to a primary composite: the canonical decompositions into two
 /// code points, apart from those of Full_Composition_Exclusion, in ascending order.
 #[rustfmt::skip]
-pub(super) static COMPOSITION_PAIRS: [(u32, u32); 940] = [
+pub(super) static COMPOSITION_PAIRS: [(u32, u32); COMPOSITE_COUNT] = [
     (0x00003C, 0x000338), (0x00003D, 0x000338), (0x00003E, 0x000338), (0x000041, 0x000300),
     (0x000041, 0x000301), (0x000041, 0x000302), (0x000041, 0x000303), (0x000041, 0x000304),
     (0x000041, 0x000306), (0x000041, 0x000307), (0x000041, 0x000308), (0x000041, 0x000309),
@@ -1547,7 +1559,7 @@ pub(super) static COMPOSITION_PAIRS: [(u32, u32); 940] = [
 
 /// The primary composite of each pair of `COMPOSITION_PAIRS`.
 #[rustfmt::skip]
-pub(super) static COMPOSITES: [u32; 940] = [
+pub(super) static COMPOSITES: [u32; COMPOSITE_COUNT] = [
     0x00226E, 0x002260, 0x00226F, 0x0000C0, 0x0000C1, 0x0000C2, 0x0000C3, 0x000100, 0x000102,
     0x000226, 0x0000C4, 0x001EA2, 0x0000C5, 0x0001CD, 0x000200, 0x000202, 0x001EA0, 0x001E00,
     0x000104, 0x001E02, 0x001E04, 0x001E06, 0x000106, 0x000108, 0x00010A, 0x00010C, 0x0000C7,

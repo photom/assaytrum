@@ -37,65 +37,85 @@ impl Ucd {
             source.push_str(&line.replace("{VERSION}", UNICODE_VERSION));
             source.push('\n');
         }
-        let runs = [
+        let doc = [
             "The first code point of each run of code points that share a derived property value,",
             "with that value, in ascending order. The first run starts at U+0000.",
         ];
-        push_array(
-            &mut source,
-            &runs,
-            "RUNS: [(u32, Derived)",
-            &self.run_entries(),
-            6,
-        );
-        let marks = [
+        let runs = self.run_entries();
+        let declaration = format!("RUNS: [(u32, Derived); {}]", runs.len());
+        push_array(&mut source, &doc, &declaration, &runs, 6);
+        let doc = [
             "The ranges of the combining marks, the code points whose General_Category is Mn, Mc or",
             "Me (UAX #44 §5.7.1), in ascending order.",
         ];
-        push_array(
-            &mut source,
-            &marks,
-            "MARKS: [(u32, u32)",
-            &self.mark_entries(),
-            4,
-        );
+        let marks = self.mark_entries();
+        let declaration = format!("MARKS: [(u32, u32); {}]", marks.len());
+        push_array(&mut source, &doc, &declaration, &marks, 4);
+        self.push_nfc_arrays(&mut source);
+        source
+    }
+
+    /// Appends the arrays that NFC reads (UAX #15): the runs of combining classes, the canonical
+    /// decompositions one level deep and the primary composites. The arrays of each kind share a
+    /// length constant, so an index found in a key array holds in its value array.
+    fn push_nfc_arrays(&self, source: &mut String) {
         let (starts, classes) = self.class_entries();
+        let doc = "The number of runs of Canonical_Combining_Class values (UAX #44 §5.7.4).";
+        push_length(source, doc, "CLASS_RUNS", starts.len());
         let doc = [
             "The first code point of each run of code points that share a Canonical_Combining_Class,",
             "in ascending order. The first run starts at U+0000.",
         ];
-        push_array(&mut source, &doc, "CLASS_STARTS: [u32", &starts, 9);
+        push_array(source, &doc, "CLASS_STARTS: [u32; CLASS_RUNS]", &starts, 9);
         let doc = ["The Canonical_Combining_Class of each run of `CLASS_STARTS`."];
-        push_array(&mut source, &doc, "CLASSES: [u8", &classes, 16);
-        let (codes, parts) = self.decomposition_entries(2);
+        push_array(source, &doc, "CLASSES: [u8; CLASS_RUNS]", &classes, 16);
+        let [pair_codes, pairs, single_codes, singles] = self.decomposition_entries();
+        let doc = "The number of canonical decompositions into two code points (UAX #44 §5.7.3).";
+        push_length(source, doc, "PAIR_COUNT", pair_codes.len());
         let doc = [
             "The code points whose canonical decomposition, one level deep, is two code points, in",
-            "ascending order (UAX #44 §5.7.3).",
+            "ascending order.",
         ];
-        push_array(&mut source, &doc, "PAIR_CODES: [u32", &codes, 9);
+        push_array(
+            source,
+            &doc,
+            "PAIR_CODES: [u32; PAIR_COUNT]",
+            &pair_codes,
+            9,
+        );
         let doc = ["The two code points of the decomposition of each code point of `PAIR_CODES`."];
-        push_array(&mut source, &doc, "PAIRS: [(u32, u32)", &parts, 4);
-        let (codes, parts) = self.decomposition_entries(1);
-        let doc =
-            ["The code points whose canonical decomposition is one other code point, in order."];
-        push_array(&mut source, &doc, "SINGLE_CODES: [u32", &codes, 9);
+        push_array(source, &doc, "PAIRS: [(u32, u32); PAIR_COUNT]", &pairs, 4);
+        let doc = "The number of canonical decompositions into one other code point.";
+        push_length(source, doc, "SINGLE_COUNT", single_codes.len());
+        let doc = [
+            "The code points whose canonical decomposition is one other code point, in ascending order.",
+        ];
+        push_array(
+            source,
+            &doc,
+            "SINGLE_CODES: [u32; SINGLE_COUNT]",
+            &single_codes,
+            9,
+        );
         let doc = ["The code point of the decomposition of each code point of `SINGLE_CODES`."];
-        push_array(&mut source, &doc, "SINGLES: [u32", &parts, 9);
+        push_array(source, &doc, "SINGLES: [u32; SINGLE_COUNT]", &singles, 9);
         let (pairs, composites) = self.composition_entries();
+        let doc = "The number of primary composites (UAX #15).";
+        push_length(source, doc, "COMPOSITE_COUNT", pairs.len());
         let doc = [
             "The pairs that compose to a primary composite: the canonical decompositions into two",
             "code points, apart from those of Full_Composition_Exclusion, in ascending order.",
         ];
-        push_array(
-            &mut source,
-            &doc,
-            "COMPOSITION_PAIRS: [(u32, u32)",
-            &pairs,
-            4,
-        );
+        let declaration = "COMPOSITION_PAIRS: [(u32, u32); COMPOSITE_COUNT]";
+        push_array(source, &doc, declaration, &pairs, 4);
         let doc = ["The primary composite of each pair of `COMPOSITION_PAIRS`."];
-        push_array(&mut source, &doc, "COMPOSITES: [u32", &composites, 9);
-        source
+        push_array(
+            source,
+            &doc,
+            "COMPOSITES: [u32; COMPOSITE_COUNT]",
+            &composites,
+            9,
+        );
     }
 
     /// The runs of derived property values, as entries of the table.
@@ -144,23 +164,27 @@ impl Ucd {
         (starts, classes)
     }
 
-    /// The code points whose canonical decomposition, one level deep, holds `length` code
-    /// points, and those code points, as entries of the table.
-    fn decomposition_entries(&self, length: usize) -> (Vec<String>, Vec<String>) {
-        let (mut codes, mut parts) = (Vec::new(), Vec::new());
+    /// The code points whose canonical decomposition, one level deep, is two code points, those
+    /// code points, the code points whose decomposition is one other code point, and that code
+    /// point, as entries of the table.
+    fn decomposition_entries(&self) -> [Vec<String>; 4] {
+        let [mut pair_codes, mut pairs, mut single_codes, mut singles] = [const { Vec::new() }; 4];
         for (c, mapping) in &self.canonical {
             let code = u32::from(*c);
             match mapping.as_slice() {
-                [first, second] if length == 2 => {
+                [first, second] => {
                     let (first, second) = (u32::from(*first), u32::from(*second));
-                    parts.push(format!("(0x{first:06X}, 0x{second:06X}),"));
+                    pair_codes.push(format!("0x{code:06X},"));
+                    pairs.push(format!("(0x{first:06X}, 0x{second:06X}),"));
                 }
-                [only] if length == 1 => parts.push(format!("0x{:06X},", u32::from(*only))),
-                _ => continue,
+                [only] => {
+                    single_codes.push(format!("0x{code:06X},"));
+                    singles.push(format!("0x{:06X},", u32::from(*only)));
+                }
+                _ => {}
             }
-            codes.push(format!("0x{code:06X},"));
         }
-        (codes, parts)
+        [pair_codes, pairs, single_codes, singles]
     }
 
     /// The pairs that compose to a primary composite, and the composites, as entries of the
@@ -176,7 +200,14 @@ impl Ucd {
     }
 }
 
-/// Appends a blank line, the doc lines `doc`, the array `declaration` with its length, and its
+/// Appends a blank line and the doc line `doc`, then the constant `name` with the value `count`,
+/// the length of the arrays that follow.
+fn push_length(source: &mut String, doc: &str, name: &str, count: usize) {
+    let constant = format!("\n/// {doc}\npub(super) const {name}: usize = {count};\n");
+    source.push_str(&constant);
+}
+
+/// Appends a blank line, the doc lines `doc`, the array `declaration`, a name and a type, and its
 /// `entries`, `per_line` to a line.
 fn push_array(
     source: &mut String,
@@ -193,7 +224,7 @@ fn push_array(
     }
     source.push_str("#[rustfmt::skip]\n");
     let count = entries.len();
-    let opening = format!("pub(super) static {declaration}; {count}] = [\n");
+    let opening = format!("pub(super) static {declaration} = [\n");
     source.push_str(&opening);
     for (index, entry) in entries.iter().enumerate() {
         if index.is_multiple_of(per_line) {
