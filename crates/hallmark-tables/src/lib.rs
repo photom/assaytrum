@@ -44,6 +44,8 @@ pub struct Ucd {
     combining: BTreeMap<char, u8>,
     /// The Decomposition_Mapping of each code point that has one, canonical or compatibility.
     decompositions: BTreeMap<char, Vec<char>>,
+    /// The canonical Decomposition_Mapping of each code point that has one, one level deep.
+    canonical: BTreeMap<char, Vec<char>>,
     /// The primary composites: each canonical decomposition into two code points, from the pair
     /// to the code point, apart from those of Full_Composition_Exclusion (UAX #15).
     compositions: BTreeMap<(char, char), char>,
@@ -70,6 +72,7 @@ impl Ucd {
         let mut ucd = Self {
             combining: BTreeMap::new(),
             decompositions: BTreeMap::new(),
+            canonical: BTreeMap::new(),
             compositions: BTreeMap::new(),
             folding: BTreeMap::new(),
             general: BTreeMap::new(),
@@ -137,6 +140,9 @@ impl Ucd {
             Some(tagged) => (false, chars(tagged.split_once('>')?.1)?),
             None => (true, chars(mapping)?),
         };
+        if canonical {
+            self.canonical.insert(code_point, parts.clone());
+        }
         if let (true, [first, second]) = (canonical, parts.as_slice())
             && !within(excluded, u32::from(code_point))
         {

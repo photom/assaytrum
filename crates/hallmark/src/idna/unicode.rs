@@ -1,12 +1,19 @@
 //! The Unicode data of the table that `crates/hallmark-tables` writes for the Unicode version of
-//! ADR 0055: the IDNA derived property value of each code point (RFC 5892 §2 and §3), and the
-//! combining marks.
+//! ADR 0055: the IDNA derived property value of each code point (RFC 5892 §2 and §3), the
+//! combining marks, and the combining classes, canonical decompositions and primary composites
+//! that Normalization Form C needs (UAX #15).
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the lookup form comes later"))]
+#![expect(
+    dead_code,
+    reason = "the lookup form comes later, and is_nfc is a stub"
+)]
 
 mod tables;
 
-use tables::{MARKS, RUNS};
+use tables::{
+    CLASS_STARTS, CLASSES, COMPOSITES, COMPOSITION_PAIRS, MARKS, PAIR_CODES, PAIRS, RUNS,
+    SINGLE_CODES, SINGLES,
+};
 
 /// The derived property value of a code point (RFC 5892 §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +50,57 @@ pub(crate) fn derived(c: char) -> Derived {
         return *value;
     }
     *first
+}
+
+/// The canonical decomposition of a code point one level deep (UAX #44 §5.7.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Decomposition {
+    /// One other code point.
+    One(char),
+    /// Two code points.
+    Two(char, char),
+}
+
+/// The Canonical_Combining_Class of `c` (UAX #44 §5.7.4), from the run of classes that holds it.
+pub(crate) fn combining_class(c: char) -> u8 {
+    let index = match CLASS_STARTS.binary_search(&u32::from(c)) {
+        Ok(index) => index,
+        // The first run starts at U+0000, so a code point between two starts is in the run
+        // before.
+        Err(index) => index.saturating_sub(1),
+    };
+    match CLASSES.get(index) {
+        Some(class) => *class,
+        // Not_Reordered, the default class (UAX #44 §4.2.9).
+        None => 0,
+    }
+}
+
+/// The canonical decomposition of `c` one level deep, if it has one. Hangul syllables
+/// decompose by arithmetic instead (Unicode §3.12).
+pub(crate) fn canonical_decomposition(c: char) -> Option<Decomposition> {
+    let code = u32::from(c);
+    if let Ok(index) = PAIR_CODES.binary_search(&code)
+        && let Some((first, second)) = PAIRS.get(index)
+        && let (Some(first), Some(second)) = (char::from_u32(*first), char::from_u32(*second))
+    {
+        return Some(Decomposition::Two(first, second));
+    }
+    if let Ok(index) = SINGLE_CODES.binary_search(&code)
+        && let Some(single) = SINGLES.get(index)
+        && let Some(single) = char::from_u32(*single)
+    {
+        return Some(Decomposition::One(single));
+    }
+    None
+}
+
+/// The primary composite of `first` and `second`, if they have one (UAX #15). Hangul syllables
+/// compose by arithmetic instead (Unicode §3.12).
+pub(crate) fn primary_composite(first: char, second: char) -> Option<char> {
+    let pair = (u32::from(first), u32::from(second));
+    let index = COMPOSITION_PAIRS.binary_search(&pair).ok()?;
+    char::from_u32(*COMPOSITES.get(index)?)
 }
 
 /// Whether `c` is a combining mark: its General_Category is Mn, Mc or Me (UAX #44 §5.7.1).

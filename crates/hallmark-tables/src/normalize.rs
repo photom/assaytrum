@@ -1,5 +1,5 @@
 //! toNFKC (UAX #15) and toCaseFold (Unicode §3.13), the operations of the category Unstable
-//! (RFC 5892 §2.2).
+//! (RFC 5892 §2.2), and toNFC (UAX #15), which RFC 5891 §5.4 asks of a label.
 
 use crate::Ucd;
 
@@ -41,17 +41,29 @@ impl Ucd {
     /// canonical composition.
     #[must_use]
     pub fn nfkc(&self, input: &[char]) -> Vec<char> {
+        self.normalize(input, true)
+    }
+
+    /// toNFC (UAX #15): the full canonical decomposition, the canonical ordering, then the
+    /// canonical composition.
+    #[must_use]
+    pub fn nfc(&self, input: &[char]) -> Vec<char> {
+        input.to_vec()
+    }
+
+    /// toNFKC when `compatibility` holds, and toNFC otherwise.
+    fn normalize(&self, input: &[char], compatibility: bool) -> Vec<char> {
         let mut decomposed = Vec::with_capacity(input.len());
         for c in input {
-            self.decompose(*c, &mut decomposed);
+            self.decompose(*c, compatibility, &mut decomposed);
         }
         self.reorder(&mut decomposed);
         self.compose(&decomposed)
     }
 
-    /// Appends the full compatibility decomposition of `c`, which applies every decomposition
-    /// mapping again to its result, and decomposes Hangul syllables (Unicode §3.12).
-    fn decompose(&self, c: char, output: &mut Vec<char>) {
+    /// Appends the full decomposition of `c`, compatibility or canonical, which applies every
+    /// such mapping again to its result, and decomposes Hangul syllables (Unicode §3.12).
+    fn decompose(&self, c: char, compatibility: bool, output: &mut Vec<char>) {
         if let Some(index) = u32::from(c).checked_sub(S_BASE)
             && index < S_COUNT
         {
@@ -62,10 +74,15 @@ impl Ucd {
             }
             return;
         }
-        match self.decompositions.get(&c) {
+        let mappings = if compatibility {
+            &self.decompositions
+        } else {
+            &self.canonical
+        };
+        match mappings.get(&c) {
             Some(parts) => {
                 for part in parts {
-                    self.decompose(*part, output);
+                    self.decompose(*part, compatibility, output);
                 }
             }
             None => output.push(c),
@@ -138,7 +155,7 @@ impl Ucd {
     }
 
     /// The Canonical_Combining_Class of `c`, 0 unless `UnicodeData.txt` gives another.
-    fn class(&self, c: char) -> u8 {
+    pub(crate) fn class(&self, c: char) -> u8 {
         match self.combining.get(&c) {
             Some(class) => *class,
             None => 0,
@@ -205,6 +222,43 @@ mod tests {
         for c in '\0'..=char::MAX {
             if !listed.contains(&c) {
                 assert_eq!(ucd.nfkc(&[c]), [c], "U+{:04X}", u32::from(c));
+            }
+        }
+    }
+
+    /// UAX #44 and RFC 5891 §5.4, by the NFC rules of `NormalizationTest.txt`.
+    #[test]
+    fn dom_038_nfc_passes_the_normalization_tests() {
+        let ucd = Ucd::load(&dir()).unwrap();
+        let text = std::fs::read_to_string(dir().join("NormalizationTest.txt")).unwrap();
+        let mut part = "";
+        let mut listed = BTreeSet::new();
+        for line in text.lines() {
+            let data = line.split('#').next().unwrap().trim();
+            if data.starts_with('@') {
+                part = data;
+                continue;
+            }
+            if data.is_empty() {
+                continue;
+            }
+            let mut columns = Vec::new();
+            for text in data.split(';').take(5) {
+                columns.push(column(text));
+            }
+            if part == "@Part1" {
+                listed.insert(columns[0][0]);
+            }
+            for source in &columns[..3] {
+                assert_eq!(ucd.nfc(source), columns[1], "{line}");
+            }
+            for source in &columns[3..] {
+                assert_eq!(ucd.nfc(source), columns[3], "{line}");
+            }
+        }
+        for c in '\0'..=char::MAX {
+            if !listed.contains(&c) {
+                assert_eq!(ucd.nfc(&[c]), [c], "U+{:04X}", u32::from(c));
             }
         }
     }
