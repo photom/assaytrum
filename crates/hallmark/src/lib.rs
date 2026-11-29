@@ -194,6 +194,7 @@ mod driver;
 #[doc(hidden)]
 pub mod fuzz;
 mod header;
+mod idna;
 #[cfg(doc)]
 pub mod io;
 mod json;
