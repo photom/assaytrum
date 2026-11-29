@@ -9,9 +9,6 @@ use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 use std::path::Path;
 
-/// The Unicode version of the files that the generator reads (ADR 0055).
-pub const UNICODE_VERSION: &str = "12.0.0";
-
 const UNICODE_DATA: &str = "UnicodeData.txt";
 const NORMALIZATION_PROPS: &str = "DerivedNormalizationProps.txt";
 
@@ -66,18 +63,21 @@ impl Ucd {
     }
 
     /// Reads one line of `UnicodeData.txt`: field 0 is the code point, field 3 the combining
-    /// class, and field 5 the decomposition, whose `<tag>` marks a compatibility one (UAX #44
-    /// §5.7.1). The first and last lines of a range carry neither, so their code points aren't
-    /// parsed.
+    /// class, and field 5 the decomposition, whose `<tag>` marks a compatibility one, of the 15
+    /// fields (UAX #44 §5.7.1). The first and last lines of a range, such as those of the
+    /// surrogates, carry neither, so their code points needn't be scalar values.
     fn unicode_data_line(&mut self, line: &str, excluded: &[RangeInclusive<u32>]) -> Option<()> {
+        if line.split(';').count() != 15 {
+            return None;
+        }
         let mut fields = line.split(';');
-        let code = fields.next()?;
+        let code = hex(fields.next()?)?;
         let class: u8 = fields.nth(2)?.parse().ok()?;
         let mapping = fields.nth(1)?;
         if class == 0 && mapping.is_empty() {
             return Some(());
         }
-        let code_point = hex_char(code)?;
+        let code_point = char::from_u32(code)?;
         if class != 0 {
             self.combining.insert(code_point, class);
         }
@@ -108,7 +108,9 @@ fn property_ranges(
 ) -> Result<Vec<RangeInclusive<u32>>, UcdError> {
     let mut ranges = Vec::new();
     for (index, line) in text.lines().enumerate() {
-        let data = data_part(line);
+        let Some(data) = line.split('#').next() else {
+            continue;
+        };
         if data.trim().is_empty() {
             continue;
         }
@@ -125,26 +127,17 @@ fn property_ranges(
 /// The range and the property name of a data line of a property file.
 fn property_line(data: &str) -> Option<(RangeInclusive<u32>, &str)> {
     let (range, rest) = data.split_once(';')?;
-    let name = match rest.split_once(';') {
-        Some((name, _)) => name,
-        None => rest,
-    };
+    let name = rest.split(';').next()?;
     let range = range.trim();
     let (first, last) = match range.split_once("..") {
         Some(pair) => pair,
         None => (range, range),
     };
-    let first = u32::from_str_radix(first, 16).ok()?;
-    let last = u32::from_str_radix(last, 16).ok()?;
-    Some((first..=last, name.trim()))
-}
-
-/// The part of a line before its comment.
-fn data_part(line: &str) -> &str {
-    match line.split_once('#') {
-        Some((data, _)) => data,
-        None => line,
+    let (first, last) = (hex(first)?, hex(last)?);
+    if first > last || last > 0x10_FFFF {
+        return None;
     }
+    Some((first..=last, name.trim()))
 }
 
 /// Whether `code` lies in one of `ranges`.
@@ -167,8 +160,16 @@ fn chars(text: &str) -> Option<Vec<char>> {
 }
 
 /// The code point of a hexadecimal number, if it is a Unicode scalar value.
-fn hex_char(hex: &str) -> Option<char> {
-    char::from_u32(u32::from_str_radix(hex, 16).ok()?)
+fn hex_char(text: &str) -> Option<char> {
+    char::from_u32(hex(text)?)
+}
+
+/// The value of a hexadecimal number, which `from_str_radix` would also take with a `+` sign.
+fn hex(text: &str) -> Option<u32> {
+    if text.starts_with('+') {
+        return None;
+    }
+    u32::from_str_radix(text, 16).ok()
 }
 
 /// The text of the file `name` in `dir`.
@@ -202,5 +203,8 @@ mod tests {
         let text = "0041..0042 ; Wanted # A..B\n0043 ; Other\n0044 ; Wanted ; extra\n";
         let ranges = property_ranges(text, "Wanted", "test.txt").unwrap();
         assert_eq!(ranges, [0x41..=0x42, 0x44..=0x44]);
+        for text in ["0344..0340 ; W", "+41 ; W", "110000 ; W"] {
+            assert!(property_ranges(text, "W", "t").is_err(), "{text}");
+        }
     }
 }

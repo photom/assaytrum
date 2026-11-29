@@ -74,16 +74,15 @@ impl Ucd {
         let mut last_class = 0;
         for c in chars {
             let class = self.class(*c);
-            if let Some(at) = starter {
-                let adjacent = at + 1 == output.len();
-                let blocked = !adjacent && (last_class == 0 || last_class >= class);
-                if !blocked
-                    && let Some(base) = output.get_mut(at)
-                    && let Some(composite) = self.composite(*base, *c)
-                {
-                    *base = composite;
-                    continue;
-                }
+            // Not blocked: next to the starter, or after code points of lower classes only,
+            // which the canonical ordering puts in ascending order.
+            if let Some(at) = starter
+                && (at + 1 == output.len() || (last_class != 0 && last_class < class))
+                && let Some(base) = output.get_mut(at)
+                && let Some(composite) = self.composite(*base, *c)
+            {
+                *base = composite;
+                continue;
             }
             if class == 0 {
                 starter = Some(output.len());
