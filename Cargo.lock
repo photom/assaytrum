@@ -7,6 +7,10 @@ name = "hallmark"
 version = "0.1.0"
 
 [[package]]
+name = "hallmark-tables"
+version = "0.1.0"
+
+[[package]]
 name = "hallmark-wasm"
 version = "0.1.0"
 dependencies = [

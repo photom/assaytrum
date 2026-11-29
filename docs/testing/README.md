@@ -98,3 +98,9 @@ hallmark's tests run this published conformance data (TST-002, [ADR 0039](../adr
 | The openspf test suite for RFC 7208: 203 cases | The [copy](https://github.com/sdgathman/pyspf/tree/4bf96ea63af4999663809bae9b5530bce25e6f16/test) that the suite's main author keeps in the pyspf repository | Commit `4bf96ea`, 2019-08-31 | `rfc7208-tests.yml`, `rfc7208-tests.LICENSE` | BSD-3-Clause, copyright Stuart D Gathman, Julian Mehnle and Scott Kitterman |
 
 The openspf files come into the repository with the first test of the SPF check.
+
+The table generator in `crates/hallmark-tables`, also never published, reads the Unicode Character Database files of Unicode 12.0.0 next to their license file there ([ADR 0045](../adr/0045-the-hallmark-package-is-licensed-mit-and-unicode-3-0-and-its-source-data-stays-outside-it.md), [ADR 0055](../adr/0055-the-idna-tables-use-unicode-12-0-0.md)). Its tests run the normalization test file of that release.
+
+| Data | Source | Version | Files | License |
+|------|--------|---------|-------|---------|
+| The Unicode normalization tests: 18,819 test lines | [The Unicode Character Database](https://www.unicode.org/Public/12.0.0/ucd/) | Unicode 12.0.0, file dated 2019-01-22 | `NormalizationTest.txt`, `LICENSE` | Unicode-3.0, copyright Unicode, Inc. |
