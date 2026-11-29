@@ -91,10 +91,18 @@ These requirements govern the repository, CI, the dependencies or how the code i
 
 ## Third-party test data
 
-hallmark's tests run this published conformance data (TST-002, [ADR 0039](../adr/0039-the-openspf-test-suite-is-copied-unchanged-into-a-test-crate-that-is-never-published.md)). Each copy matches the listed version byte for byte and sits next to its license file in `crates/hallmark-conformance`, a crate that is never published.
+hallmark's tests run this published conformance data (TST-002, [ADR 0039](../adr/0039-the-openspf-test-suite-is-copied-unchanged-into-a-test-crate-that-is-never-published.md)). Each copy matches the listed version byte for byte and sits next to its license file in a crate that is never published: the conformance suites in `crates/hallmark-conformance`, and the Unicode files in `crates/hallmark-tables`.
 
 | Data | Source | Version | Files | License |
 |------|--------|---------|-------|---------|
 | The openspf test suite for RFC 7208: 203 cases | The [copy](https://github.com/sdgathman/pyspf/tree/4bf96ea63af4999663809bae9b5530bce25e6f16/test) that the suite's main author keeps in the pyspf repository | Commit `4bf96ea`, 2019-08-31 | `rfc7208-tests.yml`, `rfc7208-tests.LICENSE` | BSD-3-Clause, copyright Stuart D Gathman, Julian Mehnle and Scott Kitterman |
 
 The openspf files come into the repository with the first test of the SPF check.
+
+The table generator in `crates/hallmark-tables` reads the Unicode files of Unicode 12.0.0 ([ADR 0045](../adr/0045-the-hallmark-package-is-licensed-mit-and-unicode-3-0-and-its-source-data-stays-outside-it.md), [ADR 0055](../adr/0055-the-idna-tables-use-unicode-12-0-0.md)), and its tests run the normalization tests of that release. All of them sit in `ucd/12.0.0` with the Unicode License v3 in `LICENSE`.
+
+| Data | Source | Version | Files | License |
+|------|--------|---------|-------|---------|
+| Combining classes and decomposition mappings | [The Unicode Character Database](https://www.unicode.org/Public/12.0.0/ucd/) | Unicode 12.0.0 | `UnicodeData.txt` | Unicode-3.0, copyright Unicode, Inc. |
+| The Full_Composition_Exclusion property | [The Unicode Character Database](https://www.unicode.org/Public/12.0.0/ucd/) | Unicode 12.0.0, file dated 2019-01-22 | `DerivedNormalizationProps.txt` | Unicode-3.0, copyright Unicode, Inc. |
+| The normalization tests: 18,819 test lines | [The Unicode Character Database](https://www.unicode.org/Public/12.0.0/ucd/) | Unicode 12.0.0, file dated 2019-01-22 | `NormalizationTest.txt` | Unicode-3.0, copyright Unicode, Inc. |
