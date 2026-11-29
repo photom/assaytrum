@@ -121,7 +121,7 @@ mod tests {
         for c in ['\u{41}', '\u{2FF}', '\u{370}', '\u{E01F0}'] {
             assert!(!combining_mark(c), "U+{:04X}", u32::from(c));
         }
-        // Every code point is a mark when one of the ranges holds it.
+        // The lookup agrees with the ranges of the table at every code point.
         let mut range = 0;
         for c in '\0'..=char::MAX {
             let code = u32::from(c);

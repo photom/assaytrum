@@ -189,4 +189,25 @@ mod tests {
             assert_eq!(ucd.derived(code), value, "U+{code:04X}");
         }
     }
+
+    /// UAX #44 §5.7.1: the combining marks are the code points of the lines of `UnicodeData.txt`
+    /// whose General_Category is Mn, Mc or Me. No range of first and last lines is a mark.
+    #[test]
+    fn dom_037_the_combining_marks_are_the_lines_of_category_m() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("ucd/12.0.0");
+        let ucd = Ucd::load(&dir).unwrap();
+        let text = std::fs::read_to_string(dir.join("UnicodeData.txt")).unwrap();
+        let mut expected = Vec::new();
+        for line in text.lines() {
+            let fields: Vec<&str> = line.split(';').collect();
+            if fields[2].starts_with('M') {
+                expected.push(u32::from_str_radix(fields[0], 16).unwrap());
+            }
+        }
+        let mut marks = Vec::new();
+        for range in ucd.combining_marks() {
+            marks.extend(range);
+        }
+        assert_eq!(marks, expected);
+    }
 }
