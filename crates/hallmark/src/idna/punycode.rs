@@ -29,13 +29,13 @@ const DIGITS: &[u8; 36] = b"abcdefghijklmnopqrstuvwxyz0123456789";
 /// Why a Punycode string doesn't decode (§6.2), or a string doesn't encode (§6.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PunycodeError {
-    /// A code point before the last delimiter that isn't basic, at this offset.
+    /// An octet before the last delimiter that isn't a basic code point, at this offset.
     NotBasic(usize),
     /// An octet after the last delimiter that has no digit-value, at this offset.
     NotDigit(usize),
     /// The input ends inside a variable-length integer.
     Truncated,
-    /// A value that doesn't fit in 32 bits (§6.4).
+    /// A value that doesn't fit in 32 bits (§6.4), or a digit past the table (a guard).
     Overflow,
     /// A decoded value that isn't a Unicode scalar value: a surrogate, or past U+10FFFF.
     NotScalar(u32),
@@ -57,28 +57,21 @@ pub(crate) fn decode(input: &[u8]) -> Result<Vec<char>, PunycodeError> {
         }
         at = delimiter + 1;
     }
+    let overflow = PunycodeError::Overflow;
     let mut n = INITIAL_N;
     let mut i: u32 = 0;
     let mut bias = INITIAL_BIAS;
     while at < input.len() {
         let old_i = i;
         (i, at) = read_integer(input, at, i, bias)?;
-        let Ok(length) = u32::try_from(output.len() + 1) else {
-            return Err(PunycodeError::Overflow);
-        };
+        let length = u32::try_from(output.len() + 1).ok().ok_or(overflow)?;
         bias = adapt(i - old_i, length, old_i == 0);
-        let Some(next) = n.checked_add(i / length) else {
-            return Err(PunycodeError::Overflow);
-        };
-        n = next;
+        n = n.checked_add(i / length).ok_or(overflow)?;
         i %= length;
         let Some(code_point) = char::from_u32(n) else {
             return Err(PunycodeError::NotScalar(n));
         };
-        let Ok(position) = usize::try_from(i) else {
-            return Err(PunycodeError::Overflow);
-        };
-        output.insert(position, code_point);
+        output.insert(usize::try_from(i).ok().ok_or(overflow)?, code_point);
         i += 1;
     }
     Ok(output)
@@ -187,13 +180,9 @@ fn write_integer(mut q: u32, bias: u32, output: &mut Vec<u8>) -> Result<(), Puny
 
 /// Appends the code point of `digit`, which every caller keeps below `base` (a guard error).
 fn push_digit(digit: u32, output: &mut Vec<u8>) -> Result<(), PunycodeError> {
-    let Ok(index) = usize::try_from(digit) else {
-        return Err(PunycodeError::Overflow);
-    };
-    let Some(octet) = DIGITS.get(index) else {
-        return Err(PunycodeError::Overflow);
-    };
-    output.push(*octet);
+    let overflow = PunycodeError::Overflow;
+    let index = usize::try_from(digit).ok().ok_or(overflow)?;
+    output.push(*DIGITS.get(index).ok_or(overflow)?);
     Ok(())
 }
 
@@ -390,5 +379,15 @@ mod tests {
         assert_eq!(decode(b"9999999999"), Err(Overflow));
         assert_eq!(decode(b"bb0c"), Err(NotScalar(0xDCC2)));
         assert_eq!(decode(b"zz99z"), Err(NotScalar(0x0035_F131)));
+    }
+
+    /// RFC 3492 §6.3 and §6.4. An overflow leaves the output as it was.
+    #[test]
+    fn dom_026_a_delta_past_32_bits_gives_overflow() {
+        let mut input = vec!['a'; 4097];
+        input.push('\u{10FFFF}');
+        let mut output = b"kept".to_vec();
+        assert_eq!(encode(&input, &mut output), Err(Overflow));
+        assert_eq!(output, b"kept");
     }
 }
