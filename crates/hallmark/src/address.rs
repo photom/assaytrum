@@ -1,9 +1,13 @@
 //! Domain names as results name them. The header and envelope address
 //! parsers stay crate-private.
 
+#[cfg(doc)]
 use crate::Data;
 
+pub(crate) mod envelope;
+
 /// A domain name as a result names it (ADS-002).
+#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Domain {

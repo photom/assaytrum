@@ -171,7 +171,6 @@
 // which a forbidden lint rejects.
 #![forbid(clippy::disallowed_methods)]
 
-#[cfg(doc)]
 mod address;
 #[cfg(doc)]
 mod authres;
