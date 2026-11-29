@@ -68,5 +68,16 @@ mod tests {
         for (c, value) in expected {
             assert_eq!(derived(c), value, "U+{:04X}", u32::from(c));
         }
+        // Every code point gets the value of the run that holds it.
+        let mut run = 0;
+        for c in '\0'..=char::MAX {
+            let code = u32::from(c);
+            if let Some((start, _)) = tables::RUNS.get(run + 1)
+                && *start <= code
+            {
+                run += 1;
+            }
+            assert_eq!(derived(c), tables::RUNS[run].1, "U+{code:04X}");
+        }
     }
 }

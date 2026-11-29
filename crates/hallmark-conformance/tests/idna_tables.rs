@@ -60,8 +60,9 @@ fn dom_014_the_generated_table_matches_the_iana_registry() {
     let expected = registry(root).unwrap();
     let table = root.join("../hallmark-tables").join(TABLE_PATH);
     let text = std::fs::read_to_string(table).unwrap();
-    let mut runs = Vec::new();
-    for entry in text.split(" (0x").skip(1) {
+    let (_, body) = text.split_once("] = [\n").unwrap();
+    let mut runs: Vec<(u32, Derived)> = Vec::new();
+    for entry in body.split(" (0x").skip(1) {
         let (start, rest) = entry.split_once(", ").unwrap();
         let value = match rest.get(..1) {
             Some("P") => Derived::Pvalid,
@@ -71,7 +72,11 @@ fn dom_014_the_generated_table_matches_the_iana_registry() {
             Some("U") => Derived::Unassigned,
             other => panic!("{other:?}"),
         };
-        runs.push((u32::from_str_radix(start, 16).unwrap(), value));
+        let start = u32::from_str_radix(start, 16).unwrap();
+        if let Some((previous, _)) = runs.last() {
+            assert!(*previous < start, "{start:X}");
+        }
+        runs.push((start, value));
     }
     assert_eq!(runs[0].0, 0);
     let mut run = 0;
