@@ -117,6 +117,24 @@ impl Ucd {
         }
     }
 
+    /// The ranges of the combining marks, the code points whose General_Category is Mn, Mc or Me
+    /// (UAX #44 §5.7.1), in ascending order and joined where they touch. RFC 5891 §5.4 rejects a
+    /// label that begins with one.
+    #[must_use]
+    pub fn combining_marks(&self) -> Vec<RangeInclusive<u32>> {
+        let mut marks: Vec<RangeInclusive<u32>> = Vec::new();
+        for (first, (last, category)) in &self.general {
+            if !matches!(category, [b'M', _]) {
+                continue;
+            }
+            match marks.last_mut() {
+                Some(range) if *range.end() + 1 == *first => *range = *range.start()..=*last,
+                _ => marks.push(*first..=*last),
+            }
+        }
+        marks
+    }
+
     /// The General_Category of `code`, which is Cn for a code point that `UnicodeData.txt`
     /// doesn't list (UAX #44 §4.2.9).
     fn general_category(&self, code: u32) -> [u8; 2] {

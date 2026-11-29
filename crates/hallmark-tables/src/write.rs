@@ -3,18 +3,21 @@
 use crate::{Derived, UNICODE_VERSION, Ucd};
 
 /// The path of the table, from the directory of this crate.
-pub const TABLE_PATH: &str = "../hallmark/src/idna/derived/tables.rs";
+pub const TABLE_PATH: &str = "../hallmark/src/idna/unicode/tables.rs";
 
 /// The runs on each line of the table.
-const PER_LINE: usize = 6;
+const RUNS_PER_LINE: usize = 6;
+
+/// The ranges of combining marks on each line of the table.
+const MARKS_PER_LINE: usize = 4;
 
 /// The lines of the table before its runs, where `{VERSION}` stands for the Unicode version.
 const HEADER: [&str; 20] = [
-    "//! The IDNA derived property value of each code point (RFC 5892 §2 and §3), written by",
-    "//! `crates/hallmark-tables` from the Unicode Character Database files of Unicode {VERSION}.",
-    "//! Don't edit it: `cargo run -p hallmark-tables` writes it again, and a test of that crate",
-    "//! fails when the two differ. The data is © Unicode, Inc. and comes under the Unicode",
-    "//! License v3 in `UNICODE-LICENSE`, beside this file.",
+    "//! The IDNA derived property value of each code point (RFC 5892 §2 and §3) and the",
+    "//! combining marks, written by `crates/hallmark-tables` from the Unicode Character Database",
+    "//! files of Unicode {VERSION}. Don't edit it: `cargo run -p hallmark-tables` writes it again,",
+    "//! and a test of that crate fails when the two differ. The data is © Unicode, Inc. and comes",
+    "//! under the Unicode License v3 in `UNICODE-LICENSE`, beside this file.",
     "",
     "use super::Derived;",
     "",
@@ -32,9 +35,18 @@ const HEADER: [&str; 20] = [
     "#[rustfmt::skip]",
 ];
 
+/// The lines before the combining marks.
+const MARKS_HEADER: [&str; 4] = [
+    "",
+    "/// The ranges of the combining marks, the code points whose General_Category is Mn, Mc or",
+    "/// Me (UAX #44 §5.7.1), in ascending order.",
+    "#[rustfmt::skip]",
+];
+
 impl Ucd {
     /// The Rust source of the table: the first code point of each run of code points that share
-    /// a derived property value, with that value, in ascending order (RFC 5892 §3).
+    /// a derived property value, with that value, in ascending order (RFC 5892 §3), then the
+    /// ranges of the combining marks.
     #[must_use]
     pub fn table(&self) -> String {
         let mut runs = Vec::new();
@@ -43,7 +55,7 @@ impl Ucd {
         for code in 0..=0x10_FFFF {
             let value = self.derived(code);
             if last != Some(value) {
-                runs.push((code, value));
+                runs.push(format!("(0x{code:06X}, {}),", letter(value)));
                 last = Some(value);
             }
         }
@@ -55,18 +67,37 @@ impl Ucd {
         let count = runs.len();
         let opening = format!("pub(super) static RUNS: [(u32, Derived); {count}] = [\n");
         source.push_str(&opening);
-        for (index, (start, value)) in runs.iter().enumerate() {
-            if index.is_multiple_of(PER_LINE) {
-                source.push_str("   ");
-            }
-            source.push_str(&format!(" (0x{start:06X}, {}),", letter(*value)));
-            if (index + 1).is_multiple_of(PER_LINE) || index + 1 == count {
-                source.push('\n');
-            }
+        push_entries(&mut source, &runs, RUNS_PER_LINE);
+        let mut marks = Vec::new();
+        for range in self.combining_marks() {
+            let (first, last) = (range.start(), range.end());
+            marks.push(format!("(0x{first:06X}, 0x{last:06X}),"));
         }
-        source.push_str("];\n");
+        for line in MARKS_HEADER {
+            source.push_str(line);
+            source.push('\n');
+        }
+        let count = marks.len();
+        let opening = format!("pub(super) static MARKS: [(u32, u32); {count}] = [\n");
+        source.push_str(&opening);
+        push_entries(&mut source, &marks, MARKS_PER_LINE);
         source
     }
+}
+
+/// Appends `entries`, `per_line` to a line, then the closing bracket of the array.
+fn push_entries(source: &mut String, entries: &[String], per_line: usize) {
+    for (index, entry) in entries.iter().enumerate() {
+        if index.is_multiple_of(per_line) {
+            source.push_str("   ");
+        }
+        source.push(' ');
+        source.push_str(entry);
+        if (index + 1).is_multiple_of(per_line) || index + 1 == entries.len() {
+            source.push('\n');
+        }
+    }
+    source.push_str("];\n");
 }
 
 /// The name of `value` in the table.

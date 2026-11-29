@@ -4,8 +4,8 @@ description = "Email sender authentication: SPF, DKIM, DKIM2 and DMARC, with a t
 version.workspace = true
 rust-version = "1.88"
 edition.workspace = true
-# The generated IDNA table in src/idna/derived comes under the Unicode License v3,
-# which src/idna/derived/UNICODE-LICENSE holds (ADR 0045, STB-002).
+# The generated IDNA table in src/idna/unicode comes under the Unicode License v3,
+# which src/idna/unicode/UNICODE-LICENSE holds (ADR 0045, STB-002).
 license = "MIT AND Unicode-3.0"
 repository.workspace = true
 readme = "../../README.md"
