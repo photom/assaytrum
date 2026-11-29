@@ -14,6 +14,7 @@ use std::path::Path;
 
 const UNICODE_DATA: &str = "UnicodeData.txt";
 const NORMALIZATION_PROPS: &str = "DerivedNormalizationProps.txt";
+const CASE_FOLDING: &str = "CaseFolding.txt";
 
 /// Why the files don't load.
 #[derive(Debug)]
@@ -39,10 +40,18 @@ pub struct Ucd {
     /// The primary composites: each canonical decomposition into two code points, from the pair
     /// to the code point, apart from those of Full_Composition_Exclusion (UAX #15).
     compositions: BTreeMap<(char, char), char>,
+    /// The full case folding of each code point that has one: the lines of status C and F.
+    folding: BTreeMap<char, Vec<char>>,
+    /// The General_Category of each line of `UnicodeData.txt`, from its code point to the last
+    /// code point of its range and the category (UAX #44 §4.2.3).
+    general: BTreeMap<u32, (u32, [u8; 2])>,
+    /// The categories of RFC 5892 §2 that the property files give.
+    sets: derive::Sets,
 }
 
 impl Ucd {
-    /// Reads `UnicodeData.txt` and `DerivedNormalizationProps.txt` in `dir`.
+    /// Reads `UnicodeData.txt`, `DerivedNormalizationProps.txt`, `CaseFolding.txt` and the
+    /// property files of the categories of RFC 5892 §2 in `dir`.
     ///
     /// # Errors
     ///
@@ -55,6 +64,9 @@ impl Ucd {
             combining: BTreeMap::new(),
             decompositions: BTreeMap::new(),
             compositions: BTreeMap::new(),
+            folding: BTreeMap::new(),
+            general: BTreeMap::new(),
+            sets: derive::Sets::load(dir)?,
         };
         let text = read(dir, UNICODE_DATA)?;
         for (index, line) in text.lines().enumerate() {
@@ -62,20 +74,35 @@ impl Ucd {
                 return Err(malformed(UNICODE_DATA, index));
             }
         }
+        let text = read(dir, CASE_FOLDING)?;
+        for (index, line) in text.lines().enumerate() {
+            if ucd.case_folding_line(line).is_none() {
+                return Err(malformed(CASE_FOLDING, index));
+            }
+        }
         Ok(ucd)
     }
 
-    /// Reads one line of `UnicodeData.txt`: field 0 is the code point, field 3 the combining
-    /// class, and field 5 the decomposition, whose `<tag>` marks a compatibility one, of the 15
-    /// fields (UAX #44 §5.7.1). The first and last lines of a range, such as those of the
-    /// surrogates, carry neither, so their code points needn't be scalar values.
+    /// Reads one line of `UnicodeData.txt`: field 0 is the code point, field 1 the name, field 2
+    /// the General_Category, field 3 the combining class, and field 5 the decomposition, whose
+    /// `<tag>` marks a compatibility one, of the 15 fields (UAX #44 §5.3). The first and last
+    /// lines of a range, such as those of the surrogates, carry neither a class nor a
+    /// decomposition, so their code points needn't be scalar values.
     fn unicode_data_line(&mut self, line: &str, excluded: &[RangeInclusive<u32>]) -> Option<()> {
         if line.split(';').count() != 15 {
             return None;
         }
         let mut fields = line.split(';');
         let code = hex(fields.next()?)?;
-        let class: u8 = fields.nth(2)?.parse().ok()?;
+        let name = fields.next()?;
+        let category: [u8; 2] = fields.next()?.as_bytes().try_into().ok()?;
+        if name.ends_with(", Last>") {
+            // The line before, `<..., First>`, starts the range (UAX #44 §4.2.3).
+            self.general.last_entry()?.get_mut().0 = code;
+        } else {
+            self.general.insert(code, (code, category));
+        }
+        let class: u8 = fields.next()?.parse().ok()?;
         let mapping = fields.nth(1)?;
         if class == 0 && mapping.is_empty() {
             return Some(());
@@ -97,6 +124,23 @@ impl Ucd {
             self.compositions.insert((*first, *second), code_point);
         }
         self.decompositions.insert(code_point, parts);
+        Some(())
+    }
+
+    /// Reads one line of `CaseFolding.txt`, `code; status; mapping; # name`, and keeps the full
+    /// foldings, of status C and F. Comment lines and empty lines are skipped.
+    fn case_folding_line(&mut self, line: &str) -> Option<()> {
+        let data = line.split('#').next()?;
+        if data.trim().is_empty() {
+            return Some(());
+        }
+        let mut fields = data.split(';');
+        let code = hex_char(fields.next()?.trim())?;
+        let status = fields.next()?.trim();
+        let mapping = chars(fields.next()?)?;
+        if status == "C" || status == "F" {
+            self.folding.insert(code, mapping);
+        }
         Some(())
     }
 }

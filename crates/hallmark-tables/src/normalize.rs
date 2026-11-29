@@ -19,14 +19,22 @@ impl Ucd {
     /// toNFKC(toCaseFold(toNFKC(cp))) != cp.
     #[must_use]
     pub fn unstable(&self, c: char) -> bool {
-        let _ = c;
-        false
+        let once = self.nfkc(&[c]);
+        let folded = self.case_fold(&once);
+        self.nfkc(&folded) != [c]
     }
 
     /// toCaseFold (Unicode §3.13), with the full foldings of `CaseFolding.txt`.
     #[must_use]
     pub fn case_fold(&self, input: &[char]) -> Vec<char> {
-        input.to_vec()
+        let mut output = Vec::with_capacity(input.len());
+        for c in input {
+            match self.folding.get(c) {
+                Some(folded) => output.extend_from_slice(folded),
+                None => output.push(*c),
+            }
+        }
+        output
     }
 
     /// toNFKC (UAX #15): the full compatibility decomposition, the canonical ordering, then the
