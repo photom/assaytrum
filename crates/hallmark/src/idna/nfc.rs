@@ -50,22 +50,29 @@ fn decompose(c: char, output: &mut Vec<char>) {
 }
 
 /// Sorts each run of code points whose combining class isn't 0 by class, keeping the order of
-/// equal classes (the canonical ordering algorithm, Unicode §3.11).
+/// equal classes (the canonical ordering algorithm, Unicode §3.11). Each code point gets the key
+/// of the number of starters up to it, its class and its position, so a starter stays first in
+/// its run and one sort orders every run, in time that grows as n log n with the label.
 fn reorder(chars: &mut [char]) {
-    let mut at = 1;
-    while let (Some(before), Some(here)) = (chars.get(at - 1), chars.get(at)) {
-        let class = combining_class(*here);
-        if class != 0 && combining_class(*before) > class {
-            chars.swap(at - 1, at);
-            at = at.saturating_sub(1).max(1);
-        } else {
-            at += 1;
+    let mut keyed = Vec::with_capacity(chars.len());
+    let mut starters = 0_usize;
+    for (position, c) in chars.iter().enumerate() {
+        let class = combining_class(*c);
+        if class == 0 {
+            starters += 1;
         }
+        keyed.push((starters, class, position, *c));
+    }
+    // The positions differ, so no two keys are equal and the sort keeps equal classes in order.
+    keyed.sort_unstable();
+    for (slot, (.., c)) in chars.iter_mut().zip(&keyed) {
+        *slot = *c;
     }
 }
 
-/// The canonical composition algorithm (Unicode §3.11): each code point that isn't blocked from
-/// the last starter and forms a primary composite with it replaces the starter.
+/// The canonical composition algorithm (Unicode §3.11): when a code point isn't blocked from the
+/// last starter and the two have a primary composite, the composite replaces the starter and
+/// the code point is dropped.
 fn compose(chars: &[char]) -> Vec<char> {
     let mut output: Vec<char> = Vec::with_capacity(chars.len());
     // The index in `output` of the last starter, none before the first one.
@@ -114,7 +121,8 @@ fn composite(base: char, c: char) -> Option<char> {
     primary_composite(base, c)
 }
 
-/// Appends the code point `code`, which the Hangul arithmetic keeps within U+1100..U+11FF.
+/// Appends the code point `code`. The Hangul arithmetic keeps it within U+1100..U+11FF, where
+/// every value is a scalar value, so `from_u32` never gives `None` here.
 fn push_code(output: &mut Vec<char>, code: u32) {
     if let Some(c) = char::from_u32(code) {
         output.push(c);
@@ -152,5 +160,15 @@ mod tests {
             let chars: Vec<char> = label.chars().collect();
             assert_eq!(is_nfc(&chars), expected, "{label:?}");
         }
+    }
+
+    /// ADR 0064: a label of 20,000 U+0301 then 20,000 U+0323, whose marks the canonical ordering
+    /// has to reverse, is decided by one sort, not by moving each mark past the others.
+    #[test]
+    fn dom_042_a_long_run_of_marks_is_sorted_once() {
+        let mut label = vec!['a'];
+        label.extend(std::iter::repeat_n('\u{301}', 20_000));
+        label.extend(std::iter::repeat_n('\u{323}', 20_000));
+        assert!(!is_nfc(&label));
     }
 }

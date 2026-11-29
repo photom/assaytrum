@@ -77,7 +77,7 @@ mod tests {
             ("\u{308}B", Err(Broken::LeadingCombiningMark('\u{308}'))),
         ];
         for (label, expected) in cases {
-            assert_eq!(check(&chars(label)), expected, "{label}");
+            assert_eq!(check(&chars(label)), expected, "{label:?}");
         }
     }
 
