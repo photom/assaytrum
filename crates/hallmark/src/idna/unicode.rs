@@ -4,16 +4,14 @@
 //! Normalization Form C needs (UAX #15), the joining types and scripts that the contextual rules
 //! read (RFC 5892 Appendix A), and the Bidi classes that the Bidi Rule reads (RFC 5893 §2).
 
-#![expect(
-    dead_code,
-    reason = "the lookup form comes later, and bidi_class is a stub"
-)]
+#![cfg_attr(not(test), expect(dead_code, reason = "the lookup form comes later"))]
 
 mod tables;
 
 use tables::{
-    CLASS_STARTS, CLASSES, COMPOSITES, COMPOSITION_PAIRS, JOINING_STARTS, JOINING_VALUES, MARKS,
-    PAIR_CODES, PAIRS, RUNS, SCRIPT_STARTS, SCRIPT_VALUES, SINGLE_CODES, SINGLES,
+    BIDI_STARTS, BIDI_VALUES, CLASS_STARTS, CLASSES, COMPOSITES, COMPOSITION_PAIRS, JOINING_STARTS,
+    JOINING_VALUES, MARKS, PAIR_CODES, PAIRS, RUNS, SCRIPT_STARTS, SCRIPT_VALUES, SINGLE_CODES,
+    SINGLES,
 };
 
 /// The derived property value of a code point (RFC 5892 §3).
@@ -203,8 +201,17 @@ pub(crate) fn script(c: char) -> Script {
 
 /// The Bidi_Class of `c`, from the run of classes that holds it.
 pub(crate) fn bidi_class(c: char) -> Bidi {
-    let _ = c;
-    Bidi::Left
+    let index = match BIDI_STARTS.binary_search(&u32::from(c)) {
+        Ok(index) => index,
+        // The first run starts at U+0000, so a code point between two starts is in the run
+        // before.
+        Err(index) => index.saturating_sub(1),
+    };
+    // BIDI_STARTS and BIDI_VALUES share the length BIDI_RUNS, so the index always holds a value.
+    match BIDI_VALUES.get(index) {
+        Some(class) => *class,
+        None => Bidi::Other,
+    }
 }
 
 /// Whether `c` is a combining mark: its General_Category is Mn, Mc or Me (UAX #44 §5.7.1).
