@@ -1,12 +1,16 @@
 //! The Unicode data of the table that `crates/hallmark-tables` writes for the Unicode version of
-//! ADR 0055: the IDNA derived property value of each code point (RFC 5892 §2 and §3), and the
-//! combining marks.
+//! ADR 0055: the IDNA derived property value of each code point (RFC 5892 §2 and §3), the
+//! combining marks, and the combining classes, canonical decompositions and primary composites
+//! that Normalization Form C needs (UAX #15).
 
 #![cfg_attr(not(test), expect(dead_code, reason = "the lookup form comes later"))]
 
 mod tables;
 
-use tables::{MARKS, RUNS};
+use tables::{
+    CLASS_STARTS, CLASSES, COMPOSITES, COMPOSITION_PAIRS, MARKS, PAIR_CODES, PAIRS, RUNS,
+    SINGLE_CODES, SINGLES,
+};
 
 /// The derived property value of a code point (RFC 5892 §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +49,59 @@ pub(crate) fn derived(c: char) -> Derived {
     *first
 }
 
+/// The canonical decomposition of a code point one level deep (UAX #44 §5.7.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Decomposition {
+    /// One other code point.
+    One(char),
+    /// Two code points.
+    Two(char, char),
+}
+
+/// The Canonical_Combining_Class of `c` (UAX #44 §5.7.4), from the run of classes that holds it.
+pub(crate) fn combining_class(c: char) -> u8 {
+    let index = match CLASS_STARTS.binary_search(&u32::from(c)) {
+        Ok(index) => index,
+        // The first run starts at U+0000, so a code point between two starts is in the run
+        // before.
+        Err(index) => index.saturating_sub(1),
+    };
+    // CLASS_STARTS and CLASSES share the length CLASS_RUNS, so the index always holds a class.
+    match CLASSES.get(index) {
+        Some(class) => *class,
+        None => 0,
+    }
+}
+
+/// The canonical decomposition of `c` one level deep, if it has one. Hangul syllables
+/// decompose by arithmetic instead (Unicode §3.12). Each key array shares its length with its
+/// value array, so a code point found in `PAIR_CODES` or `SINGLE_CODES` has its decomposition.
+pub(crate) fn canonical_decomposition(c: char) -> Option<Decomposition> {
+    let code = u32::from(c);
+    if let Ok(index) = PAIR_CODES.binary_search(&code)
+        && let Some((first, second)) = PAIRS.get(index)
+        && let (Some(first), Some(second)) = (char::from_u32(*first), char::from_u32(*second))
+    {
+        return Some(Decomposition::Two(first, second));
+    }
+    if let Ok(index) = SINGLE_CODES.binary_search(&code)
+        && let Some(single) = SINGLES.get(index)
+        && let Some(single) = char::from_u32(*single)
+    {
+        return Some(Decomposition::One(single));
+    }
+    None
+}
+
+/// The primary composite of `first` and `second`, if they have one (UAX #15). Hangul syllables
+/// compose by arithmetic instead (Unicode §3.12). `COMPOSITION_PAIRS` and `COMPOSITES` share
+/// their length, so a pair found has its composite.
+pub(crate) fn primary_composite(first: char, second: char) -> Option<char> {
+    let pair = (u32::from(first), u32::from(second));
+    let index = COMPOSITION_PAIRS.binary_search(&pair).ok()?;
+    char::from_u32(*COMPOSITES.get(index)?)
+}
+
 /// Whether `c` is a combining mark: its General_Category is Mn, Mc or Me (UAX #44 §5.7.1).
 pub(crate) fn combining_mark(c: char) -> bool {
     let code = u32::from(c);
@@ -69,7 +126,10 @@ pub(crate) fn combining_mark(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Derived, combining_mark, derived, tables};
+    use super::{
+        Decomposition, Derived, canonical_decomposition, combining_class, combining_mark, derived,
+        primary_composite, tables,
+    };
 
     /// RFC 5892 §3 and ADR 0055: each code point gets the value of its own run.
     #[test]
@@ -136,5 +196,45 @@ mod tests {
             };
             assert_eq!(combining_mark(c), held, "U+{code:04X}");
         }
+    }
+
+    /// UAX #44 §5.7.3 and §5.7.4, and UAX #15: the data that NFC reads.
+    #[test]
+    fn dom_039_the_table_gives_the_data_of_nfc() {
+        let classes = [
+            ('\u{41}', 0),
+            ('\u{300}', 230),
+            ('\u{323}', 220),
+            ('\u{328}', 202),
+            ('\u{5AE}', 228),
+            ('\u{94D}', 9),
+            ('\u{1D165}', 216),
+            ('\u{10FFFF}', 0),
+        ];
+        for (c, class) in classes {
+            assert_eq!(combining_class(c), class, "U+{:04X}", u32::from(c));
+        }
+        let decompositions = [
+            ('\u{C5}', Some(Decomposition::Two('A', '\u{30A}'))),
+            ('\u{212B}', Some(Decomposition::One('\u{C5}'))),
+            ('\u{344}', Some(Decomposition::Two('\u{308}', '\u{301}'))),
+            ('\u{958}', Some(Decomposition::Two('\u{915}', '\u{93C}'))),
+            ('\u{1E0A}', Some(Decomposition::Two('D', '\u{307}'))),
+            ('\u{AC00}', None),
+            ('A', None),
+        ];
+        for (c, decomposition) in decompositions {
+            assert_eq!(
+                canonical_decomposition(c),
+                decomposition,
+                "U+{:04X}",
+                u32::from(c)
+            );
+        }
+        assert_eq!(primary_composite('A', '\u{30A}'), Some('\u{C5}'));
+        assert_eq!(primary_composite('D', '\u{307}'), Some('\u{1E0A}'));
+        assert_eq!(primary_composite('\u{915}', '\u{93C}'), None);
+        assert_eq!(primary_composite('\u{308}', '\u{301}'), None);
+        assert_eq!(primary_composite('\u{1100}', '\u{1161}'), None);
     }
 }
