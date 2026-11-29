@@ -2,10 +2,7 @@
 //! procedures of §6 with the overflow checks of §6.4. A-labels hold Punycode after their
 //! `xn--` prefix (RFC 5890 §2.3.2.1).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the lookup form comes later")
-)]
+#![cfg_attr(not(test), expect(dead_code, reason = "the lookup form comes later"))]
 
 /// `base` (§5).
 const BASE: u32 = 36;
