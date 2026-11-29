@@ -1,15 +1,18 @@
 //! The Unicode data of the table that `crates/hallmark-tables` writes for the Unicode version of
 //! ADR 0055: the IDNA derived property value of each code point (RFC 5892 §2 and §3), the
 //! combining marks, the combining classes, canonical decompositions and primary composites that
-//! Normalization Form C needs (UAX #15), and the joining types that the contextual rule of ZERO
-//! WIDTH NON-JOINER reads (RFC 5892 Appendix A.1).
+//! Normalization Form C needs (UAX #15), and the joining types and scripts that the contextual
+//! rules read (RFC 5892 Appendix A).
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the lookup form comes later"))]
+#![expect(
+    dead_code,
+    reason = "the lookup form comes later, and script is a stub"
+)]
 
 mod tables;
 
 use tables::{
-    CLASS_STARTS, CLASSES, COMPOSITES, COMPOSITION_PAIRS, JOINING_STARTS, JOININGS, MARKS,
+    CLASS_STARTS, CLASSES, COMPOSITES, COMPOSITION_PAIRS, JOINING_STARTS, JOINING_VALUES, MARKS,
     PAIR_CODES, PAIRS, RUNS, SINGLE_CODES, SINGLES,
 };
 
@@ -63,6 +66,23 @@ pub(crate) enum Joining {
     /// T, Transparent.
     Transparent,
     /// U, Non_Joining, or C, Join_Causing, which the rule treats alike.
+    Other,
+}
+
+/// The Script of a code point, as the contextual rules of RFC 5892 Appendix A.4 to A.7 read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Script {
+    /// Greek.
+    Greek,
+    /// Hebrew.
+    Hebrew,
+    /// Hiragana.
+    Hiragana,
+    /// Katakana.
+    Katakana,
+    /// Han.
+    Han,
+    /// Any other script, which no rule names.
     Other,
 }
 
@@ -127,12 +147,18 @@ pub(crate) fn joining_type(c: char) -> Joining {
         // before.
         Err(index) => index.saturating_sub(1),
     };
-    // JOINING_STARTS and JOININGS share the length JOINING_RUNS, so the index always holds a
-    // value.
-    match JOININGS.get(index) {
+    // JOINING_STARTS and JOINING_VALUES share the length JOINING_RUNS, so the index always holds
+    // a value.
+    match JOINING_VALUES.get(index) {
         Some(joining) => *joining,
         None => Joining::Other,
     }
+}
+
+/// The Script of `c`, from the run of scripts that holds it.
+pub(crate) fn script(c: char) -> Script {
+    let _ = c;
+    Script::Other
 }
 
 /// Whether `c` is a combining mark: its General_Category is Mn, Mc or Me (UAX #44 §5.7.1).
@@ -160,8 +186,8 @@ pub(crate) fn combining_mark(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        Decomposition, Derived, Joining, canonical_decomposition, combining_class, combining_mark,
-        derived, joining_type, primary_composite, tables,
+        Decomposition, Derived, Joining, Script, canonical_decomposition, combining_class,
+        combining_mark, derived, joining_type, primary_composite, script, tables,
     };
 
     /// RFC 5892 §3 and ADR 0055: each code point gets the value of its own run.
@@ -287,6 +313,26 @@ mod tests {
         ];
         for (c, joining) in expected {
             assert_eq!(joining_type(c), joining, "U+{:04X}", u32::from(c));
+        }
+    }
+
+    /// RFC 5892 Appendix A.4 to A.7: the scripts that the rules name, and the others as one.
+    #[test]
+    fn dom_045_the_table_gives_the_scripts() {
+        let expected = [
+            ('\u{3B1}', Script::Greek),
+            ('\u{375}', Script::Greek),
+            ('\u{5D0}', Script::Hebrew),
+            ('\u{5F3}', Script::Hebrew),
+            ('\u{3042}', Script::Hiragana),
+            ('\u{30A2}', Script::Katakana),
+            ('\u{4E00}', Script::Han),
+            ('\u{3005}', Script::Han),
+            ('\u{30FB}', Script::Other),
+            ('a', Script::Other),
+        ];
+        for (c, value) in expected {
+            assert_eq!(script(c), value, "U+{:04X}", u32::from(c));
         }
     }
 }
