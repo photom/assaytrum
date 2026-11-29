@@ -7,16 +7,17 @@ use std::collections::BTreeMap;
 pub const TABLE_PATH: &str = "../hallmark/src/idna/unicode/tables.rs";
 
 /// The lines of the table before its arrays, where `{VERSION}` stands for the Unicode version.
-const HEADER: [&str; 31] = [
+const HEADER: [&str; 45] = [
     "//! The Unicode data of IDNA for Unicode {VERSION}: the derived property value of each code",
     "//! point (RFC 5892 §2 and §3), the combining marks, the data that Normalization Form C needs",
-    "//! (UAX #15), and the joining types and scripts that the contextual rules read (RFC 5892",
-    "//! Appendix A). `crates/hallmark-tables` writes it from the Unicode Character Database.",
+    "//! (UAX #15), the joining types and scripts that the contextual rules read (RFC 5892",
+    "//! Appendix A), and the Bidi classes that the Bidi Rule reads (RFC 5893 §2).",
+    "//! `crates/hallmark-tables` writes it from the Unicode Character Database.",
     "//! Don't edit it: `cargo run -p hallmark-tables` writes it again, and a test of that crate",
     "//! fails when the two differ. The data is © Unicode, Inc. and comes under the Unicode",
     "//! License v3 in `UNICODE-LICENSE`, beside this file.",
     "",
-    "use super::{Derived, Joining, Script};",
+    "use super::{Bidi, Derived, Joining, Script};",
     "",
     "/// The Unicode version of the table (ADR 0055).",
     "pub(crate) const UNICODE_VERSION: &str = \"{VERSION}\";",
@@ -39,13 +40,26 @@ const HEADER: [&str; 31] = [
     "const KA: Script = Script::Katakana;",
     "const HA: Script = Script::Han;",
     "const OT: Script = Script::Other;",
+    "",
+    "const BL: Bidi = Bidi::Left;",
+    "const BR: Bidi = Bidi::Right;",
+    "const BAL: Bidi = Bidi::ArabicLetter;",
+    "const BAN: Bidi = Bidi::ArabicNumber;",
+    "const BEN: Bidi = Bidi::EuropeanNumber;",
+    "const BES: Bidi = Bidi::EuropeanSeparator;",
+    "const BCS: Bidi = Bidi::CommonSeparator;",
+    "const BET: Bidi = Bidi::EuropeanTerminator;",
+    "const BON: Bidi = Bidi::OtherNeutral;",
+    "const BBN: Bidi = Bidi::BoundaryNeutral;",
+    "const BNSM: Bidi = Bidi::NonspacingMark;",
+    "const BX: Bidi = Bidi::Other;",
 ];
 
 impl Ucd {
     /// The Rust source of the table: the runs of derived property values (RFC 5892 §3), the
     /// ranges of the combining marks, the runs of combining classes, the canonical
     /// decompositions and the primary composites that NFC needs (UAX #15), then the runs of
-    /// joining types and scripts (RFC 5892 Appendix A).
+    /// joining types and scripts (RFC 5892 Appendix A) and of Bidi classes (RFC 5893 §2).
     #[must_use]
     pub fn table(&self) -> String {
         let mut source = String::new();
@@ -78,6 +92,8 @@ impl Ucd {
         );
         let what = "Script values, with others as `OT` (RFC 5892 Appendix A.4 to A.7)";
         push_value_runs(&mut source, &self.scripts, "OT", ["SCRIPT", "Script"], what);
+        let what = "Bidi_Class values, with all but eleven as `BX` (RFC 5893 §2)";
+        push_value_runs(&mut source, &self.bidi, "BL", ["BIDI", "Bidi"], what);
         source
     }
 

@@ -1,9 +1,10 @@
 //! The generator of hallmark's IDNA tables (ADR 0012, ADR 0045). It reads the Unicode
 //! Character Database files of Unicode 12.0.0 (ADR 0055) in `ucd/12.0.0`, copied unchanged
-//! from <https://www.unicode.org/Public/12.0.0/ucd/>, with `DerivedJoiningType.txt` from its
-//! `extracted/` directory. They keep their Unicode notice and come under the Unicode License v3
-//! in `ucd/12.0.0/LICENSE`. The rules come from RFC 5892 §2 and §3, NFC from UAX #15, and the
-//! joining types and scripts from what RFC 5892 Appendix A reads.
+//! from <https://www.unicode.org/Public/12.0.0/ucd/>, with `DerivedJoiningType.txt` and
+//! `DerivedBidiClass.txt` from its `extracted/` directory. They keep their Unicode notice and
+//! come under the Unicode License v3 in `ucd/12.0.0/LICENSE`. The rules come from RFC 5892 §2
+//! and §3, NFC from UAX #15, the joining types and scripts from what RFC 5892 Appendix A reads,
+//! and the Bidi classes from what the Bidi Rule of RFC 5893 reads.
 
 mod derive;
 mod normalize;
@@ -24,6 +25,7 @@ const NORMALIZATION_PROPS: &str = "DerivedNormalizationProps.txt";
 const CASE_FOLDING: &str = "CaseFolding.txt";
 const JOINING_TYPES: &str = "DerivedJoiningType.txt";
 const SCRIPTS: &str = "Scripts.txt";
+const BIDI_CLASSES: &str = "DerivedBidiClass.txt";
 
 /// Why the files don't load, or the table can't be written.
 #[derive(Debug)]
@@ -67,12 +69,15 @@ pub struct Ucd {
     /// The Script values Greek, Hebrew, Hiragana, Katakana and Han, which RFC 5892 Appendix A.4
     /// to A.7 read, in the same form.
     scripts: BTreeMap<u32, (u32, &'static str)>,
+    /// The Bidi_Class values other than L, which the Bidi Rule reads (RFC 5893 §2), in the same
+    /// form. The file lists every code point whose value isn't L, unassigned ones included.
+    bidi: BTreeMap<u32, (u32, &'static str)>,
 }
 
 impl Ucd {
     /// Reads `UnicodeData.txt`, `DerivedNormalizationProps.txt`, `CaseFolding.txt`,
-    /// `DerivedJoiningType.txt`, `Scripts.txt` and the property files of the categories of
-    /// RFC 5892 §2 in `dir`.
+    /// `DerivedJoiningType.txt`, `Scripts.txt`, `DerivedBidiClass.txt` and the property files of
+    /// the categories of RFC 5892 §2 in `dir`.
     ///
     /// # Errors
     ///
@@ -91,6 +96,7 @@ impl Ucd {
             sets: derive::Sets::load(dir)?,
             joining: BTreeMap::new(),
             scripts: BTreeMap::new(),
+            bidi: BTreeMap::new(),
         };
         let values = [("L", "JL"), ("D", "JD"), ("R", "JR"), ("T", "JT")];
         ucd.joining = value_ranges(&read(dir, JOINING_TYPES)?, &values, JOINING_TYPES)?;
@@ -102,6 +108,7 @@ impl Ucd {
             ("Han", "HA"),
         ];
         ucd.scripts = value_ranges(&read(dir, SCRIPTS)?, &values, SCRIPTS)?;
+        ucd.bidi = value_ranges(&read(dir, BIDI_CLASSES)?, &BIDI_VALUES, BIDI_CLASSES)?;
         let text = read(dir, UNICODE_DATA)?;
         let mut previous = "";
         for (index, line) in text.lines().enumerate() {
@@ -219,6 +226,33 @@ fn property_ranges(
     }
     Ok(ranges)
 }
+
+/// The names in the table of the Bidi_Class values other than L: those that the Bidi Rule names
+/// (RFC 5893 §2), and `BX` for the others, which it allows nowhere.
+const BIDI_VALUES: [(&str, &str); 22] = [
+    ("R", "BR"),
+    ("AL", "BAL"),
+    ("AN", "BAN"),
+    ("EN", "BEN"),
+    ("ES", "BES"),
+    ("CS", "BCS"),
+    ("ET", "BET"),
+    ("ON", "BON"),
+    ("BN", "BBN"),
+    ("NSM", "BNSM"),
+    ("B", "BX"),
+    ("S", "BX"),
+    ("WS", "BX"),
+    ("LRE", "BX"),
+    ("LRO", "BX"),
+    ("RLE", "BX"),
+    ("RLO", "BX"),
+    ("PDF", "BX"),
+    ("LRI", "BX"),
+    ("RLI", "BX"),
+    ("FSI", "BX"),
+    ("PDI", "BX"),
+];
 
 /// The ranges of the property values `values` in the property file `text`, from the first code
 /// point of each range to its last code point and the name that `values` gives the value.
