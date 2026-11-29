@@ -5,6 +5,8 @@
 
 #![cfg_attr(not(test), expect(dead_code, reason = "the lookup form comes later"))]
 
+use super::unicode::{Derived, combining_mark, derived};
+
 /// The first rule of the domain name rules that a label breaks, with the code point that broke
 /// it where the trace names one (trace codes, domain name rules).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,7 +26,24 @@ pub(crate) enum Broken {
 /// Each rule looks at the whole label before the next one, so the result doesn't depend on the
 /// order of the code points (TRC-012).
 pub(crate) fn check(label: &[char]) -> Result<(), Broken> {
-    let _ = label;
+    if let [_, _, '-', '-', ..] = label {
+        return Err(Broken::Hyphens34);
+    }
+    if let [first, ..] = label
+        && combining_mark(*first)
+    {
+        return Err(Broken::LeadingCombiningMark(*first));
+    }
+    for c in label {
+        if derived(*c) == Derived::Disallowed {
+            return Err(Broken::Disallowed(*c));
+        }
+    }
+    for c in label {
+        if derived(*c) == Derived::Unassigned {
+            return Err(Broken::Unassigned(*c));
+        }
+    }
     Ok(())
 }
 

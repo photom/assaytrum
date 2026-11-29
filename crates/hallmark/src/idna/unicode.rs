@@ -6,7 +6,7 @@
 
 mod tables;
 
-use tables::RUNS;
+use tables::{MARKS, RUNS};
 
 /// The derived property value of a code point (RFC 5892 §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +47,23 @@ pub(crate) fn derived(c: char) -> Derived {
 
 /// Whether `c` is a combining mark: its General_Category is Mn, Mc or Me (UAX #44 §5.7.1).
 pub(crate) fn combining_mark(c: char) -> bool {
-    let _ = c;
+    let code = u32::from(c);
+    // The ranges are in ascending order and don't touch, so a binary search finds the one that
+    // could hold `code`.
+    let (mut low, mut high) = (0, MARKS.len());
+    while low < high {
+        let middle = low + (high - low) / 2;
+        let Some((first, last)) = MARKS.get(middle) else {
+            return false;
+        };
+        if code < *first {
+            high = middle;
+        } else if code > *last {
+            low = middle + 1;
+        } else {
+            return true;
+        }
+    }
     false
 }
 
