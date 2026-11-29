@@ -2,10 +2,7 @@
 //! (RFC 5321 §4.1.1.2, §4.1.1.3 and §4.1.2), with the UTF-8 that RFC 6531 §3.3 adds to atoms,
 //! quoted strings and domain labels (ADS-020, ADS-021).
 
-#![expect(
-    dead_code,
-    reason = "the envelope comes later, and both parsers are stubs"
-)]
+#![cfg_attr(not(test), expect(dead_code, reason = "the envelope comes later"))]
 
 use std::ops::Range;
 
@@ -84,15 +81,21 @@ pub(crate) enum ForwardPath {
 /// Reads `input`, a MAIL FROM value without its Mail-parameters, as a Reverse-path. `limit` is
 /// `address_size`.
 pub(crate) fn reverse_path(input: &[u8], limit: usize) -> Result<ReversePath, PathError> {
-    let _ = (input, limit);
-    Err(PathError::Syntax(Rule::Path, 0))
+    check_text(input, limit)?;
+    if input == b"<>" {
+        return Ok(ReversePath::Null);
+    }
+    Ok(ReversePath::Mailbox(path(input)?))
 }
 
 /// Reads `input`, an RCPT TO value without its Rcpt-parameters, as a Forward-path. `limit` is
 /// `address_size`.
 pub(crate) fn forward_path(input: &[u8], limit: usize) -> Result<ForwardPath, PathError> {
-    let _ = (input, limit);
-    Err(PathError::Syntax(Rule::Path, 0))
+    check_text(input, limit)?;
+    if input.eq_ignore_ascii_case(b"<Postmaster>") {
+        return Ok(ForwardPath::Postmaster);
+    }
+    Ok(ForwardPath::Mailbox(path(input)?))
 }
 
 /// Checks `input` against `address_size`, and that it is UTF-8, which RFC 6531 §3.3 requires of
