@@ -2,7 +2,8 @@
 
 use crate::json::{self, Json};
 use crate::trace::{count, member, wide};
-use crate::{DocumentLimits, Limit, LimitsError, ParseError, TraceError};
+use crate::{Data, DocumentLimits, Limit, LimitsError, ParseError, QuestionType, TraceError};
+use std::net::{Ipv4Addr, Ipv6Addr};
 // The doc comments and the items not implemented yet use these.
 #[cfg(doc)]
 use crate::{
@@ -20,13 +21,59 @@ use crate::{
 /// defines a snapshot's bytes
 /// ([ADR 0035](https://github.com/photom/hallmark/blob/main/docs/adr/0035-dns-snapshots-and-demo-cases-are-documents-in-the-trace-formats-conventions.md)).
 /// Demo cases get their API with the demo, which settles their options.
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
-    answers: (),
+    /// The answers, in the order of VAL-907.
+    answers: Vec<SnapshotAnswer>,
+    /// The public suffix answers, in the order of VAL-907.
+    suffixes: Vec<SnapshotSuffix>,
 }
 
-#[cfg(doc)]
+/// One answer of a snapshot: the question's type and name, and the result, each data value
+/// with the parties it was written with, so the snapshot writes it back as it read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SnapshotAnswer {
+    record_type: QuestionType,
+    name: Data,
+    result: StoredResult,
+}
+
+/// The result of a snapshot answer (DNS-002).
+#[expect(dead_code, reason = "parse fills them in Green")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum StoredResult {
+    Records(Vec<StoredRecord>),
+    NameNotFound,
+    NoRecords,
+    TemporaryFailure(Option<Data>),
+}
+
+/// A record of a snapshot answer, in the shape of its type (DNS-006).
+#[expect(dead_code, reason = "parse fills them in Green")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum StoredRecord {
+    Txt(Vec<Data>),
+    A(Ipv4Addr),
+    Aaaa(Ipv6Addr),
+    Mx { preference: u16, exchange: Data },
+    Ptr(Data),
+}
+
+/// One public suffix answer of a snapshot (DMC-010, DMC-011).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SnapshotSuffix {
+    name: Data,
+    result: StoredSuffix,
+}
+
+/// The result of a public suffix answer.
+#[cfg_attr(not(test), expect(dead_code, reason = "parse fills them in Green"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum StoredSuffix {
+    Suffix { labels: u8, list: Option<String> },
+    Unavailable(Option<Data>),
+}
+
 impl Snapshot {
     /// Reads one snapshot document.
     ///
@@ -54,7 +101,11 @@ impl Snapshot {
     ///
     /// Requirements: DNS-004.
     pub fn parse(bytes: &[u8], limits: &DocumentLimits) -> Result<Snapshot, DocumentError> {
-        unimplemented!()
+        let _ = read_document(bytes, limits, "snapshot")?;
+        Ok(Snapshot {
+            answers: Vec::new(),
+            suffixes: Vec::new(),
+        })
     }
 
     /// Makes the snapshot of the answers that a trace records.
@@ -76,6 +127,7 @@ impl Snapshot {
     /// | VAL-912 | `trace` | Every step that read the same question records the same answer | [`document.trace_inconsistent`](DocumentError::TraceInconsistent) | DNS-007, TRC-008 | RES-024 |
     ///
     /// Requirements: TRC-008.
+    #[cfg(doc)]
     pub fn from_trace(trace: &[u8], limits: &DocumentLimits) -> Result<Snapshot, DocumentError> {
         unimplemented!()
     }
@@ -85,6 +137,7 @@ impl Snapshot {
     /// The method takes no input, so it has no rule to check (RES-021).
     ///
     /// Requirements: DNS-004, TRC-007.
+    #[cfg(doc)]
     pub fn to_bytes(&self) -> Vec<u8> {
         unimplemented!()
     }
@@ -383,7 +436,6 @@ impl std::error::Error for DocumentError {
 /// the size (VAL-901), one I-JSON object (VAL-902) within `document_depth` (VAL-903), major
 /// version 1 (VAL-904), `v` and `type` of their shapes (VAL-913) and the `type` keyword `kind`
 /// (VAL-905).
-#[cfg_attr(not(test), expect(dead_code, reason = "Snapshot::parse comes next"))]
 pub(crate) fn read_document(
     bytes: &[u8],
     limits: &DocumentLimits,
@@ -464,8 +516,11 @@ fn invalid(member: &str) -> DocumentError {
 
 #[cfg(test)]
 mod tests {
-    use super::{DocumentError, read_document};
-    use crate::{DocumentLimits, Limit, LimitsError, ParseError};
+    use super::{
+        DocumentError, Snapshot, SnapshotAnswer, SnapshotSuffix, StoredRecord, StoredResult,
+        StoredSuffix, read_document,
+    };
+    use crate::{Data, DocumentLimits, Limit, LimitsError, ParseError, Parties, QuestionType};
 
     /// A snapshot with one TXT answer, nested six levels deep.
     const ONE_TXT: &[u8] = br#"{"v":[1,0],"type":"snapshot","answers":[{"type":"TXT","name":{"text":"void.test","from":["dns"]},"result":"records","records":[[{"text":"v=spf1","from":["dns"]}]]}]}"#;
@@ -577,5 +632,171 @@ mod tests {
     fn api_905_a_document_of_another_type_is_refused() {
         let error = read(br#"{"v":[1,0],"type":"case"}"#);
         assert_eq!(error, Err(DocumentError::TypeMismatch));
+    }
+
+    /// A data value of `text` from DNS, as JSON.
+    fn json(text: &str) -> String {
+        format!(r#"{{"text":"{text}","from":["dns"]}}"#)
+    }
+
+    /// A data value of `text` from DNS.
+    fn dns(text: &str) -> Data {
+        let from = Parties {
+            caller: false,
+            dns: true,
+            sender: false,
+        };
+        let bytes = text.as_bytes().to_vec();
+        Data { bytes, from }
+    }
+
+    /// The snapshot of `answers` and `suffixes`, each a list of JSON objects.
+    fn snapshot(answers: &str, suffixes: &str) -> Result<Snapshot, DocumentError> {
+        let text = format!(
+            r#"{{"v":[1,0],"type":"snapshot","answers":[{answers}],"suffixes":[{suffixes}]}}"#
+        );
+        Snapshot::parse(text.as_bytes(), &DocumentLimits::default())
+    }
+
+    /// An answer of `kind` for `name` with the members that follow its name.
+    fn answer(kind: &str, name: &str, rest: &str) -> String {
+        format!(r#"{{"type":"{kind}","name":{},{rest}}}"#, json(name))
+    }
+
+    /// A `document.member_invalid` naming `member`.
+    fn invalid(member: &str) -> DocumentError {
+        let member = member.to_owned();
+        DocumentError::MemberInvalid { member }
+    }
+
+    /// DNS-004, DNS-006 and DMC-011: every type and result of an answer, both results of a
+    /// suffix answer, and an unknown member (API-912).
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one snapshot with every shape, and its checks"
+    )]
+    fn api_912_every_shape_of_answer_is_read() {
+        let txt = format!(
+            r#""result":"records","records":[[{}],[{},{}]]"#,
+            json("a"),
+            json("b"),
+            json("c")
+        );
+        let answers = [
+            answer(
+                "PTR",
+                "3.2.0.192.in-addr.arpa",
+                &format!(r#""result":"records","records":[{}]"#, json("mx.void.test")),
+            ),
+            answer(
+                "A",
+                "a.void.test",
+                r#""result":"records","records":["192.0.2.1"]"#,
+            ),
+            answer(
+                "AAAA",
+                "a.void.test",
+                r#""result":"records","records":["2001:db8::1"]"#,
+            ),
+            answer(
+                "MX",
+                "a.void.test",
+                &format!(
+                    r#""result":"records","records":[{{"preference":10,"exchange":{}}}]"#,
+                    json("mx.void.test")
+                ),
+            ),
+            answer("TXT", "a.void.test", &txt),
+            answer("TXT", "b.void.test", r#""result":"nxdomain""#),
+            answer("TXT", "c.void.test", r#""result":"nodata","note":1"#),
+            answer(
+                "TXT",
+                "d.void.test",
+                &format!(r#""result":"tempfail","description":{}"#, json("timeout")),
+            ),
+        ];
+        let suffixes = [
+            format!(
+                r#"{{"name":{},"result":"suffix","labels":2,"list":"test-1"}}"#,
+                json("a.b.void.test")
+            ),
+            format!(
+                r#"{{"name":{},"result":"unavailable","description":{}}}"#,
+                json("c.void.test"),
+                json("no list")
+            ),
+        ];
+        let parsed = snapshot(&answers.join(","), &suffixes.join(",")).unwrap();
+        assert_eq!(parsed.answers.len(), 8);
+        let txt = SnapshotAnswer {
+            record_type: QuestionType::Txt,
+            name: dns("a.void.test"),
+            result: StoredResult::Records(vec![
+                StoredRecord::Txt(vec![dns("a")]),
+                StoredRecord::Txt(vec![dns("b"), dns("c")]),
+            ]),
+        };
+        assert_eq!(parsed.answers[4], txt);
+        let mx = StoredRecord::Mx {
+            preference: 10,
+            exchange: dns("mx.void.test"),
+        };
+        assert_eq!(parsed.answers[3].result, StoredResult::Records(vec![mx]));
+        let failure = StoredResult::TemporaryFailure(Some(dns("timeout")));
+        assert_eq!(parsed.answers[7].result, failure);
+        let suffix = SnapshotSuffix {
+            name: dns("a.b.void.test"),
+            result: StoredSuffix::Suffix {
+                labels: 2,
+                list: Some("test-1".to_owned()),
+            },
+        };
+        assert_eq!(
+            parsed.suffixes,
+            [
+                suffix,
+                SnapshotSuffix {
+                    name: dns("c.void.test"),
+                    result: StoredSuffix::Unavailable(Some(dns("no list"))),
+                }
+            ]
+        );
+    }
+
+    /// DMC-011 and DNS-006: a suffix of 0 labels, and a TXT string of 256 octets (API-906).
+    #[test]
+    fn api_906_members_out_of_range_are_refused() {
+        let zero = format!(
+            r#"{{"name":{},"result":"suffix","labels":0}}"#,
+            json("void.test")
+        );
+        assert_eq!(snapshot("", &zero), Err(invalid("labels")));
+        let long = "a".repeat(256);
+        let rest = format!(r#""result":"records","records":[[{}]]"#, json(&long));
+        assert_eq!(
+            snapshot(&answer("TXT", "void.test", &rest), ""),
+            Err(invalid("records"))
+        );
+    }
+
+    /// DNS-004: answers out of order, and one type and name twice (API-907).
+    #[test]
+    fn api_907_answers_in_order_once_each() {
+        let b = answer("TXT", "b.void.test", r#""result":"nodata""#);
+        let a = answer("TXT", "a.void.test", r#""result":"nodata""#);
+        assert_eq!(snapshot(&format!("{b},{a}"), ""), Err(DocumentError::Order));
+        assert_eq!(snapshot(&format!("{a},{a}"), ""), Err(DocumentError::Order));
+    }
+
+    /// DNS-008 and RFC 1035 §2.3.4: a name with a label of 64 octets (API-908).
+    #[test]
+    fn api_908_names_are_in_lookup_form() {
+        let name = format!("{}.void.test", "a".repeat(64));
+        let rest = r#""result":"nodata""#;
+        assert_eq!(
+            snapshot(&answer("TXT", &name, rest), ""),
+            Err(invalid("name"))
+        );
     }
 }
