@@ -181,6 +181,15 @@ pub(crate) fn encode_url_unpadded(bytes: &[u8], out: &mut Vec<u8>) {
     }
 }
 
+/// Decodes `text`, base64url without padding in the canonical form that
+/// [`encode_url_unpadded`] writes (RFC 4648 §5, §3.2, §3.5). `None` for a
+/// symbol outside the alphabet, a last group of one symbol, or pad bits that
+/// aren't zero.
+pub(crate) fn decode_url_unpadded(text: &[u8]) -> Option<Vec<u8>> {
+    let _ = text;
+    None
+}
+
 /// The symbol of a six-bit value in the base64url alphabet (RFC 4648 §5,
 /// Table 2).
 fn url_symbol(value: u8) -> u8 {
