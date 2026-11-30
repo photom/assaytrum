@@ -1,5 +1,6 @@
 //! Snapshots of DNS answers, their resolver, and pasted records.
 
+use crate::idna::lookup::lookup_form;
 use crate::json::{self, Json};
 use crate::trace::{count, member, wide};
 use crate::{Data, DocumentLimits, Limit, LimitsError, ParseError, QuestionType, TraceError};
@@ -39,7 +40,6 @@ struct SnapshotAnswer {
 }
 
 /// The result of a snapshot answer (DNS-002).
-#[expect(dead_code, reason = "parse fills them in Green")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum StoredResult {
     Records(Vec<StoredRecord>),
@@ -49,7 +49,6 @@ enum StoredResult {
 }
 
 /// A record of a snapshot answer, in the shape of its type (DNS-006).
-#[expect(dead_code, reason = "parse fills them in Green")]
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum StoredRecord {
     Txt(Vec<Data>),
@@ -67,7 +66,6 @@ struct SnapshotSuffix {
 }
 
 /// The result of a public suffix answer.
-#[cfg_attr(not(test), expect(dead_code, reason = "parse fills them in Green"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum StoredSuffix {
     Suffix { labels: u8, list: Option<String> },
@@ -101,11 +99,49 @@ impl Snapshot {
     ///
     /// Requirements: DNS-004.
     pub fn parse(bytes: &[u8], limits: &DocumentLimits) -> Result<Snapshot, DocumentError> {
-        let _ = read_document(bytes, limits, "snapshot")?;
-        Ok(Snapshot {
-            answers: Vec::new(),
-            suffixes: Vec::new(),
-        })
+        let members = read_document(bytes, limits, "snapshot")?;
+        let mut answers = Vec::new();
+        for item in list(&members, "answers")? {
+            answers.push(read_answer(item)?);
+        }
+        let mut suffixes = Vec::new();
+        for item in list(&members, "suffixes")? {
+            suffixes.push(read_suffix(item)?);
+        }
+        let mut previous: Option<(Vec<u8>, &str)> = None;
+        for answer in &answers {
+            let key = (
+                answer.name.bytes.to_ascii_lowercase(),
+                keyword_of(answer.record_type),
+            );
+            if let Some(earlier) = &previous
+                && *earlier >= key
+            {
+                return Err(DocumentError::Order);
+            }
+            previous = Some(key);
+        }
+        let mut previous: Option<Vec<u8>> = None;
+        for suffix in &suffixes {
+            let key = suffix.name.bytes.to_ascii_lowercase();
+            if let Some(earlier) = &previous
+                && *earlier >= key
+            {
+                return Err(DocumentError::Order);
+            }
+            previous = Some(key);
+        }
+        for answer in &answers {
+            if !in_lookup_form(&answer.name) {
+                return Err(invalid("name"));
+            }
+        }
+        for suffix in &suffixes {
+            if !in_lookup_form(&suffix.name) {
+                return Err(invalid("name"));
+            }
+        }
+        Ok(Snapshot { answers, suffixes })
     }
 
     /// Makes the snapshot of the answers that a trace records.
@@ -498,6 +534,248 @@ fn syntax(rule: &str, offset: usize, kind: &str) -> DocumentError {
     })
 }
 
+/// The items of the list member `name`, or none when the member is left out.
+fn list<'a>(members: &'a [(String, Json)], name: &str) -> Result<&'a [Json], DocumentError> {
+    match member(members, name) {
+        None => Ok(&[]),
+        Some(Json::Array(items)) => Ok(items),
+        Some(_) => Err(invalid(name)),
+    }
+}
+
+/// The keyword that the member `name` holds.
+fn keyword<'a>(members: &'a [(String, Json)], name: &str) -> Result<&'a str, DocumentError> {
+    match member(members, name) {
+        Some(Json::String(text)) => Ok(text),
+        _ => Err(invalid(name)),
+    }
+}
+
+/// The data value that the member `name` holds.
+fn data(members: &[(String, Json)], name: &str) -> Result<Data, DocumentError> {
+    match member(members, name) {
+        Some(value) => data_value(value, name),
+        None => Err(invalid(name)),
+    }
+}
+
+/// `value` as a data value, or an error that names the member `name` that holds it.
+fn data_value(value: &Json, name: &str) -> Result<Data, DocumentError> {
+    match Data::from_json(value) {
+        Some(data) => Ok(data),
+        None => Err(invalid(name)),
+    }
+}
+
+/// The data value of the optional member `name`.
+fn optional_data(members: &[(String, Json)], name: &str) -> Result<Option<Data>, DocumentError> {
+    match member(members, name) {
+        Some(value) => Ok(Some(data_value(value, name)?)),
+        None => Ok(None),
+    }
+}
+
+/// An error unless the member `name` is left out, as the trace format asks of a member that
+/// the result doesn't call for.
+fn absent(members: &[(String, Json)], name: &str) -> Result<(), DocumentError> {
+    match member(members, name) {
+        Some(_) => Err(invalid(name)),
+        None => Ok(()),
+    }
+}
+
+/// Reads one answer of a snapshot (Trace format, Snapshots; VAL-906). The `type` and `result`
+/// keywords name the question types of DNS-001 and the answers of DNS-002, which the public
+/// `QuestionType` and the exhaustive `Answer` hold for major version 1, so an unknown one makes
+/// the snapshot unreadable rather than being ignored.
+fn read_answer(item: &Json) -> Result<SnapshotAnswer, DocumentError> {
+    let Json::Object(members) = item else {
+        return Err(invalid("answers"));
+    };
+    let Some(record_type) = question_type(keyword(members, "type")?) else {
+        return Err(invalid("type"));
+    };
+    let name = data(members, "name")?;
+    let result = match keyword(members, "result")? {
+        "records" => {
+            absent(members, "description")?;
+            let records = read_records(record_type, list(members, "records")?)?;
+            StoredResult::Records(records)
+        }
+        "nxdomain" => {
+            absent(members, "records")?;
+            absent(members, "description")?;
+            StoredResult::NameNotFound
+        }
+        "nodata" => {
+            absent(members, "records")?;
+            absent(members, "description")?;
+            StoredResult::NoRecords
+        }
+        "tempfail" => {
+            absent(members, "records")?;
+            StoredResult::TemporaryFailure(optional_data(members, "description")?)
+        }
+        _ => return Err(invalid("result")),
+    };
+    Ok(SnapshotAnswer {
+        record_type,
+        name,
+        result,
+    })
+}
+
+/// Reads the records of an answer of `record_type`, at least one, each in the shape of its type
+/// (DNS-006).
+fn read_records(
+    record_type: QuestionType,
+    items: &[Json],
+) -> Result<Vec<StoredRecord>, DocumentError> {
+    if items.is_empty() {
+        return Err(invalid("records"));
+    }
+    let mut records = Vec::with_capacity(items.len());
+    for item in items {
+        let record = match (record_type, item) {
+            (QuestionType::Txt, Json::Array(strings)) => StoredRecord::Txt(read_txt(strings)?),
+            (QuestionType::A, Json::String(text)) => match text.parse() {
+                Ok(address) => StoredRecord::A(address),
+                Err(_) => return Err(invalid("records")),
+            },
+            (QuestionType::Aaaa, Json::String(text)) => match text.parse() {
+                Ok(address) => StoredRecord::Aaaa(address),
+                Err(_) => return Err(invalid("records")),
+            },
+            (QuestionType::Mx, Json::Object(members)) => read_mx(members)?,
+            (QuestionType::Ptr, value) => StoredRecord::Ptr(data_value(value, "records")?),
+            _ => return Err(invalid("records")),
+        };
+        records.push(record);
+    }
+    Ok(records)
+}
+
+/// Reads the strings of a TXT record, at least one, each of at most 255 octets (RFC 1035
+/// §3.3.14, §3.3).
+fn read_txt(strings: &[Json]) -> Result<Vec<Data>, DocumentError> {
+    if strings.is_empty() {
+        return Err(invalid("records"));
+    }
+    let mut values = Vec::with_capacity(strings.len());
+    for string in strings {
+        let value = data_value(string, "records")?;
+        if value.bytes.len() > 255 {
+            return Err(invalid("records"));
+        }
+        values.push(value);
+    }
+    Ok(values)
+}
+
+/// Reads an MX record: a preference of 16 bits and an exchange (RFC 1035 §3.3.9).
+fn read_mx(members: &[(String, Json)]) -> Result<StoredRecord, DocumentError> {
+    let Some(value) = member(members, "preference") else {
+        return Err(invalid("preference"));
+    };
+    let preference = match count(value) {
+        Some(preference) => u16::try_from(preference),
+        None => return Err(invalid("preference")),
+    };
+    let Ok(preference) = preference else {
+        return Err(invalid("preference"));
+    };
+    let exchange = data(members, "exchange")?;
+    Ok(StoredRecord::Mx {
+        preference,
+        exchange,
+    })
+}
+
+/// Reads one public suffix answer of a snapshot (Trace format, Snapshots; VAL-906, DMC-011).
+fn read_suffix(item: &Json) -> Result<SnapshotSuffix, DocumentError> {
+    let Json::Object(members) = item else {
+        return Err(invalid("suffixes"));
+    };
+    let name = data(members, "name")?;
+    let result = match keyword(members, "result")? {
+        "suffix" => {
+            absent(members, "description")?;
+            let list = match member(members, "list") {
+                None => None,
+                Some(Json::String(list)) => Some(list.clone()),
+                Some(_) => return Err(invalid("list")),
+            };
+            let labels = suffix_labels(members, &name)?;
+            StoredSuffix::Suffix { labels, list }
+        }
+        "unavailable" => {
+            absent(members, "labels")?;
+            absent(members, "list")?;
+            StoredSuffix::Unavailable(optional_data(members, "description")?)
+        }
+        _ => return Err(invalid("result")),
+    };
+    Ok(SnapshotSuffix { name, result })
+}
+
+/// The `labels` of a suffix answer: from 1 to the labels of its name (RFC 7489 §3.2, VAL-906).
+fn suffix_labels(members: &[(String, Json)], name: &Data) -> Result<u8, DocumentError> {
+    let Some(labels) = member(members, "labels") else {
+        return Err(invalid("labels"));
+    };
+    let mut in_name = 1;
+    for octet in &name.bytes {
+        if *octet == b'.' {
+            in_name += 1;
+        }
+    }
+    match count(labels) {
+        Some(labels) if labels >= 1 && labels <= in_name => match u8::try_from(labels) {
+            Ok(labels) => Ok(labels),
+            Err(_) => Err(invalid("labels")),
+        },
+        _ => Err(invalid("labels")),
+    }
+}
+
+/// The question type that a keyword of the trace format names (DNS-001).
+fn question_type(keyword: &str) -> Option<QuestionType> {
+    match keyword {
+        "A" => Some(QuestionType::A),
+        "AAAA" => Some(QuestionType::Aaaa),
+        "MX" => Some(QuestionType::Mx),
+        "PTR" => Some(QuestionType::Ptr),
+        "TXT" => Some(QuestionType::Txt),
+        _ => None,
+    }
+}
+
+/// The keyword of a question type, whose ASCII order is the order of answers (VAL-907).
+fn keyword_of(record_type: QuestionType) -> &'static str {
+    match record_type {
+        QuestionType::A => "A",
+        QuestionType::Aaaa => "AAAA",
+        QuestionType::Mx => "MX",
+        QuestionType::Ptr => "PTR",
+        QuestionType::Txt => "TXT",
+    }
+}
+
+/// Whether `name` is a domain name in lookup form, as a check asks it: UTF-8 that is its own
+/// lookup form, without regard to ASCII case, and without a final dot (DNS-008, VAL-908).
+fn in_lookup_form(name: &Data) -> bool {
+    let Ok(text) = std::str::from_utf8(&name.bytes) else {
+        return false;
+    };
+    if text.ends_with('.') {
+        return false;
+    }
+    match lookup_form(text) {
+        Ok(form) => form.eq_ignore_ascii_case(text),
+        Err(_) => false,
+    }
+}
+
 /// The offset of the value of a JSON text: the first octet after the white space of RFC 8259
 /// §2.
 fn value_start(bytes: &[u8]) -> usize {
@@ -729,6 +1007,24 @@ mod tests {
         ];
         let parsed = snapshot(&answers.join(","), &suffixes.join(",")).unwrap();
         assert_eq!(parsed.answers.len(), 8);
+        let ptr = StoredResult::Records(vec![StoredRecord::Ptr(dns("mx.void.test"))]);
+        assert_eq!(parsed.answers[0].name, dns("3.2.0.192.in-addr.arpa"));
+        assert_eq!(
+            (parsed.answers[0].record_type, &parsed.answers[0].result),
+            (QuestionType::Ptr, &ptr)
+        );
+        let a = StoredResult::Records(vec![StoredRecord::A("192.0.2.1".parse().unwrap())]);
+        assert_eq!(
+            (parsed.answers[1].record_type, &parsed.answers[1].result),
+            (QuestionType::A, &a)
+        );
+        let aaaa = StoredResult::Records(vec![StoredRecord::Aaaa("2001:db8::1".parse().unwrap())]);
+        assert_eq!(
+            (parsed.answers[2].record_type, &parsed.answers[2].result),
+            (QuestionType::Aaaa, &aaaa)
+        );
+        assert_eq!(parsed.answers[5].result, StoredResult::NameNotFound);
+        assert_eq!(parsed.answers[6].result, StoredResult::NoRecords);
         let txt = SnapshotAnswer {
             record_type: QuestionType::Txt,
             name: dns("a.void.test"),
@@ -780,13 +1076,31 @@ mod tests {
         );
     }
 
-    /// DNS-004: answers out of order, and one type and name twice (API-907).
+    /// DNS-004: answers and suffix answers out of order, and one type and name twice, also when
+    /// only the case of a letter differs (API-907).
     #[test]
     fn api_907_answers_in_order_once_each() {
         let b = answer("TXT", "b.void.test", r#""result":"nodata""#);
         let a = answer("TXT", "a.void.test", r#""result":"nodata""#);
         assert_eq!(snapshot(&format!("{b},{a}"), ""), Err(DocumentError::Order));
         assert_eq!(snapshot(&format!("{a},{a}"), ""), Err(DocumentError::Order));
+        let b = format!(
+            r#"{{"name":{},"result":"unavailable"}}"#,
+            json("b.void.test")
+        );
+        let a = format!(
+            r#"{{"name":{},"result":"unavailable"}}"#,
+            json("a.void.test")
+        );
+        let upper = format!(
+            r#"{{"name":{},"result":"unavailable"}}"#,
+            json("A.void.test")
+        );
+        assert_eq!(snapshot("", &format!("{b},{a}")), Err(DocumentError::Order));
+        assert_eq!(
+            snapshot("", &format!("{upper},{a}")),
+            Err(DocumentError::Order)
+        );
     }
 
     /// DNS-008 and RFC 1035 §2.3.4: a name with a label of 64 octets (API-908).
