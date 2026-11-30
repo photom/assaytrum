@@ -57,7 +57,8 @@ pub(crate) enum Literal {
     V4(Ipv4Addr),
     /// An IPv6 address, after the tag `IPv6:`.
     V6(Ipv6Addr),
-    /// A General-address-literal: a Standardized-tag other than `IPv6`, a colon and dcontent.
+    /// A General-address-literal: a Standardized-tag other than `IPv6` in any case (RFC 5234
+    /// §2.3), a colon and dcontent.
     General,
 }
 
