@@ -35,6 +35,14 @@ pub struct Question {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct QuestionId(u64);
 
+#[cfg(test)]
+impl QuestionId {
+    /// The ID `number`, for tests that build questions.
+    pub(crate) fn of(number: u64) -> QuestionId {
+        QuestionId(number)
+    }
+}
+
 /// The type of record a question asks for (DNS-001).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum QuestionType {

@@ -3,13 +3,23 @@
 use crate::idna::lookup::lookup_form;
 use crate::json::{self, Json};
 use crate::trace::{count, member, wide};
-use crate::{Data, DocumentLimits, Limit, LimitsError, ParseError, QuestionType, TraceError};
+use crate::{
+    Answer, Data, DocumentLimits, Limit, LimitsError, ParseError, Question, QuestionType, Record,
+    SuffixAnswer, SuffixQuestion, TraceError,
+};
+use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
 // The doc comments and the items not implemented yet use these.
 #[cfg(doc)]
-use crate::{
-    Answer, Question, Resolver, SuffixAnswer, SuffixQuestion, SuffixSource, drive, sort_trace,
-};
+use crate::{Resolver, SuffixSource, drive, sort_trace};
+
+/// The description of the temporary failure that a question the snapshot lacks gets (DNS-004,
+/// DNS-009).
+const NO_ANSWER: &[u8] = b"the snapshot holds no answer to this question";
+
+/// The description of the unavailable suffix that a public suffix question the snapshot lacks
+/// gets (DNS-004, DMC-011).
+const NO_SUFFIX: &[u8] = b"the snapshot holds no public suffix answer for this domain";
 
 /// The DNS questions of a check, each with its answer, and whether it answers
 /// as complete zone data (DNS-004, DNS-010).
@@ -204,13 +214,14 @@ impl Snapshot {
 /// | The resolver matches a question by type and name, without regard to ASCII case | DNS-004, RFC 4343 §2 |
 /// | A question the snapshot lacks gets a temporary failure that says so. A public suffix question it lacks gets [`SuffixAnswer::Unavailable`] with a description that says so | DNS-004, DNS-009 |
 /// | A snapshot from [`PastedRecords::parse`] answers as complete zone data. A name with no pasted records and none below it doesn't exist. A name with records of other types, or with records below it, has no records of the asked type | DNS-010, RFC 8020 §2 |
-#[cfg(doc)]
 #[derive(Debug)]
 pub struct SnapshotResolver {
-    snapshot: Snapshot,
+    /// The answer to each question type and name, the name in ASCII lowercase.
+    answers: BTreeMap<(Vec<u8>, &'static str), Answer>,
+    /// The answer to each public suffix question, the domain in ASCII lowercase.
+    suffixes: BTreeMap<Vec<u8>, SuffixAnswer>,
 }
 
-#[cfg(doc)]
 impl SnapshotResolver {
     /// Makes a resolver that answers from `snapshot`.
     ///
@@ -223,7 +234,24 @@ impl SnapshotResolver {
     ///
     /// Requirements: DNS-004.
     pub fn new(snapshot: Snapshot) -> SnapshotResolver {
-        unimplemented!()
+        // Every way to build a Snapshot keeps each type and lowercase name once, as VAL-907
+        // does for parse, so no answer replaces another here.
+        let mut answers = BTreeMap::new();
+        for answer in snapshot.answers {
+            let key = (
+                answer.name.bytes.to_ascii_lowercase(),
+                keyword_of(answer.record_type),
+            );
+            answers.insert(key, public_answer(answer.result));
+        }
+        let mut suffixes = BTreeMap::new();
+        for suffix in snapshot.suffixes {
+            suffixes.insert(
+                suffix.name.bytes.to_ascii_lowercase(),
+                public_suffix(suffix.result),
+            );
+        }
+        SnapshotResolver { answers, suffixes }
     }
 
     /// The answer the snapshot holds for a DNS question.
@@ -234,7 +262,15 @@ impl SnapshotResolver {
     ///
     /// Requirements: DNS-004.
     pub fn answer(&self, question: &Question) -> Answer {
-        unimplemented!()
+        // RFC 4343 §2: names match without regard to ASCII case.
+        let key = (
+            question.name.to_ascii_lowercase(),
+            keyword_of(question.record_type),
+        );
+        match self.answers.get(&key) {
+            Some(answer) => answer.clone(),
+            None => Answer::TemporaryFailure(Some(NO_ANSWER.to_vec())),
+        }
     }
 
     /// The answer the snapshot holds for a public suffix question.
@@ -245,7 +281,10 @@ impl SnapshotResolver {
     ///
     /// Requirements: DNS-004.
     pub fn answer_suffix(&self, question: &SuffixQuestion) -> SuffixAnswer {
-        unimplemented!()
+        match self.suffixes.get(&question.domain.to_ascii_lowercase()) {
+            Some(answer) => answer.clone(),
+            None => SuffixAnswer::Unavailable(Some(NO_SUFFIX.to_vec())),
+        }
     }
 }
 
@@ -789,6 +828,64 @@ fn in_lookup_form(name: &Data) -> bool {
     }
 }
 
+/// The answer that a resolver gives for a stored result: the bytes of each data value, without
+/// the parties, which the check records itself (DNS-002, DNS-006).
+fn public_answer(result: StoredResult) -> Answer {
+    match result {
+        StoredResult::Records(records) => {
+            let mut answer = Vec::with_capacity(records.len());
+            for record in records {
+                answer.push(public_record(record));
+            }
+            Answer::Records(answer)
+        }
+        StoredResult::NameNotFound => Answer::NameNotFound,
+        StoredResult::NoRecords => Answer::NoRecords,
+        StoredResult::TemporaryFailure(description) => {
+            Answer::TemporaryFailure(bytes_of(description))
+        }
+    }
+}
+
+/// The record that a resolver gives for a stored record.
+fn public_record(record: StoredRecord) -> Record {
+    match record {
+        StoredRecord::Txt(strings) => {
+            let mut bytes = Vec::with_capacity(strings.len());
+            for string in strings {
+                bytes.push(string.bytes);
+            }
+            Record::Txt(bytes)
+        }
+        StoredRecord::A(address) => Record::A(address),
+        StoredRecord::Aaaa(address) => Record::Aaaa(address),
+        StoredRecord::Mx {
+            preference,
+            exchange,
+        } => Record::Mx {
+            preference,
+            exchange: exchange.bytes,
+        },
+        StoredRecord::Ptr(name) => Record::Ptr(name.bytes),
+    }
+}
+
+/// The suffix answer that a resolver gives for a stored one (DMC-010, DMC-011).
+fn public_suffix(result: StoredSuffix) -> SuffixAnswer {
+    match result {
+        StoredSuffix::Suffix { labels, list } => SuffixAnswer::Suffix { labels, list },
+        StoredSuffix::Unavailable(description) => SuffixAnswer::Unavailable(bytes_of(description)),
+    }
+}
+
+/// The bytes of a description, if there is one.
+fn bytes_of(description: Option<Data>) -> Option<Vec<u8>> {
+    match description {
+        Some(description) => Some(description.bytes),
+        None => None,
+    }
+}
+
 /// Appends the answers to `out`, separated by commas, each with its members in the order of
 /// Trace format, Snapshots.
 fn write_answers(answers: &[SnapshotAnswer], out: &mut Vec<u8>) {
@@ -910,11 +1007,15 @@ fn invalid(member: &str) -> DocumentError {
 
 #[cfg(test)]
 mod tests {
+    use super::SnapshotResolver;
     use super::{
         DocumentError, Snapshot, SnapshotAnswer, SnapshotSuffix, StoredRecord, StoredResult,
         StoredSuffix, read_document,
     };
-    use crate::{Data, DocumentLimits, Limit, LimitsError, ParseError, Parties, QuestionType};
+    use crate::{
+        Answer, Data, DocumentLimits, Limit, LimitsError, ParseError, Parties, Question,
+        QuestionId, QuestionType, Record, SuffixAnswer, SuffixQuestion,
+    };
 
     /// A snapshot with one TXT answer, nested six levels deep.
     const ONE_TXT: &[u8] = br#"{"v":[1,0],"type":"snapshot","answers":[{"type":"TXT","name":{"text":"void.test","from":["dns"]},"result":"records","records":[[{"text":"v=spf1","from":["dns"]}]]}]}"#;
@@ -1302,5 +1403,78 @@ mod tests {
             Snapshot::parse(&again.to_bytes(), &DocumentLimits::default()),
             Ok(again)
         );
+    }
+
+    /// The resolver of the snapshot `FIXED`.
+    fn resolver() -> SnapshotResolver {
+        let snapshot = Snapshot::parse(FIXED.as_bytes(), &DocumentLimits::default()).unwrap();
+        SnapshotResolver::new(snapshot)
+    }
+
+    /// The answer of `resolver` to the question of `record_type` for `name`.
+    fn ask(resolver: &SnapshotResolver, record_type: QuestionType, name: &str) -> Answer {
+        let question = Question {
+            id: QuestionId::of(1),
+            record_type,
+            name: name.as_bytes().to_vec(),
+        };
+        resolver.answer(&question)
+    }
+
+    /// The answer of `resolver` to the public suffix question for `domain`.
+    fn ask_suffix(resolver: &SnapshotResolver, domain: &str) -> SuffixAnswer {
+        let question = SuffixQuestion {
+            id: QuestionId::of(2),
+            domain: domain.as_bytes().to_vec(),
+        };
+        resolver.answer_suffix(&question)
+    }
+
+    /// DNS-004, DNS-006, DNS-009, DMC-011 and RFC 4343 §2: the resolver gives the answers that
+    /// the snapshot holds, matches names without regard to case, and says when it holds none
+    /// (RES-042; the resolver halves of RES-022, RES-023 and RES-041).
+    #[test]
+    fn res_042_the_resolver_answers_from_the_snapshot() {
+        let resolver = resolver();
+        let ptr = Answer::Records(vec![Record::Ptr(b"mx.void.test".to_vec())]);
+        assert_eq!(
+            ask(&resolver, QuestionType::Ptr, "3.2.0.192.in-addr.arpa"),
+            ptr
+        );
+        let a = Answer::Records(vec![Record::A("192.0.2.1".parse().unwrap())]);
+        assert_eq!(ask(&resolver, QuestionType::A, "A.VOID.TEST"), a);
+        let aaaa = Answer::Records(vec![Record::Aaaa("2001:db8::1".parse().unwrap())]);
+        assert_eq!(ask(&resolver, QuestionType::Aaaa, "a.void.test"), aaaa);
+        let mx = Answer::Records(vec![Record::Mx {
+            preference: 10,
+            exchange: b"mx.void.test".to_vec(),
+        }]);
+        assert_eq!(ask(&resolver, QuestionType::Mx, "a.void.test"), mx);
+        let strings = vec![b"v=DKIM1; k=ed25519;".to_vec(), vec![0xFB, 0xFF]];
+        let txt = Answer::Records(vec![Record::Txt(strings)]);
+        assert_eq!(ask(&resolver, QuestionType::Txt, "a.void.test"), txt);
+        assert_eq!(
+            ask(&resolver, QuestionType::Txt, "b.void.test"),
+            Answer::NameNotFound
+        );
+        assert_eq!(
+            ask(&resolver, QuestionType::Txt, "c.void.test"),
+            Answer::NoRecords
+        );
+        let timeout = Answer::TemporaryFailure(Some(b"timeout".to_vec()));
+        assert_eq!(ask(&resolver, QuestionType::Txt, "d.void.test"), timeout);
+        let lacked = b"the snapshot holds no answer to this question".to_vec();
+        let missing = Answer::TemporaryFailure(Some(lacked));
+        assert_eq!(ask(&resolver, QuestionType::Txt, "e.void.test"), missing);
+        let suffix = SuffixAnswer::Suffix {
+            labels: 2,
+            list: Some("test-1".to_owned()),
+        };
+        assert_eq!(ask_suffix(&resolver, "A.B.VOID.TEST"), suffix);
+        let held = SuffixAnswer::Unavailable(Some(b"no list".to_vec()));
+        assert_eq!(ask_suffix(&resolver, "c.void.test"), held);
+        let lacked = b"the snapshot holds no public suffix answer for this domain".to_vec();
+        let missing = SuffixAnswer::Unavailable(Some(lacked));
+        assert_eq!(ask_suffix(&resolver, "e.void.test"), missing);
     }
 }
