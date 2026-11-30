@@ -38,6 +38,8 @@ pub struct Limits {
     pub mailboxes: u32,
     /// The most octets of one address or path (ADS-007).
     pub address_size: u32,
+    /// The most octets of the HELO or EHLO name (ADS-022).
+    pub helo_size: u32,
     /// The most RCPT TO paths, in the envelope and in DKIM2 signing (SAF-004).
     pub rcpt_to: u32,
     /// The most entries in one DKIM2 `rt=` tag (SAF-002).
@@ -88,6 +90,7 @@ impl Default for Limits {
             comment_depth: Limit::CommentDepth.default_value(),
             mailboxes: Limit::Mailboxes.default_value(),
             address_size: Limit::AddressSize.default_value(),
+            helo_size: Limit::HeloSize.default_value(),
             rcpt_to: Limit::RcptTo.default_value(),
             rt_entries: Limit::RtEntries.default_value(),
             dkim_signatures: Limit::DkimSignatures.default_value(),
@@ -132,6 +135,7 @@ impl Limits {
             (Limit::CommentDepth, self.comment_depth),
             (Limit::Mailboxes, self.mailboxes),
             (Limit::AddressSize, self.address_size),
+            (Limit::HeloSize, self.helo_size),
             (Limit::RcptTo, self.rcpt_to),
             (Limit::RtEntries, self.rt_entries),
             (Limit::DkimSignatures, self.dkim_signatures),
@@ -241,6 +245,8 @@ pub enum Limit {
     Mailboxes,
     /// `address_size`: octets of one address or path.
     AddressSize,
+    /// `helo_size`: octets of the HELO or EHLO name.
+    HeloSize,
     /// `rcpt_to`: RCPT TO paths, in the envelope and in DKIM2 signing.
     RcptTo,
     /// `rt_entries`: entries in one DKIM2 `rt=` tag.
@@ -301,6 +307,7 @@ impl Limit {
             Limit::CommentDepth => "comment_depth",
             Limit::Mailboxes => "mailboxes",
             Limit::AddressSize => "address_size",
+            Limit::HeloSize => "helo_size",
             Limit::RcptTo => "rcpt_to",
             Limit::RtEntries => "rt_entries",
             Limit::DkimSignatures => "dkim_signatures",
@@ -336,6 +343,7 @@ impl Limit {
             Limit::CommentDepth => (16, 1..=256),
             Limit::Mailboxes => (64, 1..=10_000),
             Limit::AddressSize => (1_024, 1..=65_536),
+            Limit::HeloSize => (1_024, 1..=65_536),
             Limit::RcptTo => (1_000, 1..=100_000),
             Limit::RtEntries => (1_000, 1..=100_000),
             Limit::DkimSignatures => (16, 1..=1_000),
@@ -485,6 +493,7 @@ mod tests {
             (limits.comment_depth, 16),
             (limits.mailboxes, 64),
             (limits.address_size, 1_024),
+            (limits.helo_size, 1_024),
             (limits.rcpt_to, 1_000),
             (limits.rt_entries, 1_000),
             (limits.dkim_signatures, 16),
@@ -546,6 +555,7 @@ mod tests {
             (Limit::CommentDepth, "comment_depth"),
             (Limit::Mailboxes, "mailboxes"),
             (Limit::AddressSize, "address_size"),
+            (Limit::HeloSize, "helo_size"),
             (Limit::RcptTo, "rcpt_to"),
             (Limit::RtEntries, "rt_entries"),
             (Limit::DkimSignatures, "dkim_signatures"),
