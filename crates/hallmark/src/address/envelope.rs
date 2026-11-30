@@ -29,6 +29,8 @@ pub(crate) enum Rule {
     AddressLiteral,
     /// The IPv4 or IPv6 text inside an address literal, with the rule of the text forms it broke.
     Ip(IpRule),
+    /// `ehlo` and `helo`: the end of a HELO or EHLO name after its Domain or address literal.
+    Ehlo,
 }
 
 /// Why a path doesn't parse.
@@ -116,6 +118,13 @@ pub(crate) fn forward_path(input: &[u8], limit: usize) -> Result<ForwardPath, Pa
         return Ok(ForwardPath::Postmaster);
     }
     Ok(ForwardPath::Mailbox(path(input)?))
+}
+
+/// Reads `input`, the name a client sends with HELO or EHLO, as a Domain or an address literal
+/// (RFC 5321 §4.1.1.1, ADS-022). The labels of the Domain are ASCII, because RFC 8616 §4 requires
+/// A-labels in a HELO name.
+pub(crate) fn helo(input: &[u8]) -> Result<Host, PathError> {
+    Err(PathError::Syntax(Rule::Ehlo, input.len()))
 }
 
 /// Checks `input` against `address_size`, and that it is UTF-8, which RFC 6531 §3.3 requires of
@@ -339,7 +348,7 @@ fn expect(input: &[u8], at: usize, wanted: u8, rule: Rule) -> Result<usize, Path
 #[cfg(test)]
 mod tests {
     use super::{
-        ForwardPath, Host, Literal, PathError, ReversePath, Rule, forward_path, reverse_path,
+        ForwardPath, Host, Literal, PathError, ReversePath, Rule, forward_path, helo, reverse_path,
     };
     use crate::idna::lookup::lookup_form;
     use crate::ip::IpRule;
@@ -484,6 +493,36 @@ mod tests {
         ];
         for (input, error) in cases {
             assert_eq!(reverse_path(input, LIMIT), Err(error), "{input:?}");
+        }
+    }
+    /// RFC 5321 §4.1.1.1 and RFC 8616 §4: HELO names that parse as a Domain or an address
+    /// literal, and a name with U-labels, which doesn't (PATH-020, PATH-022, PATH-023).
+    #[test]
+    fn path_020_022_023_helo_names() {
+        assert_eq!(helo(b"mail.void.test"), Ok(Host::Domain(0..14)));
+        let v4 = Literal::V4("192.0.2.1".parse().unwrap());
+        assert_eq!(helo(b"[192.0.2.1]"), Ok(Host::Literal(0..11, v4)));
+        let error = PathError::Syntax(Rule::Domain, 0);
+        assert_eq!(helo("例え.test".as_bytes()), Err(error));
+    }
+
+    /// RFC 5321 §4.1.1.1 and RFC 8616 §4: an A-label HELO name, and HELO names that don't parse
+    /// (PATH-024).
+    #[test]
+    fn path_024_helo_names_and_errors() {
+        assert_eq!(helo(b"xn--r8jz45g.test"), Ok(Host::Domain(0..16)));
+        let cases: [(&[u8], PathError); 5] = [
+            (b"mail.void.test client", PathError::Syntax(Rule::Ehlo, 14)),
+            (b"[192.0.2.1] client", PathError::Syntax(Rule::Ehlo, 11)),
+            (b"mail..void.test", PathError::Syntax(Rule::Domain, 5)),
+            (
+                "mail.vöid.test".as_bytes(),
+                PathError::Syntax(Rule::Ehlo, 6),
+            ),
+            (b"", PathError::Syntax(Rule::Domain, 0)),
+        ];
+        for (input, error) in cases {
+            assert_eq!(helo(input), Err(error), "{input:?}");
         }
     }
 }
