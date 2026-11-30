@@ -31,8 +31,9 @@ pub(crate) enum Rule {
 pub(crate) enum PathError {
     /// The rule that failed, and the offset where it failed (PAR-001).
     Syntax(Rule, usize),
-    /// The path is longer than the limit `address_size` (ADS-007, SAF-002).
-    TooLong,
+    /// The path is longer than the limit `address_size` (ADS-007, SAF-002), with the offset of
+    /// the first octet past it, which is the limit.
+    TooLong(usize),
 }
 
 /// A local part, as written and without its quoting (ADS-006).
@@ -102,7 +103,7 @@ pub(crate) fn forward_path(input: &[u8], limit: usize) -> Result<ForwardPath, Pa
 /// the octets beyond ASCII.
 fn check_text(input: &[u8], limit: usize) -> Result<(), PathError> {
     if input.len() > limit {
-        return Err(PathError::TooLong);
+        return Err(PathError::TooLong(limit));
     }
     match std::str::from_utf8(input) {
         Ok(_) => Ok(()),
@@ -196,27 +197,25 @@ fn local_part(input: &[u8], at: usize) -> Result<(LocalPart, usize), PathError> 
     ))
 }
 
-/// Reads a Domain at `at` and gives its range: labels of letters, digits and inner hyphens, or
-/// labels with octets beyond ASCII, which RFC 6531 §3.3 allows as U-labels and the lookup form
-/// checks.
+/// Reads a Domain at `at` and gives its range: labels of letters, digits, inner hyphens and
+/// octets beyond ASCII, which RFC 6531 §3.3 allows as U-labels and the lookup form checks.
 fn domain(input: &[u8], at: usize) -> Result<Range<usize>, PathError> {
     let mut index = at;
     loop {
         let start = index;
-        let mut unicode = false;
         while let Some(octet) = input.get(index) {
             if !(octet.is_ascii_alphanumeric() || *octet == b'-' || *octet >= 128) {
                 break;
             }
-            unicode |= *octet >= 128;
             index += 1;
         }
         let Some(label) = input.get(start..index) else {
             return Err(PathError::Syntax(Rule::Domain, start));
         };
-        // sub-domain = Let-dig [Ldh-str]: no hyphen at either end of an ASCII label.
+        // Neither Let-dig [Ldh-str] (RFC 5321 §4.1.2) nor a U-label (RFC 5891 §4.2.3.1) may begin
+        // or end with a hyphen.
         let hyphen_end = label.first() == Some(&b'-') || label.last() == Some(&b'-');
-        if label.is_empty() || (!unicode && hyphen_end) {
+        if label.is_empty() || hyphen_end {
             return Err(PathError::Syntax(Rule::Domain, start));
         }
         if input.get(index) != Some(&b'.') {
@@ -309,14 +308,15 @@ mod tests {
         let limit = long.len() - 1;
         assert_eq!(
             reverse_path(long.as_bytes(), limit),
-            Err(PathError::TooLong)
+            Err(PathError::TooLong(limit))
         );
     }
 
-    /// RFC 5321 §4.1.2 and RFC 6531 §3.3: local parts and domains that don't parse (PATH-015).
+    /// RFC 5321 §4.1.2, RFC 6531 §3.3 and RFC 5891 §4.2.3.1: local parts and domains that don't
+    /// parse (PATH-015).
     #[test]
     fn path_015_malformed_local_parts_and_domains() {
-        let cases: [(&[u8], PathError); 7] = [
+        let cases: [(&[u8], PathError); 9] = [
             (b"<.a@void.test>", PathError::Syntax(Rule::DotString, 1)),
             (b"<a..b@void.test>", PathError::Syntax(Rule::DotString, 3)),
             (b"<a.@void.test>", PathError::Syntax(Rule::DotString, 3)),
@@ -326,6 +326,8 @@ mod tests {
             ),
             (b"<a@-x.test>", PathError::Syntax(Rule::Domain, 3)),
             (b"<a@x-.test>", PathError::Syntax(Rule::Domain, 3)),
+            ("<a@-ü.test>".as_bytes(), PathError::Syntax(Rule::Domain, 3)),
+            ("<a@ü-.test>".as_bytes(), PathError::Syntax(Rule::Domain, 3)),
             (b"<\xFF@void.test>", PathError::Syntax(Rule::Path, 1)),
         ];
         for (input, error) in cases {
