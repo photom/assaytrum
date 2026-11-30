@@ -219,7 +219,6 @@ mod tags;
 mod time;
 mod trace;
 
-#[cfg(doc)]
 pub use address::Domain;
 #[cfg(doc)]
 pub use authres::{AuthResError, AuthenticationResults, AuthservId, MethodResult, Property};
