@@ -1,6 +1,9 @@
 //! Public suffix questions and answers.
 
-use crate::{Check, QuestionId, Request};
+use crate::QuestionId;
+// The doc comments link to items of other modules.
+#[cfg(doc)]
+use crate::{Check, Request};
 
 /// A public suffix question that a check hands the verifying caller (DMC-010).
 ///

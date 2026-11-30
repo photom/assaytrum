@@ -210,7 +210,6 @@ mod signing;
 mod snapshot;
 #[cfg(doc)]
 mod spf;
-#[cfg(doc)]
 mod suffix;
 mod tags;
 mod time;
@@ -258,12 +257,11 @@ pub use sign::{
 pub use signing::{
     Algorithm, RequestId, Signature, SignerFailure, SignerStatement, SigningKind, SigningRequest,
 };
-pub use snapshot::{DocumentError, Snapshot};
 #[cfg(doc)]
-pub use snapshot::{PastedRecords, SnapshotResolver};
+pub use snapshot::PastedRecords;
+pub use snapshot::{DocumentError, Snapshot, SnapshotResolver};
 #[cfg(doc)]
 pub use spf::{SpfIdentity, SpfOutcome, SpfReason, SpfResult};
-#[cfg(doc)]
 pub use suffix::{SuffixAnswer, SuffixQuestion};
 pub use time::{TimeError, VerificationTime};
 #[cfg(doc)]
