@@ -36,6 +36,7 @@ The caller sets these in `Limits`, part of the options of each check and each si
 | `comment_depth` | 16 | 1 to 256 | Levels of nested comments | Header address parser, Authentication-Results parser | Parse error. A From field that doesn't parse gives DMARC no author domain (DMC-002) | RFC 5322 sets no depth | HDR-011 |
 | `mailboxes` | 64 | 1 to 10,000 | Mailboxes in one address list | Header address parser | Parse error | A From field usually holds one | SAF-002 |
 | `address_size` | 1,024 | 1 to 65,536 | Octets of one address or path | Both address parsers | Parse error. The check applies its rule for a malformed address | Four times the path size that RFC 5321 §4.5.3.1.3 sets as a minimum | ADS-007 |
+| `helo_size` | 1,024 | 1 to 65,536 | Octets of the HELO or EHLO name | Envelope address parser | Parse error. The check applies its rule for a malformed HELO name | About four times the 255 octets that RFC 5321 §4.5.3.1.2 gives a domain name or number, as `address_size` | ADS-022, SAF-002 |
 | `rcpt_to` | 1,000 | 1 to 100,000 | RCPT TO paths in the envelope | Envelope input | Error to the verifying caller | RFC 5321 §4.5.3.1.8 requires a server to buffer at least 100 | SAF-004 |
 | `rt_entries` | 1,000 | 1 to 100,000 | Entries in one DKIM2 `rt=` tag | DKIM2 | PERMERROR | As `rcpt_to` | SAF-002 |
 | `dkim_signatures` | 16 | 1 to 1,000 | DKIM-Signature fields verified, in header order | DKIM | Each signature after the limit gets PERMFAIL with a reason that names the limit | RFC 6376 §6.1 lets a verifier limit them | DKV-004 |

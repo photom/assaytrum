@@ -1,6 +1,7 @@
 //! The envelope address parser: MAIL FROM as a Reverse-path and RCPT TO as a Forward-path
 //! (RFC 5321 §4.1.1.2, §4.1.1.3 and §4.1.2), with address literals (§4.1.3, ADS-005) and the
-//! UTF-8 that RFC 6531 §3.3 adds to atoms, quoted strings and domain labels (ADS-020, ADS-021).
+//! UTF-8 that RFC 6531 §3.3 adds to atoms, quoted strings and domain labels (ADS-020, ADS-021),
+//! and the HELO or EHLO name (§4.1.1.1, ADS-022).
 
 #![cfg_attr(not(test), expect(dead_code, reason = "the envelope comes later"))]
 
@@ -11,7 +12,17 @@ use std::ops::Range;
 /// The characters of `atext` besides letters and digits (RFC 5322 §3.2.3).
 const ATEXT: &[u8] = b"!#$%&'*+-/=?^_`{|}~";
 
-/// A rule of RFC 5321 §4.1.2 and §4.1.3 that a path broke.
+/// The octets a Domain label may hold besides letters, digits and hyphens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Labels {
+    /// None: a HELO name holds A-labels (RFC 8616 §4), so an octet beyond ASCII breaks the
+    /// Domain rule where it stands, also right after the last label it would extend.
+    Ascii,
+    /// Octets beyond ASCII, which RFC 6531 §3.3 allows in the domain of a path.
+    Utf8,
+}
+
+/// A rule of RFC 5321 §4.1.1.1, §4.1.2 and §4.1.3 that a path or a HELO name broke.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rule {
     /// `Path`: the angle brackets, the source route and the end of the path.
@@ -29,6 +40,8 @@ pub(crate) enum Rule {
     AddressLiteral,
     /// The IPv4 or IPv6 text inside an address literal, with the rule of the text forms it broke.
     Ip(IpRule),
+    /// `ehlo` and `helo`: the end of a HELO or EHLO name after its Domain or address literal.
+    Ehlo,
 }
 
 /// Why a path doesn't parse.
@@ -36,8 +49,8 @@ pub(crate) enum Rule {
 pub(crate) enum PathError {
     /// The rule that failed, and the offset where it failed (PAR-001).
     Syntax(Rule, usize),
-    /// The path is longer than the limit `address_size` (ADS-007, SAF-002), with the offset of
-    /// the first octet past it, which is the limit.
+    /// The path is longer than the limit `address_size` (ADS-007, SAF-002), or the HELO name
+    /// longer than `helo_size`, with the offset of the first octet past it, which is the limit.
     TooLong(usize),
 }
 
@@ -118,6 +131,25 @@ pub(crate) fn forward_path(input: &[u8], limit: usize) -> Result<ForwardPath, Pa
     Ok(ForwardPath::Mailbox(path(input)?))
 }
 
+/// Reads `input`, the name a client sends with HELO or EHLO, as a Domain or an address literal
+/// (RFC 5321 §4.1.1.1, ADS-022). The `helo` rule allows only a Domain, but a milter passes the
+/// name without saying which command carried it, so both forms are read. The labels of the
+/// Domain are ASCII, because RFC 8616 §4 requires A-labels in a HELO name. Text after the name
+/// is an error (PAR-001): RFC 5321 asks servers to be prepared for the text that RFC 2821 let a
+/// client add after a literal, and an error is how this parser handles it. The lookup form
+/// decodes and checks `xn--` labels and holds labels to 63 octets and the name to 255, before
+/// any DNS question. `limit` is `helo_size`.
+pub(crate) fn helo(input: &[u8], limit: usize) -> Result<Host, PathError> {
+    if input.len() > limit {
+        return Err(PathError::TooLong(limit));
+    }
+    let (host, end) = host(input, 0, Labels::Ascii)?;
+    if end != input.len() {
+        return Err(PathError::Syntax(Rule::Ehlo, end));
+    }
+    Ok(host)
+}
+
 /// Checks `input` against `address_size`, and that it is UTF-8, which RFC 6531 §3.3 requires of
 /// the octets beyond ASCII.
 fn check_text(input: &[u8], limit: usize) -> Result<(), PathError> {
@@ -137,7 +169,7 @@ fn path(input: &[u8]) -> Result<Mailbox, PathError> {
         // A-d-l: At-domain *( "," At-domain ) ":", which RFC 5321 §4.1.2 says to ignore.
         loop {
             at = expect(input, at, b'@', Rule::Path)?;
-            at = domain(input, at)?.end;
+            at = domain(input, at, Labels::Utf8)?.end;
             if input.get(at) != Some(&b',') {
                 break;
             }
@@ -147,14 +179,7 @@ fn path(input: &[u8]) -> Result<Mailbox, PathError> {
     }
     let (local_part, after) = local_part(input, at)?;
     at = expect(input, after, b'@', Rule::Mailbox)?;
-    let host = if input.get(at) == Some(&b'[') {
-        address_literal(input, at)?
-    } else {
-        Host::Domain(domain(input, at)?)
-    };
-    let end = match &host {
-        Host::Domain(range) | Host::Literal(range, _) => range.end,
-    };
+    let (host, end) = host(input, at, Labels::Utf8)?;
     let end = expect(input, end, b'>', Rule::Path)?;
     if end != input.len() {
         return Err(PathError::Syntax(Rule::Path, end));
@@ -218,13 +243,31 @@ fn local_part(input: &[u8], at: usize) -> Result<(LocalPart, usize), PathError> 
     ))
 }
 
-/// Reads a Domain at `at` and gives its range: labels of letters, digits, inner hyphens and
-/// octets beyond ASCII, which RFC 6531 §3.3 allows as U-labels and the lookup form checks.
-fn domain(input: &[u8], at: usize) -> Result<Range<usize>, PathError> {
+/// Reads a Domain or an address literal at `at`, and gives it and the offset after it.
+fn host(input: &[u8], at: usize, labels: Labels) -> Result<(Host, usize), PathError> {
+    if input.get(at) == Some(&b'[') {
+        let host = address_literal(input, at)?;
+        let end = match &host {
+            Host::Domain(range) | Host::Literal(range, _) => range.end,
+        };
+        return Ok((host, end));
+    }
+    let range = domain(input, at, labels)?;
+    let end = range.end;
+    Ok((Host::Domain(range), end))
+}
+
+/// Reads a Domain at `at` and gives its range: labels of letters, digits and inner hyphens, and
+/// with `Labels::Utf8` octets beyond ASCII, which RFC 6531 §3.3 allows as U-labels and the lookup
+/// form checks.
+fn domain(input: &[u8], at: usize, labels: Labels) -> Result<Range<usize>, PathError> {
     let mut index = at;
     loop {
         let start = index;
         while let Some(octet) = input.get(index) {
+            if labels == Labels::Ascii && *octet >= 128 {
+                return Err(PathError::Syntax(Rule::Domain, index));
+            }
             if !(octet.is_ascii_alphanumeric() || *octet == b'-' || *octet >= 128) {
                 break;
             }
@@ -233,8 +276,9 @@ fn domain(input: &[u8], at: usize) -> Result<Range<usize>, PathError> {
         let Some(label) = input.get(start..index) else {
             return Err(PathError::Syntax(Rule::Domain, start));
         };
-        // Neither Let-dig [Ldh-str] (RFC 5321 §4.1.2) nor a U-label (RFC 5891 §4.2.3.1) may begin
-        // or end with a hyphen.
+        // sub-domain = Let-dig [Ldh-str] (RFC 5321 §4.1.2): no hyphen at either end. With
+        // `Labels::Utf8` a label may be a U-label, which can't begin or end with one either
+        // (RFC 5891 §4.2.3.1).
         let hyphen_end = label.first() == Some(&b'-') || label.last() == Some(&b'-');
         if label.is_empty() || hyphen_end {
             return Err(PathError::Syntax(Rule::Domain, start));
@@ -339,13 +383,21 @@ fn expect(input: &[u8], at: usize, wanted: u8, rule: Rule) -> Result<usize, Path
 #[cfg(test)]
 mod tests {
     use super::{
-        ForwardPath, Host, Literal, PathError, ReversePath, Rule, forward_path, reverse_path,
+        ForwardPath, Host, Literal, PathError, ReversePath, Rule, forward_path, helo, reverse_path,
     };
     use crate::idna::lookup::lookup_form;
     use crate::ip::IpRule;
 
     /// The default of `address_size`.
     const LIMIT: usize = 1024;
+
+    /// The default of `helo_size`.
+    const HELO_LIMIT: usize = 1024;
+
+    /// `helo` with the default of `helo_size`.
+    fn helo_default(input: &[u8]) -> Result<Host, PathError> {
+        helo(input, HELO_LIMIT)
+    }
 
     /// The local part value and the host of the reverse-path `input`.
     fn mailbox(input: &str) -> (Vec<u8>, Host) {
@@ -485,5 +537,54 @@ mod tests {
         for (input, error) in cases {
             assert_eq!(reverse_path(input, LIMIT), Err(error), "{input:?}");
         }
+    }
+
+    /// RFC 5321 §4.1.1.1 and RFC 8616 §4: HELO names that parse as a Domain or an address
+    /// literal, and a name with U-labels, which doesn't (PATH-020, PATH-022, PATH-023). This is the
+    /// parsing half of those scenarios; the SPF half comes with the SPF check.
+    #[test]
+    fn path_020_022_023_helo_names() {
+        assert_eq!(helo_default(b"mail.void.test"), Ok(Host::Domain(0..14)));
+        let v4 = Literal::V4("192.0.2.1".parse().unwrap());
+        assert_eq!(helo_default(b"[192.0.2.1]"), Ok(Host::Literal(0..11, v4)));
+        let error = PathError::Syntax(Rule::Domain, 0);
+        assert_eq!(helo_default("例え.test".as_bytes()), Err(error));
+    }
+
+    /// RFC 5321 §4.1.1.1 and RFC 8616 §4: an A-label HELO name, and HELO names that don't parse
+    /// (PATH-024).
+    #[test]
+    fn path_024_helo_names_and_errors() {
+        assert_eq!(helo_default(b"xn--r8jz45g.test"), Ok(Host::Domain(0..16)));
+        let cases: [(&[u8], PathError); 7] = [
+            (b"mail.void.test client", PathError::Syntax(Rule::Ehlo, 14)),
+            (b"[192.0.2.1] client", PathError::Syntax(Rule::Ehlo, 11)),
+            (b"mail..void.test", PathError::Syntax(Rule::Domain, 5)),
+            (
+                "mail.vöid.test".as_bytes(),
+                PathError::Syntax(Rule::Domain, 6),
+            ),
+            (b"", PathError::Syntax(Rule::Domain, 0)),
+            (
+                "mail.void.testé".as_bytes(),
+                PathError::Syntax(Rule::Domain, 14),
+            ),
+            ("[192.0.2.1]é".as_bytes(), PathError::Syntax(Rule::Ehlo, 11)),
+        ];
+        for (input, error) in cases {
+            assert_eq!(helo_default(input), Err(error), "{input:?}");
+        }
+    }
+
+    /// RFC 5321 §4.5.3.1.2 and SAF-002: a HELO name at `helo_size` and one octet past it
+    /// (PATH-025).
+    #[test]
+    fn path_025_helo_size() {
+        let at_limit = format!("[x:{}]", "a".repeat(HELO_LIMIT - 4));
+        let general = Host::Literal(0..HELO_LIMIT, Literal::General);
+        assert_eq!(helo_default(at_limit.as_bytes()), Ok(general));
+        let past = format!("[x:{}]", "a".repeat(HELO_LIMIT - 3));
+        let error = PathError::TooLong(HELO_LIMIT);
+        assert_eq!(helo_default(past.as_bytes()), Err(error));
     }
 }
