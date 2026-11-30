@@ -400,11 +400,27 @@ pub struct Data {
 impl Data {
     /// Reads a data value of the trace format: exactly one of `text` and
     /// `base64url`, and `from` (TRC-007, TRC-013). Members it doesn't know
-    /// are ignored (Trace format, Versions). `None` for any other shape.
+    /// are ignored (Trace format, Versions). `None` for any other shape. The
+    /// fixed form of Trace format, Bytes binds the writer, so a value read in
+    /// another form, such as `base64url` for text, is written back in the
+    /// fixed form.
     #[cfg_attr(not(test), expect(dead_code, reason = "Snapshot::parse comes next"))]
     pub(crate) fn from_json(value: &json::Json) -> Option<Data> {
-        let _ = (value, base64::decode_url_unpadded);
-        None
+        let json::Json::Object(members) = value else {
+            return None;
+        };
+        let bytes = match (member(members, "text"), member(members, "base64url")) {
+            (Some(json::Json::String(text)), None) => text.as_bytes().to_vec(),
+            (None, Some(json::Json::String(encoded))) => {
+                base64::decode_url_unpadded(encoded.as_bytes())?
+            }
+            _ => return None,
+        };
+        let Some(json::Json::Array(names)) = member(members, "from") else {
+            return None;
+        };
+        let from = parties(names)?;
+        Some(Data { bytes, from })
     }
 
     /// Appends the value to `out` in the fixed form of
@@ -431,6 +447,37 @@ impl Data {
         self.from.write_json(out);
         out.push(b'}');
     }
+}
+
+/// The parties that the keywords of a `from` member name, each once and at
+/// least one (TRC-013), or `None` for any other list. A minor version may
+/// add codes, outcomes, parameters, members and slots, but no party (Trace
+/// format, Versions), so an unknown keyword makes the value unreadable.
+fn parties(names: &[json::Json]) -> Option<Parties> {
+    let mut parties = Parties {
+        caller: false,
+        dns: false,
+        sender: false,
+    };
+    for name in names {
+        let json::Json::String(name) = name else {
+            return None;
+        };
+        let party = match name.as_str() {
+            "caller" => &mut parties.caller,
+            "dns" => &mut parties.dns,
+            "sender" => &mut parties.sender,
+            _ => return None,
+        };
+        if *party {
+            return None;
+        }
+        *party = true;
+    }
+    if names.is_empty() {
+        return None;
+    }
+    Some(parties)
 }
 
 /// The bytes as a string, when I-JSON can hold them as one: UTF-8
@@ -674,6 +721,8 @@ mod tests {
         assert_eq!((quote.bytes, quote.from), (b"a\"b".to_vec(), sender));
         let binary = read(r#"{"base64url":"-_8","from":["dns"]}"#).unwrap();
         assert_eq!((binary.bytes, binary.from), (vec![0xFB, 0xFF], dns));
+        let one = read(r#"{"base64url":"_w","from":["dns"]}"#).unwrap();
+        assert_eq!(one.bytes, [0xFF]);
         let x = read(r#"{"from":["caller","dns","sender"],"text":"x","note":1}"#).unwrap();
         assert_eq!((x.bytes, x.from), (b"x".to_vec(), all));
         for bytes in [&b"a\"b\\c\x1f\t\xc3\xa9/"[..], b"\xFB\xFF", b"\xEF\xBF\xBF"] {
@@ -698,6 +747,11 @@ mod tests {
             r#"{"base64url":"-_9","from":["dns"]}"#,
             r#"{"base64url":"A","from":["dns"]}"#,
             r#"{"base64url":"a+b","from":["dns"]}"#,
+            r#"{"base64url":"_x","from":["dns"]}"#,
+            r#"{"text":"x"}"#,
+            r#"{"text":"x","from":"dns"}"#,
+            r#"{"text":"x","from":[1]}"#,
+            r#""x""#,
         ];
         for text in texts {
             assert_eq!(read(text), None, "{text}");
