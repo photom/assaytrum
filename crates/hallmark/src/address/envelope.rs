@@ -1,0 +1,337 @@
+//! The envelope address parser: MAIL FROM as a Reverse-path and RCPT TO as a Forward-path
+//! (RFC 5321 §4.1.1.2, §4.1.1.3 and §4.1.2), with the UTF-8 that RFC 6531 §3.3 adds to atoms,
+//! quoted strings and domain labels (ADS-020, ADS-021).
+
+#![cfg_attr(not(test), expect(dead_code, reason = "the envelope comes later"))]
+
+use std::ops::Range;
+
+/// The characters of `atext` besides letters and digits (RFC 5322 §3.2.3).
+const ATEXT: &[u8] = b"!#$%&'*+-/=?^_`{|}~";
+
+/// A rule of RFC 5321 §4.1.2 and §4.1.3 that a path broke.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rule {
+    /// `Path`: the angle brackets, the source route and the end of the path.
+    Path,
+    /// `Mailbox`: the `@` between the local part and the domain.
+    Mailbox,
+    /// `Dot-string`: an atom of the local part.
+    DotString,
+    /// `Quoted-string`: a quoted local part.
+    QuotedString,
+    /// `Domain`: a label of a domain name.
+    Domain,
+    /// `address-literal`: an address literal, which the next pass reads.
+    AddressLiteral,
+}
+
+/// Why a path doesn't parse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PathError {
+    /// The rule that failed, and the offset where it failed (PAR-001).
+    Syntax(Rule, usize),
+    /// The path is longer than the limit `address_size` (ADS-007, SAF-002), with the offset of
+    /// the first octet past it, which is the limit.
+    TooLong(usize),
+}
+
+/// A local part, as written and without its quoting (ADS-006).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LocalPart {
+    /// Where the input writes it.
+    pub(crate) written: Range<usize>,
+    /// The value: a quoted local part without its quotes and the backslash of each quoted pair.
+    pub(crate) value: Vec<u8>,
+}
+
+/// The part after the `@`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Host {
+    /// A domain name, where the input writes it.
+    Domain(Range<usize>),
+}
+
+/// A mailbox of a path (RFC 5321 §4.1.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Mailbox {
+    /// The local part.
+    pub(crate) local_part: LocalPart,
+    /// The domain or address literal.
+    pub(crate) host: Host,
+}
+
+/// A MAIL FROM value (RFC 5321 §4.1.1.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ReversePath {
+    /// The null path `<>`.
+    Null,
+    /// A path with a mailbox.
+    Mailbox(Mailbox),
+}
+
+/// An RCPT TO value (RFC 5321 §4.1.1.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ForwardPath {
+    /// `<Postmaster>`, in any case, with no domain.
+    Postmaster,
+    /// A path with a mailbox.
+    Mailbox(Mailbox),
+}
+
+/// Reads `input`, a MAIL FROM value without its Mail-parameters, as a Reverse-path. `limit` is
+/// `address_size`.
+pub(crate) fn reverse_path(input: &[u8], limit: usize) -> Result<ReversePath, PathError> {
+    check_text(input, limit)?;
+    if input == b"<>" {
+        return Ok(ReversePath::Null);
+    }
+    Ok(ReversePath::Mailbox(path(input)?))
+}
+
+/// Reads `input`, an RCPT TO value without its Rcpt-parameters, as a Forward-path. `limit` is
+/// `address_size`.
+pub(crate) fn forward_path(input: &[u8], limit: usize) -> Result<ForwardPath, PathError> {
+    check_text(input, limit)?;
+    if input.eq_ignore_ascii_case(b"<Postmaster>") {
+        return Ok(ForwardPath::Postmaster);
+    }
+    Ok(ForwardPath::Mailbox(path(input)?))
+}
+
+/// Checks `input` against `address_size`, and that it is UTF-8, which RFC 6531 §3.3 requires of
+/// the octets beyond ASCII.
+fn check_text(input: &[u8], limit: usize) -> Result<(), PathError> {
+    if input.len() > limit {
+        return Err(PathError::TooLong(limit));
+    }
+    match std::str::from_utf8(input) {
+        Ok(_) => Ok(()),
+        Err(error) => Err(PathError::Syntax(Rule::Path, error.valid_up_to())),
+    }
+}
+
+/// Reads a Path: `<`, a source route that is read and dropped, a Mailbox, then `>` at the end.
+fn path(input: &[u8]) -> Result<Mailbox, PathError> {
+    let mut at = expect(input, 0, b'<', Rule::Path)?;
+    if input.get(at) == Some(&b'@') {
+        // A-d-l: At-domain *( "," At-domain ) ":", which RFC 5321 §4.1.2 says to ignore.
+        loop {
+            at = expect(input, at, b'@', Rule::Path)?;
+            at = domain(input, at)?.end;
+            if input.get(at) != Some(&b',') {
+                break;
+            }
+            at += 1;
+        }
+        at = expect(input, at, b':', Rule::Path)?;
+    }
+    let (local_part, after) = local_part(input, at)?;
+    at = expect(input, after, b'@', Rule::Mailbox)?;
+    if input.get(at) == Some(&b'[') {
+        return Err(PathError::Syntax(Rule::AddressLiteral, at));
+    }
+    let range = domain(input, at)?;
+    let end = range.end;
+    let host = Host::Domain(range);
+    let end = expect(input, end, b'>', Rule::Path)?;
+    if end != input.len() {
+        return Err(PathError::Syntax(Rule::Path, end));
+    }
+    Ok(Mailbox { local_part, host })
+}
+
+/// Reads a Local-part at `at`, a Dot-string or a Quoted-string, and gives it and the offset after
+/// it.
+fn local_part(input: &[u8], at: usize) -> Result<(LocalPart, usize), PathError> {
+    let mut value = Vec::new();
+    let mut index = at;
+    if input.get(at) == Some(&b'"') {
+        index += 1;
+        loop {
+            match input.get(index) {
+                Some(b'"') => break,
+                Some(b'\\') => match input.get(index + 1) {
+                    Some(quoted) if (32..=126).contains(quoted) => {
+                        value.push(*quoted);
+                        index += 2;
+                    }
+                    _ => return Err(PathError::Syntax(Rule::QuotedString, index)),
+                },
+                Some(octet) if *octet >= 128 || (32..=126).contains(octet) => {
+                    value.push(*octet);
+                    index += 1;
+                }
+                _ => return Err(PathError::Syntax(Rule::QuotedString, index)),
+            }
+        }
+        let written = at..index + 1;
+        return Ok((LocalPart { written, value }, index + 1));
+    }
+    // Dot-string = Atom *("." Atom): no empty atom, so no leading, trailing or double dot.
+    loop {
+        let start = index;
+        while let Some(octet) = input.get(index) {
+            if !(octet.is_ascii_alphanumeric() || ATEXT.contains(octet) || *octet >= 128) {
+                break;
+            }
+            index += 1;
+        }
+        if index == start {
+            return Err(PathError::Syntax(Rule::DotString, index));
+        }
+        if input.get(index) != Some(&b'.') {
+            break;
+        }
+        index += 1;
+    }
+    if let Some(atoms) = input.get(at..index) {
+        value.extend_from_slice(atoms);
+    }
+    Ok((
+        LocalPart {
+            written: at..index,
+            value,
+        },
+        index,
+    ))
+}
+
+/// Reads a Domain at `at` and gives its range: labels of letters, digits, inner hyphens and
+/// octets beyond ASCII, which RFC 6531 §3.3 allows as U-labels and the lookup form checks.
+fn domain(input: &[u8], at: usize) -> Result<Range<usize>, PathError> {
+    let mut index = at;
+    loop {
+        let start = index;
+        while let Some(octet) = input.get(index) {
+            if !(octet.is_ascii_alphanumeric() || *octet == b'-' || *octet >= 128) {
+                break;
+            }
+            index += 1;
+        }
+        let Some(label) = input.get(start..index) else {
+            return Err(PathError::Syntax(Rule::Domain, start));
+        };
+        // Neither Let-dig [Ldh-str] (RFC 5321 §4.1.2) nor a U-label (RFC 5891 §4.2.3.1) may begin
+        // or end with a hyphen.
+        let hyphen_end = label.first() == Some(&b'-') || label.last() == Some(&b'-');
+        if label.is_empty() || hyphen_end {
+            return Err(PathError::Syntax(Rule::Domain, start));
+        }
+        if input.get(index) != Some(&b'.') {
+            return Ok(at..index);
+        }
+        index += 1;
+    }
+}
+
+/// The offset after the octet `wanted` at `at`, or an error of `rule` there.
+fn expect(input: &[u8], at: usize, wanted: u8, rule: Rule) -> Result<usize, PathError> {
+    if input.get(at) == Some(&wanted) {
+        Ok(at + 1)
+    } else {
+        Err(PathError::Syntax(rule, at))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ForwardPath, Host, PathError, ReversePath, Rule, forward_path, reverse_path};
+    use crate::idna::lookup::lookup_form;
+
+    /// The default of `address_size`.
+    const LIMIT: usize = 1024;
+
+    /// The local part value and the host of the reverse-path `input`.
+    fn mailbox(input: &str) -> (Vec<u8>, Host) {
+        match reverse_path(input.as_bytes(), LIMIT) {
+            Ok(ReversePath::Mailbox(mailbox)) => (mailbox.local_part.value, mailbox.host),
+            other => panic!("{input}: {other:?}"),
+        }
+    }
+
+    /// The domain of the reverse-path `input`, as written.
+    fn domain(input: &str) -> &str {
+        let Host::Domain(range) = mailbox(input).1;
+        input.get(range).unwrap()
+    }
+
+    /// RFC 5321 §4.1.2 and §4.1.1.2: the null path, a mailbox and a source route (PATH-001 to
+    /// PATH-003).
+    #[test]
+    fn path_001_to_003_reverse_paths() {
+        assert_eq!(reverse_path(b"<>", LIMIT), Ok(ReversePath::Null));
+        assert_eq!(mailbox("<a@void.test>").0, b"a");
+        assert_eq!(domain("<a@void.test>"), "void.test");
+        assert_eq!(mailbox("<@relay.test:a@void.test>").0, b"a");
+        assert_eq!(domain("<@relay.test,@two.test:a@void.test>"), "void.test");
+    }
+
+    /// RFC 5321 §4.1.2 and RFC 6531 §3.3 (PATH-004, PATH-007, PATH-008).
+    #[test]
+    fn path_004_007_008_local_parts_and_domains() {
+        let input = r#"<"Joe\,Smith"@void.test>"#;
+        assert_eq!(mailbox(input).0, b"Joe,Smith");
+        assert_eq!(mailbox("<用户@void.test>").0, "用户".as_bytes());
+        let written = domain("<a@例え.test>");
+        assert_eq!(written, "例え.test");
+        assert_eq!(lookup_form(written).unwrap(), "xn--r8jz45g.test");
+    }
+
+    /// RFC 5321 §4.1.2 and §4.1.1.2: paths that don't parse (PATH-009 to PATH-011).
+    #[test]
+    fn path_009_to_011_errors() {
+        let cases: [(&str, PathError); 3] = [
+            ("<a@my_host.test>", PathError::Syntax(Rule::Path, 5)),
+            ("<a@void.test", PathError::Syntax(Rule::Path, 12)),
+            ("<a@void.test> SIZE=1000", PathError::Syntax(Rule::Path, 13)),
+        ];
+        for (input, error) in cases {
+            assert_eq!(reverse_path(input.as_bytes(), LIMIT), Err(error), "{input}");
+        }
+    }
+
+    /// RFC 5321 §4.1.1.3: the postmaster recipient in any case (PATH-012).
+    #[test]
+    fn path_012_postmaster() {
+        for input in [&b"<Postmaster>"[..], b"<POSTMASTER>"] {
+            assert_eq!(forward_path(input, LIMIT), Ok(ForwardPath::Postmaster));
+        }
+    }
+
+    /// RFC 5321 §4.5.3.1 and SAF-002: a local part past the minimum size, and a path past the
+    /// limit (PATH-013, PATH-014).
+    #[test]
+    fn path_013_014_sizes() {
+        let long = format!("<{}@void.test>", "a".repeat(65));
+        assert_eq!(mailbox(&long).0.len(), 65);
+        let limit = long.len() - 1;
+        assert_eq!(
+            reverse_path(long.as_bytes(), limit),
+            Err(PathError::TooLong(limit))
+        );
+    }
+
+    /// RFC 5321 §4.1.2, RFC 6531 §3.3 and RFC 5891 §4.2.3.1: local parts and domains that don't
+    /// parse (PATH-015).
+    #[test]
+    fn path_015_malformed_local_parts_and_domains() {
+        let cases: [(&[u8], PathError); 9] = [
+            (b"<.a@void.test>", PathError::Syntax(Rule::DotString, 1)),
+            (b"<a..b@void.test>", PathError::Syntax(Rule::DotString, 3)),
+            (b"<a.@void.test>", PathError::Syntax(Rule::DotString, 3)),
+            (
+                b"<\"a@void.test>",
+                PathError::Syntax(Rule::QuotedString, 14),
+            ),
+            (b"<a@-x.test>", PathError::Syntax(Rule::Domain, 3)),
+            (b"<a@x-.test>", PathError::Syntax(Rule::Domain, 3)),
+            ("<a@-ü.test>".as_bytes(), PathError::Syntax(Rule::Domain, 3)),
+            ("<a@ü-.test>".as_bytes(), PathError::Syntax(Rule::Domain, 3)),
+            (b"<\xFF@void.test>", PathError::Syntax(Rule::Path, 1)),
+        ];
+        for (input, error) in cases {
+            assert_eq!(reverse_path(input, LIMIT), Err(error), "{input:?}");
+        }
+    }
+}
