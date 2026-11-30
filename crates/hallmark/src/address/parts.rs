@@ -27,7 +27,7 @@ pub(crate) struct DomainName {
     pub(crate) value: Vec<u8>,
 }
 
-/// The address in an address literal (RFC 5321 §4.1.3).
+/// The address in an address literal (RFC 5321 §4.1.3) or a domain literal (RFC 5322 §3.4.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Literal {
     /// An IPv4 address.
@@ -37,6 +37,9 @@ pub(crate) enum Literal {
     /// A General-address-literal: a Standardized-tag other than `IPv6` in any case (RFC 5234
     /// §2.3), a colon and dcontent.
     General,
+    /// A domain literal of a header address (RFC 5322 §3.4.1), whose dtext no grammar reads
+    /// further.
+    Text,
 }
 
 /// The part after the `@`.

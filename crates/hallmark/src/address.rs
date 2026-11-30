@@ -5,6 +5,7 @@
 use crate::Data;
 
 pub(crate) mod envelope;
+pub(crate) mod header;
 pub(crate) mod parts;
 
 /// A domain name as a result names it (ADS-002).
