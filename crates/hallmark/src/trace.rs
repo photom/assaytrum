@@ -426,10 +426,6 @@ impl Data {
     /// [Trace format](https://github.com/photom/hallmark/blob/main/docs/reference/trace-format.md#values):
     /// `text` when the bytes are text that I-JSON can hold, `base64url`
     /// otherwise, then `from` (TRC-007, TRC-013).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the trace recorder comes later")
-    )]
     pub(crate) fn write_json(&self, out: &mut Vec<u8>) {
         match json_text(&self.bytes) {
             Some(text) => {
@@ -481,10 +477,6 @@ fn parties(names: &[json::Json]) -> Option<Parties> {
 
 /// The bytes as a string, when I-JSON can hold them as one: UTF-8
 /// (RFC 3629) with no noncharacter (RFC 7493 §2.1).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the trace recorder comes later")
-)]
 fn json_text(bytes: &[u8]) -> Option<&str> {
     let text = core::str::from_utf8(bytes).ok()?;
     for character in text.chars() {
@@ -510,10 +502,6 @@ pub struct Parties {
 impl Parties {
     /// Appends the parties to `out` as a list, in the order `caller`, `dns`,
     /// `sender` (TRC-013).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the trace recorder comes later")
-    )]
     fn write_json(self, out: &mut Vec<u8>) {
         let parties = [
             (self.caller, "caller"),

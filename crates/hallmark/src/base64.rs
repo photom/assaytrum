@@ -2,14 +2,6 @@
 //! with their folding white space rules (HDR-007), and the base64url encoder
 //! of the trace format.
 
-// The trace recorder, which writes data values, and the DKIM and DKIM2
-// checks, which decode them, come in later changes, so only the tests use
-// this module for now.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the trace recorder and the checks come later")
-)]
-
 /// Why a base64string didn't decode (ADR 0066), with the offset of the first
 /// octet that broke the rule (PAR-001). Offsets count from the start of the
 /// base64string as written, so a caller that decodes a tag value adds the

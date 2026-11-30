@@ -170,12 +170,25 @@ impl Snapshot {
 
     /// Writes the snapshot in the fixed form of bytes.
     ///
-    /// The method takes no input, so it has no rule to check (RES-021).
+    /// The method takes no input, so it has no rule to check (RES-021, RES-029).
     ///
     /// Requirements: DNS-004, TRC-007.
-    #[cfg(doc)]
     pub fn to_bytes(&self) -> Vec<u8> {
-        unimplemented!()
+        let mut out = Vec::new();
+        out.extend_from_slice(br#"{"v":[1,0],"type":"snapshot""#);
+        // Trace format, Bytes: a member with no value is left out.
+        if !self.answers.is_empty() {
+            out.extend_from_slice(br#","answers":["#);
+            write_answers(&self.answers, &mut out);
+            out.push(b']');
+        }
+        if !self.suffixes.is_empty() {
+            out.extend_from_slice(br#","suffixes":["#);
+            write_suffixes(&self.suffixes, &mut out);
+            out.push(b']');
+        }
+        out.push(b'}');
+        out
     }
 }
 
@@ -776,6 +789,109 @@ fn in_lookup_form(name: &Data) -> bool {
     }
 }
 
+/// Appends the answers to `out`, separated by commas, each with its members in the order of
+/// Trace format, Snapshots.
+fn write_answers(answers: &[SnapshotAnswer], out: &mut Vec<u8>) {
+    for (index, answer) in answers.iter().enumerate() {
+        if index > 0 {
+            out.push(b',');
+        }
+        out.extend_from_slice(br#"{"type":""#);
+        out.extend_from_slice(keyword_of(answer.record_type).as_bytes());
+        out.extend_from_slice(br#"","name":"#);
+        answer.name.write_json(out);
+        match &answer.result {
+            StoredResult::Records(records) => {
+                out.extend_from_slice(br#","result":"records","records":["#);
+                write_records(records, out);
+                out.push(b']');
+            }
+            StoredResult::NameNotFound => out.extend_from_slice(br#","result":"nxdomain""#),
+            StoredResult::NoRecords => out.extend_from_slice(br#","result":"nodata""#),
+            StoredResult::TemporaryFailure(description) => {
+                out.extend_from_slice(br#","result":"tempfail""#);
+                write_description(description.as_ref(), out);
+            }
+        }
+        out.push(b'}');
+    }
+}
+
+/// Appends the records of an answer to `out`, separated by commas, each in the shape of its
+/// type (DNS-006).
+fn write_records(records: &[StoredRecord], out: &mut Vec<u8>) {
+    for (index, record) in records.iter().enumerate() {
+        if index > 0 {
+            out.push(b',');
+        }
+        match record {
+            StoredRecord::Txt(strings) => write_txt(strings, out),
+            // Trace format, Values: a dotted quad, or the text form of RFC 5952 §4, which the
+            // Display of Ipv6Addr writes.
+            StoredRecord::A(address) => json::write_string(&address.to_string(), out),
+            StoredRecord::Aaaa(address) => json::write_string(&address.to_string(), out),
+            StoredRecord::Mx {
+                preference,
+                exchange,
+            } => {
+                out.extend_from_slice(br#"{"preference":"#);
+                out.extend_from_slice(preference.to_string().as_bytes());
+                out.extend_from_slice(br#","exchange":"#);
+                exchange.write_json(out);
+                out.push(b'}');
+            }
+            StoredRecord::Ptr(name) => name.write_json(out),
+        }
+    }
+}
+
+/// Appends the strings of a TXT record to `out` as a list of data values, not joined (DNS-006).
+fn write_txt(strings: &[Data], out: &mut Vec<u8>) {
+    out.push(b'[');
+    for (index, string) in strings.iter().enumerate() {
+        if index > 0 {
+            out.push(b',');
+        }
+        string.write_json(out);
+    }
+    out.push(b']');
+}
+
+/// Appends the suffix answers to `out`, separated by commas, each with its members in the order
+/// of Trace format, Snapshots.
+fn write_suffixes(suffixes: &[SnapshotSuffix], out: &mut Vec<u8>) {
+    for (index, suffix) in suffixes.iter().enumerate() {
+        if index > 0 {
+            out.push(b',');
+        }
+        out.extend_from_slice(br#"{"name":"#);
+        suffix.name.write_json(out);
+        match &suffix.result {
+            StoredSuffix::Suffix { labels, list } => {
+                out.extend_from_slice(br#","result":"suffix","labels":"#);
+                out.extend_from_slice(labels.to_string().as_bytes());
+                if let Some(list) = list {
+                    out.extend_from_slice(br#","list":"#);
+                    json::write_string(list, out);
+                }
+            }
+            StoredSuffix::Unavailable(description) => {
+                out.extend_from_slice(br#","result":"unavailable""#);
+                write_description(description.as_ref(), out);
+            }
+        }
+        out.push(b'}');
+    }
+}
+
+/// Appends the member `description` to `out` when there is one.
+fn write_description(description: Option<&Data>, out: &mut Vec<u8>) {
+    if let Some(description) = description {
+        out.extend_from_slice(br#","description":"#);
+        description.write_json(out);
+    }
+}
+
 /// The offset of the value of a JSON text: the first octet after the white space of RFC 8259
 /// §2.
 fn value_start(bytes: &[u8]) -> usize {
@@ -1111,6 +1227,80 @@ mod tests {
         assert_eq!(
             snapshot(&answer("TXT", &name, rest), ""),
             Err(invalid("name"))
+        );
+    }
+
+    /// A snapshot in the fixed form of Trace format, Bytes, with every shape of answer, the TXT
+    /// record of RES-025, and both results of a suffix answer.
+    const FIXED: &str = concat!(
+        r#"{"v":[1,0],"type":"snapshot","answers":["#,
+        r#"{"type":"PTR","name":{"text":"3.2.0.192.in-addr.arpa","from":["caller"]},"result":"records","records":[{"text":"mx.void.test","from":["dns"]}]},"#,
+        r#"{"type":"A","name":{"text":"a.void.test","from":["dns"]},"result":"records","records":["192.0.2.1"]},"#,
+        r#"{"type":"AAAA","name":{"text":"a.void.test","from":["dns"]},"result":"records","records":["2001:db8::1"]},"#,
+        r#"{"type":"MX","name":{"text":"a.void.test","from":["dns"]},"result":"records","records":[{"preference":10,"exchange":{"text":"mx.void.test","from":["dns"]}}]},"#,
+        r#"{"type":"TXT","name":{"text":"a.void.test","from":["caller","sender"]},"result":"records","records":[[{"text":"v=DKIM1; k=ed25519;","from":["dns"]},{"base64url":"-_8","from":["dns"]}]]},"#,
+        r#"{"type":"TXT","name":{"text":"b.void.test","from":["dns"]},"result":"nxdomain"},"#,
+        r#"{"type":"TXT","name":{"text":"c.void.test","from":["dns"]},"result":"nodata"},"#,
+        r#"{"type":"TXT","name":{"text":"d.void.test","from":["dns"]},"result":"tempfail","description":{"text":"timeout","from":["caller"]}}"#,
+        r#"],"suffixes":["#,
+        r#"{"name":{"text":"a.b.void.test","from":["dns"]},"result":"suffix","labels":2,"list":"test-1"},"#,
+        r#"{"name":{"text":"c.void.test","from":["dns"]},"result":"unavailable","description":{"text":"no list","from":["caller"]}}"#,
+        r#"]}"#,
+    );
+
+    /// The bytes that the snapshot of `text` writes.
+    fn written(text: &str) -> String {
+        let parsed = Snapshot::parse(text.as_bytes(), &DocumentLimits::default()).unwrap();
+        String::from_utf8(parsed.to_bytes()).unwrap()
+    }
+
+    /// DNS-006: the strings of a TXT record stay apart, and the bytes FB FF, which aren't text,
+    /// go into the snapshot as base64url (RES-025). This is the snapshot half of that scenario.
+    #[test]
+    fn res_025_txt_strings_are_written_apart() {
+        let strings = vec![
+            dns("v=DKIM1; k=ed25519;"),
+            Data {
+                bytes: vec![0xFB, 0xFF],
+                ..dns("")
+            },
+        ];
+        let snapshot = Snapshot {
+            answers: vec![SnapshotAnswer {
+                record_type: QuestionType::Txt,
+                name: dns("void.test"),
+                result: StoredResult::Records(vec![StoredRecord::Txt(strings)]),
+            }],
+            suffixes: Vec::new(),
+        };
+        let record = r#""records":[[{"text":"v=DKIM1; k=ed25519;","from":["dns"]},{"base64url":"-_8","from":["dns"]}]]"#;
+        let written = String::from_utf8(snapshot.to_bytes()).unwrap();
+        assert!(written.contains(record), "{written}");
+    }
+
+    /// DNS-004 and TRC-007: a snapshot writes back in the fixed form, whatever form it was read
+    /// in (RES-029).
+    #[test]
+    fn res_029_snapshots_write_the_fixed_form() {
+        assert_eq!(written(FIXED), FIXED);
+        let loose = FIXED
+            .replacen(
+                r#"{"type":"A","name":{"text":"a.void.test","from":["dns"]},"#,
+                r#"{ "name" : {"from":["dns"], "base64url":"YS52b2lkLnRlc3Q"}, "type":"A","#,
+                1,
+            )
+            .replacen(
+                r#""from":["caller","sender"]"#,
+                r#""from":["sender","caller"]"#,
+                1,
+            )
+            .replacen(r#""suffixes":["#, "\n  \"suffixes\" : [ ", 1);
+        assert_ne!(loose, FIXED);
+        assert_eq!(written(&loose), FIXED);
+        let again = Snapshot::parse(FIXED.as_bytes(), &DocumentLimits::default()).unwrap();
+        assert_eq!(
+            Snapshot::parse(&again.to_bytes(), &DocumentLimits::default()),
+            Ok(again)
         );
     }
 }
