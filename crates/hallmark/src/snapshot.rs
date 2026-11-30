@@ -173,9 +173,8 @@ impl Snapshot {
     /// The method takes no input, so it has no rule to check (RES-021).
     ///
     /// Requirements: DNS-004, TRC-007.
-    #[cfg(doc)]
     pub fn to_bytes(&self) -> Vec<u8> {
-        unimplemented!()
+        Vec::new()
     }
 }
 
@@ -1111,6 +1110,64 @@ mod tests {
         assert_eq!(
             snapshot(&answer("TXT", &name, rest), ""),
             Err(invalid("name"))
+        );
+    }
+
+    /// A snapshot in the fixed form of Trace format, Bytes, with every shape of answer, the TXT
+    /// record of RES-025, and both results of a suffix answer.
+    const FIXED: &str = concat!(
+        r#"{"v":[1,0],"type":"snapshot","answers":["#,
+        r#"{"type":"PTR","name":{"text":"3.2.0.192.in-addr.arpa","from":["caller"]},"result":"records","records":[{"text":"mx.void.test","from":["dns"]}]},"#,
+        r#"{"type":"A","name":{"text":"a.void.test","from":["dns"]},"result":"records","records":["192.0.2.1"]},"#,
+        r#"{"type":"AAAA","name":{"text":"a.void.test","from":["dns"]},"result":"records","records":["2001:db8::1"]},"#,
+        r#"{"type":"MX","name":{"text":"a.void.test","from":["dns"]},"result":"records","records":[{"preference":10,"exchange":{"text":"mx.void.test","from":["dns"]}}]},"#,
+        r#"{"type":"TXT","name":{"text":"a.void.test","from":["caller","sender"]},"result":"records","records":[[{"text":"v=DKIM1; k=ed25519;","from":["dns"]},{"base64url":"-_8","from":["dns"]}]]},"#,
+        r#"{"type":"TXT","name":{"text":"b.void.test","from":["dns"]},"result":"nxdomain"},"#,
+        r#"{"type":"TXT","name":{"text":"c.void.test","from":["dns"]},"result":"nodata"},"#,
+        r#"{"type":"TXT","name":{"text":"d.void.test","from":["dns"]},"result":"tempfail","description":{"text":"timeout","from":["caller"]}}"#,
+        r#"],"suffixes":["#,
+        r#"{"name":{"text":"a.b.void.test","from":["dns"]},"result":"suffix","labels":2,"list":"test-1"},"#,
+        r#"{"name":{"text":"c.void.test","from":["dns"]},"result":"unavailable","description":{"text":"no list","from":["caller"]}}"#,
+        r#"]}"#,
+    );
+
+    /// The bytes that the snapshot of `text` writes.
+    fn written(text: &str) -> String {
+        let parsed = Snapshot::parse(text.as_bytes(), &DocumentLimits::default()).unwrap();
+        String::from_utf8(parsed.to_bytes()).unwrap()
+    }
+
+    /// DNS-006: the strings of a TXT record stay apart, and a string that isn't text is
+    /// base64url (RES-025). This is the snapshot half of that scenario.
+    #[test]
+    fn res_025_txt_strings_are_written_apart() {
+        let record = r#""records":[[{"text":"v=DKIM1; k=ed25519;","from":["dns"]},{"base64url":"-_8","from":["dns"]}]]"#;
+        assert!(written(FIXED).contains(record));
+    }
+
+    /// DNS-004 and TRC-007: a snapshot writes back in the fixed form, whatever form it was read
+    /// in (API-913).
+    #[test]
+    fn api_913_snapshots_write_the_fixed_form() {
+        assert_eq!(written(FIXED), FIXED);
+        let loose = FIXED
+            .replacen(
+                r#"{"type":"A","name":{"text":"a.void.test","from":["dns"]},"#,
+                r#"{ "name" : {"from":["dns"], "base64url":"YS52b2lkLnRlc3Q"}, "type":"A","#,
+                1,
+            )
+            .replacen(
+                r#""from":["caller","sender"]"#,
+                r#""from":["sender","caller"]"#,
+                1,
+            )
+            .replacen(r#""suffixes":["#, "\n  \"suffixes\" : [ ", 1);
+        assert_ne!(loose, FIXED);
+        assert_eq!(written(&loose), FIXED);
+        let again = Snapshot::parse(FIXED.as_bytes(), &DocumentLimits::default()).unwrap();
+        assert_eq!(
+            Snapshot::parse(&again.to_bytes(), &DocumentLimits::default()),
+            Ok(again)
         );
     }
 }
