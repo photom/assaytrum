@@ -237,9 +237,9 @@ pub(crate) fn count(value: &json::Json) -> Option<u64> {
     Some(number)
 }
 
-/// An offset in the trace as the errors carry it. A `usize` is at most 64
+/// An offset as a `TraceError` or a `ParseError` carries it. A `usize` is at most 64
 /// bits wide on every target that Rust supports, so the cast keeps the value.
-fn wide(offset: usize) -> u64 {
+pub(crate) fn wide(offset: usize) -> u64 {
     offset as u64
 }
 
