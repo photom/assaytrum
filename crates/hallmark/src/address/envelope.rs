@@ -1,10 +1,10 @@
 //! The envelope address parser: MAIL FROM as a Reverse-path and RCPT TO as a Forward-path
-//! (RFC 5321 §4.1.1.2, §4.1.1.3 and §4.1.2), with the UTF-8 that RFC 6531 §3.3 adds to atoms,
-//! quoted strings and domain labels (ADS-020, ADS-021).
+//! (RFC 5321 §4.1.1.2, §4.1.1.3 and §4.1.2), with address literals (§4.1.3, ADS-005) and the
+//! UTF-8 that RFC 6531 §3.3 adds to atoms, quoted strings and domain labels (ADS-020, ADS-021).
 
 #![cfg_attr(not(test), expect(dead_code, reason = "the envelope comes later"))]
 
-use crate::ip::IpRule;
+use crate::ip::{Grammar, IpError, IpRule, ipv4, ipv6};
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::ops::Range;
 
@@ -146,12 +146,14 @@ fn path(input: &[u8]) -> Result<Mailbox, PathError> {
     }
     let (local_part, after) = local_part(input, at)?;
     at = expect(input, after, b'@', Rule::Mailbox)?;
-    if input.get(at) == Some(&b'[') {
-        return Err(PathError::Syntax(Rule::AddressLiteral, at));
-    }
-    let range = domain(input, at)?;
-    let end = range.end;
-    let host = Host::Domain(range);
+    let host = if input.get(at) == Some(&b'[') {
+        address_literal(input, at)?
+    } else {
+        Host::Domain(domain(input, at)?)
+    };
+    let end = match &host {
+        Host::Domain(range) | Host::Literal(range, _) => range.end,
+    };
     let end = expect(input, end, b'>', Rule::Path)?;
     if end != input.len() {
         return Err(PathError::Syntax(Rule::Path, end));
@@ -241,6 +243,87 @@ fn domain(input: &[u8], at: usize) -> Result<Range<usize>, PathError> {
         }
         index += 1;
     }
+}
+
+/// Reads an address-literal at `at`, the `[`, and gives the host: an IPv4 address, `IPv6:` and an
+/// IPv6 address, or a General-address-literal (RFC 5321 §4.1.3). dcontent excludes `]`, so the
+/// first `]` closes the literal.
+fn address_literal(input: &[u8], at: usize) -> Result<Host, PathError> {
+    let start = at + 1;
+    let mut end = start;
+    while let Some(octet) = input.get(end) {
+        if *octet == b']' {
+            break;
+        }
+        end += 1;
+    }
+    let (Some(content), Some(b']')) = (input.get(start..end), input.get(end)) else {
+        return Err(PathError::Syntax(Rule::AddressLiteral, end));
+    };
+    let written = at..end + 1;
+    let Some((tag, rest)) = split_at_colon(content) else {
+        return match ipv4(content, Grammar::Smtp) {
+            Ok(address) => Ok(Host::Literal(written, Literal::V4(address))),
+            Err(error) => Err(ip_error(error, start)),
+        };
+    };
+    // ABNF strings match without regard to case (RFC 5234 §2.3), so `ipv6:` is the tag too. The
+    // tag "identifies the address syntax" (§4.1.3), so the text after `IPv6:` is read as IPv6-addr
+    // and a wrong address there isn't taken for a General-address-literal.
+    if !tag.eq_ignore_ascii_case(b"IPv6") {
+        general(tag, rest, start)?;
+        return Ok(Host::Literal(written, Literal::General));
+    }
+    match ipv6(rest, Grammar::Smtp) {
+        Ok(address) => Ok(Host::Literal(written, Literal::V6(address))),
+        Err(error) => Err(ip_error(error, start + tag.len() + 1)),
+    }
+}
+
+/// The text before and after the first colon of `content`, if it has one.
+fn split_at_colon(content: &[u8]) -> Option<(&[u8], &[u8])> {
+    let mut index = 0;
+    while let Some(octet) = content.get(index) {
+        if *octet == b':' {
+            return Some((content.get(..index)?, content.get(index + 1..)?));
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Checks a General-address-literal whose content starts at offset `start`: the
+/// Standardized-tag, an Ldh-str, which ends with a letter or digit, then a colon and one or more
+/// dcontent octets, %d33-90 or %d94-126 (RFC 5321 §4.1.2, §4.1.3).
+fn general(tag: &[u8], rest: &[u8], start: usize) -> Result<(), PathError> {
+    for (index, octet) in tag.iter().enumerate() {
+        if !(octet.is_ascii_alphanumeric() || *octet == b'-') {
+            return Err(PathError::Syntax(Rule::AddressLiteral, start + index));
+        }
+    }
+    match tag.last() {
+        None => return Err(PathError::Syntax(Rule::AddressLiteral, start)),
+        Some(b'-') => {
+            let hyphen = start + tag.len() - 1;
+            return Err(PathError::Syntax(Rule::AddressLiteral, hyphen));
+        }
+        Some(_) => {}
+    }
+    let content = start + tag.len() + 1;
+    if rest.is_empty() {
+        return Err(PathError::Syntax(Rule::AddressLiteral, content));
+    }
+    for (index, octet) in rest.iter().enumerate() {
+        if !((33..=90).contains(octet) || (94..=126).contains(octet)) {
+            return Err(PathError::Syntax(Rule::AddressLiteral, content + index));
+        }
+    }
+    Ok(())
+}
+
+/// The error of the IPv4 or IPv6 text that starts at offset `start` of the path.
+fn ip_error(error: IpError, start: usize) -> PathError {
+    PathError::Syntax(Rule::Ip(error.rule), start + error.at)
 }
 
 /// The offset after the octet `wanted` at `at`, or an error of `rule` there.
