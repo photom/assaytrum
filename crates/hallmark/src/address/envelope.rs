@@ -1,9 +1,11 @@
 //! The envelope address parser: MAIL FROM as a Reverse-path and RCPT TO as a Forward-path
-//! (RFC 5321 §4.1.1.2, §4.1.1.3 and §4.1.2), with the UTF-8 that RFC 6531 §3.3 adds to atoms,
-//! quoted strings and domain labels (ADS-020, ADS-021).
+//! (RFC 5321 §4.1.1.2, §4.1.1.3 and §4.1.2), with address literals (§4.1.3, ADS-005) and the
+//! UTF-8 that RFC 6531 §3.3 adds to atoms, quoted strings and domain labels (ADS-020, ADS-021).
 
 #![cfg_attr(not(test), expect(dead_code, reason = "the envelope comes later"))]
 
+use crate::ip::{Grammar, IpError, IpRule, ipv4, ipv6};
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::ops::Range;
 
 /// The characters of `atext` besides letters and digits (RFC 5322 §3.2.3).
@@ -22,8 +24,11 @@ pub(crate) enum Rule {
     QuotedString,
     /// `Domain`: a label of a domain name.
     Domain,
-    /// `address-literal`: an address literal, which the next pass reads.
+    /// `address-literal` and `General-address-literal`: the brackets, the Standardized-tag and
+    /// the dcontent octets of an address literal.
     AddressLiteral,
+    /// The IPv4 or IPv6 text inside an address literal, with the rule of the text forms it broke.
+    Ip(IpRule),
 }
 
 /// Why a path doesn't parse.
@@ -45,11 +50,25 @@ pub(crate) struct LocalPart {
     pub(crate) value: Vec<u8>,
 }
 
+/// The address in an address literal (RFC 5321 §4.1.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Literal {
+    /// An IPv4 address.
+    V4(Ipv4Addr),
+    /// An IPv6 address, after the tag `IPv6:`.
+    V6(Ipv6Addr),
+    /// A General-address-literal: a Standardized-tag other than `IPv6` in any case (RFC 5234
+    /// §2.3), a colon and dcontent.
+    General,
+}
+
 /// The part after the `@`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Host {
     /// A domain name, where the input writes it.
     Domain(Range<usize>),
+    /// An address literal, where the input writes it with its brackets, and its address.
+    Literal(Range<usize>, Literal),
 }
 
 /// A mailbox of a path (RFC 5321 §4.1.2).
@@ -128,12 +147,14 @@ fn path(input: &[u8]) -> Result<Mailbox, PathError> {
     }
     let (local_part, after) = local_part(input, at)?;
     at = expect(input, after, b'@', Rule::Mailbox)?;
-    if input.get(at) == Some(&b'[') {
-        return Err(PathError::Syntax(Rule::AddressLiteral, at));
-    }
-    let range = domain(input, at)?;
-    let end = range.end;
-    let host = Host::Domain(range);
+    let host = if input.get(at) == Some(&b'[') {
+        address_literal(input, at)?
+    } else {
+        Host::Domain(domain(input, at)?)
+    };
+    let end = match &host {
+        Host::Domain(range) | Host::Literal(range, _) => range.end,
+    };
     let end = expect(input, end, b'>', Rule::Path)?;
     if end != input.len() {
         return Err(PathError::Syntax(Rule::Path, end));
@@ -225,6 +246,87 @@ fn domain(input: &[u8], at: usize) -> Result<Range<usize>, PathError> {
     }
 }
 
+/// Reads an address-literal at `at`, the `[`, and gives the host: an IPv4 address, `IPv6:` and an
+/// IPv6 address, or a General-address-literal (RFC 5321 §4.1.3). dcontent excludes `]`, so the
+/// first `]` closes the literal.
+fn address_literal(input: &[u8], at: usize) -> Result<Host, PathError> {
+    let start = at + 1;
+    let mut end = start;
+    while let Some(octet) = input.get(end) {
+        if *octet == b']' {
+            break;
+        }
+        end += 1;
+    }
+    let (Some(content), Some(b']')) = (input.get(start..end), input.get(end)) else {
+        return Err(PathError::Syntax(Rule::AddressLiteral, end));
+    };
+    let written = at..end + 1;
+    let Some((tag, rest)) = split_at_colon(content) else {
+        return match ipv4(content, Grammar::Smtp) {
+            Ok(address) => Ok(Host::Literal(written, Literal::V4(address))),
+            Err(error) => Err(ip_error(error, start)),
+        };
+    };
+    // ABNF strings match without regard to case (RFC 5234 §2.3), so `ipv6:` is the tag too. The
+    // tag "identifies the address syntax" (§4.1.3), so the text after `IPv6:` is read as IPv6-addr
+    // and a wrong address there isn't taken for a General-address-literal.
+    if !tag.eq_ignore_ascii_case(b"IPv6") {
+        general(tag, rest, start)?;
+        return Ok(Host::Literal(written, Literal::General));
+    }
+    match ipv6(rest, Grammar::Smtp) {
+        Ok(address) => Ok(Host::Literal(written, Literal::V6(address))),
+        Err(error) => Err(ip_error(error, start + tag.len() + 1)),
+    }
+}
+
+/// The text before and after the first colon of `content`, if it has one.
+fn split_at_colon(content: &[u8]) -> Option<(&[u8], &[u8])> {
+    let mut index = 0;
+    while let Some(octet) = content.get(index) {
+        if *octet == b':' {
+            return Some((content.get(..index)?, content.get(index + 1..)?));
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Checks a General-address-literal whose content starts at offset `start`: the
+/// Standardized-tag, an Ldh-str, which ends with a letter or digit, then a colon and one or more
+/// dcontent octets, %d33-90 or %d94-126 (RFC 5321 §4.1.2, §4.1.3).
+fn general(tag: &[u8], rest: &[u8], start: usize) -> Result<(), PathError> {
+    for (index, octet) in tag.iter().enumerate() {
+        if !(octet.is_ascii_alphanumeric() || *octet == b'-') {
+            return Err(PathError::Syntax(Rule::AddressLiteral, start + index));
+        }
+    }
+    match tag.last() {
+        None => return Err(PathError::Syntax(Rule::AddressLiteral, start)),
+        Some(b'-') => {
+            let hyphen = start + tag.len() - 1;
+            return Err(PathError::Syntax(Rule::AddressLiteral, hyphen));
+        }
+        Some(_) => {}
+    }
+    let content = start + tag.len() + 1;
+    if rest.is_empty() {
+        return Err(PathError::Syntax(Rule::AddressLiteral, content));
+    }
+    for (index, octet) in rest.iter().enumerate() {
+        if !((33..=90).contains(octet) || (94..=126).contains(octet)) {
+            return Err(PathError::Syntax(Rule::AddressLiteral, content + index));
+        }
+    }
+    Ok(())
+}
+
+/// The error of the IPv4 or IPv6 text that starts at offset `start` of the path.
+fn ip_error(error: IpError, start: usize) -> PathError {
+    PathError::Syntax(Rule::Ip(error.rule), start + error.at)
+}
+
 /// The offset after the octet `wanted` at `at`, or an error of `rule` there.
 fn expect(input: &[u8], at: usize, wanted: u8, rule: Rule) -> Result<usize, PathError> {
     if input.get(at) == Some(&wanted) {
@@ -236,8 +338,11 @@ fn expect(input: &[u8], at: usize, wanted: u8, rule: Rule) -> Result<usize, Path
 
 #[cfg(test)]
 mod tests {
-    use super::{ForwardPath, Host, PathError, ReversePath, Rule, forward_path, reverse_path};
+    use super::{
+        ForwardPath, Host, Literal, PathError, ReversePath, Rule, forward_path, reverse_path,
+    };
     use crate::idna::lookup::lookup_form;
+    use crate::ip::IpRule;
 
     /// The default of `address_size`.
     const LIMIT: usize = 1024;
@@ -252,8 +357,10 @@ mod tests {
 
     /// The domain of the reverse-path `input`, as written.
     fn domain(input: &str) -> &str {
-        let Host::Domain(range) = mailbox(input).1;
-        input.get(range).unwrap()
+        match mailbox(input).1 {
+            Host::Domain(range) => input.get(range).unwrap(),
+            host => panic!("{input}: {host:?}"),
+        }
     }
 
     /// RFC 5321 §4.1.2 and §4.1.1.2: the null path, a mailbox and a source route (PATH-001 to
@@ -267,11 +374,16 @@ mod tests {
         assert_eq!(domain("<@relay.test,@two.test:a@void.test>"), "void.test");
     }
 
-    /// RFC 5321 §4.1.2 and RFC 6531 §3.3 (PATH-004, PATH-007, PATH-008).
+    /// RFC 5321 §4.1.2 and §4.1.3, and RFC 6531 §3.3 (PATH-004 to PATH-008).
     #[test]
-    fn path_004_007_008_local_parts_and_domains() {
+    fn path_004_to_008_local_parts_and_hosts() {
         let input = r#"<"Joe\,Smith"@void.test>"#;
         assert_eq!(mailbox(input).0, b"Joe,Smith");
+        let v4 = Literal::V4("192.0.2.1".parse().unwrap());
+        assert_eq!(mailbox("<a@[192.0.2.1]>").1, Host::Literal(3..14, v4));
+        let v6 = Literal::V6("2001:db8::1".parse().unwrap());
+        let host = Host::Literal(3..21, v6);
+        assert_eq!(mailbox("<a@[IPv6:2001:db8::1]>").1, host);
         assert_eq!(mailbox("<用户@void.test>").0, "用户".as_bytes());
         let written = domain("<a@例え.test>");
         assert_eq!(written, "例え.test");
@@ -329,6 +441,46 @@ mod tests {
             ("<a@-ü.test>".as_bytes(), PathError::Syntax(Rule::Domain, 3)),
             ("<a@ü-.test>".as_bytes(), PathError::Syntax(Rule::Domain, 3)),
             (b"<\xFF@void.test>", PathError::Syntax(Rule::Path, 1)),
+        ];
+        for (input, error) in cases {
+            assert_eq!(reverse_path(input, LIMIT), Err(error), "{input:?}");
+        }
+    }
+
+    /// RFC 5321 §4.1.3 and RFC 5234 §2.3: the tag `IPv6` in any case, and a general address
+    /// literal (PATH-016).
+    #[test]
+    fn path_016_tags() {
+        let v6 = Literal::V6("2001:db8::1".parse().unwrap());
+        let host = Host::Literal(3..21, v6);
+        assert_eq!(mailbox("<a@[ipv6:2001:db8::1]>").1, host);
+        let general = Host::Literal(3..16, Literal::General);
+        assert_eq!(mailbox("<a@[x-new:a.b=c]>").1, general);
+    }
+
+    /// RFC 5321 §4.1.2 and §4.1.3: address literals that don't parse (PATH-017).
+    #[test]
+    fn path_017_malformed_address_literals() {
+        let cases: [(&[u8], PathError); 10] = [
+            (
+                b"<a@[192.0.2.256]>",
+                PathError::Syntax(Rule::Ip(IpRule::Number), 12),
+            ),
+            (
+                b"<a@[IPv6:2001:db8::1::2]>",
+                PathError::Syntax(Rule::Ip(IpRule::Ipv6), 20),
+            ),
+            (b"<a@[]>", PathError::Syntax(Rule::Ip(IpRule::Ipv4), 4)),
+            (
+                b"<a@[192.0.2.1>",
+                PathError::Syntax(Rule::AddressLiteral, 14),
+            ),
+            (b"<a@[x_y:abc]>", PathError::Syntax(Rule::AddressLiteral, 5)),
+            (b"<a@[x-:abc]>", PathError::Syntax(Rule::AddressLiteral, 5)),
+            (b"<a@[:abc]>", PathError::Syntax(Rule::AddressLiteral, 4)),
+            (b"<a@[x:]>", PathError::Syntax(Rule::AddressLiteral, 6)),
+            (b"<a@[x:a\\b]>", PathError::Syntax(Rule::AddressLiteral, 7)),
+            (b"<a@[192.0.2.1]x>", PathError::Syntax(Rule::Path, 14)),
         ];
         for (input, error) in cases {
             assert_eq!(reverse_path(input, LIMIT), Err(error), "{input:?}");
