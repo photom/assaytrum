@@ -1,5 +1,5 @@
-//! The parts that both address parsers return: a local part, and a domain name or an address
-//! literal (ADS-001).
+//! The parts that both address parsers return: a local part, and a domain name, an address
+//! literal or a domain literal (ADS-001).
 
 #![cfg_attr(not(test), expect(dead_code, reason = "the checks come later"))]
 
@@ -11,8 +11,9 @@ use std::ops::Range;
 pub(crate) struct LocalPart {
     /// Where the input writes it.
     pub(crate) written: Range<usize>,
-    /// The value: without the quotes and the backslash of each quoted pair, and without the
-    /// comments and folding white space of an obsolete local part (RFC 5322 §4.4).
+    /// The value: without the quotes, the backslash of each quoted pair and the CRLF of each fold
+    /// in a quoted string, and without the comments and folding white space of an obsolete local
+    /// part (RFC 5322 §3.2.4, §4.4).
     pub(crate) value: Vec<u8>,
 }
 
@@ -27,7 +28,7 @@ pub(crate) struct DomainName {
     pub(crate) value: Vec<u8>,
 }
 
-/// The address in an address literal (RFC 5321 §4.1.3).
+/// What an address literal (RFC 5321 §4.1.3) or a domain literal (RFC 5322 §3.4.1) holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Literal {
     /// An IPv4 address.
@@ -37,6 +38,9 @@ pub(crate) enum Literal {
     /// A General-address-literal: a Standardized-tag other than `IPv6` in any case (RFC 5234
     /// §2.3), a colon and dcontent.
     General,
+    /// A domain literal of a header address (RFC 5322 §3.4.1), whose dtext no grammar reads
+    /// further.
+    Text,
 }
 
 /// The part after the `@`.
@@ -44,6 +48,7 @@ pub(crate) enum Literal {
 pub(crate) enum Host {
     /// A domain name.
     Domain(DomainName),
-    /// An address literal, where the input writes it with its brackets, and its address.
+    /// An address literal or a domain literal, where the input writes it with its brackets, and
+    /// what it holds.
     Literal(Range<usize>, Literal),
 }
