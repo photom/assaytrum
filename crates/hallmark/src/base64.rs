@@ -181,6 +181,54 @@ pub(crate) fn encode_url_unpadded(bytes: &[u8], out: &mut Vec<u8>) {
     }
 }
 
+/// Decodes `text`, base64url without padding in the canonical form that
+/// [`encode_url_unpadded`] writes (RFC 4648 §5, §3.2, §3.5). `None` for a
+/// symbol outside the alphabet, a last group of one symbol, or pad bits that
+/// aren't zero.
+pub(crate) fn decode_url_unpadded(text: &[u8]) -> Option<Vec<u8>> {
+    let mut octets = Vec::with_capacity(text.len() / 4 * 3 + 2);
+    let mut bits: u32 = 0;
+    let mut filled = 0;
+    for symbol in text {
+        bits = (bits << 6) | u32::from(url_value(*symbol)?);
+        filled += 1;
+        if filled == 4 {
+            let [_, first, second, third] = bits.to_be_bytes();
+            octets.extend_from_slice(&[first, second, third]);
+            bits = 0;
+            filled = 0;
+        }
+    }
+    // RFC 4648 §4: a last group of two or three symbols holds one or two octets, and its pad
+    // bits are zero (§3.5). One symbol holds less than an octet.
+    match filled {
+        0 => {}
+        2 if bits & 0x0F == 0 => {
+            let [_, _, _, first] = (bits >> 4).to_be_bytes();
+            octets.push(first);
+        }
+        3 if bits & 0x03 == 0 => {
+            let [_, _, first, second] = (bits >> 2).to_be_bytes();
+            octets.extend_from_slice(&[first, second]);
+        }
+        _ => return None,
+    }
+    Some(octets)
+}
+
+/// The six-bit value of a symbol of the base64url alphabet (RFC 4648 §5,
+/// Table 2), or `None` for any other octet.
+fn url_value(symbol: u8) -> Option<u8> {
+    match symbol {
+        b'A'..=b'Z' => Some(symbol - b'A'),
+        b'a'..=b'z' => Some(symbol - b'a' + 26),
+        b'0'..=b'9' => Some(symbol - b'0' + 52),
+        b'-' => Some(62),
+        b'_' => Some(63),
+        _ => None,
+    }
+}
+
 /// The symbol of a six-bit value in the base64url alphabet (RFC 4648 §5,
 /// Table 2).
 fn url_symbol(value: u8) -> u8 {

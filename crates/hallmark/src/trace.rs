@@ -398,6 +398,31 @@ pub struct Data {
 }
 
 impl Data {
+    /// Reads a data value of the trace format: exactly one of `text` and
+    /// `base64url`, and `from` (TRC-007, TRC-013). Members it doesn't know
+    /// are ignored (Trace format, Versions). `None` for any other shape. The
+    /// fixed form of Trace format, Bytes binds the writer, so a value read in
+    /// another form, such as `base64url` for text, is written back in the
+    /// fixed form.
+    #[cfg_attr(not(test), expect(dead_code, reason = "Snapshot::parse comes next"))]
+    pub(crate) fn from_json(value: &json::Json) -> Option<Data> {
+        let json::Json::Object(members) = value else {
+            return None;
+        };
+        let bytes = match (member(members, "text"), member(members, "base64url")) {
+            (Some(json::Json::String(text)), None) => text.as_bytes().to_vec(),
+            (None, Some(json::Json::String(encoded))) => {
+                base64::decode_url_unpadded(encoded.as_bytes())?
+            }
+            _ => return None,
+        };
+        let Some(json::Json::Array(names)) = member(members, "from") else {
+            return None;
+        };
+        let from = parties(names)?;
+        Some(Data { bytes, from })
+    }
+
     /// Appends the value to `out` in the fixed form of
     /// [Trace format](https://github.com/photom/hallmark/blob/main/docs/reference/trace-format.md#values):
     /// `text` when the bytes are text that I-JSON can hold, `base64url`
@@ -422,6 +447,37 @@ impl Data {
         self.from.write_json(out);
         out.push(b'}');
     }
+}
+
+/// The parties that the keywords of a `from` member name, each once and at
+/// least one (TRC-013), or `None` for any other list. A minor version may
+/// add codes, outcomes, parameters, members and slots, but no party (Trace
+/// format, Versions), so an unknown keyword makes the value unreadable.
+fn parties(names: &[json::Json]) -> Option<Parties> {
+    let mut parties = Parties {
+        caller: false,
+        dns: false,
+        sender: false,
+    };
+    for name in names {
+        let json::Json::String(name) = name else {
+            return None;
+        };
+        let party = match name.as_str() {
+            "caller" => &mut parties.caller,
+            "dns" => &mut parties.dns,
+            "sender" => &mut parties.sender,
+            _ => return None,
+        };
+        if *party {
+            return None;
+        }
+        *party = true;
+    }
+    if names.is_empty() {
+        return None;
+    }
+    Some(parties)
 }
 
 /// The bytes as a string, when I-JSON can hold them as one: UTF-8
@@ -635,6 +691,71 @@ mod tests {
         let mut out = Vec::new();
         data.write_json(&mut out);
         String::from_utf8(out).unwrap()
+    }
+
+    /// The data value that the JSON text `text` holds.
+    fn read(text: &str) -> Option<Data> {
+        Data::from_json(&crate::json::read(text.as_bytes(), 4).unwrap())
+    }
+
+    /// TRC-007, TRC-013 and RFC 4648 §5: data values as text and base64url, the parties, an
+    /// unknown member, and the values that STEP-051 to STEP-053 write (STEP-094).
+    #[test]
+    fn step_094_data_values_read_back() {
+        let sender = Parties {
+            caller: false,
+            dns: false,
+            sender: true,
+        };
+        let dns = Parties {
+            caller: false,
+            dns: true,
+            sender: false,
+        };
+        let all = Parties {
+            caller: true,
+            dns: true,
+            sender: true,
+        };
+        let quote = read(r#"{"text":"a\"b","from":["sender"]}"#).unwrap();
+        assert_eq!((quote.bytes, quote.from), (b"a\"b".to_vec(), sender));
+        let binary = read(r#"{"base64url":"-_8","from":["dns"]}"#).unwrap();
+        assert_eq!((binary.bytes, binary.from), (vec![0xFB, 0xFF], dns));
+        let one = read(r#"{"base64url":"_w","from":["dns"]}"#).unwrap();
+        assert_eq!(one.bytes, [0xFF]);
+        let x = read(r#"{"from":["caller","dns","sender"],"text":"x","note":1}"#).unwrap();
+        assert_eq!((x.bytes, x.from), (b"x".to_vec(), all));
+        for bytes in [&b"a\"b\\c\x1f\t\xc3\xa9/"[..], b"\xFB\xFF", b"\xEF\xBF\xBF"] {
+            let data = Data {
+                bytes: bytes.to_vec(),
+                from: sender,
+            };
+            assert_eq!(read(&written(bytes)), Some(data), "{bytes:?}");
+        }
+    }
+
+    /// TRC-007, TRC-013 and RFC 4648 §3.5 and §5: data values of other shapes (STEP-095).
+    #[test]
+    fn step_095_malformed_data_values() {
+        let texts = [
+            r#"{"text":"x","base64url":"eA","from":["dns"]}"#,
+            r#"{"from":["dns"]}"#,
+            r#"{"text":"x","from":[]}"#,
+            r#"{"text":"x","from":["relay"]}"#,
+            r#"{"text":"x","from":["dns","dns"]}"#,
+            r#"{"text":1,"from":["dns"]}"#,
+            r#"{"base64url":"-_9","from":["dns"]}"#,
+            r#"{"base64url":"A","from":["dns"]}"#,
+            r#"{"base64url":"a+b","from":["dns"]}"#,
+            r#"{"base64url":"_x","from":["dns"]}"#,
+            r#"{"text":"x"}"#,
+            r#"{"text":"x","from":"dns"}"#,
+            r#"{"text":"x","from":[1]}"#,
+            r#""x""#,
+        ];
+        for text in texts {
+            assert_eq!(read(text), None, "{text}");
+        }
     }
 
     #[test]
