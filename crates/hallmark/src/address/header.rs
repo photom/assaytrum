@@ -1,10 +1,12 @@
-//! The header address parser: the addr-spec of RFC 5322 §3.4.1, with comments and folding white
-//! space (§3.2.2), quoted strings (§3.2.4), domain literals, the obsolete local part and domain
-//! of §4.4, and the UTF-8 of RFC 6532 §3.2 (ADS-010).
+//! The header address parser: address lists with groups (RFC 5322 §3.4, RFC 6854), mailboxes
+//! with raw display names (ADS-011), the addr-spec of §3.4.1 with comments and folding white
+//! space (§3.2.2), quoted strings (§3.2.4), domain literals, the obsolete forms of §4.4, and the
+//! UTF-8 of RFC 6532 §3.2 (ADS-010).
 
 #![cfg_attr(not(test), expect(dead_code, reason = "the From field comes later"))]
 
 use super::parts::{DomainName, Host, Literal, LocalPart};
+use std::ops::Range;
 
 /// The characters of `atext` besides letters and digits (RFC 5322 §3.2.3).
 const ATEXT: &[u8] = b"!#$%&'*+-/=?^_`{|}~";
@@ -26,6 +28,14 @@ pub(crate) enum Rule {
     Domain,
     /// `domain-literal`: an octet a domain literal can't hold, or one without its `]`.
     DomainLiteral,
+    /// `address-list`: no address, or a comma or `;` missing or out of place.
+    AddressList,
+    /// `group`: a group without its `;`, or one inside another.
+    Group,
+    /// `mailbox`: a display name followed by neither `<` nor `:`.
+    Mailbox,
+    /// `angle-addr` and `obs-route`: an angle-addr without its `>`, or a route out of order.
+    AngleAddr,
 }
 
 /// Why an address doesn't parse.
@@ -36,6 +46,43 @@ pub(crate) enum AddressError {
     /// Comments nest deeper than `comment_depth` (HDR-011, SAF-002), with the offset of the `(`
     /// that crosses it.
     CommentDepth(usize),
+    /// The list holds more mailboxes than `mailboxes` (SAF-002), with the offset of the first
+    /// mailbox past the limit.
+    Mailboxes(usize),
+    /// A mailbox, display name included, is longer than `address_size` (ADS-007, SAF-002), with
+    /// the offset of the first octet past the limit.
+    TooLong(usize),
+}
+
+/// The limits of SAF-002 that an address list meets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ListLimits {
+    /// `comment_depth`.
+    pub(crate) comment_depth: usize,
+    /// `mailboxes`.
+    pub(crate) mailboxes: usize,
+    /// `address_size`.
+    pub(crate) address_size: usize,
+}
+
+/// A mailbox of an address list (RFC 5322 §3.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Mailbox {
+    /// Where the input writes the display name, raw (ADS-011), if the mailbox has one.
+    pub(crate) display_name: Option<Range<usize>>,
+    /// The addr-spec.
+    pub(crate) addr_spec: AddrSpec,
+    /// The index in `AddressList::groups` of the group that holds the mailbox (RFC 6854).
+    pub(crate) group: Option<usize>,
+}
+
+/// The mailboxes of an address list in order, and its groups (ADS-010).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AddressList {
+    /// The mailboxes.
+    pub(crate) mailboxes: Vec<Mailbox>,
+    /// Where the input writes the display name of each group.
+    pub(crate) groups: Vec<Range<usize>>,
 }
 
 /// An addr-spec: a local part and a domain or domain literal (RFC 5322 §3.4.1).
@@ -45,6 +92,13 @@ pub(crate) struct AddrSpec {
     pub(crate) local_part: LocalPart,
     /// The domain or domain literal.
     pub(crate) host: Host,
+}
+
+/// Reads all of `input`, a From field value, as an address list (RFC 5322 §3.4, §3.6.2, RFC 6854
+/// §2.1).
+pub(crate) fn address_list(input: &[u8], limits: &ListLimits) -> Result<AddressList, AddressError> {
+    let _ = (input, limits);
+    Err(AddressError::Syntax(Rule::AddressList, 0))
 }
 
 /// Reads all of `input` as an addr-spec with the CFWS around it. `depth` is `comment_depth`.
@@ -257,12 +311,39 @@ fn text(octet: u8, excluded: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{AddrSpec, AddressError, Rule, addr_spec};
+    use super::{AddrSpec, AddressError, AddressList, ListLimits, Rule, addr_spec, address_list};
     use crate::address::parts::{DomainName, Host, Literal, LocalPart};
     use std::ops::Range;
 
     /// The default of `comment_depth`.
     const DEPTH: usize = 16;
+
+    /// The defaults of `comment_depth`, `mailboxes` and `address_size`.
+    const LIMITS: ListLimits = ListLimits {
+        comment_depth: DEPTH,
+        mailboxes: 64,
+        address_size: 1024,
+    };
+
+    /// The address list that `input` holds.
+    fn list(input: &str) -> AddressList {
+        address_list(input.as_bytes(), &LIMITS).unwrap()
+    }
+
+    /// Each mailbox of the list in `input` as its local part and domain values, or its literal as
+    /// written.
+    fn specs(input: &str) -> Vec<String> {
+        let mut specs = Vec::new();
+        for mailbox in list(input).mailboxes {
+            let local = String::from_utf8(mailbox.addr_spec.local_part.value).unwrap();
+            let host = match mailbox.addr_spec.host {
+                Host::Domain(name) => String::from_utf8(name.value).unwrap(),
+                Host::Literal(range, _) => input.get(range).unwrap().to_string(),
+            };
+            specs.push(format!("{local}@{host}"));
+        }
+        specs
+    }
 
     /// The addr-spec that `input` holds.
     fn parse(input: &str) -> AddrSpec {
@@ -375,6 +456,125 @@ mod tests {
         ];
         for (input, error) in cases {
             assert_eq!(addr_spec(input, DEPTH), Err(error), "{input:?}");
+        }
+    }
+
+    /// RFC 5322 §3.4 and ADS-011: display names kept as written, encoded words included
+    /// (ADDR-001, ADDR-002, ADDR-011).
+    #[test]
+    fn addr_001_002_011_display_names() {
+        let input = r#""Joe Q. Public" <john.q.public@void.test>"#;
+        assert_eq!(list(input).mailboxes[0].display_name, Some(0..15));
+        assert_eq!(specs(input), ["john.q.public@void.test"]);
+        assert_eq!(list("jdoe@void.test").mailboxes[0].display_name, None);
+        let input = "=?UTF-8?B?w6k=?= <a@void.test>";
+        assert_eq!(list(input).mailboxes[0].display_name, Some(0..16));
+        assert_eq!(specs(input), ["a@void.test"]);
+    }
+
+    /// RFC 5322 §3.2.2 and §4.4: comments around a mailbox, and an obsolete route that the
+    /// parser ignores (ADDR-003, ADDR-008).
+    #[test]
+    fn addr_003_008_comments_and_route() {
+        let input = r"Pete(A nice \) chap) <pete(his account)@silly.test(his host)>";
+        assert_eq!(list(input).mailboxes[0].display_name, Some(0..4));
+        assert_eq!(specs(input), ["pete@silly.test"]);
+        let input = "Mary Smith <@node.test:mary@void.test>";
+        assert_eq!(list(input).mailboxes[0].display_name, Some(0..10));
+        assert_eq!(specs(input), ["mary@void.test"]);
+    }
+
+    /// RFC 6854 §2.1 and RFC 5322 §3.4: a group with two mailboxes, and an empty group
+    /// (ADDR-005, ADDR-006). This is the parsing half of those scenarios.
+    #[test]
+    fn addr_005_006_groups() {
+        let input = "A Group:Ed Jones <c@a.test>,joe@where.test;";
+        let parsed = list(input);
+        assert_eq!(parsed.groups.len(), 1);
+        assert_eq!(parsed.groups[0], 0..7);
+        assert_eq!(parsed.mailboxes[0].display_name, Some(8..16));
+        assert_eq!(parsed.mailboxes[0].group, Some(0));
+        assert_eq!(parsed.mailboxes[1].group, Some(0));
+        assert_eq!(specs(input), ["c@a.test", "joe@where.test"]);
+        let parsed = list("Undisclosed recipients:;");
+        assert_eq!(parsed.groups.len(), 1);
+        assert_eq!(parsed.groups[0], 0..22);
+        assert!(parsed.mailboxes.is_empty());
+    }
+
+    /// RFC 5322 §3.4 and §4.4: two mailboxes, empty members, and a domain literal beside a
+    /// domain (ADDR-007, ADDR-010, ADDR-021). This is the parsing half of those scenarios.
+    #[test]
+    fn addr_007_010_021_lists() {
+        assert_eq!(
+            specs("a@void.test, b@void.test"),
+            ["a@void.test", "b@void.test"]
+        );
+        assert_eq!(specs(", a@void.test,"), ["a@void.test"]);
+        let input = "a@[192.0.2.1], b@void.test";
+        assert_eq!(specs(input), ["a@[192.0.2.1]", "b@void.test"]);
+        let literal = Host::Literal(2..13, Literal::Text);
+        assert_eq!(list(input).mailboxes[0].addr_spec.host, literal);
+    }
+
+    /// RFC 5322 §3.4: an angle-addr without its `>` (ADDR-013). This is the parsing half of
+    /// that scenario.
+    #[test]
+    fn addr_013_unclosed_angle_addr() {
+        let error = AddressError::Syntax(Rule::AngleAddr, 12);
+        assert_eq!(address_list(b"<a@void.test", &LIMITS), Err(error));
+    }
+
+    /// SAF-002 and ADS-007: the `mailboxes` and `address_size` limits (ADDR-022).
+    #[test]
+    fn addr_022_limits() {
+        let two = ListLimits {
+            mailboxes: 2,
+            ..LIMITS
+        };
+        let input = b"a@void.test, b@void.test, c@void.test";
+        assert_eq!(address_list(input, &two), Err(AddressError::Mailboxes(26)));
+        let at_limit = ListLimits {
+            address_size: 17,
+            ..LIMITS
+        };
+        assert!(address_list(b"Joe <a@void.test>", &at_limit).is_ok());
+        let past = ListLimits {
+            address_size: 16,
+            ..LIMITS
+        };
+        let error = AddressError::TooLong(16);
+        assert_eq!(address_list(b"Joe <a@void.test>", &past), Err(error));
+    }
+
+    /// RFC 5322 §3.4 and §4.4, and RFC 6854 §2.1: address lists that don't parse (ADDR-023).
+    #[test]
+    fn addr_023_list_errors() {
+        let cases: [(&[u8], AddressError); 9] = [
+            (
+                b"a@void.test b@void.test",
+                AddressError::Syntax(Rule::AddressList, 12),
+            ),
+            (b"G:a@void.test", AddressError::Syntax(Rule::Group, 13)),
+            (b"G:H:a@void.test;", AddressError::Syntax(Rule::Group, 3)),
+            (b"", AddressError::Syntax(Rule::AddressList, 0)),
+            (b"a@void.test;", AddressError::Syntax(Rule::AddressList, 11)),
+            (
+                b"john smith@void.test",
+                AddressError::Syntax(Rule::AddrSpec, 5),
+            ),
+            (
+                b"Joe <a@void.test",
+                AddressError::Syntax(Rule::AngleAddr, 16),
+            ),
+            (
+                b"<@a.test@b.test:c@void.test>",
+                AddressError::Syntax(Rule::AngleAddr, 8),
+            ),
+            (b"Joe;", AddressError::Syntax(Rule::Mailbox, 3)),
+        ];
+        for (input, error) in cases {
+            assert_eq!(address_list(input, &LIMITS), Err(error), "{input:?}");
         }
     }
 }
