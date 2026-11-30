@@ -4,7 +4,10 @@
 
 #![cfg_attr(not(test), expect(dead_code, reason = "the From field comes later"))]
 
-use super::parts::{Host, LocalPart};
+use super::parts::{DomainName, Host, Literal, LocalPart};
+
+/// The characters of `atext` besides letters and digits (RFC 5322 §3.2.3).
+const ATEXT: &[u8] = b"!#$%&'*+-/=?^_`{|}~";
 
 /// A rule of RFC 5322 or RFC 6532 that an address broke.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,8 +49,210 @@ pub(crate) struct AddrSpec {
 
 /// Reads all of `input` as an addr-spec with the CFWS around it. `depth` is `comment_depth`.
 pub(crate) fn addr_spec(input: &[u8], depth: usize) -> Result<AddrSpec, AddressError> {
-    let _ = (input, depth);
-    Err(AddressError::Syntax(Rule::AddrSpec, 0))
+    if let Err(error) = std::str::from_utf8(input) {
+        return Err(AddressError::Syntax(Rule::Utf8, error.valid_up_to()));
+    }
+    let (local_part, at) = local_part(input, 0, depth)?;
+    if input.get(at) != Some(&b'@') {
+        return Err(AddressError::Syntax(Rule::AddrSpec, at));
+    }
+    let (host, end) = domain(input, at + 1, depth)?;
+    if end != input.len() {
+        return Err(AddressError::Syntax(Rule::AddrSpec, end));
+    }
+    Ok(AddrSpec { local_part, host })
+}
+
+/// Reads a local-part at `at`, `word *("." word)` with CFWS around each word (§3.4.1, §4.4),
+/// and gives it and the offset after the CFWS that follows it.
+fn local_part(input: &[u8], at: usize, depth: usize) -> Result<(LocalPart, usize), AddressError> {
+    let start = cfws(input, at, depth)?;
+    let mut value = Vec::new();
+    let mut index = start;
+    loop {
+        let end = word(input, index, &mut value)?;
+        let after = cfws(input, end, depth)?;
+        if input.get(after) != Some(&b'.') {
+            return Ok((
+                LocalPart {
+                    written: start..end,
+                    value,
+                },
+                after,
+            ));
+        }
+        value.push(b'.');
+        index = cfws(input, after + 1, depth)?;
+    }
+}
+
+/// Reads a word at `at`, an atom's text or a quoted string, adds its value to `value`, and gives
+/// the offset after it.
+fn word(input: &[u8], at: usize, value: &mut Vec<u8>) -> Result<usize, AddressError> {
+    if input.get(at) == Some(&b'"') {
+        return quoted_string(input, at, value);
+    }
+    let end = atext(input, at);
+    match input.get(at..end) {
+        Some(text) if !text.is_empty() => {
+            value.extend_from_slice(text);
+            Ok(end)
+        }
+        _ => Err(AddressError::Syntax(Rule::LocalPart, at)),
+    }
+}
+
+/// Reads a domain at `at`: a domain literal, or `atom *("." atom)` with CFWS around each atom
+/// (§3.4.1, §4.4). Gives it and the offset after the CFWS that follows it.
+fn domain(input: &[u8], at: usize, depth: usize) -> Result<(Host, usize), AddressError> {
+    let start = cfws(input, at, depth)?;
+    if input.get(start) == Some(&b'[') {
+        let end = domain_literal(input, start)?;
+        let after = cfws(input, end, depth)?;
+        return Ok((Host::Literal(start..end, Literal::Text), after));
+    }
+    let mut value = Vec::new();
+    let mut index = start;
+    loop {
+        let end = atext(input, index);
+        match input.get(index..end) {
+            Some(text) if !text.is_empty() => value.extend_from_slice(text),
+            _ => return Err(AddressError::Syntax(Rule::Domain, index)),
+        }
+        let after = cfws(input, end, depth)?;
+        if input.get(after) != Some(&b'.') {
+            let name = DomainName {
+                written: start..end,
+                value,
+            };
+            return Ok((Host::Domain(name), after));
+        }
+        value.push(b'.');
+        index = cfws(input, after + 1, depth)?;
+    }
+}
+
+/// The offset after the run of atext at `at` (RFC 5322 §3.2.3, RFC 6532 §3.2).
+fn atext(input: &[u8], at: usize) -> usize {
+    let mut index = at;
+    while let Some(octet) = input.get(index) {
+        if !(octet.is_ascii_alphanumeric() || ATEXT.contains(octet) || *octet >= 128) {
+            break;
+        }
+        index += 1;
+    }
+    index
+}
+
+/// Reads a quoted string at `at`, the opening quote, adds its value to `value`, and gives the
+/// offset after the closing quote. The value leaves out the quotes, the backslash of each quoted
+/// pair and the CRLF of each fold (§3.2.4).
+fn quoted_string(input: &[u8], at: usize, value: &mut Vec<u8>) -> Result<usize, AddressError> {
+    let mut index = at + 1;
+    loop {
+        match input.get(index) {
+            Some(b'"') => return Ok(index + 1),
+            Some(b'\\') => {
+                index = quoted_pair(input, index, Rule::QuotedString)?;
+                if let Some(octet) = input.get(index - 1) {
+                    value.push(*octet);
+                }
+            }
+            Some(b'\r') if fold(input, index) => index += 2,
+            Some(octet) if text(*octet, b"\"\\") || wsp(*octet) => {
+                value.push(*octet);
+                index += 1;
+            }
+            _ => return Err(AddressError::Syntax(Rule::QuotedString, index)),
+        }
+    }
+}
+
+/// Reads a domain literal at `at`, the `[`, and gives the offset after its `]`: dtext, quoted
+/// pairs and folding white space (§3.4.1, §4.4).
+fn domain_literal(input: &[u8], at: usize) -> Result<usize, AddressError> {
+    let mut index = at + 1;
+    loop {
+        match input.get(index) {
+            Some(b']') => return Ok(index + 1),
+            Some(b'\\') => index = quoted_pair(input, index, Rule::DomainLiteral)?,
+            Some(b'\r') if fold(input, index) => index += 2,
+            Some(octet) if text(*octet, b"[]\\") || wsp(*octet) => index += 1,
+            _ => return Err(AddressError::Syntax(Rule::DomainLiteral, index)),
+        }
+    }
+}
+
+/// The offset after the CFWS at `at`, if any: white space, folds and comments (§3.2.2).
+fn cfws(input: &[u8], at: usize, depth: usize) -> Result<usize, AddressError> {
+    let mut index = at;
+    loop {
+        match input.get(index) {
+            Some(b' ' | b'\t') => index += 1,
+            Some(b'\r') if fold(input, index) => index += 2,
+            Some(b'(') => index = comment(input, index, depth)?,
+            _ => return Ok(index),
+        }
+    }
+}
+
+/// Reads a comment at `at`, the `(`, with the comments nested in it, and gives the offset after
+/// its `)`. A counter keeps the nesting, so the parser needs no recursion (PAR-005).
+fn comment(input: &[u8], at: usize, depth: usize) -> Result<usize, AddressError> {
+    let mut level: usize = 0;
+    let mut index = at;
+    loop {
+        match input.get(index) {
+            Some(b'(') => {
+                level += 1;
+                if level > depth {
+                    return Err(AddressError::CommentDepth(index));
+                }
+                index += 1;
+            }
+            Some(b')') => {
+                level = level.saturating_sub(1);
+                index += 1;
+                if level == 0 {
+                    return Ok(index);
+                }
+            }
+            Some(b'\\') => index = quoted_pair(input, index, Rule::Comment)?,
+            Some(b'\r') if fold(input, index) => index += 2,
+            Some(octet) if text(*octet, b"()\\") || wsp(*octet) => index += 1,
+            _ => return Err(AddressError::Syntax(Rule::Comment, index)),
+        }
+    }
+}
+
+/// The offset after the quoted pair at `at`, the backslash: any octet may follow it (§3.2.1,
+/// §4.1, RFC 6532 §3.2). With none, the error of `rule` points at the end of the input.
+fn quoted_pair(input: &[u8], at: usize, rule: Rule) -> Result<usize, AddressError> {
+    if at + 1 < input.len() {
+        Ok(at + 2)
+    } else {
+        Err(AddressError::Syntax(rule, at + 1))
+    }
+}
+
+/// Whether a fold starts at `at`: CRLF followed by WSP (§3.2.2). The WSP stays in the input.
+fn fold(input: &[u8], at: usize) -> bool {
+    match input.get(at..at + 3) {
+        Some([b'\r', b'\n', next]) => wsp(*next),
+        _ => false,
+    }
+}
+
+/// Whether `octet` is WSP.
+fn wsp(octet: u8) -> bool {
+    octet == b' ' || octet == b'\t'
+}
+
+/// Whether `octet` is ctext, qtext or dtext, the text of a comment, a quoted string or a domain
+/// literal: printable ASCII other than `excluded`, obs-NO-WS-CTL (§4.1, §4.4) and octets beyond
+/// ASCII (RFC 6532 §3.2).
+fn text(octet: u8, excluded: &[u8]) -> bool {
+    matches!(octet, 1..=8 | 11 | 12 | 14..=31 | 33..=255) && !excluded.contains(&octet)
 }
 
 #[cfg(test)]
@@ -146,7 +351,7 @@ mod tests {
     /// RFC 5322 §3.4.1 and RFC 6532 §3.2: addresses that don't parse (ADDR-019).
     #[test]
     fn addr_019_errors() {
-        let cases: [(&[u8], AddressError); 11] = [
+        let cases: [(&[u8], AddressError); 14] = [
             (b"@void.test", AddressError::Syntax(Rule::LocalPart, 0)),
             (b"a.@void.test", AddressError::Syntax(Rule::LocalPart, 2)),
             (b"a@", AddressError::Syntax(Rule::Domain, 2)),
@@ -164,6 +369,9 @@ mod tests {
             ),
             (b"a@void.test\n", AddressError::Syntax(Rule::AddrSpec, 11)),
             (b"\xFF@void.test", AddressError::Syntax(Rule::Utf8, 0)),
+            (b"\"a\\", AddressError::Syntax(Rule::QuotedString, 3)),
+            (b"a@[\\", AddressError::Syntax(Rule::DomainLiteral, 4)),
+            (b"(\\", AddressError::Syntax(Rule::Comment, 2)),
         ];
         for (input, error) in cases {
             assert_eq!(addr_spec(input, DEPTH), Err(error), "{input:?}");
