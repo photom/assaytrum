@@ -32,7 +32,7 @@ pub(crate) enum Rule {
     AddressList,
     /// `group`: a group without its `;`, or one inside another.
     Group,
-    /// `mailbox`: a display name followed by neither `<` nor `:`.
+    /// `mailbox`: a member that is neither a mailbox nor the start of a group.
     Mailbox,
     /// `angle-addr` and `obs-route`: an angle-addr without its `>`, or a route out of order.
     AngleAddr,
@@ -49,8 +49,8 @@ pub(crate) enum AddressError {
     /// The list holds more mailboxes than `mailboxes` (SAF-002), with the offset of the first
     /// mailbox past the limit.
     Mailboxes(usize),
-    /// A mailbox, display name included, is longer than `address_size` (ADS-007, SAF-002), with
-    /// the offset of the first octet past the limit.
+    /// The address of a mailbox, its local part value, `@` and domain value, is longer than
+    /// `address_size` (ADS-007, SAF-002), with the offset where its addr-spec starts.
     TooLong(usize),
 }
 
@@ -97,8 +97,159 @@ pub(crate) struct AddrSpec {
 /// Reads all of `input`, a From field value, as an address list (RFC 5322 §3.4, §3.6.2, RFC 6854
 /// §2.1).
 pub(crate) fn address_list(input: &[u8], limits: &ListLimits) -> Result<AddressList, AddressError> {
-    let _ = (input, limits);
-    Err(AddressError::Syntax(Rule::AddressList, 0))
+    if let Err(error) = std::str::from_utf8(input) {
+        return Err(AddressError::Syntax(Rule::Utf8, error.valid_up_to()));
+    }
+    let mut list = AddressList {
+        mailboxes: Vec::new(),
+        groups: Vec::new(),
+    };
+    let mut group = None;
+    // Whether a comma, the start of the list or of a group came before the next member. Empty
+    // members between commas are the obsolete form of §4.4.
+    let mut separated = true;
+    let mut index = 0;
+    loop {
+        index = cfws(input, index, limits.comment_depth)?;
+        match input.get(index) {
+            None => break,
+            Some(b',') => {
+                separated = true;
+                index += 1;
+            }
+            Some(b';') if group.is_none() => {
+                return Err(AddressError::Syntax(Rule::AddressList, index));
+            }
+            Some(b';') => {
+                group = None;
+                separated = false;
+                index += 1;
+            }
+            Some(_) if !separated => return Err(AddressError::Syntax(Rule::AddressList, index)),
+            Some(_) => (index, separated) = member(input, index, limits, &mut list, &mut group)?,
+        }
+    }
+    if group.is_some() {
+        return Err(AddressError::Syntax(Rule::Group, index));
+    }
+    if list.mailboxes.is_empty() && list.groups.is_empty() {
+        return Err(AddressError::Syntax(Rule::AddressList, index));
+    }
+    Ok(list)
+}
+
+/// Reads one member of a list at `at`: a mailbox, which joins `list`, or the display name and
+/// colon that start a group, which becomes `group`. Gives the offset after it, and whether it
+/// started a group, after which the next member needs no comma.
+fn member(
+    input: &[u8],
+    at: usize,
+    limits: &ListLimits,
+    list: &mut AddressList,
+    group: &mut Option<usize>,
+) -> Result<(usize, bool), AddressError> {
+    let depth = limits.comment_depth;
+    let (name_end, after) = phrase(input, at, depth)?;
+    let named = name_end > at;
+    let (display_name, addr_spec, end) = match input.get(after) {
+        Some(b'@') => {
+            let (spec, end) = addr_spec_at(input, at, depth)?;
+            (None, spec, end)
+        }
+        Some(b'<') => {
+            let (spec, end) = angle_addr(input, after, depth)?;
+            (named.then_some(at..name_end), spec, end)
+        }
+        Some(b':') if named && group.is_none() => {
+            list.groups.push(at..name_end);
+            *group = Some(list.groups.len() - 1);
+            return Ok((after + 1, true));
+        }
+        Some(b':') if named => return Err(AddressError::Syntax(Rule::Group, after)),
+        _ => return Err(AddressError::Syntax(Rule::Mailbox, after)),
+    };
+    if list.mailboxes.len() >= limits.mailboxes {
+        return Err(AddressError::Mailboxes(at));
+    }
+    // The limit counts an address (the limits design): the local part and domain values, which
+    // hold no display name, bracket, comment or fold, or a domain literal as written.
+    let host = match &addr_spec.host {
+        Host::Domain(name) => name.value.len(),
+        Host::Literal(range, _) => range.len(),
+    };
+    if addr_spec.local_part.value.len() + 1 + host > limits.address_size {
+        let start = addr_spec.local_part.written.start;
+        return Err(AddressError::TooLong(start));
+    }
+    let group = *group;
+    list.mailboxes.push(Mailbox {
+        display_name,
+        addr_spec,
+        group,
+    });
+    Ok((end, false))
+}
+
+/// Reads the words, dots and CFWS of a phrase at `at` (`obs-phrase`, §4.1): a display name, or
+/// the words of a local part that the caller reads again. Gives the end of its last word or dot,
+/// which is `at` when no word starts there, and the offset after the CFWS that follows.
+fn phrase(input: &[u8], at: usize, depth: usize) -> Result<(usize, usize), AddressError> {
+    let mut scratch = Vec::new();
+    let mut end = at;
+    let mut index = at;
+    loop {
+        let next = match input.get(index) {
+            Some(b'"') => quoted_string(input, index, &mut scratch)?,
+            Some(b'.') if end > at => index + 1,
+            _ => atext(input, index),
+        };
+        if next == index {
+            return Ok((end, index));
+        }
+        scratch.clear();
+        end = next;
+        index = cfws(input, next, depth)?;
+    }
+}
+
+/// Reads an angle-addr at `at`, the `<`, with an obsolete route that it ignores (§3.4, §4.4).
+/// Gives the addr-spec and the offset after the `>`.
+fn angle_addr(input: &[u8], at: usize, depth: usize) -> Result<(AddrSpec, usize), AddressError> {
+    let mut index = cfws(input, at + 1, depth)?;
+    if matches!(input.get(index), Some(b'@' | b',')) {
+        index = route(input, index, depth)?;
+    }
+    let (spec, end) = addr_spec_at(input, index, depth)?;
+    match input.get(end) {
+        Some(b'>') => Ok((spec, end + 1)),
+        _ => Err(AddressError::Syntax(Rule::AngleAddr, end)),
+    }
+}
+
+/// Reads an obsolete route at `at`: domains after `@`, with commas between them, then a colon
+/// (`obs-route`, §4.4). §4.4 says to ignore the route, so this gives only the offset after the
+/// colon.
+fn route(input: &[u8], at: usize, depth: usize) -> Result<usize, AddressError> {
+    let mut index = at;
+    // Whether a domain came since the last comma, and whether any came at all.
+    let mut since_comma = false;
+    let mut any = false;
+    loop {
+        index = cfws(input, index, depth)?;
+        match input.get(index) {
+            Some(b',') => {
+                since_comma = false;
+                index += 1;
+            }
+            Some(b'@') if !since_comma => {
+                index = domain(input, index + 1, depth)?.1;
+                since_comma = true;
+                any = true;
+            }
+            Some(b':') if any => return Ok(index + 1),
+            _ => return Err(AddressError::Syntax(Rule::AngleAddr, index)),
+        }
+    }
 }
 
 /// Reads all of `input` as an addr-spec with the CFWS around it. `depth` is `comment_depth`.
@@ -106,15 +257,21 @@ pub(crate) fn addr_spec(input: &[u8], depth: usize) -> Result<AddrSpec, AddressE
     if let Err(error) = std::str::from_utf8(input) {
         return Err(AddressError::Syntax(Rule::Utf8, error.valid_up_to()));
     }
-    let (local_part, at) = local_part(input, 0, depth)?;
-    if input.get(at) != Some(&b'@') {
-        return Err(AddressError::Syntax(Rule::AddrSpec, at));
-    }
-    let (host, end) = domain(input, at + 1, depth)?;
+    let (spec, end) = addr_spec_at(input, 0, depth)?;
     if end != input.len() {
         return Err(AddressError::Syntax(Rule::AddrSpec, end));
     }
-    Ok(AddrSpec { local_part, host })
+    Ok(spec)
+}
+
+/// Reads an addr-spec at `at`, and gives it and the offset after the CFWS that follows it.
+fn addr_spec_at(input: &[u8], at: usize, depth: usize) -> Result<(AddrSpec, usize), AddressError> {
+    let (local_part, after) = local_part(input, at, depth)?;
+    if input.get(after) != Some(&b'@') {
+        return Err(AddressError::Syntax(Rule::AddrSpec, after));
+    }
+    let (host, end) = domain(input, after + 1, depth)?;
+    Ok((AddrSpec { local_part, host }, end))
 }
 
 /// Reads a local-part at `at`, `word *("." word)` with CFWS around each word (§3.4.1, §4.4),
@@ -535,22 +692,41 @@ mod tests {
         let input = b"a@void.test, b@void.test, c@void.test";
         assert_eq!(address_list(input, &two), Err(AddressError::Mailboxes(26)));
         let at_limit = ListLimits {
-            address_size: 17,
+            address_size: 11,
             ..LIMITS
         };
         assert!(address_list(b"Joe <a@void.test>", &at_limit).is_ok());
-        let past = ListLimits {
-            address_size: 16,
+        assert!(address_list(b"a (a comment) @ void.test", &at_limit).is_ok());
+        let thirteen = ListLimits {
+            address_size: 13,
             ..LIMITS
         };
-        let error = AddressError::TooLong(16);
+        assert!(address_list(b"a.(x)b@void.(y)test", &thirteen).is_ok());
+        let past = ListLimits {
+            address_size: 10,
+            ..LIMITS
+        };
+        let error = AddressError::TooLong(5);
         assert_eq!(address_list(b"Joe <a@void.test>", &past), Err(error));
+    }
+
+    /// HDR-011 and SAF-002: comments nested one level past `comment_depth` in a From field
+    /// (ADDR-014).
+    #[test]
+    fn addr_014_comment_depth_in_a_list() {
+        let past = format!(
+            "{}{}a@void.test",
+            "(".repeat(DEPTH + 1),
+            ")".repeat(DEPTH + 1)
+        );
+        let error = AddressError::CommentDepth(DEPTH);
+        assert_eq!(address_list(past.as_bytes(), &LIMITS), Err(error));
     }
 
     /// RFC 5322 §3.4 and §4.4, and RFC 6854 §2.1: address lists that don't parse (ADDR-023).
     #[test]
     fn addr_023_list_errors() {
-        let cases: [(&[u8], AddressError); 9] = [
+        let cases: [(&[u8], AddressError); 10] = [
             (
                 b"a@void.test b@void.test",
                 AddressError::Syntax(Rule::AddressList, 12),
@@ -572,6 +748,10 @@ mod tests {
                 AddressError::Syntax(Rule::AngleAddr, 8),
             ),
             (b"Joe;", AddressError::Syntax(Rule::Mailbox, 3)),
+            (
+                b"a@void.test,;",
+                AddressError::Syntax(Rule::AddressList, 12),
+            ),
         ];
         for (input, error) in cases {
             assert_eq!(address_list(input, &LIMITS), Err(error), "{input:?}");
