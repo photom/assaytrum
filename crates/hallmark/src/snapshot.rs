@@ -173,9 +173,9 @@ impl Snapshot {
     /// | VAL-912 | `trace` | Every step that read the same question records the same answer | [`document.trace_inconsistent`](DocumentError::TraceInconsistent) | DNS-007, TRC-008 | RES-024 |
     ///
     /// Requirements: TRC-008.
-    #[cfg(doc)]
     pub fn from_trace(trace: &[u8], limits: &DocumentLimits) -> Result<Snapshot, DocumentError> {
-        unimplemented!()
+        let _ = (trace, limits);
+        Err(DocumentError::TraceIncomplete)
     }
 
     /// Writes the snapshot in the fixed form of bytes.
@@ -1014,7 +1014,7 @@ mod tests {
     };
     use crate::{
         Answer, Data, DocumentLimits, Limit, LimitsError, ParseError, Parties, Question,
-        QuestionId, QuestionType, Record, SuffixAnswer, SuffixQuestion,
+        QuestionId, QuestionType, Record, SuffixAnswer, SuffixQuestion, TraceError,
     };
 
     /// A snapshot with one TXT answer, nested six levels deep.
@@ -1476,5 +1476,156 @@ mod tests {
         let lacked = b"the snapshot holds no public suffix answer for this domain".to_vec();
         let missing = SuffixAnswer::Unavailable(Some(lacked));
         assert_eq!(ask_suffix(&resolver, "e.void.test"), missing);
+    }
+
+    /// One event of a trace at `pos`, with `code`, and `rest` after the code, as one record.
+    fn event(pos: &str, code: &str, rest: &str) -> String {
+        format!("\x1e{{\"v\":[1,0],\"pos\":[{pos}],\"kind\":\"fact\",\"code\":\"{code}\"{rest}}}\n")
+    }
+
+    /// The root event of a trace at `level`, cut short or not.
+    fn root(level: &str, cut_short: bool) -> String {
+        let params =
+            format!(r#","params":{{"level":"{level}","events":11,"cut_short":{cut_short}}}"#);
+        event("", "trace", &params)
+    }
+
+    /// The events whose steps record the answers of `FIXED`, each with its own position.
+    fn answer_events() -> Vec<String> {
+        let a = r#","outcome":"records","params":{"name":{"text":"a.void.test","from":["dns"]},"records":["192.0.2.1"]}"#;
+        let steps = [
+            (
+                "dns.ptr",
+                r#","outcome":"records","params":{"name":{"text":"3.2.0.192.in-addr.arpa","from":["caller"]},"records":[{"text":"mx.void.test","from":["dns"]}]}"#,
+            ),
+            ("dns.a", a),
+            (
+                "dns.aaaa",
+                r#","outcome":"records","params":{"name":{"text":"a.void.test","from":["dns"]},"records":["2001:db8::1"]}"#,
+            ),
+            (
+                "dns.mx",
+                r#","outcome":"records","params":{"name":{"text":"a.void.test","from":["dns"]},"preferences":[10],"exchanges":[{"text":"mx.void.test","from":["dns"]}]}"#,
+            ),
+            (
+                "dns.txt",
+                r#","outcome":"records","params":{"name":{"text":"a.void.test","from":["caller","sender"]},"records":[[{"text":"v=DKIM1; k=ed25519;","from":["dns"]},{"base64url":"-_8","from":["dns"]}]]}"#,
+            ),
+            (
+                "dns.txt",
+                r#","outcome":"nxdomain","params":{"name":{"text":"b.void.test","from":["dns"]}}"#,
+            ),
+            (
+                "dns.txt",
+                r#","outcome":"nodata","params":{"name":{"text":"c.void.test","from":["dns"]}}"#,
+            ),
+            (
+                "dns.txt",
+                r#","outcome":"tempfail","params":{"name":{"text":"d.void.test","from":["dns"]},"description":{"text":"timeout","from":["caller"]}}"#,
+            ),
+            (
+                "dns.a",
+                r#","outcome":"records","params":{"name":{"text":"A.VOID.TEST","from":["dns"]},"records":["192.0.2.1"]}"#,
+            ),
+            (
+                "dmarc.suffix",
+                r#","outcome":"suffix","params":{"domain":{"text":"a.b.void.test","from":["dns"]},"labels":2,"list":{"text":"test-1","from":["caller"]},"organizational":{"text":"b.void.test","from":["dns"]}}"#,
+            ),
+            (
+                "dmarc.suffix",
+                r#","outcome":"unavailable","params":{"domain":{"text":"c.void.test","from":["dns"]},"description":{"text":"no list","from":["caller"]}}"#,
+            ),
+        ];
+        let mut events = Vec::new();
+        for (index, (code, rest)) in steps.iter().enumerate() {
+            events.push(event(&(index + 1).to_string(), code, rest));
+        }
+        events
+    }
+
+    /// The snapshot that `from_trace` extracts from `trace` with the default limits.
+    fn extract(trace: &str) -> Result<Snapshot, DocumentError> {
+        Snapshot::from_trace(trace.as_bytes(), &DocumentLimits::default())
+    }
+
+    /// DNS-004, TRC-008 and DMC-010: every step that records an answer, a second step that read
+    /// the same answer, and the events in either order (RES-043; the extraction half of RES-024
+    /// and RES-040).
+    #[test]
+    fn res_043_a_snapshot_comes_from_the_answer_steps() {
+        let mut events = answer_events();
+        let forward = format!("{}{}", root("full", false), events.concat());
+        let snapshot = extract(&forward).unwrap();
+        assert_eq!(String::from_utf8(snapshot.to_bytes()).unwrap(), FIXED);
+        events.reverse();
+        let backward = format!("{}{}", events.concat(), root("full", false));
+        assert_eq!(extract(&backward), Ok(snapshot));
+    }
+
+    /// DNS-007 and TRC-008: two steps that record different answers to one question, and a step
+    /// whose parameters don't have their shapes (RES-044).
+    #[test]
+    fn res_044_inconsistent_and_malformed_steps_are_refused() {
+        let one = event(
+            "1",
+            "dns.txt",
+            r#","outcome":"records","params":{"name":{"text":"a.void.test","from":["dns"]},"records":[[{"text":"x","from":["dns"]}]]}"#,
+        );
+        let two = event(
+            "2",
+            "dns.txt",
+            r#","outcome":"records","params":{"name":{"text":"a.void.test","from":["dns"]},"records":[[{"text":"y","from":["dns"]}]]}"#,
+        );
+        let trace = format!("{}{one}{two}", root("full", false));
+        assert_eq!(extract(&trace), Err(DocumentError::TraceInconsistent));
+        let mx = event(
+            "1",
+            "dns.mx",
+            r#","outcome":"records","params":{"name":{"text":"a.void.test","from":["dns"]},"preferences":[10],"exchanges":[]}"#,
+        );
+        let head = root("full", false);
+        let offset = u64::try_from(head.len()).unwrap();
+        let error = DocumentError::TraceInvalid(TraceError::EventMalformed { offset });
+        assert_eq!(extract(&format!("{head}{mx}")), Err(error));
+    }
+
+    /// PAR-004: the limits are checked first (API-909).
+    #[test]
+    fn api_909_limits_are_checked_first() {
+        let limits = DocumentLimits {
+            document_depth: 65,
+            ..DocumentLimits::default()
+        };
+        let out_of_range = LimitsError::OutOfRange {
+            limit: Limit::DocumentDepth,
+        };
+        let trace = root("full", false);
+        let error = DocumentError::LimitsInvalid(out_of_range);
+        assert_eq!(Snapshot::from_trace(trace.as_bytes(), &limits), Err(error));
+    }
+
+    /// TRC-007: a trace that breaks a rule of `sort_trace` (API-910).
+    #[test]
+    fn api_910_a_malformed_trace_is_refused() {
+        let first = root("full", false);
+        let second = event(
+            "1",
+            "dns.txt",
+            r#","outcome":"nodata","params":{"name":{"text":"a.void.test","from":["dns"]}}"#,
+        );
+        let trace = format!("{first}{}", second.trim_start_matches('\x1e'));
+        let offset = u64::try_from(first.len()).unwrap();
+        let error = DocumentError::TraceInvalid(TraceError::RecordMalformed { offset });
+        assert_eq!(extract(&trace), Err(error));
+    }
+
+    /// TRC-008 and TRC-005: a trace at the summary level, and one that was cut short (API-911).
+    #[test]
+    fn api_911_only_a_whole_full_trace_gives_a_snapshot() {
+        let events = answer_events().concat();
+        let summary = format!("{}{events}", root("summary", false));
+        assert_eq!(extract(&summary), Err(DocumentError::TraceIncomplete));
+        let cut = format!("{}{events}", root("full", true));
+        assert_eq!(extract(&cut), Err(DocumentError::TraceIncomplete));
     }
 }
