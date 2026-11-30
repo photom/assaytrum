@@ -185,7 +185,6 @@ mod dkim;
 mod dkim2;
 #[cfg(doc)]
 mod dmarc;
-#[cfg(doc)]
 mod dns;
 #[cfg(doc)]
 mod driver;
@@ -238,7 +237,6 @@ pub use dmarc::{
     Alignment, AlignmentMode, DmarcOutcome, DmarcReason, DmarcResult, NotApplied, PolicyTag,
     PolicyTagName, PublishedPolicy, TestModeTag,
 };
-#[cfg(doc)]
 pub use dns::{Answer, Question, QuestionId, QuestionType, Record};
 #[cfg(doc)]
 pub use driver::{
@@ -260,9 +258,9 @@ pub use sign::{
 pub use signing::{
     Algorithm, RequestId, Signature, SignerFailure, SignerStatement, SigningKind, SigningRequest,
 };
-pub use snapshot::DocumentError;
+pub use snapshot::{DocumentError, Snapshot};
 #[cfg(doc)]
-pub use snapshot::{PastedRecords, Snapshot, SnapshotResolver};
+pub use snapshot::{PastedRecords, SnapshotResolver};
 #[cfg(doc)]
 pub use spf::{SpfIdentity, SpfOutcome, SpfReason, SpfResult};
 #[cfg(doc)]

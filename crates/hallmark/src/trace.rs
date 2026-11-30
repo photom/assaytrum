@@ -404,7 +404,6 @@ impl Data {
     /// fixed form of Trace format, Bytes binds the writer, so a value read in
     /// another form, such as `base64url` for text, is written back in the
     /// fixed form.
-    #[cfg_attr(not(test), expect(dead_code, reason = "Snapshot::parse comes next"))]
     pub(crate) fn from_json(value: &json::Json) -> Option<Data> {
         let json::Json::Object(members) = value else {
             return None;

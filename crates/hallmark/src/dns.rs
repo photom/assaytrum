@@ -1,5 +1,7 @@
 //! DNS questions and answers.
 
+// The doc comments link to items of other modules.
+#[cfg(doc)]
 use crate::{Check, Request, Snapshot, drive};
 use std::net::{Ipv4Addr, Ipv6Addr};
 

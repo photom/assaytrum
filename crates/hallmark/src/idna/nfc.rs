@@ -1,11 +1,6 @@
 //! Whether a label is in Normalization Form C (RFC 5891 §5.4, UAX #15), from the data of the
 //! generated table.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the address parsers come later")
-)]
-
 use super::unicode::{Decomposition, canonical_decomposition, combining_class, primary_composite};
 
 /// The constants of Hangul syllable composition (Unicode §3.12).
