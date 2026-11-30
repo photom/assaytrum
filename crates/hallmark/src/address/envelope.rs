@@ -5,8 +5,8 @@
 
 #![cfg_attr(not(test), expect(dead_code, reason = "the envelope comes later"))]
 
+use super::parts::{DomainName, Host, Literal, LocalPart};
 use crate::ip::{Grammar, IpError, IpRule, ipv4, ipv6};
-use std::net::{Ipv4Addr, Ipv6Addr};
 use std::ops::Range;
 
 /// The characters of `atext` besides letters and digits (RFC 5322 §3.2.3).
@@ -52,36 +52,6 @@ pub(crate) enum PathError {
     /// The path is longer than the limit `address_size` (ADS-007, SAF-002), or the HELO name
     /// longer than `helo_size`, with the offset of the first octet past it, which is the limit.
     TooLong(usize),
-}
-
-/// A local part, as written and without its quoting (ADS-006).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LocalPart {
-    /// Where the input writes it.
-    pub(crate) written: Range<usize>,
-    /// The value: a quoted local part without its quotes and the backslash of each quoted pair.
-    pub(crate) value: Vec<u8>,
-}
-
-/// The address in an address literal (RFC 5321 §4.1.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Literal {
-    /// An IPv4 address.
-    V4(Ipv4Addr),
-    /// An IPv6 address, after the tag `IPv6:`.
-    V6(Ipv6Addr),
-    /// A General-address-literal: a Standardized-tag other than `IPv6` in any case (RFC 5234
-    /// §2.3), a colon and dcontent.
-    General,
-}
-
-/// The part after the `@`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Host {
-    /// A domain name, where the input writes it.
-    Domain(Range<usize>),
-    /// An address literal, where the input writes it with its brackets, and its address.
-    Literal(Range<usize>, Literal),
 }
 
 /// A mailbox of a path (RFC 5321 §4.1.2).
@@ -169,7 +139,7 @@ fn path(input: &[u8]) -> Result<Mailbox, PathError> {
         // A-d-l: At-domain *( "," At-domain ) ":", which RFC 5321 §4.1.2 says to ignore.
         loop {
             at = expect(input, at, b'@', Rule::Path)?;
-            at = domain(input, at, Labels::Utf8)?.end;
+            at = domain(input, at, Labels::Utf8)?.written.end;
             if input.get(at) != Some(&b',') {
                 break;
             }
@@ -246,21 +216,20 @@ fn local_part(input: &[u8], at: usize) -> Result<(LocalPart, usize), PathError> 
 /// Reads a Domain or an address literal at `at`, and gives it and the offset after it.
 fn host(input: &[u8], at: usize, labels: Labels) -> Result<(Host, usize), PathError> {
     if input.get(at) == Some(&b'[') {
-        let host = address_literal(input, at)?;
-        let end = match &host {
-            Host::Domain(range) | Host::Literal(range, _) => range.end,
-        };
-        return Ok((host, end));
+        let (written, literal) = address_literal(input, at)?;
+        let end = written.end;
+        return Ok((Host::Literal(written, literal), end));
     }
-    let range = domain(input, at, labels)?;
-    let end = range.end;
-    Ok((Host::Domain(range), end))
+    let name = domain(input, at, labels)?;
+    let end = name.written.end;
+    Ok((Host::Domain(name), end))
 }
 
-/// Reads a Domain at `at` and gives its range: labels of letters, digits and inner hyphens, and
+/// Reads a Domain at `at` and gives it: labels of letters, digits and inner hyphens, and
 /// with `Labels::Utf8` octets beyond ASCII, which RFC 6531 §3.3 allows as U-labels and the lookup
 /// form checks.
-fn domain(input: &[u8], at: usize, labels: Labels) -> Result<Range<usize>, PathError> {
+fn domain(input: &[u8], at: usize, labels: Labels) -> Result<DomainName, PathError> {
+    let mut value = Vec::new();
     let mut index = at;
     loop {
         let start = index;
@@ -283,17 +252,20 @@ fn domain(input: &[u8], at: usize, labels: Labels) -> Result<Range<usize>, PathE
         if label.is_empty() || hyphen_end {
             return Err(PathError::Syntax(Rule::Domain, start));
         }
+        value.extend_from_slice(label);
         if input.get(index) != Some(&b'.') {
-            return Ok(at..index);
+            let written = at..index;
+            return Ok(DomainName { written, value });
         }
+        value.push(b'.');
         index += 1;
     }
 }
 
-/// Reads an address-literal at `at`, the `[`, and gives the host: an IPv4 address, `IPv6:` and an
-/// IPv6 address, or a General-address-literal (RFC 5321 §4.1.3). dcontent excludes `]`, so the
-/// first `]` closes the literal.
-fn address_literal(input: &[u8], at: usize) -> Result<Host, PathError> {
+/// Reads an address-literal at `at`, the `[`, and gives its range and address: an IPv4 address,
+/// `IPv6:` and an IPv6 address, or a General-address-literal (RFC 5321 §4.1.3). dcontent
+/// excludes `]`, so the first `]` closes the literal.
+fn address_literal(input: &[u8], at: usize) -> Result<(Range<usize>, Literal), PathError> {
     let start = at + 1;
     let mut end = start;
     while let Some(octet) = input.get(end) {
@@ -308,7 +280,7 @@ fn address_literal(input: &[u8], at: usize) -> Result<Host, PathError> {
     let written = at..end + 1;
     let Some((tag, rest)) = split_at_colon(content) else {
         return match ipv4(content, Grammar::Smtp) {
-            Ok(address) => Ok(Host::Literal(written, Literal::V4(address))),
+            Ok(address) => Ok((written, Literal::V4(address))),
             Err(error) => Err(ip_error(error, start)),
         };
     };
@@ -317,10 +289,10 @@ fn address_literal(input: &[u8], at: usize) -> Result<Host, PathError> {
     // and a wrong address there isn't taken for a General-address-literal.
     if !tag.eq_ignore_ascii_case(b"IPv6") {
         general(tag, rest, start)?;
-        return Ok(Host::Literal(written, Literal::General));
+        return Ok((written, Literal::General));
     }
     match ipv6(rest, Grammar::Smtp) {
-        Ok(address) => Ok(Host::Literal(written, Literal::V6(address))),
+        Ok(address) => Ok((written, Literal::V6(address))),
         Err(error) => Err(ip_error(error, start + tag.len() + 1)),
     }
 }
@@ -382,17 +354,23 @@ fn expect(input: &[u8], at: usize, wanted: u8, rule: Rule) -> Result<usize, Path
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ForwardPath, Host, Literal, PathError, ReversePath, Rule, forward_path, helo, reverse_path,
-    };
+    use super::{ForwardPath, PathError, ReversePath, Rule, forward_path, helo, reverse_path};
+    use crate::address::parts::{DomainName, Host, Literal};
     use crate::idna::lookup::lookup_form;
     use crate::ip::IpRule;
+    use std::ops::Range;
 
     /// The default of `address_size`.
     const LIMIT: usize = 1024;
 
     /// The default of `helo_size`.
     const HELO_LIMIT: usize = 1024;
+
+    /// The host of a domain name written at `written` in `input`.
+    fn domain_host(input: &[u8], written: Range<usize>) -> Host {
+        let value = input.get(written.clone()).unwrap().to_vec();
+        Host::Domain(DomainName { written, value })
+    }
 
     /// `helo` with the default of `helo_size`.
     fn helo_default(input: &[u8]) -> Result<Host, PathError> {
@@ -410,7 +388,7 @@ mod tests {
     /// The domain of the reverse-path `input`, as written.
     fn domain(input: &str) -> &str {
         match mailbox(input).1 {
-            Host::Domain(range) => input.get(range).unwrap(),
+            Host::Domain(name) => input.get(name.written).unwrap(),
             host => panic!("{input}: {host:?}"),
         }
     }
@@ -424,6 +402,12 @@ mod tests {
         assert_eq!(domain("<a@void.test>"), "void.test");
         assert_eq!(mailbox("<@relay.test:a@void.test>").0, b"a");
         assert_eq!(domain("<@relay.test,@two.test:a@void.test>"), "void.test");
+        let value = b"void.test".to_vec();
+        let host = Host::Domain(DomainName {
+            written: 25..34,
+            value,
+        });
+        assert_eq!(mailbox("<@relay.test,@two.test:a@void.test>").1, host);
     }
 
     /// RFC 5321 §4.1.2 and §4.1.3, and RFC 6531 §3.3 (PATH-004 to PATH-008).
@@ -437,6 +421,12 @@ mod tests {
         let host = Host::Literal(3..21, v6);
         assert_eq!(mailbox("<a@[IPv6:2001:db8::1]>").1, host);
         assert_eq!(mailbox("<用户@void.test>").0, "用户".as_bytes());
+        let value = "例え.test".as_bytes().to_vec();
+        let host = Host::Domain(DomainName {
+            written: 3..14,
+            value,
+        });
+        assert_eq!(mailbox("<a@例え.test>").1, host);
         let written = domain("<a@例え.test>");
         assert_eq!(written, "例え.test");
         assert_eq!(lookup_form(written).unwrap(), "xn--r8jz45g.test");
@@ -544,7 +534,8 @@ mod tests {
     /// parsing half of those scenarios; the SPF half comes with the SPF check.
     #[test]
     fn path_020_022_023_helo_names() {
-        assert_eq!(helo_default(b"mail.void.test"), Ok(Host::Domain(0..14)));
+        let host = domain_host(b"mail.void.test", 0..14);
+        assert_eq!(helo_default(b"mail.void.test"), Ok(host));
         let v4 = Literal::V4("192.0.2.1".parse().unwrap());
         assert_eq!(helo_default(b"[192.0.2.1]"), Ok(Host::Literal(0..11, v4)));
         let error = PathError::Syntax(Rule::Domain, 0);
@@ -555,7 +546,8 @@ mod tests {
     /// (PATH-024).
     #[test]
     fn path_024_helo_names_and_errors() {
-        assert_eq!(helo_default(b"xn--r8jz45g.test"), Ok(Host::Domain(0..16)));
+        let host = domain_host(b"xn--r8jz45g.test", 0..16);
+        assert_eq!(helo_default(b"xn--r8jz45g.test"), Ok(host));
         let cases: [(&[u8], PathError); 7] = [
             (b"mail.void.test client", PathError::Syntax(Rule::Ehlo, 14)),
             (b"[192.0.2.1] client", PathError::Syntax(Rule::Ehlo, 11)),

@@ -1,0 +1,49 @@
+//! The parts that both address parsers return: a local part, and a domain name or an address
+//! literal (ADS-001).
+
+#![cfg_attr(not(test), expect(dead_code, reason = "the checks come later"))]
+
+use std::net::{Ipv4Addr, Ipv6Addr};
+use std::ops::Range;
+
+/// A local part, as written and without its quoting (ADS-006).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LocalPart {
+    /// Where the input writes it.
+    pub(crate) written: Range<usize>,
+    /// The value: without the quotes and the backslash of each quoted pair, and without the
+    /// comments and folding white space of an obsolete local part (RFC 5322 §4.4).
+    pub(crate) value: Vec<u8>,
+}
+
+/// A domain name, as written and as its labels read. The lookup form comes from
+/// `idna::lookup` on the value, and the public `Domain` of results carries both (ADS-002).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DomainName {
+    /// Where the input writes it.
+    pub(crate) written: Range<usize>,
+    /// The labels joined by dots, without the comments and folding white space of an obsolete
+    /// domain (RFC 5322 §4.4).
+    pub(crate) value: Vec<u8>,
+}
+
+/// The address in an address literal (RFC 5321 §4.1.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Literal {
+    /// An IPv4 address.
+    V4(Ipv4Addr),
+    /// An IPv6 address, after the tag `IPv6:`.
+    V6(Ipv6Addr),
+    /// A General-address-literal: a Standardized-tag other than `IPv6` in any case (RFC 5234
+    /// §2.3), a colon and dcontent.
+    General,
+}
+
+/// The part after the `@`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Host {
+    /// A domain name.
+    Domain(DomainName),
+    /// An address literal, where the input writes it with its brackets, and its address.
+    Literal(Range<usize>, Literal),
+}
