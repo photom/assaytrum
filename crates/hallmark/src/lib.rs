@@ -201,7 +201,6 @@ mod json;
 #[cfg(doc)]
 mod keys;
 mod limits;
-#[cfg(doc)]
 mod parse;
 #[cfg(doc)]
 mod render;
@@ -209,7 +208,6 @@ mod render;
 mod sign;
 #[cfg(doc)]
 mod signing;
-#[cfg(doc)]
 mod snapshot;
 #[cfg(doc)]
 mod spf;
@@ -252,7 +250,6 @@ pub use header::{HeaderFieldError, HeaderFieldOut};
 #[cfg(doc)]
 pub use keys::{KeyError, MemorySigner, RandomFailure, RandomSource};
 pub use limits::{DocumentLimits, Limit, Limits, LimitsError};
-#[cfg(doc)]
 pub use parse::ParseError;
 #[cfg(doc)]
 pub use sign::{
@@ -263,8 +260,9 @@ pub use sign::{
 pub use signing::{
     Algorithm, RequestId, Signature, SignerFailure, SignerStatement, SigningKind, SigningRequest,
 };
+pub use snapshot::DocumentError;
 #[cfg(doc)]
-pub use snapshot::{DocumentError, PastedRecords, Snapshot, SnapshotResolver};
+pub use snapshot::{PastedRecords, Snapshot, SnapshotResolver};
 #[cfg(doc)]
 pub use spf::{SpfIdentity, SpfOutcome, SpfReason, SpfResult};
 #[cfg(doc)]

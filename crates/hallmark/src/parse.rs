@@ -1,7 +1,10 @@
 //! Parse errors. The cursor, byte ranges and number readers stay
 //! crate-private.
 
-use crate::{AuthResError, CanonicalizerError, DocumentError, Limit, SpfReason};
+use crate::Limit;
+// The doc comments link to items of other modules.
+#[cfg(doc)]
+use crate::{AuthResError, CanonicalizerError, DocumentError, SpfReason};
 
 /// A parse error: the grammar rule that failed, the byte offset and the input
 /// that the parser read (PAR-001).

@@ -1,8 +1,12 @@
 //! Snapshots of DNS answers, their resolver, and pasted records.
 
+use crate::json::{self, Json};
+use crate::trace::{count, member};
+use crate::{DocumentLimits, Limit, LimitsError, ParseError, TraceError};
+// The doc comments and the items not implemented yet use these.
+#[cfg(doc)]
 use crate::{
-    Answer, DocumentLimits, Limit, LimitsError, ParseError, Question, Resolver, SuffixAnswer,
-    SuffixQuestion, SuffixSource, TraceError, drive, sort_trace,
+    Answer, Question, Resolver, SuffixAnswer, SuffixQuestion, SuffixSource, drive, sort_trace,
 };
 
 /// The DNS questions of a check, each with its answer, and whether it answers
@@ -16,11 +20,13 @@ use crate::{
 /// defines a snapshot's bytes
 /// ([ADR 0035](https://github.com/photom/hallmark/blob/main/docs/adr/0035-dns-snapshots-and-demo-cases-are-documents-in-the-trace-formats-conventions.md)).
 /// Demo cases get their API with the demo, which settles their options.
+#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     answers: (),
 }
 
+#[cfg(doc)]
 impl Snapshot {
     /// Reads one snapshot document.
     ///
@@ -95,11 +101,13 @@ impl Snapshot {
 /// | The resolver matches a question by type and name, without regard to ASCII case | DNS-004, RFC 4343 §2 |
 /// | A question the snapshot lacks gets a temporary failure that says so. A public suffix question it lacks gets [`SuffixAnswer::Unavailable`] with a description that says so | DNS-004, DNS-009 |
 /// | A snapshot from [`PastedRecords::parse`] answers as complete zone data. A name with no pasted records and none below it doesn't exist. A name with records of other types, or with records below it, has no records of the asked type | DNS-010, RFC 8020 §2 |
+#[cfg(doc)]
 #[derive(Debug)]
 pub struct SnapshotResolver {
     snapshot: Snapshot,
 }
 
+#[cfg(doc)]
 impl SnapshotResolver {
     /// Makes a resolver that answers from `snapshot`.
     ///
@@ -138,6 +146,7 @@ impl SnapshotResolver {
     }
 }
 
+#[cfg(doc)]
 impl Resolver for SnapshotResolver {
     /// Gives the answer of [`SnapshotResolver::answer`] at once.
     async fn resolve(&self, question: Question) -> Answer {
@@ -145,6 +154,7 @@ impl Resolver for SnapshotResolver {
     }
 }
 
+#[cfg(doc)]
 impl SuffixSource for SnapshotResolver {
     /// Gives the answer of [`SnapshotResolver::answer_suffix`] at once.
     async fn suffix(&self, question: SuffixQuestion) -> SuffixAnswer {
@@ -156,9 +166,11 @@ impl SuffixSource for SnapshotResolver {
 /// (DNS-010).
 ///
 /// The type has no value: it holds [`PastedRecords::parse`].
+#[cfg(doc)]
 #[derive(Debug)]
 pub enum PastedRecords {}
 
+#[cfg(doc)]
 impl PastedRecords {
     /// Reads pasted records into a snapshot that answers as complete zone data.
     ///
@@ -250,14 +262,210 @@ pub enum DocumentError {
 impl DocumentError {
     /// The error's code, such as `document.syntax` (STB-001).
     pub fn code(&self) -> &'static str {
-        unimplemented!()
+        match self {
+            DocumentError::LimitsInvalid(_) => "document.limits_invalid",
+            DocumentError::TooLarge { .. } => "document.too_large",
+            DocumentError::Syntax(_) => "document.syntax",
+            DocumentError::TooDeep => "document.too_deep",
+            DocumentError::VersionUnknown => "document.version_unknown",
+            DocumentError::TypeMismatch => "document.type_mismatch",
+            DocumentError::MemberInvalid { .. } => "document.member_invalid",
+            DocumentError::Order => "document.order",
+            DocumentError::TraceInvalid(_) => "document.trace_invalid",
+            DocumentError::TraceIncomplete => "document.trace_incomplete",
+            DocumentError::TraceInconsistent => "document.trace_inconsistent",
+            DocumentError::LineInvalid { .. } => "document.line_invalid",
+        }
     }
 }
 
 impl core::fmt::Display for DocumentError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        unimplemented!()
+        let code = self.code();
+        match self {
+            DocumentError::LimitsInvalid(error) => write!(f, "{code}: {error}"),
+            DocumentError::TooLarge { limit } => {
+                write!(f, "{code}: the input is over {}", limit.name())
+            }
+            DocumentError::Syntax(error) => {
+                write!(f, "{code}: ")?;
+                write_parse_error(f, error)
+            }
+            DocumentError::TooDeep => write!(
+                f,
+                "{code}: the document is nested deeper than document_depth"
+            ),
+            DocumentError::VersionUnknown => {
+                write!(
+                    f,
+                    "{code}: the document's major version isn't 1, the one this library reads"
+                )
+            }
+            DocumentError::TypeMismatch => write!(f, "{code}: the document's type isn't snapshot"),
+            DocumentError::MemberInvalid { member } => {
+                write!(
+                    f,
+                    "{code}: the member {member} is missing, of the wrong shape or out of range"
+                )
+            }
+            DocumentError::Order => {
+                write!(
+                    f,
+                    "{code}: the answers are out of order, or one type and name comes twice"
+                )
+            }
+            DocumentError::TraceInvalid(error) => write!(f, "{code}: {error}"),
+            DocumentError::TraceIncomplete => {
+                write!(
+                    f,
+                    "{code}: the trace is below the full level, or was cut short"
+                )
+            }
+            DocumentError::TraceInconsistent => {
+                write!(
+                    f,
+                    "{code}: two steps record different answers to one question"
+                )
+            }
+            DocumentError::LineInvalid { line, error } => {
+                write!(f, "{code}: line {line}: ")?;
+                write_parse_error(f, error)
+            }
+        }
     }
 }
 
-impl std::error::Error for DocumentError {}
+/// Writes the rule, the offset and the input of a parse error (PAR-001).
+fn write_parse_error(f: &mut core::fmt::Formatter<'_>, error: &ParseError) -> core::fmt::Result {
+    let ParseError {
+        rule,
+        offset,
+        input,
+        ..
+    } = error;
+    write!(f, "the {input} breaks the rule {rule} at offset {offset}")
+}
+
+impl std::error::Error for DocumentError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            DocumentError::LimitsInvalid(error) => Some(error),
+            DocumentError::TraceInvalid(error) => Some(error),
+            DocumentError::TooLarge { .. }
+            | DocumentError::Syntax(_)
+            | DocumentError::TooDeep
+            | DocumentError::VersionUnknown
+            | DocumentError::TypeMismatch
+            | DocumentError::MemberInvalid { .. }
+            | DocumentError::Order
+            | DocumentError::TraceIncomplete
+            | DocumentError::TraceInconsistent
+            | DocumentError::LineInvalid { .. } => None,
+        }
+    }
+}
+
+/// Reads the bytes of a document that follows the conventions of the trace format, such as a
+/// snapshot, and gives the members of its object (ADR 0035): the limits first (VAL-900), then
+/// the size (VAL-901), one I-JSON object (VAL-902) within `document_depth` (VAL-903), major
+/// version 1 (VAL-904) and the `type` keyword `kind` (VAL-905).
+#[cfg_attr(not(test), expect(dead_code, reason = "Snapshot::parse comes next"))]
+pub(crate) fn read_document(
+    bytes: &[u8],
+    limits: &DocumentLimits,
+    kind: &str,
+) -> Result<Vec<(String, Json)>, DocumentError> {
+    let _ = (bytes, limits, kind, count, member, json::read);
+    Err(DocumentError::Order)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DocumentError, read_document};
+    use crate::{DocumentLimits, Limit, LimitsError, ParseError};
+
+    /// A snapshot with one TXT answer, nested four levels deep.
+    const ONE_TXT: &[u8] = br#"{"v":[1,0],"type":"snapshot","answers":[{"type":"TXT","name":{"text":"void.test","from":["dns"]},"result":"records","records":[[{"text":"v=spf1","from":["dns"]}]]}]}"#;
+
+    /// Reads `bytes` as a snapshot with the default document limits.
+    fn read(bytes: &[u8]) -> Result<Vec<(String, crate::json::Json)>, DocumentError> {
+        read_document(bytes, &DocumentLimits::default(), "snapshot")
+    }
+
+    /// PAR-004: the limits are checked before the bytes (API-900).
+    #[test]
+    fn api_900_limits_are_checked_first() {
+        let limits = DocumentLimits {
+            document_size: 0,
+            ..DocumentLimits::default()
+        };
+        let out_of_range = LimitsError::OutOfRange {
+            limit: Limit::DocumentSize,
+        };
+        let error = DocumentError::LimitsInvalid(out_of_range);
+        assert_eq!(
+            read_document(b"{}", &limits, "snapshot"),
+            Err(error.clone())
+        );
+        assert_eq!(error.code(), "document.limits_invalid");
+    }
+
+    /// SAF-004: a document over `document_size` (API-901).
+    #[test]
+    fn api_901_a_document_over_document_size_is_refused() {
+        let limits = DocumentLimits {
+            document_size: 100,
+            ..DocumentLimits::default()
+        };
+        let mut bytes = br#"{"v":[1,0],"type":"snapshot"}"#.to_vec();
+        bytes.resize(200, b' ');
+        let error = DocumentError::TooLarge {
+            limit: Limit::DocumentSize,
+        };
+        assert_eq!(read_document(&bytes, &limits, "snapshot"), Err(error));
+    }
+
+    /// RFC 8259 §2 and PAR-001: bytes that aren't one JSON text (API-902).
+    #[test]
+    fn api_902_syntax_errors_name_the_rule_and_offset() {
+        let error = DocumentError::Syntax(ParseError {
+            rule: "JSON-text".to_owned(),
+            offset: 11,
+            input: "snapshot".to_owned(),
+            limit: None,
+        });
+        assert_eq!(read(br#"{"v":[1,0],"#), Err(error.clone()));
+        assert_eq!(error.code(), "document.syntax");
+        let text = error.to_string();
+        assert!(text.starts_with("document.syntax"));
+        assert!(text.contains("JSON-text") && text.contains("11"));
+    }
+
+    /// PAR-005: a document nested deeper than `document_depth` (API-903).
+    #[test]
+    fn api_903_a_document_deeper_than_document_depth_is_refused() {
+        let limits = DocumentLimits {
+            document_depth: 3,
+            ..DocumentLimits::default()
+        };
+        assert_eq!(
+            read_document(ONE_TXT, &limits, "snapshot"),
+            Err(DocumentError::TooDeep)
+        );
+        assert!(read(ONE_TXT).is_ok());
+    }
+
+    /// TRC-007: a major version other than 1 (RES-027).
+    #[test]
+    fn res_027_a_major_version_other_than_1_is_refused() {
+        let error = read(br#"{"v":[2,0],"type":"snapshot"}"#);
+        assert_eq!(error, Err(DocumentError::VersionUnknown));
+    }
+
+    /// DNS-004: a document of another type (API-905).
+    #[test]
+    fn api_905_a_document_of_another_type_is_refused() {
+        let error = read(br#"{"v":[1,0],"type":"case"}"#);
+        assert_eq!(error, Err(DocumentError::TypeMismatch));
+    }
+}

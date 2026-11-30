@@ -194,7 +194,10 @@ fn event_position(record: &[u8], offset: u64, depth_limit: u32) -> Result<Positi
 }
 
 /// The value of the member `name` of an object.
-fn member<'a>(members: &'a [(String, json::Json)], name: &str) -> Option<&'a json::Json> {
+pub(crate) fn member<'a>(
+    members: &'a [(String, json::Json)],
+    name: &str,
+) -> Option<&'a json::Json> {
     for (key, value) in members {
         if key == name {
             return Some(value);
@@ -218,7 +221,7 @@ fn counts(value: Option<&json::Json>) -> Option<Vec<u64>> {
 /// A count: a JSON integer from 0 to 2^53−1, written in decimal digits with no
 /// sign, fraction or exponent
 /// ([Trace format](https://github.com/photom/hallmark/blob/main/docs/reference/trace-format.md#values)).
-fn count(value: &json::Json) -> Option<u64> {
+pub(crate) fn count(value: &json::Json) -> Option<u64> {
     let json::Json::Number(text) = value else {
         return None;
     };
