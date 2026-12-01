@@ -10,6 +10,8 @@ use crate::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{Ipv4Addr, Ipv6Addr};
+
+mod pasted;
 // The doc comments and the items not implemented yet use these.
 #[cfg(doc)]
 use crate::{Resolver, SuffixSource, drive};
@@ -428,13 +430,22 @@ impl SuffixSource for SnapshotResolver {
 /// (DNS-010).
 ///
 /// The type has no value: it holds [`PastedRecords::parse`].
-#[cfg(doc)]
 #[derive(Debug)]
 pub enum PastedRecords {}
 
-#[cfg(doc)]
 impl PastedRecords {
-    /// Reads pasted records into a snapshot that answers as complete zone data.
+    /// Reads pasted records into a snapshot that answers as complete zone data:
+    /// its `zone` is true
+    /// ([ADR 0070](https://github.com/photom/hallmark/blob/main/docs/adr/0070-a-snapshot-says-when-it-answers-as-complete-zone-data.md)).
+    ///
+    /// A line of blanks, with or without a comment, holds no record, and a
+    /// comment may end any line (RFC 1035 §5.1). Class and type mnemonics
+    /// match without regard to ASCII case. Each answer keeps its name as its
+    /// first line wrote it, without the final dot, and its records in the
+    /// order of their lines. A record equal to one the answer holds, its
+    /// names compared without regard to ASCII case, adds nothing (RFC 2181
+    /// §5, RFC 4343 §2). Every data value comes from `dns`, the party that
+    /// publishes the records the text stands for.
     ///
     /// # Parameters
     ///
@@ -449,13 +460,13 @@ impl PastedRecords {
     /// |---|---|---|---|---|---|
     /// | VAL-919 | `limits` | Each limit within its range, as [`DocumentLimits::validate`](crate::DocumentLimits::validate) checks them | [`document.limits_invalid`](DocumentError::LimitsInvalid), which carries the [`LimitsError`](crate::LimitsError) | PAR-004 | API-919 |
     /// | VAL-920 | `text` | At most `pasted_records_size` octets | [`document.too_large`](DocumentError::TooLarge) | DNS-010 | API-920 |
-    /// | VAL-921 | Each line | One record in the presentation format of RFC 1035 §5.1: an absolute owner name, an optional TTL and class, the type and the data | [`document.line_invalid`](DocumentError::LineInvalid), with the line and the offset | DNS-010, PAR-001 | RES-034 |
+    /// | VAL-921 | Each line | One record in the presentation format of RFC 1035 §5.1, on one line: an absolute owner name in lookup form whose first label isn't the wildcard `*` (RFC 1034 §4.3.3), an optional TTL of at most 2147483647 (RFC 2181 §8) and an optional class in either order, the type and the data. Names in the data are absolute too, or `.` for the root, an MX preference is at most 65535 (RFC 1035 §3.3.9), and an address is a dotted quad without leading zeros or an IPv6 address in the form of RFC 4291 §2.2 | [`document.line_invalid`](DocumentError::LineInvalid), with the line and the offset | DNS-010, PAR-001 | RES-034, RES-039 |
     /// | VAL-922 | Each line | The class, when given, is `IN`, and the type is `A`, `AAAA`, `MX`, `PTR` or `TXT` | [`document.line_invalid`](DocumentError::LineInvalid), with the line and the offset | DNS-001, DNS-010 | API-922 |
     /// | VAL-923 | Each TXT line | Each character-string holds at most 255 octets after its escapes | [`document.line_invalid`](DocumentError::LineInvalid), with the line and the offset | DNS-010, RFC 1035 §5.1 | API-923 |
     ///
     /// Requirements: DNS-010.
     pub fn parse(text: &str, limits: &DocumentLimits) -> Result<Snapshot, DocumentError> {
-        unimplemented!()
+        pasted::parse(text, limits)
     }
 }
 
