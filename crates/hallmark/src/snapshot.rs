@@ -8,7 +8,7 @@ use crate::{
     Answer, Data, DocumentLimits, Limit, LimitsError, ParseError, Question, QuestionType, Record,
     SuffixAnswer, SuffixQuestion, TraceError,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{Ipv4Addr, Ipv6Addr};
 // The doc comments and the items not implemented yet use these.
 #[cfg(doc)]
@@ -42,6 +42,9 @@ pub struct Snapshot {
     answers: Vec<SnapshotAnswer>,
     /// The public suffix answers, in the order of VAL-907.
     suffixes: Vec<SnapshotSuffix>,
+    /// Whether the snapshot answers as complete zone data, which also means that every answer
+    /// holds records (ADR 0070).
+    zone: bool,
 }
 
 /// One answer of a snapshot: the question's type and name, and the result, each data value
@@ -108,6 +111,7 @@ impl Snapshot {
     /// | VAL-913 | `v`, `type` | `v` a list of two counts, and `type` a keyword | [`document.member_invalid`](DocumentError::MemberInvalid), with the member | TRC-007, DNS-004 | API-904 |
     /// | VAL-905 | `type` | `snapshot` | [`document.type_mismatch`](DocumentError::TypeMismatch) | DNS-004 | API-905 |
     /// | VAL-906 | Each answer and suffix answer | Has the members and shapes of [Trace format](https://github.com/photom/hallmark/blob/main/docs/reference/trace-format.md#snapshots), each TXT string at most 255 octets, and a `labels` from 1 to the labels of its name | [`document.member_invalid`](DocumentError::MemberInvalid), with the member | DNS-004, DNS-006, DMC-011 | API-906 |
+    /// | VAL-915 | `zone` | A boolean, and when true, every answer has the result `records` | [`document.member_invalid`](DocumentError::MemberInvalid), with the member | DNS-010 | API-915 |
     /// | VAL-907 | `answers`, `suffixes` | In ascending order of the name in ASCII lowercase, then of the type, with no type and name twice | [`document.order`](DocumentError::Order) | DNS-004 | API-907 |
     /// | VAL-908 | Each name | A domain name in lookup form | [`document.member_invalid`](DocumentError::MemberInvalid), with the member | DNS-008 | API-908 |
     ///
@@ -121,6 +125,17 @@ impl Snapshot {
         let mut suffixes = Vec::new();
         for item in list(&members, "suffixes")? {
             suffixes.push(read_suffix(item)?);
+        }
+        // ADR 0070: `false` means the same as no member.
+        let zone = match member(&members, "zone") {
+            None | Some(Json::Bool(false)) => false,
+            Some(Json::Bool(true)) => true,
+            Some(_) => return Err(invalid("zone")),
+        };
+        for answer in &answers {
+            if zone && !matches!(answer.result, StoredResult::Records(_)) {
+                return Err(invalid("result"));
+            }
         }
         let mut previous: Option<(Vec<u8>, &str)> = None;
         for answer in &answers {
@@ -155,7 +170,11 @@ impl Snapshot {
                 return Err(invalid("name"));
             }
         }
-        Ok(Snapshot { answers, suffixes })
+        Ok(Snapshot {
+            answers,
+            suffixes,
+            zone,
+        })
     }
 
     /// Makes the snapshot of the answers that a trace records.
@@ -226,7 +245,11 @@ impl Snapshot {
         for (_, suffix) in extraction.suffixes.into_values() {
             suffixes.push(suffix);
         }
-        Ok(Snapshot { answers, suffixes })
+        Ok(Snapshot {
+            answers,
+            suffixes,
+            zone: false,
+        })
     }
 
     /// Writes the snapshot in the fixed form of bytes.
@@ -237,6 +260,9 @@ impl Snapshot {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(br#"{"v":[1,0],"type":"snapshot""#);
+        if self.zone {
+            out.extend_from_slice(br#","zone":true"#);
+        }
         // Trace format, Bytes: a member with no value is left out.
         if !self.answers.is_empty() {
             out.extend_from_slice(br#","answers":["#);
@@ -263,14 +289,26 @@ impl Snapshot {
 /// | Rule | Requirements |
 /// |---|---|
 /// | The resolver matches a question by type and name, without regard to ASCII case | DNS-004, RFC 4343 §2 |
-/// | A question the snapshot lacks gets a temporary failure that says so. A public suffix question it lacks gets [`SuffixAnswer::Unavailable`] with a description that says so | DNS-004, DNS-009 |
-/// | A snapshot from [`PastedRecords::parse`] answers as complete zone data. A name with no pasted records and none below it doesn't exist. A name with records of other types, or with records below it, has no records of the asked type | DNS-010, RFC 8020 §2 |
+/// | A question the snapshot lacks gets a temporary failure that says so, unless the snapshot's `zone` is true. A public suffix question it lacks gets [`SuffixAnswer::Unavailable`] with a description that says so | DNS-004, DNS-009 |
+/// | A snapshot whose `zone` is true, as one from [`PastedRecords::parse`] is, answers a question it lacks as complete zone data. A name with no records and none below it doesn't exist. A name with records of other types, or with records below it, has no records of the asked type | DNS-010, RFC 8020 §2, [ADR 0070](https://github.com/photom/hallmark/blob/main/docs/adr/0070-a-snapshot-says-when-it-answers-as-complete-zone-data.md) |
 #[derive(Debug)]
 pub struct SnapshotResolver {
     /// The answer to each question type and name, the name in ASCII lowercase.
     answers: BTreeMap<AnswerKey, Answer>,
     /// The answer to each public suffix question, the domain in ASCII lowercase.
     suffixes: BTreeMap<Vec<u8>, SuffixAnswer>,
+    /// How the resolver answers a DNS question that the snapshot lacks.
+    lacking: Lacking,
+}
+
+/// How a [`SnapshotResolver`] answers a DNS question that its snapshot lacks.
+#[derive(Debug)]
+enum Lacking {
+    /// A temporary failure that says so (DNS-004, DNS-009).
+    TemporaryFailure,
+    /// As complete zone data, from each name that holds records and each name above one, in
+    /// ASCII lowercase (DNS-010, ADR 0070).
+    Zone(BTreeSet<Vec<u8>>),
 }
 
 impl SnapshotResolver {
@@ -288,11 +326,14 @@ impl SnapshotResolver {
         // Every way to build a Snapshot keeps each type and lowercase name once, as VAL-907
         // does for parse, so no answer replaces another here.
         let mut answers = BTreeMap::new();
+        // ADR 0070: every answer of a snapshot whose `zone` is true holds records.
+        let mut names = BTreeSet::new();
         for answer in snapshot.answers {
-            let key = (
-                answer.name.bytes.to_ascii_lowercase(),
-                keyword_of(answer.record_type),
-            );
+            let name = answer.name.bytes.to_ascii_lowercase();
+            if snapshot.zone {
+                add_with_ancestors(&mut names, &name);
+            }
+            let key = (name, keyword_of(answer.record_type));
             answers.insert(key, public_answer(answer.result));
         }
         let mut suffixes = BTreeMap::new();
@@ -302,7 +343,16 @@ impl SnapshotResolver {
                 public_suffix(suffix.result),
             );
         }
-        SnapshotResolver { answers, suffixes }
+        let lacking = if snapshot.zone {
+            Lacking::Zone(names)
+        } else {
+            Lacking::TemporaryFailure
+        };
+        SnapshotResolver {
+            answers,
+            suffixes,
+            lacking,
+        }
     }
 
     /// The answer the snapshot holds for a DNS question.
@@ -318,9 +368,16 @@ impl SnapshotResolver {
             question.name.to_ascii_lowercase(),
             keyword_of(question.record_type),
         );
-        match self.answers.get(&key) {
-            Some(answer) => answer.clone(),
-            None => Answer::TemporaryFailure(Some(NO_ANSWER.to_vec())),
+        if let Some(answer) = self.answers.get(&key) {
+            return answer.clone();
+        }
+        match &self.lacking {
+            Lacking::TemporaryFailure => Answer::TemporaryFailure(Some(NO_ANSWER.to_vec())),
+            // DNS-010: a name that holds records of another type, or that has a name below it
+            // that holds records, exists. RFC 8020 §2: no name below a name that doesn't
+            // exist exists.
+            Lacking::Zone(names) if names.contains(&key.0) => Answer::NoRecords,
+            Lacking::Zone(_) => Answer::NameNotFound,
         }
     }
 
@@ -335,6 +392,18 @@ impl SnapshotResolver {
         match self.suffixes.get(&question.domain.to_ascii_lowercase()) {
             Some(answer) => answer.clone(),
             None => SuffixAnswer::Unavailable(Some(NO_SUFFIX.to_vec())),
+        }
+    }
+}
+
+/// Adds `name` and each name above it, label by label, to `names`.
+fn add_with_ancestors(names: &mut BTreeSet<Vec<u8>>, name: &[u8]) {
+    names.insert(name.to_vec());
+    for (at, octet) in name.iter().enumerate() {
+        if *octet == b'.'
+            && let Some(above) = name.get(at + 1..)
+        {
+            names.insert(above.to_vec());
         }
     }
 }
@@ -1698,6 +1767,7 @@ mod tests {
                 result: StoredResult::Records(vec![StoredRecord::Txt(strings)]),
             }],
             suffixes: Vec::new(),
+            zone: false,
         };
         let record = r#""records":[[{"text":"v=DKIM1; k=ed25519;","from":["dns"]},{"base64url":"-_8","from":["dns"]}]]"#;
         let written = String::from_utf8(snapshot.to_bytes()).unwrap();
@@ -1801,6 +1871,77 @@ mod tests {
         let lacked = b"the snapshot holds no public suffix answer for this domain".to_vec();
         let missing = SuffixAnswer::Unavailable(Some(lacked));
         assert_eq!(ask_suffix(&resolver, "e.void.test"), missing);
+    }
+
+    /// A snapshot whose `zone` is true, with one TXT record for `sel._domainkey.void.test`.
+    const ZONE: &str = r#"{"v":[1,0],"type":"snapshot","zone":true,"answers":[{"type":"TXT","name":{"text":"sel._domainkey.void.test","from":["dns"]},"result":"records","records":[[{"text":"v=DKIM1","from":["dns"]}]]}]}"#;
+
+    /// ADR 0070: `zone` is a boolean, and a snapshot whose `zone` is true holds only answers
+    /// with records (API-915).
+    #[test]
+    fn api_915_a_zone_snapshot_holds_only_records() {
+        let limits = DocumentLimits::default();
+        let yes = ZONE.replacen(r#""zone":true"#, r#""zone":"yes""#, 1);
+        assert_eq!(
+            Snapshot::parse(yes.as_bytes(), &limits),
+            Err(invalid("zone"))
+        );
+        let gone = answer("TXT", "void.test", r#""result":"nxdomain""#);
+        let text = format!(r#"{{"v":[1,0],"type":"snapshot","zone":true,"answers":[{gone}]}}"#);
+        assert_eq!(
+            Snapshot::parse(text.as_bytes(), &limits),
+            Err(invalid("result"))
+        );
+    }
+
+    /// DNS-010, RFC 8020 §2, RFC 4343 §2 and ADR 0070: a snapshot whose `zone` is true answers
+    /// a question it lacks as complete zone data (RES-046).
+    #[test]
+    fn res_046_a_zone_snapshot_answers_as_complete_zone_data() {
+        let snapshot = Snapshot::parse(ZONE.as_bytes(), &DocumentLimits::default()).unwrap();
+        let resolver = SnapshotResolver::new(snapshot);
+        let key = Answer::Records(vec![Record::Txt(vec![b"v=DKIM1".to_vec()])]);
+        let selector = "sel._domainkey.void.test";
+        assert_eq!(ask(&resolver, QuestionType::Txt, selector), key);
+        assert_eq!(ask(&resolver, QuestionType::A, selector), Answer::NoRecords);
+        for name in ["_DomainKey.void.test", "void.test"] {
+            let answer = ask(&resolver, QuestionType::Txt, name);
+            assert_eq!(answer, Answer::NoRecords, "{name}");
+        }
+        for name in [
+            "other.void.test",
+            "domainkey.void.test",
+            "x.sel._domainkey.void.test",
+        ] {
+            let answer = ask(&resolver, QuestionType::Txt, name);
+            assert_eq!(answer, Answer::NameNotFound, "{name}");
+        }
+        let lacked = b"the snapshot holds no public suffix answer for this domain".to_vec();
+        assert_eq!(
+            ask_suffix(&resolver, "void.test"),
+            SuffixAnswer::Unavailable(Some(lacked))
+        );
+    }
+
+    /// DNS-004, TRC-007 and ADR 0070: `zone` writes back right after `type` and only when it is
+    /// true (RES-047).
+    #[test]
+    fn res_047_zone_writes_back_after_type_and_only_when_true() {
+        let limits = DocumentLimits::default();
+        let without = ZONE.replacen(r#""zone":true,"#, "", 1);
+        let late = format!(r#"{},"zone":true}}"#, without.strip_suffix('}').unwrap());
+        assert_eq!(written(&late), ZONE);
+        let zone = Snapshot::parse(ZONE.as_bytes(), &limits).unwrap();
+        assert_eq!(Snapshot::parse(&zone.to_bytes(), &limits), Ok(zone));
+        let off = ZONE.replacen(r#""zone":true"#, r#""zone":false"#, 1);
+        assert_eq!(written(&off), without);
+        let snapshot = Snapshot::parse(off.as_bytes(), &limits).unwrap();
+        let resolver = SnapshotResolver::new(snapshot);
+        let lacked = b"the snapshot holds no answer to this question".to_vec();
+        assert_eq!(
+            ask(&resolver, QuestionType::Txt, "other.void.test"),
+            Answer::TemporaryFailure(Some(lacked))
+        );
     }
 
     /// One event of a trace at `pos`, with `code`, and `rest` after the code, as one record.

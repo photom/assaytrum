@@ -136,6 +136,7 @@ A snapshot holds the DNS answers of a check, and in RFC 7489 mode its public suf
 |---|---|---|---|
 | `v` | list of two counts | always | The format version |
 | `type` | keyword | always | `snapshot` |
+| `zone` | boolean | when true | `true` when the snapshot answers as complete zone data, as one from pasted records does. Every answer then has the result `records`, and a question that the snapshot lacks gets no records of that type if its name holds records of another type or a name below it holds records, and otherwise the answer that the name doesn't exist ([ADR 0070](../adr/0070-a-snapshot-says-when-it-answers-as-complete-zone-data.md)). `false` means the same as no member |
 | `answers` | list of answers | when the check asked a DNS question | One answer for each question type and name, in ascending order of the name in ASCII lowercase, then of the type |
 | `suffixes` | list of suffix answers | when the check asked a public suffix question | One public suffix answer for each domain that the check asked about in RFC 7489 mode (DMC-010), in ascending order of the domain in ASCII lowercase |
 
