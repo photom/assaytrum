@@ -208,7 +208,6 @@ mod parse;
 mod render;
 #[cfg(doc)]
 mod sign;
-#[cfg(doc)]
 mod signing;
 mod snapshot;
 #[cfg(doc)]
@@ -256,10 +255,9 @@ pub use sign::{
     CanonAlgorithm, DkimCanonicalization, DkimSigning, SignatureError, Signing, SigningError,
     SigningOptions, SigningOptionsError, SigningOutcome, SigningResults, SigningWaiting,
 };
+pub use signing::{Algorithm, Signature, SignerFailure, SignerStatement};
 #[cfg(doc)]
-pub use signing::{
-    Algorithm, RequestId, Signature, SignerFailure, SignerStatement, SigningKind, SigningRequest,
-};
+pub use signing::{RequestId, SigningKind, SigningRequest};
 pub use snapshot::{DocumentError, PastedRecords, Snapshot, SnapshotResolver};
 #[cfg(doc)]
 pub use spf::{SpfIdentity, SpfOutcome, SpfReason, SpfResult};
