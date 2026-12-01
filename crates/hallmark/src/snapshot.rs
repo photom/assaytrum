@@ -2,7 +2,8 @@
 
 use crate::idna::lookup::lookup_form;
 use crate::json::{self, Json};
-use crate::trace::{count, member, wide};
+use crate::sort_trace;
+use crate::trace::{LF, RS, count, counts, json_text, member, split_records, wide};
 use crate::{
     Answer, Data, DocumentLimits, Limit, LimitsError, ParseError, Question, QuestionType, Record,
     SuffixAnswer, SuffixQuestion, TraceError,
@@ -11,7 +12,10 @@ use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
 // The doc comments and the items not implemented yet use these.
 #[cfg(doc)]
-use crate::{Resolver, SuffixSource, drive, sort_trace};
+use crate::{Resolver, SuffixSource, drive};
+
+/// The key of an answer: its name in ASCII lowercase and its type keyword, in VAL-907's order.
+type AnswerKey = (Vec<u8>, &'static str);
 
 /// The description of the temporary failure that a question the snapshot lacks gets (DNS-004,
 /// DNS-009).
@@ -169,13 +173,60 @@ impl Snapshot {
     /// |---|---|---|---|---|---|
     /// | VAL-909 | `limits` | Each limit within its range, as [`DocumentLimits::validate`](crate::DocumentLimits::validate) checks them | [`document.limits_invalid`](DocumentError::LimitsInvalid), which carries the [`LimitsError`](crate::LimitsError) | PAR-004 | API-909 |
     /// | VAL-910 | `trace` | The rules of [`sort_trace`], VAL-501 to VAL-506 | [`document.trace_invalid`](DocumentError::TraceInvalid), which carries the [`TraceError`] | TRC-007 | API-910 |
-    /// | VAL-911 | `trace` | The root event says the level is `full` and the trace wasn't cut short | [`document.trace_incomplete`](DocumentError::TraceIncomplete) | TRC-008, TRC-005 | API-911 |
-    /// | VAL-912 | `trace` | Every step that read the same question records the same answer | [`document.trace_inconsistent`](DocumentError::TraceInconsistent) | DNS-007, TRC-008 | RES-024 |
+    /// | VAL-911 | `trace` | The root event at `[]` says the level is `full` and the trace wasn't cut short, the trace holds as many other events as the root counts, and no step that records an answer reached a limit, so the trace holds every answer | [`document.trace_incomplete`](DocumentError::TraceIncomplete) | TRC-008, TRC-005 | API-911, RES-045 |
+    /// | VAL-914 | Each `dns.*` and `dmarc.suffix` step | Its outcome and parameters have the shapes of its code, and its values keep the rules of VAL-906 and VAL-908 | [`document.trace_invalid`](DocumentError::TraceInvalid), which carries [`trace.event_malformed`](TraceError::EventMalformed) with the step's offset | DNS-006, TRC-008 | RES-044 |
+    /// | VAL-912 | `trace` | Every step that read the same question records the same answer | [`document.trace_inconsistent`](DocumentError::TraceInconsistent) | DNS-007, TRC-008 | RES-024, RES-044 |
     ///
     /// Requirements: TRC-008.
-    #[cfg(doc)]
     pub fn from_trace(trace: &[u8], limits: &DocumentLimits) -> Result<Snapshot, DocumentError> {
-        unimplemented!()
+        if let Err(error) = limits.validate() {
+            return Err(DocumentError::LimitsInvalid(error));
+        }
+        if let Err(error) = sort_trace(trace, limits) {
+            return Err(DocumentError::TraceInvalid(error));
+        }
+        let records = match split_records(trace) {
+            Ok(records) => records,
+            Err(error) => return Err(DocumentError::TraceInvalid(error)),
+        };
+        let mut extraction = Extraction {
+            others: wide(records.len().saturating_sub(1)),
+            complete: false,
+            limited: false,
+            consistent: true,
+            answers: BTreeMap::new(),
+            suffixes: BTreeMap::new(),
+        };
+        // The order of the validation table: completeness comes before the shapes of the steps.
+        let mut malformed = None;
+        for (offset, record) in records {
+            let added = match read_step(record, limits.document_depth) {
+                Some(step) => extraction.add(&step),
+                None => Err(invalid("event")),
+            };
+            if added.is_err() && malformed.is_none() {
+                malformed = Some(offset);
+            }
+        }
+        if !extraction.complete || extraction.limited {
+            return Err(DocumentError::TraceIncomplete);
+        }
+        if let Some(offset) = malformed {
+            let error = TraceError::EventMalformed { offset };
+            return Err(DocumentError::TraceInvalid(error));
+        }
+        if !extraction.consistent {
+            return Err(DocumentError::TraceInconsistent);
+        }
+        let mut answers = Vec::with_capacity(extraction.answers.len());
+        for (_, answer) in extraction.answers.into_values() {
+            answers.push(answer);
+        }
+        let mut suffixes = Vec::with_capacity(extraction.suffixes.len());
+        for (_, suffix) in extraction.suffixes.into_values() {
+            suffixes.push(suffix);
+        }
+        Ok(Snapshot { answers, suffixes })
     }
 
     /// Writes the snapshot in the fixed form of bytes.
@@ -217,7 +268,7 @@ impl Snapshot {
 #[derive(Debug)]
 pub struct SnapshotResolver {
     /// The answer to each question type and name, the name in ASCII lowercase.
-    answers: BTreeMap<(Vec<u8>, &'static str), Answer>,
+    answers: BTreeMap<AnswerKey, Answer>,
     /// The answer to each public suffix question, the domain in ASCII lowercase.
     suffixes: BTreeMap<Vec<u8>, SuffixAnswer>,
 }
@@ -352,7 +403,7 @@ impl PastedRecords {
 /// | `document.type_mismatch` | [`TypeMismatch`](Self::TypeMismatch) | [`Snapshot::parse`] | VAL-905 | DNS-004 |
 /// | `document.member_invalid` | [`MemberInvalid`](Self::MemberInvalid) | [`Snapshot::parse`] | VAL-906, VAL-908, VAL-913 | DNS-004 |
 /// | `document.order` | [`Order`](Self::Order) | [`Snapshot::parse`] | VAL-907 | DNS-004 |
-/// | `document.trace_invalid` | [`TraceInvalid`](Self::TraceInvalid) | [`Snapshot::from_trace`] | VAL-910 | TRC-007 |
+/// | `document.trace_invalid` | [`TraceInvalid`](Self::TraceInvalid) | [`Snapshot::from_trace`] | VAL-910, VAL-914 | TRC-007, DNS-006 |
 /// | `document.trace_incomplete` | [`TraceIncomplete`](Self::TraceIncomplete) | [`Snapshot::from_trace`] | VAL-911 | TRC-008 |
 /// | `document.trace_inconsistent` | [`TraceInconsistent`](Self::TraceInconsistent) | [`Snapshot::from_trace`] | VAL-912 | DNS-007 |
 /// | `document.line_invalid` | [`LineInvalid`](Self::LineInvalid) | [`PastedRecords::parse`] | VAL-921 to VAL-923 | DNS-010 |
@@ -386,10 +437,11 @@ pub enum DocumentError {
     },
     /// `document.order`: answers out of order, or one type and name twice.
     Order,
-    /// `document.trace_invalid`: a trace that breaks a rule of [`sort_trace`].
+    /// `document.trace_invalid`: a trace that breaks a rule of [`sort_trace`], or a step that
+    /// breaks the shapes of its code.
     TraceInvalid(TraceError),
-    /// `document.trace_incomplete`: a trace below the full level, or cut
-    /// short.
+    /// `document.trace_incomplete`: a trace below the full level, cut short,
+    /// or without every event or answer.
     TraceIncomplete,
     /// `document.trace_inconsistent`: two steps record different answers to
     /// one question.
@@ -828,6 +880,279 @@ fn in_lookup_form(name: &Data) -> bool {
     }
 }
 
+/// One step of a trace as the extraction reads it (Trace format, Events).
+struct Step {
+    position: Vec<u64>,
+    /// Whether the event's kind is `fact`, as every step that records an answer is.
+    fact: bool,
+    code: String,
+    outcome: Option<String>,
+    params: Vec<(String, Json)>,
+}
+
+/// The step that `record`, from RS to LF, holds, or `None` for a record that isn't an event
+/// object.
+fn read_step(record: &[u8], depth: u32) -> Option<Step> {
+    let [RS, text @ .., LF] = record else {
+        return None;
+    };
+    let Ok(Json::Object(members)) = json::read(text, depth) else {
+        return None;
+    };
+    let position = counts(member(&members, "pos"))?;
+    // A minor version may add codes, outcomes and parameters (Trace format, Versions), so only
+    // the events that the extraction reads must have the shapes it reads.
+    let code = match member(&members, "code") {
+        Some(Json::String(code)) if is_read(code) => code.clone(),
+        _ => String::new(),
+    };
+    let outcome = match member(&members, "outcome") {
+        Some(Json::String(outcome)) => Some(outcome.clone()),
+        Some(_) if !code.is_empty() => return None,
+        _ => None,
+    };
+    let params = match member(&members, "params") {
+        Some(Json::Object(params)) => params.clone(),
+        Some(_) if !code.is_empty() => return None,
+        _ => Vec::new(),
+    };
+    let fact = member(&members, "kind") == Some(&Json::String("fact".to_owned()));
+    Some(Step {
+        position,
+        fact,
+        code,
+        outcome,
+        params,
+    })
+}
+
+/// Whether the extraction reads events of `code`: the root event and the steps that record an
+/// answer.
+fn is_read(code: &str) -> bool {
+    matches!(
+        code,
+        "trace" | "dmarc.suffix" | "dns.txt" | "dns.a" | "dns.aaaa" | "dns.mx" | "dns.ptr"
+    )
+}
+
+/// What the extraction of a snapshot has read so far (TRC-008).
+struct Extraction {
+    /// The number of events other than the root event.
+    others: u64,
+    /// Whether the root event says the level is `full`, the trace wasn't cut short, and the
+    /// trace holds as many other events as the root counts (Trace format, The root event).
+    complete: bool,
+    /// Whether a step reached a limit, so the trace lacks what the resolver gave.
+    limited: bool,
+    /// Whether every step that read a question recorded the same answer (DNS-007).
+    consistent: bool,
+    /// Each answer with the position of its step. The first step in the tree gives it, so the
+    /// snapshot doesn't depend on the order in which the events went out (TRC-008).
+    answers: BTreeMap<AnswerKey, (Vec<u64>, SnapshotAnswer)>,
+    suffixes: BTreeMap<Vec<u8>, (Vec<u64>, SnapshotSuffix)>,
+}
+
+impl Extraction {
+    /// Reads one step: the root event, a step that records a DNS or public suffix answer, or
+    /// any other step, which gives nothing (Trace codes, `dns.*` and `dmarc.suffix`).
+    fn add(&mut self, step: &Step) -> Result<(), DocumentError> {
+        let record_type = match step.code.as_str() {
+            "trace" if step.position.is_empty() => {
+                // Trace format, The root event: a root that doesn't say it is whole isn't.
+                let whole = member(&step.params, "cut_short") == Some(&Json::Bool(false));
+                let events = match member(&step.params, "events") {
+                    Some(events) => count(events),
+                    None => None,
+                };
+                let all = events == Some(self.others);
+                self.complete = keyword(&step.params, "level")? == "full" && whole && all;
+                return Ok(());
+            }
+            "dmarc.suffix" if step.fact => {
+                // Completeness comes before shapes, so a limit counts before the step is checked.
+                self.limited |= member(&step.params, "limit").is_some();
+                let suffix = suffix_step(step.outcome.as_deref(), &step.params)?;
+                let key = suffix.name.bytes.to_ascii_lowercase();
+                let earlier = match self.suffixes.get(&key) {
+                    Some((position, held)) => {
+                        self.consistent &= held.result == suffix.result;
+                        *position <= step.position
+                    }
+                    None => false,
+                };
+                if !earlier {
+                    self.suffixes.insert(key, (step.position.clone(), suffix));
+                }
+                return Ok(());
+            }
+            "dns.txt" => QuestionType::Txt,
+            "dns.a" => QuestionType::A,
+            "dns.aaaa" => QuestionType::Aaaa,
+            "dns.mx" => QuestionType::Mx,
+            "dns.ptr" => QuestionType::Ptr,
+            "dmarc.suffix" => return Err(invalid("kind")),
+            _ => return Ok(()),
+        };
+        if !step.fact {
+            return Err(invalid("kind"));
+        }
+        self.limited |= member(&step.params, "limit").is_some();
+        let answer = answer_step(record_type, step.outcome.as_deref(), &step.params)?;
+        let key = (
+            answer.name.bytes.to_ascii_lowercase(),
+            keyword_of(record_type),
+        );
+        let earlier = match self.answers.get(&key) {
+            Some((position, held)) => {
+                self.consistent &= held.result == answer.result;
+                *position <= step.position
+            }
+            None => false,
+        };
+        if !earlier {
+            self.answers.insert(key, (step.position.clone(), answer));
+        }
+        Ok(())
+    }
+}
+
+/// The answer that a `dns.*` step records: `name`, the outcome, and the records, description
+/// or nothing that the outcome calls for (Trace codes, DNS steps).
+fn answer_step(
+    record_type: QuestionType,
+    outcome: Option<&str>,
+    params: &[(String, Json)],
+) -> Result<SnapshotAnswer, DocumentError> {
+    let name = data(params, "name")?;
+    if !in_lookup_form(&name) {
+        return Err(invalid("name"));
+    }
+    // A parameter that the outcome doesn't call for makes the step malformed, as in parse.
+    if outcome != Some("tempfail") {
+        absent(params, "description")?;
+    }
+    if outcome != Some("records") || record_type == QuestionType::Mx {
+        absent(params, "records")?;
+    }
+    if outcome != Some("records") || record_type != QuestionType::Mx {
+        absent(params, "preferences")?;
+        absent(params, "exchanges")?;
+    }
+    // Trace codes, DNS steps: `limit` is a keyword, only with `tempfail`, which then has no
+    // description that went over the limit.
+    match (member(params, "limit"), outcome) {
+        (None, _) => {}
+        (Some(Json::String(_)), Some("tempfail")) => absent(params, "description")?,
+        _ => return Err(invalid("limit")),
+    }
+    let result = match (outcome, record_type) {
+        (Some("records"), QuestionType::Mx) => StoredResult::Records(mx_step(params)?),
+        (Some("records"), _) => {
+            StoredResult::Records(read_records(record_type, list(params, "records")?)?)
+        }
+        (Some("nxdomain"), _) => StoredResult::NameNotFound,
+        (Some("nodata"), _) => StoredResult::NoRecords,
+        (Some("tempfail"), _) => {
+            StoredResult::TemporaryFailure(optional_data(params, "description")?)
+        }
+        _ => return Err(invalid("outcome")),
+    };
+    Ok(SnapshotAnswer {
+        record_type,
+        name,
+        result,
+    })
+}
+
+/// The records of a `dns.mx` step: the n-th preference and the n-th exchange form the n-th
+/// record (Trace codes, `dns.mx`).
+fn mx_step(params: &[(String, Json)]) -> Result<Vec<StoredRecord>, DocumentError> {
+    let preferences = list(params, "preferences")?;
+    let exchanges = list(params, "exchanges")?;
+    if preferences.is_empty() || preferences.len() != exchanges.len() {
+        return Err(invalid("exchanges"));
+    }
+    let mut records = Vec::with_capacity(exchanges.len());
+    for (preference, exchange) in preferences.iter().zip(exchanges) {
+        let Some(preference) = count(preference) else {
+            return Err(invalid("preferences"));
+        };
+        let Ok(preference) = u16::try_from(preference) else {
+            return Err(invalid("preferences"));
+        };
+        let exchange = data_value(exchange, "exchanges")?;
+        records.push(StoredRecord::Mx {
+            preference,
+            exchange,
+        });
+    }
+    Ok(records)
+}
+
+/// The suffix answer that a `dmarc.suffix` step records: `domain`, the outcome, and `labels`
+/// and `list` or `description` (Trace codes, `dmarc.suffix`). The list is a data value in the
+/// step and a string in a snapshot, so it must be text that I-JSON can hold.
+fn suffix_step(
+    outcome: Option<&str>,
+    params: &[(String, Json)],
+) -> Result<SnapshotSuffix, DocumentError> {
+    let name = data(params, "domain")?;
+    if !in_lookup_form(&name) {
+        return Err(invalid("domain"));
+    }
+    let result = match outcome {
+        Some("suffix") => {
+            absent(params, "description")?;
+            absent(params, "limit")?;
+            let labels = suffix_labels(params, &name)?;
+            let organizational = data(params, "organizational")?;
+            if !organizational_of(&name.bytes, labels).eq_ignore_ascii_case(&organizational.bytes) {
+                return Err(invalid("organizational"));
+            }
+            let list = match optional_data(params, "list")? {
+                Some(list) => match json_text(&list.bytes) {
+                    Some(text) => Some(text.to_owned()),
+                    None => return Err(invalid("list")),
+                },
+                None => None,
+            };
+            StoredSuffix::Suffix { labels, list }
+        }
+        Some("unavailable") => {
+            absent(params, "labels")?;
+            absent(params, "list")?;
+            absent(params, "organizational")?;
+            // `limit` says the description was left out, so the two don't go together.
+            if member(params, "limit").is_some() {
+                absent(params, "description")?;
+            }
+            StoredSuffix::Unavailable(optional_data(params, "description")?)
+        }
+        _ => return Err(invalid("outcome")),
+    };
+    Ok(SnapshotSuffix { name, result })
+}
+
+/// The organizational domain of `domain` when its public suffix has `labels` labels: its last
+/// `labels` + 1 labels, or the whole domain when it has no more labels (RFC 7489 §3.2).
+fn organizational_of(domain: &[u8], labels: u8) -> &[u8] {
+    let mut kept = 0;
+    let mut start = domain.len();
+    while start > 0 {
+        if domain.get(start - 1) == Some(&b'.') {
+            kept += 1;
+            if kept > labels {
+                break;
+            }
+        }
+        start -= 1;
+    }
+    match domain.get(start..) {
+        Some(tail) => tail,
+        None => domain,
+    }
+}
+
 /// The answer that a resolver gives for a stored result: the bytes of each data value, without
 /// the parties, which the check records itself (DNS-002, DNS-006).
 fn public_answer(result: StoredResult) -> Answer {
@@ -1014,7 +1339,7 @@ mod tests {
     };
     use crate::{
         Answer, Data, DocumentLimits, Limit, LimitsError, ParseError, Parties, Question,
-        QuestionId, QuestionType, Record, SuffixAnswer, SuffixQuestion,
+        QuestionId, QuestionType, Record, SuffixAnswer, SuffixQuestion, TraceError,
     };
 
     /// A snapshot with one TXT answer, nested six levels deep.
@@ -1335,17 +1660,17 @@ mod tests {
     /// record of RES-025, and both results of a suffix answer.
     const FIXED: &str = concat!(
         r#"{"v":[1,0],"type":"snapshot","answers":["#,
-        r#"{"type":"PTR","name":{"text":"3.2.0.192.in-addr.arpa","from":["caller"]},"result":"records","records":[{"text":"mx.void.test","from":["dns"]}]},"#,
+        r#"{"type":"PTR","name":{"text":"3.2.0.192.in-addr.arpa","from":["sender"]},"result":"records","records":[{"text":"mx.void.test","from":["dns"]}]},"#,
         r#"{"type":"A","name":{"text":"a.void.test","from":["dns"]},"result":"records","records":["192.0.2.1"]},"#,
         r#"{"type":"AAAA","name":{"text":"a.void.test","from":["dns"]},"result":"records","records":["2001:db8::1"]},"#,
         r#"{"type":"MX","name":{"text":"a.void.test","from":["dns"]},"result":"records","records":[{"preference":10,"exchange":{"text":"mx.void.test","from":["dns"]}}]},"#,
         r#"{"type":"TXT","name":{"text":"a.void.test","from":["caller","sender"]},"result":"records","records":[[{"text":"v=DKIM1; k=ed25519;","from":["dns"]},{"base64url":"-_8","from":["dns"]}]]},"#,
         r#"{"type":"TXT","name":{"text":"b.void.test","from":["dns"]},"result":"nxdomain"},"#,
         r#"{"type":"TXT","name":{"text":"c.void.test","from":["dns"]},"result":"nodata"},"#,
-        r#"{"type":"TXT","name":{"text":"d.void.test","from":["dns"]},"result":"tempfail","description":{"text":"timeout","from":["caller"]}}"#,
+        r#"{"type":"TXT","name":{"text":"d.void.test","from":["dns"]},"result":"tempfail","description":{"text":"timeout","from":["dns"]}}"#,
         r#"],"suffixes":["#,
-        r#"{"name":{"text":"a.b.void.test","from":["dns"]},"result":"suffix","labels":2,"list":"test-1"},"#,
-        r#"{"name":{"text":"c.void.test","from":["dns"]},"result":"unavailable","description":{"text":"no list","from":["caller"]}}"#,
+        r#"{"name":{"text":"a.b.void.test","from":["sender"]},"result":"suffix","labels":2,"list":"test-1"},"#,
+        r#"{"name":{"text":"c.void.test","from":["sender"]},"result":"unavailable","description":{"text":"no list","from":["caller"]}}"#,
         r#"]}"#,
     );
 
@@ -1476,5 +1801,215 @@ mod tests {
         let lacked = b"the snapshot holds no public suffix answer for this domain".to_vec();
         let missing = SuffixAnswer::Unavailable(Some(lacked));
         assert_eq!(ask_suffix(&resolver, "e.void.test"), missing);
+    }
+
+    /// One event of a trace at `pos`, with `code`, and `rest` after the code, as one record.
+    fn event(pos: &str, code: &str, rest: &str) -> String {
+        format!("\x1e{{\"v\":[1,0],\"pos\":[{pos}],\"kind\":\"fact\",\"code\":\"{code}\"{rest}}}\n")
+    }
+
+    /// The root event of a trace at `level`, cut short or not, that counts `events` other events.
+    fn root(level: &str, cut_short: bool, events: usize) -> String {
+        let params =
+            format!(r#","params":{{"level":"{level}","events":{events},"cut_short":{cut_short}}}"#);
+        event("", "trace", &params)
+    }
+
+    /// The events whose steps record the answers of `FIXED`, each with its own position.
+    fn answer_events() -> Vec<String> {
+        let steps = [
+            (
+                "dns.ptr",
+                r#","outcome":"records","params":{"name":{"text":"3.2.0.192.in-addr.arpa","from":["sender"]},"records":[{"text":"mx.void.test","from":["dns"]}]}"#,
+            ),
+            (
+                "dns.a",
+                r#","outcome":"records","params":{"name":{"text":"a.void.test","from":["dns"]},"records":["192.0.2.1"]}"#,
+            ),
+            (
+                "dns.aaaa",
+                r#","outcome":"records","params":{"name":{"text":"a.void.test","from":["dns"]},"records":["2001:db8::1"]}"#,
+            ),
+            (
+                "dns.mx",
+                r#","outcome":"records","params":{"name":{"text":"a.void.test","from":["dns"]},"preferences":[10],"exchanges":[{"text":"mx.void.test","from":["dns"]}]}"#,
+            ),
+            (
+                "dns.txt",
+                r#","outcome":"records","params":{"name":{"text":"a.void.test","from":["caller","sender"]},"records":[[{"text":"v=DKIM1; k=ed25519;","from":["dns"]},{"base64url":"-_8","from":["dns"]}]]}"#,
+            ),
+            (
+                "dns.txt",
+                r#","outcome":"nxdomain","params":{"name":{"text":"b.void.test","from":["dns"]}}"#,
+            ),
+            (
+                "dns.txt",
+                r#","outcome":"nodata","params":{"name":{"text":"c.void.test","from":["dns"]}}"#,
+            ),
+            (
+                "dns.txt",
+                r#","outcome":"tempfail","params":{"name":{"text":"d.void.test","from":["dns"]},"description":{"text":"timeout","from":["dns"]}}"#,
+            ),
+            (
+                "dns.a",
+                r#","outcome":"records","params":{"name":{"text":"A.VOID.TEST","from":["dns"]},"records":["192.0.2.1"]}"#,
+            ),
+            (
+                "dmarc.suffix",
+                r#","outcome":"suffix","params":{"domain":{"text":"a.b.void.test","from":["sender"]},"labels":2,"list":{"text":"test-1","from":["caller"]},"organizational":{"text":"b.void.test","from":["sender"]}}"#,
+            ),
+            (
+                "dmarc.suffix",
+                r#","outcome":"unavailable","params":{"domain":{"text":"c.void.test","from":["sender"]},"description":{"text":"no list","from":["caller"]}}"#,
+            ),
+        ];
+        let mut events = Vec::new();
+        for (index, (code, rest)) in steps.iter().enumerate() {
+            events.push(event(&(index + 1).to_string(), code, rest));
+        }
+        events
+    }
+
+    /// The snapshot that `from_trace` extracts from `trace` with the default limits.
+    fn extract(trace: &str) -> Result<Snapshot, DocumentError> {
+        Snapshot::from_trace(trace.as_bytes(), &DocumentLimits::default())
+    }
+
+    /// DNS-004, TRC-008 and DMC-010: every step that records an answer, a second step that read
+    /// the same answer, and the events in either order (RES-043; the extraction half of RES-024
+    /// and RES-040).
+    #[test]
+    fn res_043_a_snapshot_comes_from_the_answer_steps() {
+        let mut events = answer_events();
+        let forward = format!("{}{}", root("full", false, 11), events.concat());
+        let snapshot = extract(&forward).unwrap();
+        assert_eq!(String::from_utf8(snapshot.to_bytes()).unwrap(), FIXED);
+        events.reverse();
+        let backward = format!("{}{}", events.concat(), root("full", false, 11));
+        assert_eq!(extract(&backward), Ok(snapshot));
+    }
+
+    /// DNS-007 and TRC-008: two steps that record different answers to one question, and a step
+    /// whose parameters don't have their shapes (RES-044).
+    #[test]
+    fn res_044_inconsistent_and_malformed_steps_are_refused() {
+        let one = event(
+            "1",
+            "dns.txt",
+            r#","outcome":"records","params":{"name":{"text":"a.void.test","from":["dns"]},"records":[[{"text":"x","from":["dns"]}]]}"#,
+        );
+        let two = event(
+            "2",
+            "dns.txt",
+            r#","outcome":"records","params":{"name":{"text":"a.void.test","from":["dns"]},"records":[[{"text":"y","from":["dns"]}]]}"#,
+        );
+        let trace = format!("{}{one}{two}", root("full", false, 2));
+        assert_eq!(extract(&trace), Err(DocumentError::TraceInconsistent));
+        let mx = event(
+            "1",
+            "dns.mx",
+            r#","outcome":"records","params":{"name":{"text":"a.void.test","from":["dns"]},"preferences":[10],"exchanges":[]}"#,
+        );
+        let head = root("full", false, 1);
+        let offset = u64::try_from(head.len()).unwrap();
+        let error = DocumentError::TraceInvalid(TraceError::EventMalformed { offset });
+        assert_eq!(extract(&format!("{head}{mx}")), Err(error.clone()));
+        let steps = [
+            event(
+                "1",
+                "dns.txt",
+                r#","outcome":"records","params":{"name":{"text":"a.void.test","from":["dns"]},"records":[[{"text":"x","from":["dns"]}]],"preferences":[1]}"#,
+            ),
+            event(
+                "1",
+                "dmarc.suffix",
+                r#","outcome":"suffix","params":{"domain":{"text":"a.b.void.test","from":["sender"]},"labels":1,"organizational":{"text":"a.b.void.test","from":["sender"]}}"#,
+            ),
+            event(
+                "1",
+                "dns.a",
+                r#","outcome":"nodata","params":{"name":{"text":"a.void.test","from":["dns"]}}"#,
+            )
+            .replace("fact", "hint"),
+        ];
+        for step in steps {
+            assert_eq!(
+                extract(&format!("{head}{step}")),
+                Err(error.clone()),
+                "{step}"
+            );
+        }
+    }
+
+    /// PAR-004 and TRC-007: the limits come first, then the rules of `sort_trace` (API-909,
+    /// API-910).
+    #[test]
+    fn api_909_910_limits_and_the_trace_rules_come_first() {
+        let limits = DocumentLimits {
+            document_depth: 65,
+            ..DocumentLimits::default()
+        };
+        let limit = Limit::DocumentDepth;
+        let error = DocumentError::LimitsInvalid(LimitsError::OutOfRange { limit });
+        let first = root("full", false, 1);
+        assert_eq!(Snapshot::from_trace(first.as_bytes(), &limits), Err(error));
+        let second = event("1", "dns.txt", r#","outcome":"nodata""#);
+        let trace = format!("{first}{}", second.trim_start_matches('\x1e'));
+        let offset = u64::try_from(first.len()).unwrap();
+        let error = DocumentError::TraceInvalid(TraceError::RecordMalformed { offset });
+        assert_eq!(extract(&trace), Err(error));
+    }
+
+    /// TRC-008 and TRC-005: a trace at the summary level, and one that was cut short (API-911).
+    #[test]
+    fn api_911_only_a_whole_full_trace_gives_a_snapshot() {
+        let events = answer_events().concat();
+        let summary = format!("{}{events}", root("summary", false, 11));
+        assert_eq!(extract(&summary), Err(DocumentError::TraceIncomplete));
+        let cut = format!("{}{events}", root("full", true, 11));
+        assert_eq!(extract(&cut), Err(DocumentError::TraceIncomplete));
+    }
+
+    /// TRC-005, TRC-008 and SAF-004: a root that counts more events than the trace holds, a step
+    /// that reached a limit, an event at another position with the code `trace`, and a malformed
+    /// step in a summary trace (RES-045).
+    #[test]
+    fn res_045_only_a_whole_trace_with_every_answer_gives_a_snapshot() {
+        let events = answer_events().concat();
+        let short = format!("{}{events}", root("full", false, 12));
+        assert_eq!(extract(&short), Err(DocumentError::TraceIncomplete));
+        let limited = event(
+            "12",
+            "dns.txt",
+            r#","outcome":"tempfail","params":{"name":{"text":"e.void.test","from":["dns"]},"limit":"answer_size"}"#,
+        );
+        let with_limit = format!("{}{events}{limited}", root("full", false, 12));
+        assert_eq!(extract(&with_limit), Err(DocumentError::TraceIncomplete));
+        let full = event(
+            "12",
+            "trace",
+            r#","params":{"level":"full","events":12,"cut_short":false}"#,
+        );
+        let summary_root = format!("{}{events}{full}", root("summary", false, 12));
+        assert_eq!(extract(&summary_root), Err(DocumentError::TraceIncomplete));
+        let summary = event(
+            "12",
+            "trace",
+            r#","params":{"level":"summary","events":12,"cut_short":false}"#,
+        );
+        let full_root = format!("{}{events}{summary}", root("full", false, 12));
+        let written = String::from_utf8(extract(&full_root).unwrap().to_bytes()).unwrap();
+        assert_eq!(written, FIXED);
+        let later = event("12", "x.new", r#","outcome":{"k":1}"#);
+        let with_later = format!("{}{events}{later}", root("full", false, 12));
+        let written = String::from_utf8(extract(&with_later).unwrap().to_bytes()).unwrap();
+        assert_eq!(written, FIXED);
+        let mx = event(
+            "1",
+            "dns.mx",
+            r#","outcome":"records","params":{"name":{"text":"a.void.test","from":["dns"]},"preferences":[10],"exchanges":[]}"#,
+        );
+        let malformed = format!("{}{mx}", root("summary", false, 1));
+        assert_eq!(extract(&malformed), Err(DocumentError::TraceIncomplete));
     }
 }
