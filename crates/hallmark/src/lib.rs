@@ -260,9 +260,7 @@ pub use sign::{
 pub use signing::{
     Algorithm, RequestId, Signature, SignerFailure, SignerStatement, SigningKind, SigningRequest,
 };
-#[cfg(doc)]
-pub use snapshot::PastedRecords;
-pub use snapshot::{DocumentError, Snapshot, SnapshotResolver};
+pub use snapshot::{DocumentError, PastedRecords, Snapshot, SnapshotResolver};
 #[cfg(doc)]
 pub use spf::{SpfIdentity, SpfOutcome, SpfReason, SpfResult};
 pub use suffix::{SuffixAnswer, SuffixQuestion};
