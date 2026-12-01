@@ -6,7 +6,7 @@
 // and only the tests read the offsets of a JsonError, so parts of this module
 // are unused outside the tests for now.
 #![cfg_attr(
-    not(test),
+    all(not(test), not(feature = "unstable-dkim2")),
     expect(dead_code, reason = "its callers come in later changes")
 )]
 

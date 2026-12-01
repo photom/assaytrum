@@ -25,10 +25,10 @@ pub enum Level {
 }
 
 /// The byte before each record of a trace (RFC 7464 §2.2).
-const RS: u8 = 0x1E;
+pub(crate) const RS: u8 = 0x1E;
 
 /// The byte after each record of a trace (RFC 7464 §2.2).
-const LF: u8 = 0x0A;
+pub(crate) const LF: u8 = 0x0A;
 
 /// The largest count of the trace format, 2^53−1, the largest integer that
 /// I-JSON keeps exact (RFC 7493 §2.2).
@@ -111,7 +111,7 @@ struct Record<'a> {
 
 /// Splits `trace` into its records, each with the offset of its RS (VAL-502 of
 /// [`sort_trace`]).
-fn split_records(trace: &[u8]) -> Result<Vec<(u64, &[u8])>, TraceError> {
+pub(crate) fn split_records(trace: &[u8]) -> Result<Vec<(u64, &[u8])>, TraceError> {
     let mut records = Vec::new();
     let mut start = 0;
     let mut rest = trace;
@@ -207,7 +207,7 @@ pub(crate) fn member<'a>(
 }
 
 /// The counts of a JSON list of counts, such as `pos`.
-fn counts(value: Option<&json::Json>) -> Option<Vec<u64>> {
+pub(crate) fn counts(value: Option<&json::Json>) -> Option<Vec<u64>> {
     let Some(json::Json::Array(items)) = value else {
         return None;
     };
@@ -477,7 +477,7 @@ fn parties(names: &[json::Json]) -> Option<Parties> {
 
 /// The bytes as a string, when I-JSON can hold them as one: UTF-8
 /// (RFC 3629) with no noncharacter (RFC 7493 §2.1).
-fn json_text(bytes: &[u8]) -> Option<&str> {
+pub(crate) fn json_text(bytes: &[u8]) -> Option<&str> {
     let text = core::str::from_utf8(bytes).ok()?;
     for character in text.chars() {
         if json::is_noncharacter(character) {
