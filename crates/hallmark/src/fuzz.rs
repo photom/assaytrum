@@ -6,7 +6,6 @@
 
 use core::ops::Range;
 
-use crate::Limits;
 use crate::base64::{self, Base64Error};
 use crate::tags::canon::{self, Algorithm, CanonError, Canonicalization};
 use crate::tags::fields::{self, CopiedField, FieldsError};
@@ -15,6 +14,8 @@ use crate::tags::number::{self, Digits, Number, NumberError};
 use crate::tags::qp::{self, QpError};
 use crate::tags::recipe::{self, RecipeError};
 use crate::tags::{Grammar, TagList, TagListError};
+use crate::trace::wide;
+use crate::{DocumentError, DocumentLimits, Limits, PastedRecords, Snapshot};
 
 /// The grammars of a tag list (HDR-006).
 const GRAMMARS: [Grammar; 3] = [Grammar::Dkim, Grammar::DkimUtf8, Grammar::Dkim2];
@@ -49,6 +50,55 @@ pub fn tags(input: &[u8]) -> bool {
     };
     kept &= recipes(input, &small);
     kept
+}
+
+/// Runs the pasted records parser on `input` with the default limits, when `input` is UTF-8
+/// (RES-037). Returns whether each error names a line of `input` and an offset within that
+/// line, and whether each snapshot reads back from its own bytes.
+pub fn pasted_records(input: &[u8]) -> bool {
+    let Ok(text) = core::str::from_utf8(input) else {
+        return true;
+    };
+    let limits = DocumentLimits::default();
+    match PastedRecords::parse(text, &limits) {
+        Ok(snapshot) => Snapshot::parse(&snapshot.to_bytes(), &limits) == Ok(snapshot),
+        Err(DocumentError::LineInvalid { line, error }) => {
+            offset_in_line(input, line, error.offset)
+        }
+        // Text over `pasted_records_size` is refused before any line is read.
+        Err(DocumentError::TooLarge { .. }) => true,
+        Err(_) => false,
+    }
+}
+
+/// Whether `input` has a line `line`, counted from 1, and `offset` lies within that line or at
+/// its end. A CR before the LF belongs to the line end, as the parser takes it.
+fn offset_in_line(input: &[u8], line: u64, offset: u64) -> bool {
+    let mut number = 1;
+    let mut start = 0;
+    for (at, octet) in input.iter().enumerate() {
+        if number == line {
+            break;
+        }
+        if *octet == b'\n' {
+            number += 1;
+            start = at + 1;
+        }
+    }
+    if number != line {
+        return false;
+    }
+    let mut end = start;
+    while let Some(octet) = input.get(end) {
+        if *octet == b'\n' {
+            break;
+        }
+        end += 1;
+    }
+    if end > start && input.get(end - 1) == Some(&b'\r') && input.get(end) == Some(&b'\n') {
+        end -= 1;
+    }
+    offset <= wide(end - start)
 }
 
 /// Whether `range` runs forward and ends within `input`.
@@ -247,7 +297,7 @@ fn recipes(input: &[u8], limits: &Limits) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::tags;
+    use super::{offset_in_line, pasted_records, tags};
 
     #[test]
     fn tag_060_every_decoder_keeps_its_results_within_the_input() {
@@ -264,5 +314,29 @@ mod tests {
         for input in cases {
             assert!(tags(input));
         }
+    }
+
+    /// SAF-003, DNS-010 and PAR-001: the pasted records parser keeps its errors within their
+    /// line, and its snapshots read back (RES-037).
+    #[test]
+    fn res_037_pasted_record_errors_name_a_line_and_an_offset_inside_it() {
+        let cases: [&[u8]; 8] = [
+            b"",
+            b"void.test. TXT \"x\"\n",
+            b"void.test. TXT \"x\r\n",
+            b"void.test. MX 0 .\r\nvoid.test. A 192.0.2.1 ; c",
+            b"\n\n void.test. TXT x",
+            b"void.test. TXT \"a\\25",
+            b"*.void.test. A ::1",
+            b"\xff\xfe void.test.",
+        ];
+        for input in cases {
+            assert!(pasted_records(input));
+        }
+        let text = b"ab\r\ncde\n";
+        assert!(offset_in_line(text, 1, 2) && offset_in_line(text, 2, 3));
+        assert!(offset_in_line(text, 3, 0));
+        assert!(!offset_in_line(text, 1, 3) && !offset_in_line(text, 2, 4));
+        assert!(!offset_in_line(text, 0, 0) && !offset_in_line(text, 4, 0));
     }
 }

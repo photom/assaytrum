@@ -24,3 +24,10 @@ path = "fuzz_targets/tags.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "pasted_records"
+path = "fuzz_targets/pasted_records.rs"
+test = false
+doc = false
+bench = false
