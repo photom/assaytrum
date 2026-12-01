@@ -1,5 +1,7 @@
 //! The values that pass between a signing and the signing caller's signer.
 
+// The doc comments link to these items, which aren't implemented yet.
+#[cfg(doc)]
 use crate::{DkimSigning, MemorySigner, SignatureError, Signing};
 
 /// A signature algorithm.
@@ -49,7 +51,10 @@ impl SignerStatement {
     ///
     /// Requirements: SGN-003.
     pub fn new(algorithm: Algorithm, public_key: Vec<u8>) -> SignerStatement {
-        unimplemented!()
+        SignerStatement {
+            algorithm,
+            public_key,
+        }
     }
 }
 
@@ -57,6 +62,7 @@ impl SignerStatement {
 ///
 /// `Dkim2` exists only with the `unstable-dkim2` feature, so the enum is
 /// `#[non_exhaustive]`.
+#[cfg(doc)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SigningKind {
@@ -84,6 +90,7 @@ pub enum SigningKind {
 /// | `RsaSha256` | The SHA-256 hash, for RSASSA-PKCS1-v1_5 | The modulus size in octets | SGN-002, RFC 8017 §8.2.1 |
 /// | `Ed25519Sha256` | The SHA-256 hash, which Ed25519 takes as its message | 64 octets | SGN-002, RFC 8032 §5.1.6 |
 /// | `Mldsa44` | The whole signing input, unhashed, signed with the context string `DKIM2` | 2,420 octets | SGN-002, draft-09 §3.4 |
+#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SigningRequest {
@@ -105,6 +112,7 @@ pub struct SigningRequest {
 ///
 /// The signing caller gets IDs only from requests: the type has no public
 /// field or constructor.
+#[cfg(doc)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RequestId(u64);
 
@@ -126,7 +134,7 @@ impl Signature {
     ///
     /// Requirements: SGN-004.
     pub fn new(bytes: Vec<u8>) -> Signature {
-        unimplemented!()
+        Signature { bytes }
     }
 }
 
@@ -155,6 +163,25 @@ impl SignerFailure {
     ///
     /// Requirements: SGN-004.
     pub fn new(description: String) -> SignerFailure {
-        unimplemented!()
+        SignerFailure { description }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Algorithm, Signature, SignerFailure, SignerStatement};
+
+    /// SGN-003, SGN-004, ADR 0042 and ADR 0065: the values that a signing caller builds hold
+    /// what it gave, and building them checks nothing, not even a size that signing refuses
+    /// (SIGN-029).
+    #[test]
+    fn sign_029_caller_built_values_hold_what_the_caller_gave() {
+        let key = vec![7; 31];
+        let statement = SignerStatement::new(Algorithm::Ed25519Sha256, key.clone());
+        assert_eq!(statement.algorithm, Algorithm::Ed25519Sha256);
+        assert_eq!(statement.public_key, key);
+        let bytes = vec![9; 63];
+        assert_eq!(Signature::new(bytes.clone()).bytes, bytes);
+        assert_eq!(SignerFailure::new(String::new()).description, "");
     }
 }
