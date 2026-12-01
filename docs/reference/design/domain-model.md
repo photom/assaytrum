@@ -461,6 +461,8 @@ classDiagram
 
 ## Glossary
 
+This table gives each term's type, role and context. [Glossary](../glossary.md) defines the terms, and also the words that have no type.
+
 | Term | Type | Role | Context | Requirements |
 |---|---|---|---|---|
 | Check | `Check` | Aggregate root | Check | CHK-001 |
