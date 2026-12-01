@@ -33,6 +33,9 @@
 //! The
 //! [domain model](https://github.com/photom/hallmark/blob/main/docs/reference/design/domain-model.md#what-the-core-and-the-caller-exchange)
 //! draws the values that pass between the core and the caller.
+//! [Glossary](https://github.com/photom/hallmark/blob/main/docs/reference/glossary.md)
+//! defines the words these docs use with a meaning of their own, such as
+//! verifying caller, step and replay.
 //!
 //! | Tool | Works on |
 //! |---|---|

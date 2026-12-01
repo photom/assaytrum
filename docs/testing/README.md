@@ -38,6 +38,8 @@ Each new area gets its file before its first test.
 
 ## Format
 
+Scenarios use the terms of [Glossary](../reference/glossary.md).
+
 Each file groups its scenarios into tables with these columns:
 
 | Column | Content |

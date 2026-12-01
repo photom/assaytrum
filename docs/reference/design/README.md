@@ -32,6 +32,7 @@ The detailed design of hallmark: its crates and modules, its domain model, the l
 | Item | Convention |
 |---|---|
 | Names in `code` | The names the API uses, in the Ubiquitous Language of [domain-model.md](domain-model.md) |
+| Terms | As [Glossary](../glossary.md) defines them |
 | IDs such as STR-001 | Requirements in [requirements.md](../requirements.md) |
 | IDs such as INV-001 or THR-001 | Invariants and threats defined in these documents, unique within their prefix |
 | Diagrams | Mermaid, as the [requirements](../requirements.md#quality-and-process) ask |
