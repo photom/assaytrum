@@ -7,6 +7,10 @@
     expect(dead_code, reason = "the checks and signings come later")
 )]
 
+#[cfg(feature = "unstable-dkim2")]
+use sha2::Sha512;
+use sha2::{Digest as _, Sha256};
+
 /// A hash algorithm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HashAlgorithm {
@@ -22,10 +26,10 @@ pub(crate) enum HashAlgorithm {
 #[derive(Debug, Clone)]
 pub(crate) enum HashState {
     /// SHA-256.
-    Sha256(sha2::Sha256),
+    Sha256(Sha256),
     /// SHA-512.
     #[cfg(feature = "unstable-dkim2")]
-    Sha512(sha2::Sha512),
+    Sha512(Sha512),
 }
 
 /// The digest of a finished hash, as long as its algorithm gives.
@@ -41,17 +45,29 @@ pub(crate) enum Digest {
 impl HashState {
     /// Starts a hash of no bytes.
     pub(crate) fn new(algorithm: HashAlgorithm) -> Self {
-        unimplemented!("{algorithm:?}")
+        match algorithm {
+            HashAlgorithm::Sha256 => Self::Sha256(Sha256::new()),
+            #[cfg(feature = "unstable-dkim2")]
+            HashAlgorithm::Sha512 => Self::Sha512(Sha512::new()),
+        }
     }
 
     /// Adds `bytes` to the hashed bytes.
     pub(crate) fn update(&mut self, bytes: &[u8]) {
-        let _ = bytes;
+        match self {
+            Self::Sha256(state) => state.update(bytes),
+            #[cfg(feature = "unstable-dkim2")]
+            Self::Sha512(state) => state.update(bytes),
+        }
     }
 
     /// The digest of every byte added.
     pub(crate) fn finish(self) -> Digest {
-        Digest::Sha256([0; 32])
+        match self {
+            Self::Sha256(state) => Digest::Sha256(state.finalize().into()),
+            #[cfg(feature = "unstable-dkim2")]
+            Self::Sha512(state) => Digest::Sha512(state.finalize().into()),
+        }
     }
 }
 
@@ -93,37 +109,38 @@ mod tests {
         assert_eq!(hash(algorithm, &octets).as_bytes(), expected);
     }
 
-    /// The canonical bodies of the scenarios, and their SHA-256 hashes (RFC 6376 §3.4.3,
-    /// §3.4.4, §3.7).
-    #[test]
-    fn can_001_002_004_006_020_021_026_the_sha_256_of_canonical_bodies() {
-        use HashAlgorithm::Sha256;
-        check(Sha256, b"\r\n", "frcCV1k9oG9oKj3dpUqdJg1PxRT2RSN/XKdLCPjaYaY=");
-        check(Sha256, b"A\r\n", "Jv/ViGJTkGo2p+oPbiYFb8NkcmJstIlLyxAKNNxp0ds=");
-        let example = "NOeivbQlDH9TmNKJUw7D53wZfsk8YMZ/hTuVVwTgi8s=";
-        check(Sha256, b" C \r\nD \t E\r\n", example);
-        check(Sha256, b"A\r\n \r\n", "adXGnu3YW3C6mKacx6CE6hT93Qd9XD8aPqMt5llEnh8=");
-        check(Sha256, b"", "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=");
-        check(Sha256, b" C\r\nD E\r\n", "unak6JHq0wL+Q1HP7dW1tjBx9FLA6DffoZ0qrLwbbpo=");
-    }
+    /// Canonical bodies and the base64 of their SHA-256 hashes, as the scenarios give them.
+    const SHA_256: [(&[u8], &str); 8] = [
+        (b"\r\n", "frcCV1k9oG9oKj3dpUqdJg1PxRT2RSN/XKdLCPjaYaY="),
+        (b"A\r\n", "Jv/ViGJTkGo2p+oPbiYFb8NkcmJstIlLyxAKNNxp0ds="),
+        (
+            b" C \r\nD \t E\r\n",
+            "NOeivbQlDH9TmNKJUw7D53wZfsk8YMZ/hTuVVwTgi8s=",
+        ),
+        (
+            b"A\r\n \r\n",
+            "adXGnu3YW3C6mKacx6CE6hT93Qd9XD8aPqMt5llEnh8=",
+        ),
+        (b"", "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="),
+        (
+            b" C\r\nD E\r\n",
+            "unak6JHq0wL+Q1HP7dW1tjBx9FLA6DffoZ0qrLwbbpo=",
+        ),
+        (b" C\r\nD", "lXbMuizzz61KKfSrf4wavTUrzVz/yI6aAWKyhRpIQiM="),
+        (
+            b"A\r\nB\r\n",
+            "ezWbUow9BnIDjUkzjpmIcGNQYA7F9lFM7Vd4TVv6a9o=",
+        ),
+    ];
 
-    /// The `l=` cut hashes the first canonical octets only (RFC 6376 §3.5), and a body cut
-    /// short after signing hashes to another value.
+    /// The SHA-256 hashes of the canonical bodies of DKIM (RFC 6376 §3.4.3, §3.4.4, §3.7), of
+    /// the first octets that `l=` leaves (§3.5), of a body cut short after signing, and of
+    /// DKIM2's body (draft-09 §3.1, §6.1), which is the `simple` body.
     #[test]
-    fn can_120_to_122_the_sha_256_of_a_cut_body() {
-        use HashAlgorithm::Sha256;
-        check(Sha256, b" C\r\nD", "lXbMuizzz61KKfSrf4wavTUrzVz/yI6aAWKyhRpIQiM=");
-        check(Sha256, b"A\r\n", "Jv/ViGJTkGo2p+oPbiYFb8NkcmJstIlLyxAKNNxp0ds=");
-        check(Sha256, b"A\r\nB\r\n", "ezWbUow9BnIDjUkzjpmIcGNQYA7F9lFM7Vd4TVv6a9o=");
-    }
-
-    /// The DKIM2 body hash of the `simple` body (draft-09 §6.1), with `sha256`.
-    #[test]
-    fn can_040_041_the_dkim2_body_hash_with_sha_256() {
-        use HashAlgorithm::Sha256;
-        let example = "NOeivbQlDH9TmNKJUw7D53wZfsk8YMZ/hTuVVwTgi8s=";
-        check(Sha256, b" C \r\nD \t E\r\n", example);
-        check(Sha256, b"\r\n", "frcCV1k9oG9oKj3dpUqdJg1PxRT2RSN/XKdLCPjaYaY=");
+    fn can_001_002_004_006_020_021_026_040_041_120_to_122_the_sha_256_of_canonical_bodies() {
+        for (body, expected) in SHA_256 {
+            check(HashAlgorithm::Sha256, body, expected);
+        }
     }
 
     /// The DKIM2 body hash with `sha512` (draft-09 §3.1, §6.1).
