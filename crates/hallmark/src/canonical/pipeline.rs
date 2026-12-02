@@ -21,7 +21,8 @@ pub(crate) struct Form {
     pub(crate) length: Option<u64>,
 }
 
-/// One form of a pipeline, by its place among the distinct forms.
+/// One form of a pipeline, by its place among the distinct forms. An id belongs to the
+/// [`Forms`] that gave it and to the pipeline built from them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct FormId(usize);
 
@@ -46,12 +47,25 @@ pub(crate) struct Output<'a> {
 pub(crate) struct BodyPipeline {
     /// A canonicalizer for each distinct form, in the order of [`Forms`].
     canonicalizers: Vec<BodyCanonicalizer>,
-    /// The canonicalizer that the current chunk goes to next.
-    next: usize,
-    /// Octets of the current chunk that it has read.
-    read: usize,
     /// The room for output.
     room: [u8; ROOM],
+}
+
+/// One chunk on its way through every canonicalizer of a pipeline. It borrows the pipeline,
+/// so the next chunk and the end of the body wait until it is dropped. The caller takes its
+/// output until [`ChunkPass::output`] gives `None`: a pass dropped before then leaves the
+/// canonicalizers after it without the chunk.
+#[derive(Debug)]
+#[must_use = "every canonicalizer reads the chunk only while its output is taken"]
+pub(crate) struct ChunkPass<'p, 'c> {
+    /// The pipeline.
+    pipeline: &'p mut BodyPipeline,
+    /// The chunk.
+    chunk: &'c [u8],
+    /// The canonicalizer that the chunk goes to next.
+    next: usize,
+    /// Octets of the chunk that it has read.
+    read: usize,
 }
 
 /// The end of a body, which hands out what each form holds back and the CRLF at its end.
@@ -98,36 +112,17 @@ impl BodyPipeline {
         }
         Self {
             canonicalizers,
-            next: 0,
-            read: 0,
             room: [0; ROOM],
         }
     }
 
-    /// Passes `chunk` on, and gives the next canonical octets of a form, or `None` once every
-    /// canonicalizer has read the chunk. The caller passes the same chunk until `None`, then
-    /// the next chunk or [`BodyPipeline::finish`].
-    pub(crate) fn update(&mut self, chunk: &[u8]) -> Option<Output<'_>> {
-        loop {
-            let Some(canonicalizer) = self.canonicalizers.get_mut(self.next) else {
-                self.next = 0;
-                return None;
-            };
-            let rest = match chunk.get(self.read..) {
-                Some(rest) => rest,
-                None => &[],
-            };
-            let moved = canonicalizer.update(rest, &mut self.room);
-            let form = FormId(self.next);
-            if moved.read == rest.len() {
-                self.next += 1;
-                self.read = 0;
-            } else {
-                self.read += moved.read;
-            }
-            if moved.written > 0 {
-                return output(&self.room, form, moved.written);
-            }
+    /// Starts `chunk` on its way through every canonicalizer.
+    pub(crate) fn pass<'p, 'c>(&'p mut self, chunk: &'c [u8]) -> ChunkPass<'p, 'c> {
+        ChunkPass {
+            pipeline: self,
+            chunk,
+            next: 0,
+            read: 0,
         }
     }
 
@@ -141,6 +136,30 @@ impl BodyPipeline {
             tails,
             next: 0,
             room: self.room,
+        }
+    }
+}
+
+impl ChunkPass<'_, '_> {
+    /// Gives the next canonical octets of a form, or `None` once every canonicalizer has read
+    /// the chunk.
+    pub(crate) fn output(&mut self) -> Option<Output<'_>> {
+        loop {
+            let canonicalizer = self.pipeline.canonicalizers.get_mut(self.next)?;
+            // `read` grows only by what a canonicalizer read of the rest, so it stays within
+            // the chunk.
+            let rest = self.chunk.get(self.read..)?;
+            let moved = canonicalizer.update(rest, &mut self.pipeline.room);
+            let form = FormId(self.next);
+            if moved.read == rest.len() {
+                self.next += 1;
+                self.read = 0;
+            } else {
+                self.read += moved.read;
+            }
+            if moved.written > 0 {
+                return output(&self.pipeline.room, form, moved.written);
+            }
         }
     }
 }
@@ -169,8 +188,8 @@ impl PipelineEnd {
     }
 }
 
-/// The first `written` octets of `room`, as output of `form`. A canonicalizer writes within
-/// the room it gets, so the octets are there.
+/// The first `written` octets of `room`, as output of `form`. A canonicalizer counts only the
+/// octets it stored in the room it gets, so `written` never exceeds the room.
 fn output(room: &[u8], form: FormId, written: usize) -> Option<Output<'_>> {
     let bytes = room.get(..written)?;
     Some(Output { form, bytes })
@@ -210,7 +229,8 @@ mod tests {
         let mut outputs = vec![Vec::new(); forms.len()];
         let mut pipeline = BodyPipeline::new(forms);
         for chunk in chunks {
-            while let Some(output) = pipeline.update(chunk) {
+            let mut pass = pipeline.pass(chunk);
+            while let Some(output) = pass.output() {
                 assert!(!output.bytes.is_empty());
                 outputs[output.form.0].extend_from_slice(output.bytes);
             }
@@ -282,7 +302,7 @@ mod tests {
         assert_eq!(forms.len(), 0);
         assert!(run(&forms, &[EXAMPLE]).is_empty());
         let mut pipeline = BodyPipeline::new(&forms);
-        assert_eq!(pipeline.update(EXAMPLE), None);
+        assert_eq!(pipeline.pass(EXAMPLE).output(), None);
         let mut end = pipeline.finish();
         assert_eq!(end.drain(), None);
         assert_eq!(end.canonical_len(FormId(0)), None);
