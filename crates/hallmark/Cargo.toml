@@ -27,3 +27,6 @@ fuzzing = []
 all-features = true
 
 [dependencies]
+# SHA-256 and SHA-512 (ADR 0049). The default features alloc and oid aren't
+# needed: digests are fixed arrays, and no key format names a hash by OID here.
+sha2 = { version = "0.11.3", default-features = false }

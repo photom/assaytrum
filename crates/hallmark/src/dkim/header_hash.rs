@@ -153,6 +153,8 @@ fn emptied_field(input: &[u8], line: &HeaderLine, b: &Tag) -> Option<Vec<u8>> {
 mod tests {
     use super::Pick::{Field, NoneLeft, OwnField};
     use super::{Pick, Signature, hash_input};
+    use crate::base64;
+    use crate::crypto::{HashAlgorithm, HashState};
     use crate::header::section::{LineKind, split};
     use crate::tags::canon::canonicalization;
     use crate::tags::fields::names;
@@ -246,6 +248,10 @@ mod tests {
         let (bytes, picks) = text(&input, 0);
         assert_eq!(bytes, expected);
         assert_eq!(picks, [Field(1), Field(3)]);
+        let mut state = HashState::new(HashAlgorithm::Sha256);
+        state.update(bytes.as_bytes());
+        let hash = base64::decode(b"w4hua3XgOJtCawwuWXVZDypIn8m7jqhEeG/EgD2y/OI=").unwrap();
+        assert_eq!(state.finish().as_bytes(), hash);
     }
 
     #[test]
