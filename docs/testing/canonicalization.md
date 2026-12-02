@@ -22,6 +22,7 @@ Body scenarios feed the body to the canonicalizer and check the canonical bytes,
 - [Malformed and unterminated header lines](#malformed-and-unterminated-header-lines)
 - [Header properties](#header-properties)
 - [Body canonicalizer](#body-canonicalizer)
+- [Body pipeline](#body-pipeline)
 
 ## DKIM simple body
 
@@ -230,3 +231,14 @@ These scenarios use the body canonicalizer of STR-012 on its own, outside a chec
 | CAN-305 | unit | A current body, and the Message-Instance fields of a chain whose highest instance holds a body recipe that rebuilds instance 1 | the canonicalizer streams the version of instance 1 | the DKIM2 body hash of its output equals the body hash in instance 1 | [STR-012](../reference/requirements.md#streaming), [DK2-006](../reference/requirements.md#dkim2), [draft-09 §5.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-5.2) |
 | CAN-306 | unit | A body of `A\r\n` followed by 1,000,000 empty lines, in chunks of 65,535 bytes | it goes through the canonicalizer with `simple` | the output is `A\r\n`, and between calls the canonicalizer holds no input bytes | [STR-012](../reference/requirements.md#streaming), [STR-001](../reference/requirements.md#streaming) |
 | CAN-307 | unit | The body `A\nB\r\n`, with a bare LF | it goes through the canonicalizer with `simple` | `A\nB\r\n`, the bytes of CAN-063 | [STR-012](../reference/requirements.md#streaming), [STR-011](../reference/requirements.md#streaming) |
+
+## Body pipeline
+
+These scenarios use the body pipeline that a check or a signing holds. Its forms are the pairs of body canonicalization and `l=` that the signatures need. The DKIM2 body input is the form `simple` with no `l=`.
+
+| ID | Level | Given | When | Then | Spec |
+|----|-------|-------|------|------|------|
+| CAN-320 | unit | The forms `simple` with no `l=`, `relaxed` with no `l=`, `relaxed` with `l=5`, and `simple` with no `l=` again | the pipeline is built | it holds three canonicalizers, and the fourth form gets the same form as the first | [STR-001](../reference/requirements.md#streaming), [Body pipeline](../reference/design/canonicalization.md#the-body-pipeline) |
+| CAN-321 | unit | The forms of CAN-320, and the body of RFC 6376's canonicalization example: ` C \r\nD \t E\r\n\r\n\r\n` | the body passes through the pipeline whole, split at each point, and one octet per chunk, each chunk once, and the body ends | the output of each form, joined in order, is ` C \r\nD \t E\r\n`, ` C\r\nD E\r\n` and ` C\r\nD`, the bytes of CAN-004, CAN-021 and CAN-120, and the canonical lengths are 12, 9 and 9 | [STR-005](../reference/requirements.md#streaming), [STR-010](../reference/requirements.md#streaming), [RFC 6376 §3.4.5](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.4.5), [RFC 6376 §3.5](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.5) |
+| CAN-322 | unit | The form `simple` with no `l=`, and a body of 100,000 lines of `A`, which is larger than the pipeline's room for output, in chunks of 65,535 bytes | the body passes through the pipeline and the body ends | the output, joined in order, equals the body | [STR-001](../reference/requirements.md#streaming), [STR-005](../reference/requirements.md#streaming) |
+| CAN-323 | unit | A pipeline with no forms, as a check with no DKIM or DKIM2 signature holds | a body passes through it and the body ends | there is no output | [STR-001](../reference/requirements.md#streaming), [Body pipeline](../reference/design/canonicalization.md#the-body-pipeline) |
