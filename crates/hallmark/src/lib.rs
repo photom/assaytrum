@@ -183,6 +183,7 @@ mod canonical;
 mod canonicalizer;
 #[cfg(doc)]
 mod check;
+mod crypto;
 mod dkim;
 #[cfg(feature = "unstable-dkim2")]
 mod dkim2;

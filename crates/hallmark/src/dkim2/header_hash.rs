@@ -158,6 +158,8 @@ fn rule_for(name: &[u8]) -> Option<Rule> {
 mod tests {
     use super::Rule::{Dkim2Field, NotAField, Unsigned};
     use super::{LeftOut, Rule, hash_input};
+    use crate::base64;
+    use crate::crypto::{HashAlgorithm, HashState};
     use crate::header::section::split;
 
     /// The header section of CAN-220.
@@ -190,6 +192,14 @@ mod tests {
         (bytes, selection.taken, selection.left_out)
     }
 
+    /// Checks that `input` hashes with `algorithm` to the digest that `expected` writes in base64.
+    fn check_hash(algorithm: HashAlgorithm, input: &str, expected: &str) {
+        let mut state = HashState::new(algorithm);
+        state.update(input.as_bytes());
+        let expected = base64::decode(expected.as_bytes()).unwrap();
+        assert_eq!(state.finish().as_bytes(), expected);
+    }
+
     fn left_out(line: usize, rule: Rule) -> LeftOut {
         LeftOut { line, rule }
     }
@@ -209,6 +219,13 @@ mod tests {
             left_out(2, Unsigned),
         ];
         assert_eq!(left, expected);
+        let sha256 = "bBNukCTVlUuHvmk4qjiuxBg/l9xX3MIA/hW0f2sR4Y0=";
+        check_hash(HashAlgorithm::Sha256, &bytes, sha256);
+        let sha512 = concat!(
+            "IM6vYBgfJOctDbAQHzglQN2uyt4ZjK62xUqWkpE7eNsUihJ4e0n9BMpoFlMZJ3sTNYvL9TBtCROPSsxhN6pkSw",
+            "==",
+        );
+        check_hash(HashAlgorithm::Sha512, &bytes, sha512);
     }
 
     /// Draft-09 §4.1 and §6.2.
@@ -266,6 +283,8 @@ mod tests {
         assert_eq!(bytes, "");
         assert!(taken.is_empty());
         assert_eq!(left, [left_out(0, Unsigned), left_out(1, Unsigned)]);
+        let sha256 = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
+        check_hash(HashAlgorithm::Sha256, &bytes, sha256);
     }
 
     /// Draft-09 §6.2 (HCN-005) and ADR 0004. A line from another input gives `None`, and the
