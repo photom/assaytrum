@@ -15,6 +15,7 @@ This page defines the words that hallmark's documents, doc comments and test sce
 | Term | Meaning | Type | Defined in |
 |---|---|---|---|
 | Core | The code of the `hallmark` crate that checks and signs. It opens no sockets or files, reads no clock or environment variables, and draws no random numbers, so everything it reads comes from its callers | | [ADR 0017](../adr/0017-the-core-does-no-io-and-the-caller-drives-it.md) |
+| Layer | One of the five tiers that the modules of the `hallmark` crate sit in, from the bottom: the kernel, the supporting contexts, the protocol contexts, the application and the adapters. A module uses only what its layer allows. The layer table in modules.md says what each layer holds and may use | | [ADR 0059](../adr/0059-the-modules-of-the-hallmark-crate-are-bounded-contexts-in-five-layers.md), [modules.md](design/modules.md#layers) |
 | Verifying caller | The program that runs a check: it passes the envelope and the message, answers the check's questions, and decides what to do with the results. hallmark-milter, the demo and the tests are verifying callers | | [ADR 0017](../adr/0017-the-core-does-no-io-and-the-caller-drives-it.md), [ADR 0062](../adr/0062-verification-and-signing-have-separate-entry-types.md) |
 | Signing caller | The program that runs a signing: it passes the message, supplies the signer, and adds the header fields that come out | | [ADR 0042](../adr/0042-signing-goes-through-a-signer-the-caller-supplies-and-the-caller-can-have-each-signature-verified.md), [ADR 0062](../adr/0062-verification-and-signing-have-separate-entry-types.md) |
 | Caller | A verifying caller or a signing caller, where a rule holds for both | | [ADR 0062](../adr/0062-verification-and-signing-have-separate-entry-types.md) |
@@ -30,6 +31,7 @@ This page defines the words that hallmark's documents, doc comments and test sce
 | Memory signer | The library's signer for keys held in memory, which the tests and the demo use | `MemorySigner` | [ADR 0042](../adr/0042-signing-goes-through-a-signer-the-caller-supplies-and-the-caller-can-have-each-signature-verified.md) |
 | Signer statement | The algorithm and public key that a signer states before it signs. The core checks the key, and checks each signature against it when the signing caller turns verification on | `SignerStatement` | [ADR 0042](../adr/0042-signing-goes-through-a-signer-the-caller-supplies-and-the-caller-can-have-each-signature-verified.md) |
 | Write-once slot | A slot inside a check or a signing that holds one value or none and keeps the first value it gets. Inputs and answers sit in such slots, so none changes once it arrives | | [ADR 0063](../adr/0063-checks-and-signings-fix-their-evaluations-when-created-and-each-input-once-it-arrives.md) |
+| Body pipeline | The part of a check or a signing that passes each body chunk once through every canonicalizer the signatures need, one for each distinct mode and `l=`, and through each rebuild of an earlier DKIM2 version. It hands out canonical bytes, and DKIM and DKIM2 hash them | | [canonicalization.md](design/canonicalization.md#the-body-pipeline) |
 
 ## Requests and answers
 

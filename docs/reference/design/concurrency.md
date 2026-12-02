@@ -126,6 +126,6 @@ A check never waits, so it needs no timeout of its own. A verifying caller that 
 | Rule | Requirements |
 |---|---|
 | A check or a signing copies no body chunk, and keeps nothing that points into one after the call returns | STR-007, INV-004 |
-| The body pipeline keeps a fixed amount of state for each body hash, whatever the size of the body | STR-001, INV-005 |
+| The body pipeline and the hash states on its outputs keep a fixed amount of state for each body hash, whatever the size of the body | STR-001, INV-005 |
 | Everything else a check or a signing keeps is bounded by its limits: the header section, the questions and answers, the trace bytes and the signing data | SAF-004, [Limits](limits.md) |
 | At the off level, the trace allocates nothing | TRC-004 |
