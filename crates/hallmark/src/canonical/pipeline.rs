@@ -73,8 +73,14 @@ impl Forms {
 
     /// Adds `form`, unless it's there already, and gives its id.
     pub(crate) fn add(&mut self, form: Form) -> FormId {
-        let _ = form;
-        FormId(0)
+        // The limits bound the signatures, so a scan stays short.
+        for (at, known) in self.forms.iter().enumerate() {
+            if *known == form {
+                return FormId(at);
+            }
+        }
+        self.forms.push(form);
+        FormId(self.forms.len() - 1)
     }
 
     /// How many distinct forms there are.
@@ -86,9 +92,12 @@ impl Forms {
 impl BodyPipeline {
     /// A pipeline with a canonicalizer for each of `forms`.
     pub(crate) fn new(forms: &Forms) -> Self {
-        let _ = forms;
+        let mut canonicalizers = Vec::with_capacity(forms.forms.len());
+        for form in &forms.forms {
+            canonicalizers.push(BodyCanonicalizer::new(form.mode, form.length));
+        }
         Self {
-            canonicalizers: Vec::new(),
+            canonicalizers,
             next: 0,
             read: 0,
             room: [0; ROOM],
@@ -99,14 +108,37 @@ impl BodyPipeline {
     /// canonicalizer has read the chunk. The caller passes the same chunk until `None`, then
     /// the next chunk or [`BodyPipeline::finish`].
     pub(crate) fn update(&mut self, chunk: &[u8]) -> Option<Output<'_>> {
-        let _ = chunk;
-        None
+        loop {
+            let Some(canonicalizer) = self.canonicalizers.get_mut(self.next) else {
+                self.next = 0;
+                return None;
+            };
+            let rest = match chunk.get(self.read..) {
+                Some(rest) => rest,
+                None => &[],
+            };
+            let moved = canonicalizer.update(rest, &mut self.room);
+            let form = FormId(self.next);
+            if moved.read == rest.len() {
+                self.next += 1;
+                self.read = 0;
+            } else {
+                self.read += moved.read;
+            }
+            if moved.written > 0 {
+                return output(&self.room, form, moved.written);
+            }
+        }
     }
 
     /// Ends the body.
     pub(crate) fn finish(self) -> PipelineEnd {
+        let mut tails = Vec::with_capacity(self.canonicalizers.len());
+        for canonicalizer in self.canonicalizers {
+            tails.push(canonicalizer.finish());
+        }
         PipelineEnd {
-            tails: Vec::new(),
+            tails,
             next: 0,
             room: self.room,
         }
@@ -116,15 +148,32 @@ impl BodyPipeline {
 impl PipelineEnd {
     /// Gives the next canonical octets of a form, or `None` once every form is complete.
     pub(crate) fn drain(&mut self) -> Option<Output<'_>> {
-        None
+        loop {
+            let tail = self.tails.get_mut(self.next)?;
+            let drained = tail.drain(&mut self.room);
+            let form = FormId(self.next);
+            if drained.complete {
+                self.next += 1;
+            }
+            if drained.written > 0 {
+                return output(&self.room, form, drained.written);
+            }
+        }
     }
 
     /// The canonical length of `form`, octets past its `l=` included (DKV-006). Complete once
     /// [`PipelineEnd::drain`] gives `None`.
     pub(crate) fn canonical_len(&self, form: FormId) -> Option<u64> {
-        let _ = form;
-        None
+        let tail = self.tails.get(form.0)?;
+        Some(tail.canonical_len())
     }
+}
+
+/// The first `written` octets of `room`, as output of `form`. A canonicalizer writes within
+/// the room it gets, so the octets are there.
+fn output(room: &[u8], form: FormId, written: usize) -> Option<Output<'_>> {
+    let bytes = room.get(..written)?;
+    Some(Output { form, bytes })
 }
 
 #[cfg(test)]
