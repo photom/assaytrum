@@ -105,8 +105,11 @@ mod tests {
             let (head, tail) = bytes.split_at(at);
             assert_eq!(hash(algorithm, &[head, tail]).as_bytes(), expected);
         }
-        let octets: Vec<&[u8]> = bytes.chunks(1).collect();
-        assert_eq!(hash(algorithm, &octets).as_bytes(), expected);
+        let mut state = HashState::new(algorithm);
+        for octet in bytes.chunks(1) {
+            state.update(octet);
+        }
+        assert_eq!(state.finish().as_bytes(), expected);
     }
 
     /// Canonical bodies and the base64 of their SHA-256 hashes, as the scenarios give them.
@@ -135,7 +138,9 @@ mod tests {
 
     /// The SHA-256 hashes of the canonical bodies of DKIM (RFC 6376 §3.4.3, §3.4.4, §3.7), of
     /// the first octets that `l=` leaves (§3.5), of a body cut short after signing, and of
-    /// DKIM2's body (draft-09 §3.1, §6.1), which is the `simple` body.
+    /// DKIM2's body (draft-09 §3.1, §6.1), which is the `simple` body. Of CAN-120 to CAN-122
+    /// this checks the hashes only: the count of unsigned octets, the comparison with `bh=`
+    /// and the trace come with DKIM verification.
     #[test]
     fn can_001_002_004_006_020_021_026_040_041_120_to_122_the_sha_256_of_canonical_bodies() {
         for (body, expected) in SHA_256 {

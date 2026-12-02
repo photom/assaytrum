@@ -204,9 +204,8 @@ mod tests {
         LeftOut { line, rule }
     }
 
-    /// Draft-09 §4.1 and §6.2. The SHA-256 and SHA-512 hashes of CAN-220 wait for the hash
-    /// functions, and its trace for the trace of HCN-009. This test checks the input and the
-    /// lines behind the trace.
+    /// Draft-09 §3.1, §4.1 and §6.2. The trace of CAN-220 waits for the trace of HCN-009. This
+    /// test checks the input, its hashes and the lines behind the trace.
     #[test]
     fn can_220_dkim2_fields_and_trace_fields_stay_out() {
         let (bytes, taken, left) = text(CAN_220);
@@ -276,7 +275,7 @@ mod tests {
         assert_eq!(text(header).0, expected);
     }
 
-    /// Draft-09 §6.2. The SHA-256 hash of CAN-225 waits for the hash functions.
+    /// Draft-09 §3.1 and §6.2.
     #[test]
     fn can_225_only_fields_left_out_give_an_empty_input() {
         let (bytes, taken, left) = text("Received: x\r\nX-Spam: y\r\n");
