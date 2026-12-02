@@ -36,7 +36,7 @@ flowchart LR
 
 | Rule | Requirements |
 |---|---|
-| The pipeline has one canonicalizer for each distinct mode and `l=` that the signatures need, and one hash state for each hash algorithm on its output | STR-001, INV-005 |
+| The pipeline has one canonicalizer for each distinct mode and `l=` that the signatures need, and hands out each one's canonical bytes. DKIM and DKIM2 keep one hash state for each hash algorithm on each output, because `canonical` doesn't use `crypto` ([ADR 0059](../../adr/0059-the-modules-of-the-hallmark-crate-are-bounded-contexts-in-five-layers.md)) | STR-001, INV-005 |
 | Every chunk passes through every canonicalizer once, so no check reads the body twice | STR-010 |
 | DKIM2 rebuilds each earlier version that a recipe describes in the same pass | DK2-006 |
 | A check and a signing each hold a pipeline of the same code, which the `canonical` module provides, so signing hashes a body exactly as verification does | STR-001, [ADR 0062](../../adr/0062-verification-and-signing-have-separate-entry-types.md) |

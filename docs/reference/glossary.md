@@ -9,6 +9,7 @@ This page defines the words that hallmark's documents, doc comments and test sce
 - [Trace](#trace)
 - [Documents and replay](#documents-and-replay)
 - [Names, values and limits](#names-values-and-limits)
+- [Architecture](#architecture)
 
 ## Callers and calls
 
@@ -84,3 +85,15 @@ This page defines the words that hallmark's documents, doc comments and test sce
 | Field form | How a header field value from a milter is laid out: LF or CRLF between folded lines, and whether a leading space was removed | `FieldForm` | [header-section.md](design/header-section.md#fields-from-a-milter) |
 | Malformed line | A line of the header section that isn't a header field | | [header-section.md](design/header-section.md#what-a-line-becomes), [ADR 0029](../adr/0029-the-dkim2-header-hash-leaves-out-lines-that-are-not-header-fields.md) |
 | Limit | A bound on a size, a count or a depth, with a default and a range. Limits keep hostile input from using memory or time without bound | `Limit`, `Limits`, `DocumentLimits` | [limits.md](design/limits.md) |
+
+## Architecture
+
+| Term | Meaning | Type | Defined in |
+|---|---|---|---|
+| Layer | One of the five tiers that the modules of the `hallmark` crate sit in: the kernel, the supporting contexts, the protocol contexts, the application and the adapters. A module uses modules of the layers below its own, and of its own layer only those that the layer table allows | | [ADR 0059](../adr/0059-the-modules-of-the-hallmark-crate-are-bounded-contexts-in-five-layers.md), [modules.md](design/modules.md#layers) |
+| Kernel | The bottom layer: the shared parsers and helpers, the limits, the verification time, the write-once slot, and the trace recorder and event model. Every other layer may use it | | [ADR 0059](../adr/0059-the-modules-of-the-hallmark-crate-are-bounded-contexts-in-five-layers.md), [modules.md](design/modules.md#layers) |
+| Supporting context | A bounded context of the second layer that the protocols build on: Message, Tag lists, Addresses and domain names, Exchange, or Cryptography. It uses only the kernel and its own modules, so no supporting context uses another | | [ADR 0059](../adr/0059-the-modules-of-the-hallmark-crate-are-bounded-contexts-in-five-layers.md), [modules.md](design/modules.md#layers) |
+| Protocol context | SPF, DKIM, DKIM2 or DMARC. It uses the kernel and the supporting contexts, and never another protocol context | | [ADR 0059](../adr/0059-the-modules-of-the-hallmark-crate-are-bounded-contexts-in-five-layers.md), [modules.md](design/modules.md#inside-a-protocol-context) |
+| Application | The layer above the protocols: the check and the signing, which run them, Authentication-Results, the public canonicalizer and the English renderer | | [ADR 0059](../adr/0059-the-modules-of-the-hallmark-crate-are-bounded-contexts-in-five-layers.md), [modules.md](design/modules.md#layers) |
+| Adapter | Code of the top layer that connects the core to a caller: the driver and its traits, the blocking adapters, snapshots and the memory signer | | [ADR 0059](../adr/0059-the-modules-of-the-hallmark-crate-are-bounded-contexts-in-five-layers.md), [modules.md](design/modules.md#layers) |
+| Body pipeline | The part of a check or a signing that passes each body chunk once through every canonicalizer the signatures need, one for each distinct mode and `l=`, and through each rebuild of an earlier DKIM2 version. It hands out canonical bytes, and DKIM and DKIM2 hash them | | [canonicalization.md](design/canonicalization.md#the-body-pipeline) |
