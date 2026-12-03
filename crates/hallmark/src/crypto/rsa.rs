@@ -10,7 +10,7 @@
 //! [ADR 0043]: https://github.com/photom/hallmark/blob/main/docs/adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md
 
 #![cfg_attr(
-    not(test),
+    not(any(test, feature = "fuzzing")),
     expect(dead_code, reason = "the checks and signings come later")
 )]
 

@@ -7,6 +7,7 @@
 use core::ops::Range;
 
 use crate::base64::{self, Base64Error};
+use crate::crypto::rsa::{KeyData, PublicKey};
 use crate::tags::canon::{self, Algorithm, CanonError, Canonicalization};
 use crate::tags::fields::{self, CopiedField, FieldsError};
 use crate::tags::groups::{self, GroupsError, HashValues, SignatureValue};
@@ -75,8 +76,36 @@ pub fn pasted_records(input: &[u8]) -> bool {
 /// accepts has a modulus above its public exponent, both within `input`, and whether a key of
 /// up to 8,192 bits builds from it.
 pub fn rsa_key_data(input: &[u8]) -> bool {
-    let _ = input;
-    false
+    let Ok(data) = KeyData::decode(input) else {
+        return true;
+    };
+    let modulus = data.modulus_bits();
+    let exponent = data.exponent_bits();
+    // An odd exponent from 3 has two bits or more.
+    let mut kept = 2 <= exponent && exponent <= modulus;
+    kept &= modulus <= wide(input.len()).saturating_mul(8);
+    if data.exponent_is_65537() {
+        kept &= exponent == 17;
+    }
+    if modulus > 8192 {
+        return kept;
+    }
+    let Some(key) = PublicKey::new(&data) else {
+        return false;
+    };
+    if modulus <= 2048 {
+        // A signature of zeros gives an encoded message of zeros, which no padding matches
+        // (RFC 8017 §9.2). Larger keys are left out to keep each run short.
+        let zeros = [0; 256];
+        let Ok(octets) = usize::try_from(modulus.div_ceil(8)) else {
+            return false;
+        };
+        let Some(signature) = zeros.get(..octets) else {
+            return false;
+        };
+        kept &= !key.verify_sha256(&[0; 32], signature);
+    }
+    kept
 }
 
 /// Whether `input` has a line `line`, counted from 1, and `offset` lies within that line or at
