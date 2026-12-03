@@ -7,6 +7,8 @@
     expect(dead_code, reason = "the checks and signings come later")
 )]
 
+pub(crate) mod ed25519;
+
 #[cfg(feature = "unstable-dkim2")]
 use sha2::Sha512;
 use sha2::{Digest as _, Sha256};

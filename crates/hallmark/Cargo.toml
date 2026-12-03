@@ -30,3 +30,7 @@ all-features = true
 # SHA-256 and SHA-512 (ADR 0049). The default features alloc and oid aren't
 # needed: digests are fixed arrays, and no key format names a hash by OID here.
 sha2 = { version = "0.11.3", default-features = false }
+# Ed25519 verification and signing with keys in memory (ADR 0049, RFC 8463).
+# The default features fast and zeroize stay on: precomputed tables, and the
+# secret key zeroed on drop (SEC-001). No feature that draws random numbers.
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast", "zeroize"] }
