@@ -14,7 +14,11 @@
     expect(dead_code, reason = "the checks and signings come later")
 )]
 
-use rsa::RsaPublicKey;
+use rsa::pkcs1::der::Decode as _;
+use rsa::pkcs1::{ALGORITHM_ID, RsaPublicKeyRef};
+use rsa::pkcs8::SubjectPublicKeyInfoRef;
+use rsa::sha2::Sha256;
+use rsa::{BoxedUint, Pkcs1v15Sign};
 
 /// The form that RSA key data takes ([ADR 0026]).
 ///
@@ -56,13 +60,48 @@ pub(crate) struct KeyData<'a> {
 
 /// An RSA public key, ready to verify.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PublicKey(RsaPublicKey);
+pub(crate) struct PublicKey(rsa::PublicKey);
 
 impl<'a> KeyData<'a> {
     /// Reads the key data in `der`.
     pub(crate) fn decode(der: &'a [u8]) -> Result<Self, KeyDataError> {
-        let _ = der;
-        Err(KeyDataError::Malformed)
+        // An RSAPublicKey starts with an INTEGER and an AlgorithmIdentifier with a SEQUENCE,
+        // so at most one of the two reads, and the first element decides the form.
+        if let Ok(key) = RsaPublicKeyRef::from_der(der) {
+            return Self::new(KeyForm::RsaPublicKey, &key);
+        }
+        let Ok(info) = SubjectPublicKeyInfoRef::from_der(der) else {
+            return Err(KeyDataError::Malformed);
+        };
+        if info.algorithm != ALGORITHM_ID {
+            return Err(KeyDataError::Algorithm);
+        }
+        let Some(inner) = info.subject_public_key.as_bytes() else {
+            return Err(KeyDataError::Malformed);
+        };
+        let Ok(key) = RsaPublicKeyRef::from_der(inner) else {
+            return Err(KeyDataError::Malformed);
+        };
+        Self::new(KeyForm::SubjectPublicKeyInfo, &key)
+    }
+
+    /// The key data of `key`, if its values are those of a key.
+    fn new(form: KeyForm, key: &RsaPublicKeyRef<'a>) -> Result<Self, KeyDataError> {
+        let modulus = key.modulus.as_bytes();
+        let exponent = key.public_exponent.as_bytes();
+        let below = match exponent.len().cmp(&modulus.len()) {
+            core::cmp::Ordering::Less => true,
+            core::cmp::Ordering::Equal => exponent < modulus,
+            core::cmp::Ordering::Greater => false,
+        };
+        if !odd(modulus) || !odd(exponent) || exponent == [1] || !below {
+            return Err(KeyDataError::Values);
+        }
+        Ok(Self {
+            form,
+            modulus,
+            exponent,
+        })
     }
 
     /// The form of the key data, which the trace records.
@@ -72,17 +111,17 @@ impl<'a> KeyData<'a> {
 
     /// The bits of the modulus, the key size of DKV-003.
     pub(crate) fn modulus_bits(&self) -> u64 {
-        0
+        bits(self.modulus)
     }
 
     /// The bits of the public exponent, which ADR 0043 limits for DKIM.
     pub(crate) fn exponent_bits(&self) -> u64 {
-        0
+        bits(self.exponent)
     }
 
     /// Whether the public exponent is 65537, which DKIM2 requires (draft-09 §3.2).
     pub(crate) fn exponent_is_65537(&self) -> bool {
-        false
+        self.exponent == [0x01, 0x00, 0x01]
     }
 }
 
@@ -90,16 +129,44 @@ impl PublicKey {
     /// The key of `data`. Its arithmetic grows with the modulus, so the caller checks the
     /// sizes first.
     pub(crate) fn new(data: &KeyData<'_>) -> Option<Self> {
-        let _ = data;
-        None
+        let n = uint(data.modulus)?;
+        let e = uint(data.exponent)?;
+        // `KeyData` holds an odd modulus and an odd exponent from 3 below it, the checks that
+        // `new_unchecked` leaves out besides the sizes.
+        Some(Self(rsa::PublicKey::new_unchecked(n, e)))
     }
 
     /// Whether `signature` is this key's RSASSA-PKCS1-v1_5 signature of the SHA-256 `digest`
     /// (RFC 8017 §8.2.2). A signature that isn't as long as the modulus doesn't verify.
     pub(crate) fn verify_sha256(&self, digest: &[u8; 32], signature: &[u8]) -> bool {
-        let _ = (digest, signature);
-        false
+        let scheme = Pkcs1v15Sign::new::<Sha256>();
+        self.0.verify(scheme, digest, signature).is_ok()
     }
+}
+
+/// Whether the big-endian `value` is odd. No octets is 0, which is even.
+fn odd(value: &[u8]) -> bool {
+    let Some(last) = value.last() else {
+        return false;
+    };
+    last & 1 == 1
+}
+
+/// The bits of the big-endian `value`, whose first octet isn't 0.
+fn bits(value: &[u8]) -> u64 {
+    let Some(first) = value.first() else {
+        return 0;
+    };
+    let Ok(octets) = u64::try_from(value.len()) else {
+        return u64::MAX;
+    };
+    octets.saturating_mul(8) - u64::from(first.leading_zeros())
+}
+
+/// The big-endian `value` as a number of its own width.
+fn uint(value: &[u8]) -> Option<BoxedUint> {
+    let width = u32::try_from(value.len()).ok()?.checked_mul(8)?;
+    BoxedUint::from_be_slice(value, width).ok()
 }
 
 #[cfg(test)]
@@ -144,7 +211,9 @@ pub(crate) mod tests {
     /// The DER INTEGER of the unsigned big-endian `value`.
     fn integer(value: &[u8]) -> Vec<u8> {
         let mut content = Vec::new();
-        if value.first().copied().unwrap_or(0) >= 0x80 {
+        if let Some(first) = value.first()
+            && *first >= 0x80
+        {
             content.push(0);
         }
         content.extend_from_slice(value);
