@@ -2,7 +2,7 @@
 
 Scenarios for signing through a signer and verifying what it returns ([ADR 0042](../adr/0042-signing-goes-through-a-signer-the-caller-supplies-and-the-caller-can-have-each-signature-verified.md)), the library's signer for keys in memory, and the changes a DKIM2 Reviser describes. Conventions are in [README.md](README.md).
 
-Keys in these scenarios are generated while the test runs. A test signer records each request it gets and answers with a signature from such a key.
+Keys in these scenarios are generated while the test runs, except the example keys of RFC 8032 §7.1 in SIGN-030 and SIGN-031. A test signer records each request it gets and answers with a signature from such a key.
 
 ## Contents
 
@@ -30,7 +30,7 @@ Keys in these scenarios are generated while the test runs. A test signer records
 | SIGN-026 | unit | With `unstable-dkim2`, DKIM2 signing with the `exploded` flag, and a message with no DKIM2-Signature field | the header section ends | signing stops with `signature.exploded_first_signature`, no DKIM2 field comes out, and DKIM signing in the same signing still finishes | [SGN-004](../reference/requirements.md#signers), [DK2-003](../reference/requirements.md#dkim2), [draft-09 §12.5](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-12.5) |
 | SIGN-029 | unit | An Ed25519 public key of 31 octets, a signature of 63 octets, and an empty description, sizes that signing refuses | the signing caller builds a signer statement, a signature and a signer failure from them | each holds the value as given. Building checks nothing: `Signing::new` checks the statement, and `Signing::answer` checks the signature | [SGN-003](../reference/requirements.md#signers), [SGN-004](../reference/requirements.md#signers), [ADR 0042](../adr/0042-signing-goes-through-a-signer-the-caller-supplies-and-the-caller-can-have-each-signature-verified.md), [ADR 0065](../adr/0065-the-public-api-follows-one-set-of-conventions-and-each-api-checks-the-limits-it-takes.md) |
 | SIGN-030 | unit | The secret keys of Tests 1, 2, 3 and SHA(abc) of RFC 8032 §7.1, held for signing | each key gives its public key and signs its test's message | the public key and the signature of each test, the same each time | [SGN-005](../reference/requirements.md#signers), [RFC 8032 §5.1.5 and §5.1.6](https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1.5), [RFC 8032 §7.1](https://www.rfc-editor.org/rfc/rfc8032.html#section-7.1) |
-| SIGN-031 | unit | An Ed25519 secret key held for signing | it is formatted with `Debug` | the output holds the type's name and no byte of the key | [SEC-001](../reference/requirements.md#private-keys), [SGN-005](../reference/requirements.md#signers) |
+| SIGN-031 | unit | An Ed25519 secret key held for signing, in the type that the library's signer of SIGN-012 will hold | it is formatted with `Debug` | the output holds the type's name and no byte of the key | [SEC-001](../reference/requirements.md#private-keys), [SGN-005](../reference/requirements.md#signers) |
 
 ## Header fields to sign
 

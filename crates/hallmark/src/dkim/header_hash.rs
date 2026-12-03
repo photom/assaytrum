@@ -283,7 +283,7 @@ mod tests {
     /// RFC 8463 §3 and Appendix A: the Ed25519 signature of A.3 is the signature of the
     /// SHA-256 hash of its header hash input, under the public key of A.2.
     #[test]
-    fn key_031_the_ed25519_signature_of_rfc_8463_verifies() {
+    fn key_037_the_ed25519_signature_of_rfc_8463_verifies() {
         let mut input = Vec::new();
         run(RFC_8463.as_bytes(), 0, RFC_8463.len(), &mut input).unwrap();
         let mut state = HashState::new(HashAlgorithm::Sha256);

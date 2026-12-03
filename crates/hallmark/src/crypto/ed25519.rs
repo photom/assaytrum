@@ -20,7 +20,8 @@ pub(crate) const SIGNATURE_LEN: usize = 64;
 pub(crate) enum PublicKeyError {
     /// Not 32 octets (RFC 8463 §4.2): the number of octets given.
     Length(usize),
-    /// 32 octets that don't decode to a point of the curve (RFC 8032 §5.1.3).
+    /// 32 octets that don't decode to a point of the curve (RFC 8032 §5.1.3): no point has that
+    /// y, y isn't below p, or x is 0 and its sign bit is set.
     NotAPoint,
 }
 
@@ -33,15 +34,21 @@ pub(crate) struct PublicKey(VerifyingKey);
 pub(crate) struct SecretKey(SigningKey);
 
 impl PublicKey {
-    /// Decodes the public key in `bytes` (RFC 8032 §5.1.3).
+    /// Decodes the public key in `bytes` (RFC 8032 §5.1.3). Only the one encoding of each point
+    /// decodes.
     pub(crate) fn from_bytes(bytes: &[u8]) -> Result<Self, PublicKeyError> {
         let Ok(bytes) = <&[u8; KEY_LEN]>::try_from(bytes) else {
             return Err(PublicKeyError::Length(bytes.len()));
         };
-        match VerifyingKey::from_bytes(bytes) {
-            Ok(key) => Ok(Self(key)),
-            Err(_) => Err(PublicKeyError::NotAPoint),
+        let Ok(key) = VerifyingKey::from_bytes(bytes) else {
+            return Err(PublicKeyError::NotAPoint);
+        };
+        // `from_bytes` reduces a y of p or more and ignores the sign bit when x is 0. Decoding
+        // fails for both (RFC 8032 §5.1.3), and the point of either encodes to other octets.
+        if key.to_edwards().compress().to_bytes() != *bytes {
+            return Err(PublicKeyError::NotAPoint);
         }
+        Ok(Self(key))
     }
 
     /// The 32 octets of the key.
@@ -149,9 +156,9 @@ mod tests {
     }
 
     /// RFC 8032 §5.1.7 and §7.1: each test's signature verifies under its public key, and no
-    /// signature with a bit of one octet changed does.
+    /// signature with a bit of one octet changed, or with L added to its S, does.
     #[test]
-    fn key_030_the_tests_of_rfc_8032_verify() {
+    fn key_036_the_tests_of_rfc_8032_verify() {
         for vector in &VECTORS {
             let key = PublicKey::from_bytes(&hex(vector.public)).unwrap();
             let message = hex(vector.message);
@@ -166,12 +173,28 @@ mod tests {
             other.push(0);
             assert!(!key.verify(&other, &signature));
             assert!(!key.verify(&message, &signature[..63]));
+            assert!(!key.verify(&message, &add_l(&signature)));
         }
+    }
+
+    /// `signature` with the group order L added to its S, the last 32 octets in little-endian
+    /// order (RFC 8032 §5.1.6). S is below L, so the sum fits.
+    fn add_l(signature: &[u8]) -> Vec<u8> {
+        let l = hex("edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010");
+        let mut changed = signature.to_vec();
+        let mut carry = 0;
+        for (at, octet) in l.iter().enumerate() {
+            let sum = u16::from(changed[32 + at]) + u16::from(*octet) + carry;
+            changed[32 + at] = u8::try_from(sum & 0xff).unwrap();
+            carry = sum >> 8;
+        }
+        assert_eq!(carry, 0);
+        changed
     }
 
     /// RFC 8463 §4.2 and RFC 8032 §5.1.3.
     #[test]
-    fn key_027_032_key_data_that_is_not_an_ed25519_public_key() {
+    fn key_038_key_data_that_is_not_an_ed25519_public_key() {
         assert_eq!(
             PublicKey::from_bytes(&[0; 31]),
             Err(PublicKeyError::Length(31))
@@ -184,6 +207,20 @@ mod tests {
         let mut y = [0; KEY_LEN];
         y[0] = 2;
         assert_eq!(PublicKey::from_bytes(&y), Err(PublicKeyError::NotAPoint));
+        // y = p, which is y = 0 reduced, and y = 1 with the sign bit set when x is 0.
+        let p = hex("edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f");
+        assert_eq!(PublicKey::from_bytes(&p), Err(PublicKeyError::NotAPoint));
+        let mut x_zero = [0; KEY_LEN];
+        x_zero[0] = 1;
+        x_zero[31] = 0x80;
+        assert_eq!(
+            PublicKey::from_bytes(&x_zero),
+            Err(PublicKeyError::NotAPoint)
+        );
+        // Their points have other encodings, which decode.
+        x_zero[31] = 0;
+        assert!(PublicKey::from_bytes(&x_zero).is_ok());
+        assert!(PublicKey::from_bytes(&[0; KEY_LEN]).is_ok());
         let public = hex(VECTORS[0].public);
         let key = PublicKey::from_bytes(&public).unwrap();
         assert_eq!(key.to_bytes().as_slice(), public);
@@ -199,6 +236,7 @@ mod tests {
             assert_eq!(key.public_key().to_bytes().as_slice(), hex(vector.public));
             let signature = key.sign(&hex(vector.message));
             assert_eq!(signature.as_slice(), hex(vector.signature));
+            assert_eq!(key.sign(&hex(vector.message)), signature);
         }
     }
 
