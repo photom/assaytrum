@@ -7,7 +7,7 @@
 use core::ops::Range;
 
 use crate::base64::{self, Base64Error};
-use crate::crypto::rsa::{KeyData, PublicKey};
+use crate::crypto::rsa::{KeyData, KeyForm, PublicKey};
 use crate::tags::canon::{self, Algorithm, CanonError, Canonicalization};
 use crate::tags::fields::{self, CopiedField, FieldsError};
 use crate::tags::groups::{self, GroupsError, HashValues, SignatureValue};
@@ -73,17 +73,20 @@ pub fn pasted_records(input: &[u8]) -> bool {
 }
 
 /// Runs the reader of RSA key data on `input` (KEY-091). Returns whether each key data it
-/// accepts has a modulus above its public exponent, both within `input`, and whether a key of
-/// up to 8,192 bits builds from it.
+/// accepts keeps the promises of its type, with a modulus that fits in `input`, a
+/// SubjectPublicKeyInfo that names `rsaEncryption`, and whether a key of up to 8,192 bits
+/// builds from it.
 pub fn rsa_key_data(input: &[u8]) -> bool {
     let Ok(data) = KeyData::decode(input) else {
         return true;
     };
     let modulus = data.modulus_bits();
     let exponent = data.exponent_bits();
-    // An odd exponent from 3 has two bits or more.
-    let mut kept = 2 <= exponent && exponent <= modulus;
+    let mut kept = data.keeps_its_promises();
     kept &= modulus <= wide(input.len()).saturating_mul(8);
+    if data.form() == KeyForm::SubjectPublicKeyInfo {
+        kept &= holds(input, &RSA_ENCRYPTION);
+    }
     if data.exponent_is_65537() {
         kept &= exponent == 17;
     }
@@ -106,6 +109,21 @@ pub fn rsa_key_data(input: &[u8]) -> bool {
         kept &= !key.verify_sha256(&[0; 32], signature);
     }
     kept
+}
+
+/// The DER of the OID rsaEncryption, 1.2.840.113549.1.1.1 (RFC 8017 Appendix C).
+const RSA_ENCRYPTION: [u8; 11] = [
+    0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01,
+];
+
+/// Whether `part` occurs in `input`.
+fn holds(input: &[u8], part: &[u8]) -> bool {
+    for window in input.windows(part.len()) {
+        if window == part {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether `input` has a line `line`, counted from 1, and `offset` lies within that line or at
@@ -336,7 +354,8 @@ fn recipes(input: &[u8], limits: &Limits) -> bool {
 mod tests {
     use super::{offset_in_line, pasted_records, rsa_key_data, tags};
     use crate::base64;
-    use crate::crypto::rsa::tests::{RFC_6376, RFC_8463};
+    use crate::crypto::rsa::KeyData;
+    use crate::crypto::rsa::tests::{RFC_6376, RFC_8463, SPKI_HEAD};
 
     #[test]
     fn tag_060_every_decoder_keeps_its_results_within_the_input() {
@@ -390,7 +409,21 @@ mod tests {
         ];
         for text in [RFC_6376, RFC_8463] {
             let der = base64::decode(text.as_bytes()).unwrap();
-            cases.push(der[22..].to_vec());
+            cases.push(der[SPKI_HEAD..].to_vec());
+            cases.push(der);
+        }
+        // Odd moduli of 4,096 bits, which builds but isn't verified, and of 8,200 bits, which
+        // doesn't build, each with the exponent 3.
+        for octets in [512_usize, 1025] {
+            let mut content = vec![0x02, 0x82];
+            content.extend_from_slice(&u16::try_from(octets + 1).unwrap().to_be_bytes());
+            content.push(0);
+            content.extend_from_slice(&vec![0xff; octets]);
+            content.extend_from_slice(&[0x02, 0x01, 0x03]);
+            let mut der = vec![0x30, 0x82];
+            der.extend_from_slice(&u16::try_from(content.len()).unwrap().to_be_bytes());
+            der.extend_from_slice(&content);
+            assert!(KeyData::decode(&der).is_ok());
             cases.push(der);
         }
         for input in &cases {
