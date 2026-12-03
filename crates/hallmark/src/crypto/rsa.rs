@@ -56,6 +56,10 @@ pub(crate) struct KeyData<'a> {
     modulus: &'a [u8],
     /// The public exponent e, big-endian.
     exponent: &'a [u8],
+    /// The bits of the modulus.
+    modulus_bits: u64,
+    /// The bits of the exponent.
+    exponent_bits: u64,
 }
 
 /// An RSA public key, ready to verify.
@@ -65,8 +69,9 @@ pub(crate) struct PublicKey(rsa::PublicKey);
 impl<'a> KeyData<'a> {
     /// Reads the key data in `der`.
     pub(crate) fn decode(der: &'a [u8]) -> Result<Self, KeyDataError> {
-        // An RSAPublicKey starts with an INTEGER and an AlgorithmIdentifier with a SEQUENCE,
-        // so at most one of the two reads, and the first element decides the form.
+        // An RSAPublicKey starts with an INTEGER, and a SubjectPublicKeyInfo with its
+        // AlgorithmIdentifier, a SEQUENCE. So at most one of the two reads, and the first
+        // element decides the form.
         if let Ok(key) = RsaPublicKeyRef::from_der(der) {
             return Self::new(KeyForm::RsaPublicKey, &key);
         }
@@ -97,10 +102,16 @@ impl<'a> KeyData<'a> {
         if !odd(modulus) || !odd(exponent) || exponent == [1] || !below {
             return Err(KeyDataError::Values);
         }
+        // Both are odd, so neither is empty, and their first octets aren't 0.
+        let (Some(modulus_bits), Some(exponent_bits)) = (bits(modulus), bits(exponent)) else {
+            return Err(KeyDataError::Values);
+        };
         Ok(Self {
             form,
             modulus,
             exponent,
+            modulus_bits,
+            exponent_bits,
         })
     }
 
@@ -111,12 +122,12 @@ impl<'a> KeyData<'a> {
 
     /// The bits of the modulus, the key size of DKV-003.
     pub(crate) fn modulus_bits(&self) -> u64 {
-        bits(self.modulus)
+        self.modulus_bits
     }
 
     /// The bits of the public exponent, which ADR 0043 limits for DKIM.
     pub(crate) fn exponent_bits(&self) -> u64 {
-        bits(self.exponent)
+        self.exponent_bits
     }
 
     /// Whether the public exponent is 65537, which DKIM2 requires (draft-09 §3.2).
@@ -152,15 +163,12 @@ fn odd(value: &[u8]) -> bool {
     last & 1 == 1
 }
 
-/// The bits of the big-endian `value`, whose first octet isn't 0.
-fn bits(value: &[u8]) -> u64 {
-    let Some(first) = value.first() else {
-        return 0;
-    };
-    let Ok(octets) = u64::try_from(value.len()) else {
-        return u64::MAX;
-    };
-    octets.saturating_mul(8) - u64::from(first.leading_zeros())
+/// The bits of the big-endian `value`, whose first octet isn't 0, or `None` if it has no
+/// octets.
+fn bits(value: &[u8]) -> Option<u64> {
+    let first = value.first()?;
+    let octets = u64::try_from(value.len()).ok()?.checked_mul(8)?;
+    octets.checked_sub(u64::from(first.leading_zeros()))
 }
 
 /// The big-endian `value` as a number of its own width.
@@ -320,7 +328,9 @@ pub(crate) mod tests {
         assert!(KeyData::decode(&spki(&null, 0, inner)).is_ok());
     }
 
-    /// DKV-003 and ADR 0043: reading applies no size limit, and gives the sizes.
+    /// RFC 8301 §3.2, draft-09 §3.2 and ADR 0043: the key sizes and exponents that a verifier
+    /// accepts are limits of the DKIM and DKIM2 steps, so reading applies none and gives the
+    /// sizes.
     #[test]
     fn key_049_sizes_outside_the_limits_are_read() {
         let modulus = [0xff; 64];
