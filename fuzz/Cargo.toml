@@ -31,3 +31,10 @@ path = "fuzz_targets/pasted_records.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "rsa_key_data"
+path = "fuzz_targets/rsa_key_data.rs"
+test = false
+doc = false
+bench = false

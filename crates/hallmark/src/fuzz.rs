@@ -71,6 +71,14 @@ pub fn pasted_records(input: &[u8]) -> bool {
     }
 }
 
+/// Runs the reader of RSA key data on `input` (KEY-091). Returns whether each key data it
+/// accepts has a modulus above its public exponent, both within `input`, and whether a key of
+/// up to 8,192 bits builds from it.
+pub fn rsa_key_data(input: &[u8]) -> bool {
+    let _ = input;
+    false
+}
+
 /// Whether `input` has a line `line`, counted from 1, and `offset` lies within that line or at
 /// its end. A CR before the LF belongs to the line end, as the parser takes it.
 fn offset_in_line(input: &[u8], line: u64, offset: u64) -> bool {
@@ -297,7 +305,9 @@ fn recipes(input: &[u8], limits: &Limits) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{offset_in_line, pasted_records, tags};
+    use super::{offset_in_line, pasted_records, rsa_key_data, tags};
+    use crate::base64;
+    use crate::crypto::rsa::tests::{RFC_6376, RFC_8463};
 
     #[test]
     fn tag_060_every_decoder_keeps_its_results_within_the_input() {
@@ -338,5 +348,24 @@ mod tests {
         assert!(offset_in_line(text, 3, 0));
         assert!(!offset_in_line(text, 1, 3) && !offset_in_line(text, 2, 4));
         assert!(!offset_in_line(text, 0, 0) && !offset_in_line(text, 4, 0));
+    }
+
+    #[test]
+    fn key_091_rsa_key_data_has_a_modulus_and_an_exponent() {
+        let mut cases = vec![
+            Vec::new(),
+            b"0".to_vec(),
+            vec![0x30, 0x06, 0x02, 0x01, 0x05, 0x02, 0x01, 0x03],
+            vec![0x30, 0x06, 0x02, 0x01, 0x04, 0x02, 0x01, 0x03],
+            vec![0x30, 0x80, 0x02, 0x01, 0x05, 0x02, 0x01, 0x03, 0x00, 0x00],
+        ];
+        for text in [RFC_6376, RFC_8463] {
+            let der = base64::decode(text.as_bytes()).unwrap();
+            cases.push(der[22..].to_vec());
+            cases.push(der);
+        }
+        for input in &cases {
+            assert!(rsa_key_data(input), "{input:x?}");
+        }
     }
 }
