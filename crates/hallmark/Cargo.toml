@@ -28,9 +28,14 @@ all-features = true
 
 [dependencies]
 # SHA-256 and SHA-512 (ADR 0049). The default features alloc and oid aren't
-# needed: digests are fixed arrays, and no key format names a hash by OID here.
+# needed here: digests are fixed arrays. rsa turns on oid for the DigestInfo of
+# RSASSA-PKCS1-v1_5 (RFC 8017 §9.2).
 sha2 = { version = "0.11.3", default-features = false }
 # Ed25519 verification and signing with keys in memory (ADR 0049, RFC 8463).
 # The default features fast and zeroize stay on: precomputed tables, and the
 # secret key zeroed on drop (SEC-001). No feature that draws random numbers.
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast", "zeroize"] }
+# RSA key data and RSASSA-PKCS1-v1_5 (ADR 0026, ADR 0049). 0.10.0 is the first
+# release that RUSTSEC-2023-0071 lists as patched. encoding reads RSAPublicKey
+# and SubjectPublicKeyInfo, pkcs1v15 verifies. getrandom stays off (IO-001).
+rsa = { version = "0.10.0", default-features = false, features = ["encoding", "pkcs1v15"] }

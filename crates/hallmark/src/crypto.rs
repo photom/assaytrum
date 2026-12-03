@@ -8,6 +8,7 @@
 )]
 
 pub(crate) mod ed25519;
+pub(crate) mod rsa;
 
 #[cfg(feature = "unstable-dkim2")]
 use sha2::Sha512;
