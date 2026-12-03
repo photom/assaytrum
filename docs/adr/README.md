@@ -45,7 +45,7 @@ Decisions that shape hallmark's design and specification, with their context and
 | [0039](0039-the-openspf-test-suite-is-copied-unchanged-into-a-test-crate-that-is-never-published.md) | The openspf test suite is copied unchanged into a test crate that is never published | Accepted |
 | [0040](0040-dmarc-supports-rfc-7489-and-dmarcbis-with-dmarcbis-the-default.md) | DMARC supports RFC 7489 and DMARCbis, with DMARCbis the default | Accepted |
 | [0041](0041-the-trace-records-places-in-the-body-and-a-separate-api-streams-the-canonical-body.md) | The trace records places in the body, and a separate API streams the canonical body | Accepted |
-| [0042](0042-signing-goes-through-a-signer-the-caller-supplies-and-the-caller-can-have-each-signature-verified.md) | Signing goes through a signer the caller supplies, and the caller can have each signature verified | Accepted |
+| [0042](0042-signing-goes-through-a-signer-the-caller-supplies-and-the-caller-can-have-each-signature-verified.md) | Signing goes through a signer the caller supplies, and the caller can have each signature verified | Superseded by ADR 0071 |
 | [0043](0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md) | RSA public exponents have a size limit in DKIM and must be 65537 in DKIM2 | Accepted |
 | [0044](0044-a-dkim-signature-that-breaks-the-s-flag-of-its-key-gets-permfail-domain-mismatch.md) | A DKIM signature that breaks the `s` flag of its key gets PERMFAIL (domain mismatch) | Accepted |
 | [0045](0045-the-hallmark-package-is-licensed-mit-and-unicode-3-0-and-its-source-data-stays-outside-it.md) | The hallmark package is licensed MIT AND Unicode-3.0, and its source data stays outside it | Accepted |
@@ -74,6 +74,7 @@ Decisions that shape hallmark's design and specification, with their context and
 | [0068](0068-a-dkim-signature-with-an-unrecognized-c-algorithm-gets-permfail-unsupported-canonicalization.md) | A DKIM signature with an unrecognized `c=` algorithm gets PERMFAIL (unsupported canonicalization) | Accepted |
 | [0069](0069-fuzz-targets-run-with-cargo-fuzz-and-reach-the-internal-parsers-through-a-hidden-fuzzing-feature.md) | Fuzz targets run with cargo-fuzz and reach the internal parsers through a hidden `fuzzing` feature | Accepted |
 | [0070](0070-a-snapshot-says-when-it-answers-as-complete-zone-data.md) | A snapshot says when it answers as complete zone data | Accepted |
+| [0071](0071-signing-goes-through-a-signer-the-caller-supplies-the-caller-can-have-each-signature-verified-and-the-memory-signer-takes-random-values-from-the-caller.md) | Signing goes through a signer the caller supplies, the caller can have each signature verified, and the memory signer takes random values from the caller | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

@@ -1,6 +1,6 @@
 # ADR 0042: Signing goes through a signer the caller supplies, and the caller can have each signature verified
 
-- Status: Accepted
+- Status: Superseded by ADR 0071
 - Date: 2026-11-16
 - Supersedes: [ADR 0018](0018-signing-goes-through-a-signer-the-caller-supplies.md)
 - Affects: DKIM and DKIM2 signing in `crates/hallmark`, the private key types, hallmark-milter, and the demo

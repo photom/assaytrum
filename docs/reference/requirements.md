@@ -165,7 +165,7 @@ A check and a signing (CHK-006) are values that their callers drive, so the same
 
 ### Signers
 
-Signing hands the data to sign to a signer and takes the signature back, as DNS questions go to the resolver ([ADR 0042](../adr/0042-signing-goes-through-a-signer-the-caller-supplies-and-the-caller-can-have-each-signature-verified.md)).
+Signing hands the data to sign to a signer and takes the signature back, as DNS questions go to the resolver ([ADR 0071](../adr/0071-signing-goes-through-a-signer-the-caller-supplies-the-caller-can-have-each-signature-verified-and-the-memory-signer-takes-random-values-from-the-caller.md)).
 
 | ID | Requirement |
 |---|---|
@@ -173,8 +173,8 @@ Signing hands the data to sign to a signer and takes the signature back, as DNS 
 | SGN-002 | The signer gets the data its algorithm signs: the SHA-256 hash for `rsa-sha256`, signed with RSASSA-PKCS1-v1_5 (RFC 6376 §3.3.2, draft-09 §3.2, RFC 8017 §8.2); the SHA-256 hash for `ed25519-sha256`, which Ed25519 takes as its message (RFC 8463 §3, draft-09 §3.3); and the whole signing input, unhashed, with the context string `DKIM2`, for `mldsa44` (draft-09 §3.4). The header field limits of SAF-002 bound the size of that input. |
 | SGN-003 | Before signing, a signer states its algorithm and public key. The core refuses an RSA key under 1024 bits (RFC 8301 §3.2, draft-09 §3.2), and for DKIM2 an RSA key whose public exponent isn't 65537 (draft-09 §3.2). |
 | SGN-004 | The core checks that each signature it gets back has the size that its algorithm and key give. A signer error or a signature of the wrong size stops signing with an error that names the signer, never a protocol result. |
-| SGN-005 | The library ships a signer for keys held in memory, which tests and the demo use (DEM-006). Its key types follow SEC-001 to SEC-003. It signs ML-DSA-44 with the hedged variant that draft-09 §3.4 recommends, taking a random value from the signing caller for each signature. |
-| SGN-006 | The signing caller can turn on, for each signing, verification of the signatures that the signer returns. The core then verifies each signature with the public key that the signer stated (SGN-003) before it writes the header field, and a signature that doesn't verify stops signing with an error that names the signer, as in SGN-004. Verification is off by default. hallmark keeps no state from one signing to the next, so a signing caller that runs for a long time can turn verification on or off for the next message without a restart ([ADR 0042](../adr/0042-signing-goes-through-a-signer-the-caller-supplies-and-the-caller-can-have-each-signature-verified.md)). |
+| SGN-005 | The library ships a signer for keys held in memory, which tests and the demo use (DEM-006). Its key types follow SEC-001 to SEC-003. It signs ML-DSA-44 with the hedged variant that draft-09 §3.4 recommends, taking a random value from the signing caller for each signature. It blinds each RSA signature with random values from the signing caller, and refuses RSA when it has no source of them. |
+| SGN-006 | The signing caller can turn on, for each signing, verification of the signatures that the signer returns. The core then verifies each signature with the public key that the signer stated (SGN-003) before it writes the header field, and a signature that doesn't verify stops signing with an error that names the signer, as in SGN-004. Verification is off by default. hallmark keeps no state from one signing to the next, so a signing caller that runs for a long time can turn verification on or off for the next message without a restart ([ADR 0071](../adr/0071-signing-goes-through-a-signer-the-caller-supplies-the-caller-can-have-each-signature-verified-and-the-memory-signer-takes-random-values-from-the-caller.md)). |
 
 ### DKIM2
 

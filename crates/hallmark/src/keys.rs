@@ -5,7 +5,7 @@ use crate::{Signature, Signer, SignerFailure, SignerStatement, SigningRequest};
 
 /// The library's signer for keys held in memory, which tests and the demo
 /// use (SGN-005,
-/// [ADR 0042](https://github.com/photom/hallmark/blob/main/docs/adr/0042-signing-goes-through-a-signer-the-caller-supplies-and-the-caller-can-have-each-signature-verified.md)).
+/// [ADR 0071](https://github.com/photom/hallmark/blob/main/docs/adr/0071-signing-goes-through-a-signer-the-caller-supplies-the-caller-can-have-each-signature-verified-and-the-memory-signer-takes-random-values-from-the-caller.md)).
 ///
 /// It implements [`Signer`]. It implements neither `Debug` nor `Clone`, and it
 /// is `Send` and `Sync`
@@ -15,8 +15,9 @@ use crate::{Signature, Signer, SignerFailure, SignerStatement, SigningRequest};
 /// |---|---|
 /// | It finds the key by the public key in the request's statement | SGN-003 |
 /// | It draws no random number. ML-DSA-44 uses the hedged variant with a random value from the signing caller: the `random` parameter of [`sign_now`](Self::sign_now), or the [`RandomSource`] through the [`Signer`] trait | SGN-005, IO-001 |
+/// | It blinds each RSA signature with octets from its [`RandomSource`], through [`sign_now`](Self::sign_now) and through the [`Signer`] trait | SGN-005, SEC-003 |
 /// | Its keys neither print nor format, and their memory is zeroed when the signer is dropped. No error holds a byte of a key | SEC-001, SEC-002 |
-/// | It doesn't verify its own signatures at run time. Tests do | ADR 0042 |
+/// | It doesn't verify its own signatures at run time. Tests do | ADR 0071 |
 pub struct MemorySigner {
     keys: (),
 }
@@ -24,25 +25,29 @@ pub struct MemorySigner {
 impl MemorySigner {
     /// Makes a signer with no keys.
     ///
-    /// Through the [`Signer`] trait, it can't sign ML-DSA-44, which needs a
-    /// random value (VAL-412).
+    /// It can't sign RSA, which blinds with values from a [`RandomSource`]
+    /// (VAL-412, VAL-413). Through the [`Signer`] trait, it can't sign
+    /// ML-DSA-44 either, which needs a random value (VAL-412).
     ///
     /// Requirements: SGN-005.
     pub fn new() -> MemorySigner {
         unimplemented!()
     }
 
-    /// Makes a signer with no keys that can sign ML-DSA-44 through the
-    /// [`Signer`] trait, with random values from `source`.
+    /// Makes a signer with no keys that blinds RSA signatures, and signs
+    /// ML-DSA-44 through the [`Signer`] trait, with random values from
+    /// `source`.
     ///
-    /// Any `RandomSource` will do, so this function has no rule to check
-    /// (SIGN-010).
+    /// The signer can't tell a source that repeats its output from a random
+    /// one, so this function has no rule to check. [`RandomSource`] says what
+    /// a source has to give.
     ///
     /// # Parameters
     ///
-    /// - `source`: the signing caller's source of random values for ML-DSA-44.
+    /// - `source`: the signing caller's source of random values for RSA and
+    ///   ML-DSA-44.
     ///
-    /// Requirements: SGN-005, IO-001.
+    /// Requirements: SGN-005, SEC-003, IO-001.
     pub fn with_random(source: Box<dyn RandomSource>) -> MemorySigner {
         unimplemented!()
     }
@@ -109,7 +114,8 @@ impl MemorySigner {
     /// parameter.
     ///
     /// [`Signer::sign`] does the same through the trait, and takes the random
-    /// value from the signer's [`RandomSource`]. A broken rule gives a
+    /// value from the signer's [`RandomSource`]. RSA takes its blinding values
+    /// from the signer's [`RandomSource`] in both. A broken rule gives a
     /// [`SignerFailure`] whose description names the code, so the signing
     /// caller can hand it to the signing as it is (SGN-004).
     ///
@@ -125,6 +131,10 @@ impl MemorySigner {
     /// |---|---|---|---|---|---|
     /// | VAL-410 | `request` | The signer holds the key of the request's statement | `signer.key_unknown`, in a [`SignerFailure`] | SGN-005 | API-410 |
     /// | VAL-411 | `random` | `Some` when the algorithm is `Mldsa44`, and `None` otherwise | `signer.random_mismatch`, in a [`SignerFailure`] | SGN-005 | API-411 |
+    /// | VAL-413 | The signer | An `Rsa` request needs a [`RandomSource`] whose `fill` succeeds | `signer.random_unavailable`, in a [`SignerFailure`] | SGN-005, SEC-003 | API-413 |
+    ///
+    /// It checks the rules in the order of the table, and gives the first that
+    /// a request breaks.
     ///
     /// Requirements: SGN-005.
     pub fn sign_now(
@@ -145,22 +155,30 @@ impl Signer for MemorySigner {
     /// | ID | Input | Rule | Error code | Requirement | Scenario |
     /// |---|---|---|---|---|---|
     /// | VAL-410 | `request` | The signer holds the key of the request's statement | `signer.key_unknown`, in a [`SignerFailure`] | SGN-005 | API-410 |
-    /// | VAL-412 | The signer | An `Mldsa44` request needs a [`RandomSource`] whose `fill` succeeds | `signer.random_unavailable`, in a [`SignerFailure`] | SGN-005, IO-001 | API-412 |
+    /// | VAL-412 | The signer | An `Rsa` or `Mldsa44` request needs a [`RandomSource`] whose `fill` succeeds | `signer.random_unavailable`, in a [`SignerFailure`] | SGN-005, SEC-003, IO-001 | API-412, API-413 |
     async fn sign(&self, request: SigningRequest) -> Result<Signature, SignerFailure> {
         unimplemented!()
     }
 }
 
-/// The signing caller's source of random values, for ML-DSA-44 signing through
-/// the [`Signer`] trait (SGN-005, IO-001).
+/// The signing caller's source of random values, for blinding RSA signatures
+/// and for ML-DSA-44 signing through the [`Signer`] trait (SGN-005, SEC-003,
+/// IO-001).
+///
+/// Its octets must be random. RSA blinding draws until a value works, so a
+/// source that gives the same octets each time can keep an RSA signature from
+/// finishing. A test that needs repeatable values uses a source whose output
+/// varies, such as a counter or a generator started from a fixed seed, never a
+/// constant value.
 ///
 /// The trait requires `Send` and `Sync`, so a [`MemorySigner`] that holds one
 /// stays `Send` and `Sync`.
 pub trait RandomSource: Send + Sync {
-    /// Writes 32 random octets into `value`.
+    /// Writes 32 random octets into `value`. An RSA signature calls it as
+    /// often as blinding needs octets.
     ///
     /// The signing caller implements it, and a failure stops that signature
-    /// with `signer.random_unavailable` (VAL-412).
+    /// with `signer.random_unavailable` (VAL-412, VAL-413).
     fn fill(&self, value: &mut [u8; 32]) -> Result<(), RandomFailure>;
 }
 

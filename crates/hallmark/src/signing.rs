@@ -144,8 +144,9 @@ impl Signature {
 /// [`SignatureError::SignerFailed`] in the results. The signing keeps the
 /// description only in that error, and the trace says that the signer failed,
 /// without the description (SEC-002). [`MemorySigner`] gives one for a broken
-/// rule, whose description names the code: `signer.key_unknown`,
-/// `signer.random_mismatch` or `signer.random_unavailable`.
+/// rule, whose description names the code: `signer.key_unknown` (VAL-410),
+/// `signer.random_mismatch` (VAL-411) or `signer.random_unavailable` (VAL-412,
+/// VAL-413).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SignerFailure {
@@ -171,7 +172,7 @@ impl SignerFailure {
 mod tests {
     use super::{Algorithm, Signature, SignerFailure, SignerStatement};
 
-    /// SGN-003, SGN-004, ADR 0042 and ADR 0065: the values that a signing caller builds hold
+    /// SGN-003, SGN-004, ADR 0071 and ADR 0065: the values that a signing caller builds hold
     /// what it gave, and building them checks nothing, not even a size that signing refuses
     /// (SIGN-029).
     #[test]
