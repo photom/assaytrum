@@ -10,7 +10,7 @@
 //! [ADR 0043]: https://github.com/photom/hallmark/blob/main/docs/adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md
 
 #![cfg_attr(
-    not(test),
+    not(any(test, feature = "fuzzing")),
     expect(dead_code, reason = "the checks and signings come later")
 )]
 
@@ -94,12 +94,7 @@ impl<'a> KeyData<'a> {
     fn new(form: KeyForm, key: &RsaPublicKeyRef<'a>) -> Result<Self, KeyDataError> {
         let modulus = key.modulus.as_bytes();
         let exponent = key.public_exponent.as_bytes();
-        let below = match exponent.len().cmp(&modulus.len()) {
-            core::cmp::Ordering::Less => true,
-            core::cmp::Ordering::Equal => exponent < modulus,
-            core::cmp::Ordering::Greater => false,
-        };
-        if !odd(modulus) || !odd(exponent) || exponent == [1] || !below {
+        if !values(modulus, exponent) {
             return Err(KeyDataError::Values);
         }
         // Both are odd, so neither is empty, and their first octets aren't 0.
@@ -134,6 +129,17 @@ impl<'a> KeyData<'a> {
     pub(crate) fn exponent_is_65537(&self) -> bool {
         self.exponent == [0x01, 0x00, 0x01]
     }
+
+    /// Whether the data keeps the promises of the type: values a key can have, octets with no
+    /// leading zero, and the bits of each (KEY-091).
+    #[cfg(any(test, feature = "fuzzing"))]
+    pub(crate) fn keeps_its_promises(&self) -> bool {
+        values(self.modulus, self.exponent)
+            && self.modulus.first() != Some(&0)
+            && self.exponent.first() != Some(&0)
+            && bits(self.modulus) == Some(self.modulus_bits)
+            && bits(self.exponent) == Some(self.exponent_bits)
+    }
 }
 
 impl PublicKey {
@@ -153,6 +159,17 @@ impl PublicKey {
         let scheme = Pkcs1v15Sign::new::<Sha256>();
         self.0.verify(scheme, digest, signature).is_ok()
     }
+}
+
+/// Whether the big-endian `modulus` and `exponent`, with no leading zeros, are values that a
+/// key can have: an odd modulus, and an odd exponent from 3 below it (RFC 8017 §3.1).
+fn values(modulus: &[u8], exponent: &[u8]) -> bool {
+    let below = match exponent.len().cmp(&modulus.len()) {
+        core::cmp::Ordering::Less => true,
+        core::cmp::Ordering::Equal => exponent < modulus,
+        core::cmp::Ordering::Greater => false,
+    };
+    odd(modulus) && odd(exponent) && exponent != [1] && below
 }
 
 /// Whether the big-endian `value` is odd. No octets is 0, which is even.
@@ -198,7 +215,7 @@ pub(crate) mod tests {
 
     /// The octets of the SubjectPublicKeyInfo before its RSAPublicKey: the SEQUENCE header,
     /// the AlgorithmIdentifier, the BIT STRING header and its octet of unused bits.
-    const SPKI_HEAD: usize = 22;
+    pub(crate) const SPKI_HEAD: usize = 22;
 
     /// The DER of `tag` and `content`.
     fn tlv(tag: u8, content: &[u8]) -> Vec<u8> {
@@ -259,6 +276,7 @@ pub(crate) mod tests {
             assert_eq!(outer.modulus_bits(), 1024);
             assert_eq!(outer.exponent_bits(), 17);
             assert!(outer.exponent_is_65537());
+            assert!(outer.keeps_its_promises());
             let inner = KeyData::decode(&der[SPKI_HEAD..]).unwrap();
             assert_eq!(inner.form(), KeyForm::RsaPublicKey);
             assert_eq!(inner.modulus, outer.modulus);
@@ -340,6 +358,7 @@ pub(crate) mod tests {
         assert_eq!(data.modulus_bits(), 512);
         assert_eq!(data.exponent_bits(), 34);
         assert!(!data.exponent_is_65537());
+        assert!(data.keeps_its_promises());
         assert!(PublicKey::new(&data).is_some());
         let der = key(&[0x01, 0xff, 0xff], &[0x01, 0x01]);
         let data = KeyData::decode(&der).unwrap();
