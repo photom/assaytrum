@@ -154,6 +154,7 @@ mod tests {
     use super::Pick::{Field, NoneLeft, OwnField};
     use super::{Pick, Signature, hash_input};
     use crate::base64;
+    use crate::crypto::ed25519::PublicKey;
     use crate::crypto::{HashAlgorithm, HashState};
     use crate::header::section::{LineKind, split};
     use crate::tags::canon::canonicalization;
@@ -252,6 +253,50 @@ mod tests {
         state.update(bytes.as_bytes());
         let hash = base64::decode(b"w4hua3XgOJtCawwuWXVZDypIn8m7jqhEeG/EgD2y/OI=").unwrap();
         assert_eq!(state.finish().as_bytes(), hash);
+    }
+
+    /// The header section of RFC 8463 Appendix A.3, which published data keeps with its own
+    /// names (ADR 0039).
+    const RFC_8463: &str = concat!(
+        "DKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/relaxed;\r\n",
+        " d=football.example.com; i=@football.example.com;\r\n",
+        " q=dns/txt; s=brisbane; t=1528637909; h=from : to :\r\n",
+        " subject : date : message-id : from : subject : date;\r\n",
+        " bh=2jUSOH9NhtVGCQWNr9BrIAPreKQjO6Sn7XIkfJVOzv8=;\r\n",
+        " b=/gCrinpcQOoIfuHNQIbq4pgh9kyIK3AQUdt9OdqQehSwhEIug4D11Bus\r\n",
+        " Fa3bT3FY5OsU7ZbnKELq+eXdp1Q1Dw==\r\n",
+        "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed;\r\n",
+        " d=football.example.com; i=@football.example.com;\r\n",
+        " q=dns/txt; s=test; t=1528637909; h=from : to : subject :\r\n",
+        " date : message-id : from : subject : date;\r\n",
+        " bh=2jUSOH9NhtVGCQWNr9BrIAPreKQjO6Sn7XIkfJVOzv8=;\r\n",
+        " b=F45dVWDfMbQDGHJFlXUNB2HKfbCeLRyhDXgFpEL8GwpsRe0IeIixNTe3\r\n",
+        " DhCVlUrSjV4BwcVcOF6+FF3Zo9Rpo1tFOeS9mPYQTnGdaSGsgeefOsk2Jz\r\n",
+        " dA+L10TeYt9BgDfQNZtKdN1WO//KgIqXP7OdEFE4LjFYNcUxZQ4FADY+8=\r\n",
+        "From: Joe SixPack <joe@football.example.com>\r\n",
+        "To: Suzie Q <suzie@shopping.example.net>\r\n",
+        "Subject: Is dinner ready?\r\n",
+        "Date: Fri, 11 Jul 2003 21:00:37 -0700 (PDT)\r\n",
+        "Message-ID: <20030712040037.46341.5F8J@football.example.com>\r\n",
+    );
+
+    /// RFC 8463 §3 and Appendix A: the Ed25519 signature of A.3 is the signature of the
+    /// SHA-256 hash of its header hash input, under the public key of A.2.
+    #[test]
+    fn key_031_the_ed25519_signature_of_rfc_8463_verifies() {
+        let mut input = Vec::new();
+        run(RFC_8463.as_bytes(), 0, RFC_8463.len(), &mut input).unwrap();
+        let mut state = HashState::new(HashAlgorithm::Sha256);
+        state.update(&input);
+        let digest = state.finish();
+        let public = base64::decode(b"11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=").unwrap();
+        let key = PublicKey::from_bytes(&public).unwrap();
+        let b = concat!(
+            "/gCrinpcQOoIfuHNQIbq4pgh9kyIK3AQUdt9OdqQehSwhEIug4D11Bus",
+            "Fa3bT3FY5OsU7ZbnKELq+eXdp1Q1Dw==",
+        );
+        let signature = base64::decode(b.as_bytes()).unwrap();
+        assert!(key.verify(digest.as_bytes(), &signature));
     }
 
     #[test]
