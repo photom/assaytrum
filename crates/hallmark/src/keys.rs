@@ -38,8 +38,9 @@ impl MemorySigner {
     /// ML-DSA-44 through the [`Signer`] trait, with random values from
     /// `source`.
     ///
-    /// Any `RandomSource` will do, so this function has no rule to check
-    /// (SIGN-010).
+    /// The signer can't tell a source that repeats its output from a random
+    /// one, so this function has no rule to check. [`RandomSource`] says what
+    /// a source has to give.
     ///
     /// # Parameters
     ///
@@ -131,6 +132,9 @@ impl MemorySigner {
     /// | VAL-410 | `request` | The signer holds the key of the request's statement | `signer.key_unknown`, in a [`SignerFailure`] | SGN-005 | API-410 |
     /// | VAL-411 | `random` | `Some` when the algorithm is `Mldsa44`, and `None` otherwise | `signer.random_mismatch`, in a [`SignerFailure`] | SGN-005 | API-411 |
     /// | VAL-413 | The signer | An `Rsa` request needs a [`RandomSource`] whose `fill` succeeds | `signer.random_unavailable`, in a [`SignerFailure`] | SGN-005, SEC-003 | API-413 |
+    ///
+    /// It checks the rules in the order of the table, and gives the first that
+    /// a request breaks.
     ///
     /// Requirements: SGN-005.
     pub fn sign_now(
