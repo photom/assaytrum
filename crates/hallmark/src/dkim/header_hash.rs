@@ -155,6 +155,7 @@ mod tests {
     use super::{Pick, Signature, hash_input};
     use crate::base64;
     use crate::crypto::ed25519::PublicKey;
+    use crate::crypto::rsa;
     use crate::crypto::{HashAlgorithm, HashState};
     use crate::header::section::{LineKind, split};
     use crate::tags::canon::canonicalization;
@@ -297,6 +298,36 @@ mod tests {
         );
         let signature = base64::decode(b.as_bytes()).unwrap();
         assert!(key.verify(digest.as_bytes(), &signature));
+    }
+
+    /// RFC 6376 §3.3.1, RFC 8017 §8.2.2 and RFC 8463 Appendix A: the RSA signature of A.3 is
+    /// the RSASSA-PKCS1-v1_5 signature of the SHA-256 hash of its header hash input, under the
+    /// RSA key of A.2. No signature with a bit of one octet changed, or cut short, verifies.
+    #[test]
+    fn key_048_the_rsa_signature_of_rfc_8463_verifies() {
+        let mut input = Vec::new();
+        run(RFC_8463.as_bytes(), 1, RFC_8463.len(), &mut input).unwrap();
+        let mut state = HashState::new(HashAlgorithm::Sha256);
+        state.update(&input);
+        let digest: [u8; 32] = state.finish().as_bytes().try_into().unwrap();
+        let der = base64::decode(rsa::tests::RFC_8463.as_bytes()).unwrap();
+        let key = rsa::PublicKey::new(&rsa::KeyData::decode(&der).unwrap()).unwrap();
+        let b = concat!(
+            "F45dVWDfMbQDGHJFlXUNB2HKfbCeLRyhDXgFpEL8GwpsRe0IeIixNTe3",
+            "DhCVlUrSjV4BwcVcOF6+FF3Zo9Rpo1tFOeS9mPYQTnGdaSGsgeefOsk2Jz",
+            "dA+L10TeYt9BgDfQNZtKdN1WO//KgIqXP7OdEFE4LjFYNcUxZQ4FADY+8=",
+        );
+        let signature = base64::decode(b.as_bytes()).unwrap();
+        assert!(key.verify_sha256(&digest, &signature));
+        for at in 0..signature.len() {
+            let mut changed = signature.clone();
+            changed[at] ^= 1 << (at % 8);
+            assert!(!key.verify_sha256(&digest, &changed), "octet {at}");
+        }
+        assert!(!key.verify_sha256(&digest, &signature[1..]));
+        let mut other = digest;
+        other[0] ^= 1;
+        assert!(!key.verify_sha256(&other, &signature));
     }
 
     #[test]
