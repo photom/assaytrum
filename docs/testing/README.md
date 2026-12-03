@@ -63,6 +63,7 @@ Byte strings in the tables use `\r`, `\n`, and `\t` for CR, LF, and HTAB. Hashes
 6. A scenario whose expected result depends on an open decision is marked "open" in its Then column and links to the question.
 7. A scenario that turns out to be impossible is withdrawn, not deleted: it keeps its row and ID, its Then column starts with "Withdrawn:" and gives the reason, and it has no test.
 8. Tests make no network calls. hallmark's own test domains are under `.test` ([ADR 0058](../adr/0058-test-names-are-under-test.md)), and their DNS answers come from snapshots. A test that runs third-party test data keeps the data's names and answers DNS from the data's records.
+9. A test that gives the library's signer a `RandomSource` uses one whose output varies, such as a counter or a generator started from a fixed seed, never a constant value. RSA blinding draws until a value works, so a constant source can keep a signature from finishing ([ADR 0071](../adr/0071-signing-goes-through-a-signer-the-caller-supplies-the-caller-can-have-each-signature-verified-and-the-memory-signer-takes-random-values-from-the-caller.md)).
 
 ## Requirements checked outside tests
 

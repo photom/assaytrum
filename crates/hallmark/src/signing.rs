@@ -171,7 +171,7 @@ impl SignerFailure {
 mod tests {
     use super::{Algorithm, Signature, SignerFailure, SignerStatement};
 
-    /// SGN-003, SGN-004, ADR 0042 and ADR 0065: the values that a signing caller builds hold
+    /// SGN-003, SGN-004, ADR 0071 and ADR 0065: the values that a signing caller builds hold
     /// what it gave, and building them checks nothing, not even a size that signing refuses
     /// (SIGN-029).
     #[test]

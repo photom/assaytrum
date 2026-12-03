@@ -52,7 +52,7 @@ The caller extends the core through these traits without changing it. The core c
 | `Resolver` | `drive` | `Send` and `Sync`, and a future that is `Send` ([ADR 0048](../../adr/0048-the-resolver-the-suffix-source-and-the-signer-return-futures-that-are-send.md)) | The shape of each answer, by the rules of `Check::answer` (VAL-804, VAL-120 to VAL-125) |
 | `SuffixSource` | `drive`, in RFC 7489 mode | The same as `Resolver` | The range of each public suffix answer (VAL-130 to VAL-134) |
 | `Signer` | `drive_signing` | The same as `Resolver` | The size of each signature and, when `verify` is on in the signing options, its verification (VAL-142, VAL-143) |
-| `RandomSource` | `MemorySigner`, for ML-DSA-44 | `Send` and `Sync` | A failure stops that signature (VAL-412) |
+| `RandomSource` | `MemorySigner`, for RSA blinding and ML-DSA-44 | `Send` and `Sync` | A failure stops that signature (VAL-412, VAL-413) |
 
 `NoSuffixSource` stands for a verifying caller that needs no suffix source. A verifying caller never names a signer, and a signing caller never names a resolver ([ADR 0062](../../adr/0062-verification-and-signing-have-separate-entry-types.md)). `SnapshotResolver` implements `Resolver` and `SuffixSource`, and `MemorySigner` implements `Signer`.
 
