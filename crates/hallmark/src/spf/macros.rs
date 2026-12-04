@@ -27,8 +27,22 @@ pub(crate) fn macro_string(
     at: usize,
     place: Place,
 ) -> Result<Option<usize>, RecordError> {
-    let _ = (text, at, place, expand);
-    Ok(None)
+    let mut last_expand = None;
+    let mut index = 0;
+    while let Some(&octet) = text.get(index) {
+        match octet {
+            b'%' => {
+                index = expand(text, index, at, place)?;
+                last_expand = Some(index);
+            }
+            b' ' if place == Place::Explanation => index += 1,
+            // `macro-literal`: the visible characters other than `%`.
+            0x21..=0x7e => index += 1,
+            0x80..=0xff => return Err(error(Rule::UsAscii, at + index)),
+            _ => return Err(error(Rule::MacroLiteral, at + index)),
+        }
+    }
+    Ok(last_expand)
 }
 
 /// Checks the `macro-expand` that starts with the `%` at `start` in `text`, and gives the
@@ -84,7 +98,40 @@ fn expand(text: &[u8], start: usize, at: usize, place: Place) -> Result<usize, R
 /// Checks `text`, at offset `at` in its record, against `domain-spec`: a `macro-string` that
 /// ends in a `macro-expand`, or in a dot and a `toplabel` with perhaps a dot after it (§7.1).
 pub(crate) fn domain_spec(text: &[u8], at: usize) -> Result<(), RecordError> {
-    let _ = (text, at, is_toplabel);
+    let last_expand = macro_string(text, at, Place::Term)?;
+    if last_expand == Some(text.len()) && !text.is_empty() {
+        return Ok(());
+    }
+    // The literal text after the last macro, or the whole text if it has none.
+    let tail = match last_expand {
+        Some(end) => text.get(end..),
+        None => Some(text),
+    };
+    let Some(tail) = tail else {
+        return Err(error(Rule::DomainEnd, at + text.len()));
+    };
+    let tail_start = text.len() - tail.len();
+    // §7.3: a dot at the end of the name is accepted.
+    let tail = match tail.split_last() {
+        Some((b'.', rest)) => rest,
+        _ => tail,
+    };
+    let mut dot = None;
+    for (index, octet) in tail.iter().enumerate() {
+        if *octet == b'.' {
+            dot = Some(index);
+        }
+    }
+    let Some(dot) = dot else {
+        return Err(error(Rule::DomainEnd, at + tail_start));
+    };
+    let label_at = dot + 1;
+    let Some(label) = tail.get(label_at..) else {
+        return Err(error(Rule::DomainEnd, at + tail_start + dot));
+    };
+    if !is_toplabel(label) {
+        return Err(error(Rule::Toplabel, at + tail_start + label_at));
+    }
     Ok(())
 }
 
