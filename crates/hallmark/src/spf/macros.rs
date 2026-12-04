@@ -204,8 +204,27 @@ pub(crate) enum NameProblem {
 /// The expansion of `text`, a `macro-string` or `explain-string` that the grammar accepted
 /// (§7.3). `None` only for text the grammar refuses.
 pub(crate) fn expand(text: &[u8], values: &Values<'_>) -> Option<Vec<u8>> {
-    let _ = (text, values, expand_one);
-    None
+    let mut out = Vec::new();
+    let mut index = 0;
+    while let Some(&octet) = text.get(index) {
+        if octet != b'%' {
+            out.push(octet);
+            index += 1;
+            continue;
+        }
+        match text.get(index + 1) {
+            Some(b'%') => out.push(b'%'),
+            Some(b'_') => out.push(b' '),
+            Some(b'-') => out.extend_from_slice(b"%20"),
+            Some(b'{') => {
+                index = expand_one(text, index + 2, values, &mut out)?;
+                continue;
+            }
+            _ => return None,
+        }
+        index += 2;
+    }
+    Some(out)
 }
 
 /// Expands the macro whose letter is at `start` into `out`, and gives the offset after its
@@ -361,8 +380,49 @@ fn escape(text: &[u8], out: &mut Vec<u8>) {
 /// The name that `expanded` gives for a DNS question: cut from the left, by whole labels, to
 /// 253 characters (§7.3), then checked against ADS-004 (REC-015).
 pub(crate) fn target(expanded: &[u8]) -> Result<&[u8], NameProblem> {
-    let _ = expanded;
-    Err(NameProblem::EmptyLabel(0))
+    let mut name = expanded;
+    while name.len() > 253 {
+        let mut dot = None;
+        for (index, octet) in name.iter().enumerate() {
+            if *octet == b'.' {
+                dot = Some(index);
+                break;
+            }
+        }
+        let Some(dot) = dot else {
+            break;
+        };
+        let Some(rest) = name.get(dot + 1..) else {
+            break;
+        };
+        name = rest;
+    }
+    let mut label = 1;
+    let mut length = 0;
+    for (index, octet) in name.iter().enumerate() {
+        if *octet != b'.' {
+            length += 1;
+            continue;
+        }
+        if length == 0 {
+            return Err(NameProblem::EmptyLabel(label));
+        }
+        if length > 63 {
+            return Err(NameProblem::LongLabel(label));
+        }
+        // A dot at the end leaves the root, which is no empty label.
+        if index + 1 < name.len() {
+            label += 1;
+        }
+        length = 0;
+    }
+    if length > 63 {
+        return Err(NameProblem::LongLabel(label));
+    }
+    if length == 0 && name.last() != Some(&b'.') {
+        return Err(NameProblem::EmptyLabel(label));
+    }
+    Ok(name)
 }
 
 /// The error of `rule` at `at`.
