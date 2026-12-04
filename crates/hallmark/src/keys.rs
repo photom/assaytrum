@@ -55,8 +55,10 @@ impl MemorySigner {
     /// Adds an RSA private key, and gives its statement.
     ///
     /// It reads the DER first, then checks the size of the modulus (VAL-402)
-    /// before any arithmetic with the key, and then checks that the parts
-    /// agree (VAL-401).
+    /// before any arithmetic with the key, then the rule of `width` (VAL-406
+    /// or VAL-407), and then checks that the parts agree (VAL-401). It never
+    /// chooses the width from the sizes of the primes
+    /// ([ADR 0072](https://github.com/photom/hallmark/blob/main/docs/adr/0072-the-signing-caller-chooses-how-wide-the-memory-signer-holds-the-primes-of-an-rsa-key.md)).
     ///
     /// The public exponent has no limit here. A key whose exponent has more
     /// than 32 bits signs, but hallmark's own verification refuses its
@@ -68,17 +70,26 @@ impl MemorySigner {
     ///
     /// - `der`: an RSAPrivateKey in DER (RFC 8017 Appendix A.1.2). The signer
     ///   copies it, and the signing caller zeroes its own copy.
+    /// - `width`: how wide the signer holds the primes and CRT exponents of
+    ///   the key. [`RsaPrimeWidth::Half`], the default, takes any public
+    ///   exponent. [`RsaPrimeWidth::Modulus`] takes primes of any size.
     ///
     /// # Validation
     ///
     /// | ID | Input | Rule | Error code | Requirement | Scenario |
     /// |---|---|---|---|---|---|
-    /// | VAL-401 | `der` | Decodes as an RSAPrivateKey with two primes, each with at most half the bits of the modulus, rounded up, whose parts agree | [`key.invalid`](KeyError::Invalid) | SGN-005, RFC 8017 Appendix A.1.2 | API-401 |
+    /// | VAL-401 | `der` | Decodes as an RSAPrivateKey with two primes whose parts agree | [`key.invalid`](KeyError::Invalid) | SGN-005, RFC 8017 §3.2, RFC 8017 Appendix A.1.2 | API-401 |
     /// | VAL-402 | `der` | The modulus has from 1,024 to 16,384 bits | [`key.rsa_size`](KeyError::RsaSize) | DKS-001, RFC 8301 §3.2 | API-402 |
+    /// | VAL-406 | `der`, `width` | With [`Half`](RsaPrimeWidth::Half), each prime has at most half the bits of the modulus, rounded up | [`key.rsa_primes`](KeyError::RsaPrimes) | SGN-005, ADR 0072 | API-406 |
+    /// | VAL-407 | `der`, `width` | With [`Modulus`](RsaPrimeWidth::Modulus), the public exponent is at most 2^33 − 1 | [`key.rsa_exponent`](KeyError::RsaExponent) | SGN-005, ADR 0072 | API-407 |
     /// | VAL-403 | `der` | The signer holds no key with the same public key | [`key.duplicate`](KeyError::Duplicate) | SGN-005 | API-403 |
     ///
     /// Requirements: SGN-005, SEC-001.
-    pub fn add_rsa_key(&mut self, der: &[u8]) -> Result<SignerStatement, KeyError> {
+    pub fn add_rsa_key(
+        &mut self,
+        der: &[u8],
+        width: RsaPrimeWidth,
+    ) -> Result<SignerStatement, KeyError> {
         unimplemented!()
     }
 
@@ -213,6 +224,27 @@ impl RandomFailure {
     }
 }
 
+/// How wide [`MemorySigner`] holds the primes and CRT exponents of an RSA key
+/// ([ADR 0072](https://github.com/photom/hallmark/blob/main/docs/adr/0072-the-signing-caller-chooses-how-wide-the-memory-signer-holds-the-primes-of-an-rsa-key.md)).
+///
+/// RFC 8017 §3.2 doesn't require the two primes of a key to have the same
+/// number of bits. The width is the signing caller's choice for each key,
+/// because the signer never chooses it from the sizes of the secret primes.
+///
+/// | Width | Primes | Public exponent | Signing |
+/// |---|---|---|---|
+/// | [`Half`](Self::Half) | Each at most half the bits of the modulus, rounded up (VAL-406) | Any that agrees with the other parts | Faster |
+/// | [`Modulus`](Self::Modulus) | Any two that multiply to the modulus | At most 2^33 − 1 (VAL-407) | Slower |
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum RsaPrimeWidth {
+    /// Half the bits of the modulus, rounded up, the default. Key
+    /// generators usually give each prime that many bits.
+    #[default]
+    Half,
+    /// The bits of the modulus, for a key whose primes differ in size.
+    Modulus,
+}
+
 /// The error of the methods of [`MemorySigner`] that add a key (SGN-005).
 ///
 /// No error holds a byte of a key (SEC-002).
@@ -221,6 +253,8 @@ impl RandomFailure {
 /// |---|---|---|---|---|
 /// | `key.invalid` | [`Invalid`](Self::Invalid) | [`MemorySigner::add_rsa_key`] | VAL-401 | SGN-005 |
 /// | `key.rsa_size` | [`RsaSize`](Self::RsaSize) | [`MemorySigner::add_rsa_key`] | VAL-402 | DKS-001 |
+/// | `key.rsa_primes` | [`RsaPrimes`](Self::RsaPrimes) | [`MemorySigner::add_rsa_key`] | VAL-406 | SGN-005 |
+/// | `key.rsa_exponent` | [`RsaExponent`](Self::RsaExponent) | [`MemorySigner::add_rsa_key`] | VAL-407 | SGN-005 |
 /// | `key.duplicate` | [`Duplicate`](Self::Duplicate) | [`MemorySigner::add_rsa_key`], [`MemorySigner::add_ed25519_key`], `MemorySigner::add_mldsa44_key` | VAL-403 to VAL-405 | SGN-005 |
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -229,6 +263,16 @@ pub enum KeyError {
     Invalid,
     /// `key.rsa_size`: an RSA key outside 1,024 to 16,384 bits.
     RsaSize,
+    /// `key.rsa_primes`: with [`RsaPrimeWidth::Half`], an RSA key with a
+    /// prime of more than half the bits of its modulus, rounded up. RFC 8017
+    /// allows such a key, and [`RsaPrimeWidth::Modulus`] holds it if its
+    /// parts agree. `Display` says so.
+    RsaPrimes,
+    /// `key.rsa_exponent`: with [`RsaPrimeWidth::Modulus`], an RSA key whose
+    /// public exponent is above 2^33 − 1, which that width can't hold.
+    /// [`RsaPrimeWidth::Half`] holds it if each prime has at most half the
+    /// bits of the modulus. `Display` says so.
+    RsaExponent,
     /// `key.duplicate`: a key the signer already holds.
     Duplicate,
 }

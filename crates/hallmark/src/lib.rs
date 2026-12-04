@@ -248,7 +248,7 @@ pub use header::{FieldForm, LeadingSpace, LineBreak};
 #[cfg(doc)]
 pub use header::{HeaderFieldError, HeaderFieldOut};
 #[cfg(doc)]
-pub use keys::{KeyError, MemorySigner, RandomFailure, RandomSource};
+pub use keys::{KeyError, MemorySigner, RandomFailure, RandomSource, RsaPrimeWidth};
 pub use limits::{DocumentLimits, Limit, Limits, LimitsError};
 pub use parse::ParseError;
 #[cfg(doc)]

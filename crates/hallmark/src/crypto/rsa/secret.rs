@@ -23,9 +23,26 @@ pub(crate) enum PrivateKeyError {
     /// Not an RSAPrivateKey with two primes in DER (RFC 8017 Appendix A.1.2), or octets after
     /// it.
     Malformed,
-    /// Parts that don't agree (RFC 8017 §3.2 and Appendix A.1.2), or a prime with more than
-    /// half the bits of the modulus, rounded up, which `rsa` doesn't hold.
+    /// Parts that don't agree (RFC 8017 §3.2 and Appendix A.1.2).
     Parts,
+    /// At [`PrimeWidth::Half`], a prime with more than half the bits of the modulus, rounded
+    /// up. RFC 8017 allows it, and [`PrimeWidth::Modulus`] holds it.
+    Primes,
+    /// At [`PrimeWidth::Modulus`], a public exponent above 2^33 - 1, which `rsa` doesn't hold at
+    /// that width.
+    Exponent,
+}
+
+/// How wide `rsa` holds the primes and CRT exponents of a key ([ADR 0072]). The caller chooses
+/// it, and nothing here chooses it from the sizes of the primes.
+///
+/// [ADR 0072]: https://github.com/photom/hallmark/blob/main/docs/adr/0072-the-signing-caller-chooses-how-wide-the-memory-signer-holds-the-primes-of-an-rsa-key.md
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PrimeWidth {
+    /// Half the bits of the modulus, rounded up, with any public exponent.
+    Half,
+    /// The bits of the modulus, with a public exponent of at most 2^33 - 1. Signing is slower.
+    Modulus,
 }
 
 /// Why a key gave no signature.
@@ -86,7 +103,11 @@ impl core::fmt::Debug for PrivateKeyData<'_> {
 impl SecretKey {
     /// The key of `data`, if its parts agree. Its arithmetic grows with the modulus, so the
     /// caller checks the size first.
-    pub(crate) fn new(data: &PrivateKeyData<'_>) -> Result<Self, PrivateKeyError> {
+    pub(crate) fn new(
+        data: &PrivateKeyData<'_>,
+        width: PrimeWidth,
+    ) -> Result<Self, PrivateKeyError> {
+        let _ = width;
         let key = &data.key;
         let modulus = key.modulus.as_bytes();
         // An odd modulus, and an odd public exponent from 3 below it (RFC 8017 §3.1). The
@@ -209,7 +230,7 @@ impl core::fmt::Debug for SecretKey {
 pub(crate) mod tests {
     use super::super::tests::{integer, key, tlv};
     use super::super::{KeyData, PublicKey};
-    use super::{PrivateKeyData, PrivateKeyError, SecretKey, SignError};
+    use super::{PrimeWidth, PrivateKeyData, PrivateKeyError, SecretKey, SignError};
     use crypto_bigint::{ConcatenatingMul as _, NonZero, Resize as _};
     use rsa::BoxedUint;
     use rsa::pkcs1::der::Decode as _;
@@ -354,7 +375,12 @@ pub(crate) mod tests {
 
     /// The key that `der` holds, read and built.
     fn hold(der: &[u8]) -> Result<SecretKey, PrivateKeyError> {
-        SecretKey::new(&PrivateKeyData::decode(der)?)
+        hold_at(der, PrimeWidth::Half)
+    }
+
+    /// The key that `der` holds, read and built at `width`.
+    fn hold_at(der: &[u8], width: PrimeWidth) -> Result<SecretKey, PrivateKeyError> {
+        SecretKey::new(&PrivateKeyData::decode(der)?, width)
     }
 
     /// The bits of the modulus that `der` gives.
@@ -395,7 +421,7 @@ pub(crate) mod tests {
             format!("{data:?}"),
             "PrivateKeyData { modulus_bits: 1024, .. }"
         );
-        let key = SecretKey::new(&data).unwrap();
+        let key = SecretKey::new(&data, PrimeWidth::Half).unwrap();
         assert_eq!(format!("{key:?}"), "SecretKey { .. }");
     }
 
@@ -483,11 +509,11 @@ pub(crate) mod tests {
         }
         let e = BoxedUint::from(65_537_u64);
         let unbalanced = from_primes(&prime(512, 3), &prime(1536, 4), &e, true).unwrap();
-        assert_eq!(hold(&unbalanced).err(), Some(PrivateKeyError::Parts));
+        assert_eq!(hold(&unbalanced).err(), Some(PrivateKeyError::Primes));
     }
 
-    #[test]
-    fn sign_037_an_rsa_private_key_with_a_35_bit_exponent_signs() {
+    /// The DER of a 1,024-bit key with the public exponent 2^34 + 1 and balanced primes.
+    fn large_exponent() -> Vec<u8> {
         let e = BoxedUint::from((1_u64 << 34) + 1);
         // The exponent has no inverse when it shares a factor with p - 1 or q - 1, so the test
         // tries seeds until a key fits it, and fails if none of 40 does.
@@ -501,7 +527,12 @@ pub(crate) mod tests {
                 break;
             }
         }
-        let der = found.unwrap();
+        found.unwrap()
+    }
+
+    #[test]
+    fn sign_037_an_rsa_private_key_with_a_35_bit_exponent_signs() {
+        let der = large_exponent();
         let secret = hold(&der).unwrap();
         let digest: [u8; 32] = Sha256::digest(b"SIGN-037").into();
         let signature = secret.sign_sha256(&digest, &mut Counter::new(0)).unwrap();
@@ -511,5 +542,19 @@ pub(crate) mod tests {
         let public = key(&parts[1], &parts[2]);
         let data = KeyData::decode(&public).unwrap();
         assert_eq!(data.exponent_bits(), 35);
+    }
+
+    #[test]
+    fn sign_038_modulus_width_holds_unbalanced_primes() {
+        let e = BoxedUint::from(65_537_u64);
+        let unbalanced = from_primes(&prime(512, 3), &prime(1536, 4), &e, true).unwrap();
+        let digest: [u8; 32] = Sha256::digest(b"SIGN-038").into();
+        for der in [unbalanced, generate(1024, 1)] {
+            let secret = hold_at(&der, PrimeWidth::Modulus).unwrap();
+            let signature = secret.sign_sha256(&digest, &mut Counter::new(0)).unwrap();
+            assert!(read_public_key(&der).verify_sha256(&digest, &signature));
+        }
+        let refused = hold_at(&large_exponent(), PrimeWidth::Modulus).err();
+        assert_eq!(refused, Some(PrivateKeyError::Exponent));
     }
 }
