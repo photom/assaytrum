@@ -2,18 +2,19 @@
 //! records of a name, and its terms. The parser reads the whole record before any term runs
 //! (REC-010).
 //!
-//! [`Record::parse`] checks the separators, the qualifiers, the names of the mechanisms and
-//! the modifiers, and that `redirect` and `exp` appear once. It doesn't yet check the
-//! arguments of a mechanism, the value of a modifier, or bytes outside US-ASCII: a mechanism
-//! keeps the rest of its term as a range, and a modifier its value. The parsers of those
-//! grammars join `Record::parse` before any evaluation reads a record, so that a syntax error
-//! anywhere refuses the whole record (RFC 7208 §4.6).
+//! [`Record::parse`] checks the separators, the qualifiers, the mechanisms with their
+//! arguments, the names of the modifiers, and that `redirect` and `exp` appear once. It doesn't
+//! yet check a `domain-spec`, the value of a modifier, or bytes outside US-ASCII: each stays a
+//! range. The parser of the macro grammar joins `Record::parse` before any evaluation reads a
+//! record, so that a syntax error anywhere refuses the whole record (RFC 7208 §4.6).
 
 #![cfg_attr(
     not(test),
     expect(dead_code, reason = "the SPF evaluation comes later")
 )]
 
+use crate::ip::{self, Grammar, IpRule};
+use core::net::{Ipv4Addr, Ipv6Addr};
 use core::ops::Range;
 
 /// The version that starts an SPF record (RFC 7208 §4.5).
@@ -46,7 +47,7 @@ pub(crate) enum Qualifier {
 
 /// The name of a mechanism (RFC 7208 §5), without regard to ASCII case (§4.6.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
+enum Kind {
     /// `all` (§5.1).
     All,
     /// `include` (§5.2).
@@ -69,15 +70,54 @@ pub(crate) enum Kind {
     Exists,
 }
 
+/// A mechanism with its arguments (RFC 7208 §5). A `domain-spec` is a range into the record.
+/// A CIDR length that the record leaves out holds the default of §5.6: 32 for IPv4 and 128 for
+/// IPv6.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Mechanism {
+    /// `all` (§5.1).
+    All,
+    /// `include` and its `domain-spec` (§5.2).
+    Include(Range<usize>),
+    /// `a`, with its `domain-spec` if it has one (§5.3).
+    #[expect(
+        clippy::min_ident_chars,
+        reason = "RFC 7208 §5.3 names the mechanism a"
+    )]
+    A {
+        /// The `domain-spec`.
+        domain: Option<Range<usize>>,
+        /// The IPv4 CIDR length.
+        ip4: u8,
+        /// The IPv6 CIDR length.
+        ip6: u8,
+    },
+    /// `mx`, with its `domain-spec` if it has one (§5.4).
+    Mx {
+        /// The `domain-spec`.
+        domain: Option<Range<usize>>,
+        /// The IPv4 CIDR length.
+        ip4: u8,
+        /// The IPv6 CIDR length.
+        ip6: u8,
+    },
+    /// `ptr`, with its `domain-spec` if it has one (§5.5).
+    Ptr(Option<Range<usize>>),
+    /// `ip4` and its network (§5.6).
+    Ip4(Ipv4Addr, u8),
+    /// `ip6` and its network (§5.6).
+    Ip6(Ipv6Addr, u8),
+    /// `exists` and its `domain-spec` (§5.7).
+    Exists(Range<usize>),
+}
+
 /// A directive: a qualifier and a mechanism (RFC 7208 §4.6.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Directive {
     /// The qualifier.
     pub(crate) qualifier: Qualifier,
     /// The mechanism.
-    pub(crate) kind: Kind,
-    /// The range of the rest of the term after the mechanism's name: its arguments.
-    pub(crate) argument: Range<usize>,
+    pub(crate) mechanism: Mechanism,
     /// The range of the term in the record.
     pub(crate) term: Range<usize>,
 }
@@ -113,6 +153,19 @@ pub(crate) enum Rule {
     Mechanism,
     /// `name`: the name of a modifier.
     Name,
+    /// The form of one mechanism, named by the mechanism: an argument it needs, or one it can't
+    /// take.
+    Form(&'static str),
+    /// `qnum`: a number of an `ip4` network.
+    Qnum,
+    /// `ip4-network`.
+    Ip4Network,
+    /// `ip6-network`.
+    Ip6Network,
+    /// `ip4-cidr-length`.
+    Ip4Cidr,
+    /// `ip6-cidr-length`.
+    Ip6Cidr,
     /// `redirect` appears twice.
     Redirect,
     /// `exp` appears twice.
@@ -135,6 +188,12 @@ impl Rule {
             Self::Terms => "terms",
             Self::Mechanism => "mechanism",
             Self::Name => "name",
+            Self::Form(name) => name,
+            Self::Qnum => "qnum",
+            Self::Ip4Network => "ip4-network",
+            Self::Ip6Network => "ip6-network",
+            Self::Ip4Cidr => "ip4-cidr-length",
+            Self::Ip6Cidr => "ip6-cidr-length",
             Self::Redirect => "redirect",
             Self::Exp => "exp",
         }
@@ -225,6 +284,7 @@ impl Record {
             return self.modifier(name, name_start, value);
         }
         let kind = kind(name, name_start)?;
+        let mechanism = mechanism(kind, rest, rest_start)?;
         let qualifier = match qualifier {
             Some(qualifier) => qualifier,
             // §4.6.2: a directive with no qualifier has the qualifier `+`.
@@ -232,8 +292,7 @@ impl Record {
         };
         self.directives.push(Directive {
             qualifier,
-            kind,
-            argument: rest_start..rest_start + rest.len(),
+            mechanism,
             term: start..start + text.len(),
         });
         Ok(())
@@ -298,6 +357,229 @@ fn kind(name: &[u8], start: usize) -> Result<Kind, RecordError> {
     Err(error(Rule::Mechanism, start))
 }
 
+/// The mechanism `kind` with `argument`, the rest of its term, at offset `at` (§5).
+fn mechanism(kind: Kind, argument: &[u8], at: usize) -> Result<Mechanism, RecordError> {
+    match kind {
+        Kind::All => {
+            if !argument.is_empty() {
+                return Err(error(Rule::Form("all"), at));
+            }
+            Ok(Mechanism::All)
+        }
+        Kind::Include => Ok(Mechanism::Include(required(argument, at, "include")?)),
+        Kind::Exists => Ok(Mechanism::Exists(required(argument, at, "exists")?)),
+        Kind::Ptr => {
+            let (domain, cidr_at) = optional(argument, at, "ptr")?;
+            if cidr_at < argument.len() {
+                return Err(error(Rule::Form("ptr"), at + cidr_at));
+            }
+            Ok(Mechanism::Ptr(domain))
+        }
+        Kind::A => {
+            let (domain, cidr_at) = optional(argument, at, "a")?;
+            let (ip4, ip6) = dual_cidr(argument.get(cidr_at..), at + cidr_at)?;
+            Ok(Mechanism::A { domain, ip4, ip6 })
+        }
+        Kind::Mx => {
+            let (domain, cidr_at) = optional(argument, at, "mx")?;
+            let (ip4, ip6) = dual_cidr(argument.get(cidr_at..), at + cidr_at)?;
+            Ok(Mechanism::Mx { domain, ip4, ip6 })
+        }
+        Kind::Ip4 => ip4(argument, at),
+        Kind::Ip6 => ip6(argument, at),
+    }
+}
+
+/// The `domain-spec` of `include` or `exists`, whose `argument` at offset `at` must be
+/// `":" domain-spec`.
+fn required(argument: &[u8], at: usize, form: &'static str) -> Result<Range<usize>, RecordError> {
+    if argument.first() != Some(&b':') || argument.len() < 2 {
+        return Err(error(Rule::Form(form), at));
+    }
+    Ok(at + 1..at + argument.len())
+}
+
+/// The `[ ":" domain-spec ]` of `a`, `mx` or `ptr`, whose `argument` is at offset `at`, and
+/// where the dual CIDR length starts in `argument`. A `domain-spec` ends in a top label or a
+/// macro (§7.1), so a `/` and digits at its end belong to the CIDR length.
+fn optional(
+    argument: &[u8],
+    at: usize,
+    form: &'static str,
+) -> Result<(Option<Range<usize>>, usize), RecordError> {
+    match argument.first() {
+        None => Ok((None, 0)),
+        Some(b'/') => Ok((None, 0)),
+        Some(b':') => {
+            let cidr_at = argument.len() - cidr_suffix(argument);
+            if cidr_at < 2 {
+                return Err(error(Rule::Form(form), at));
+            }
+            Ok((Some(at + 1..at + cidr_at), cidr_at))
+        }
+        Some(_) => Err(error(Rule::Form(form), at)),
+    }
+}
+
+/// The length of a dual CIDR length at the end of `argument`: `//` and digits, `/` and digits,
+/// or `/` and digits before `//` and digits. Its digits are checked later.
+fn cidr_suffix(argument: &[u8]) -> usize {
+    let mut end = argument.len();
+    let ip6 = digits_before(argument, end);
+    if ip6 > 0 && slashes_before(argument, end - ip6) >= 2 {
+        end -= ip6 + 2;
+    }
+    let ip4 = digits_before(argument, end);
+    if ip4 > 0 && slashes_before(argument, end - ip4) >= 1 {
+        end -= ip4 + 1;
+    }
+    argument.len() - end
+}
+
+/// How many digits come right before `end` in `bytes`.
+fn digits_before(bytes: &[u8], end: usize) -> usize {
+    let mut count = 0;
+    while count < end
+        && let Some(octet) = bytes.get(end - count - 1)
+        && octet.is_ascii_digit()
+    {
+        count += 1;
+    }
+    count
+}
+
+/// How many slashes come right before `end` in `bytes`, up to two.
+fn slashes_before(bytes: &[u8], end: usize) -> usize {
+    let mut count = 0;
+    while count < 2 && count < end && bytes.get(end - count - 1) == Some(&b'/') {
+        count += 1;
+    }
+    count
+}
+
+/// The `dual-cidr-length` `text` at offset `at` (§5.6): the IPv4 length and the IPv6 length,
+/// each 32 or 128 when the record leaves it out.
+fn dual_cidr(text: Option<&[u8]>, at: usize) -> Result<(u8, u8), RecordError> {
+    let Some(text) = text else {
+        return Err(error(Rule::Ip4Cidr, at));
+    };
+    if text.is_empty() {
+        return Ok((32, 128));
+    }
+    let (ip4_text, ip6) = match find(text, b"//") {
+        Some(split) => {
+            let (Some(ip4_part), Some(ip6_part)) = (text.get(..split), text.get(split + 1..))
+            else {
+                return Err(error(Rule::Ip6Cidr, at + split));
+            };
+            (ip4_part, Some((ip6_part, split + 1)))
+        }
+        None => (text, None),
+    };
+    let ip4 = if ip4_text.is_empty() {
+        32
+    } else {
+        cidr(ip4_text, at, 32, Rule::Ip4Cidr)?
+    };
+    let ip6 = match ip6 {
+        Some((part, offset)) => cidr(part, at + offset, 128, Rule::Ip6Cidr)?,
+        None => 128,
+    };
+    Ok((ip4, ip6))
+}
+
+/// The CIDR length `text` at offset `at`: a `/`, then `0` or digits without a leading zero, no
+/// more than `max` (§5.6, PAR-003). An error is at the offset of the `/` (PRS-002).
+fn cidr(text: &[u8], at: usize, max: u8, rule: Rule) -> Result<u8, RecordError> {
+    let Some((b'/', digits)) = text.split_first() else {
+        return Err(error(rule, at));
+    };
+    let leading_zero = digits.len() > 1 && digits.first() == Some(&b'0');
+    if digits.is_empty() || digits.len() > 3 || leading_zero {
+        return Err(error(rule, at));
+    }
+    let mut value: u16 = 0;
+    for octet in digits {
+        if !octet.is_ascii_digit() {
+            return Err(error(rule, at));
+        }
+        value = value * 10 + u16::from(octet - b'0');
+    }
+    match u8::try_from(value) {
+        Ok(length) if length <= max => Ok(length),
+        _ => Err(error(rule, at)),
+    }
+}
+
+/// The `ip4` mechanism, whose `argument` at offset `at` is `":" ip4-network
+/// [ ip4-cidr-length ]` (§5.6).
+fn ip4(argument: &[u8], at: usize) -> Result<Mechanism, RecordError> {
+    let (address, cidr_text, start) = network_parts(argument, at, "ip4")?;
+    let network = match ip::ipv4(address, Grammar::Spf) {
+        Ok(network) => network,
+        Err(failure) => {
+            let rule = match failure.rule {
+                IpRule::Number => Rule::Qnum,
+                _ => Rule::Ip4Network,
+            };
+            return Err(error(rule, start + failure.at));
+        }
+    };
+    let prefix = if cidr_text.is_empty() {
+        32
+    } else {
+        cidr(cidr_text, start + address.len(), 32, Rule::Ip4Cidr)?
+    };
+    Ok(Mechanism::Ip4(network, prefix))
+}
+
+/// The `ip6` mechanism, whose `argument` at offset `at` is `":" ip6-network
+/// [ ip6-cidr-length ]` (§5.6).
+fn ip6(argument: &[u8], at: usize) -> Result<Mechanism, RecordError> {
+    let (address, cidr_text, start) = network_parts(argument, at, "ip6")?;
+    let network = match ip::ipv6(address, Grammar::Spf) {
+        Ok(network) => network,
+        Err(failure) => return Err(error(Rule::Ip6Network, start + failure.at)),
+    };
+    let prefix = if cidr_text.is_empty() {
+        128
+    } else {
+        cidr(cidr_text, start + address.len(), 128, Rule::Ip6Cidr)?
+    };
+    Ok(Mechanism::Ip6(network, prefix))
+}
+
+/// The network, CIDR length and network offset of an `ip4` or `ip6` `argument` at `at`.
+fn network_parts<'a>(
+    argument: &'a [u8],
+    at: usize,
+    form: &'static str,
+) -> Result<(&'a [u8], &'a [u8], usize), RecordError> {
+    let Some((b':', after)) = argument.split_first() else {
+        return Err(error(Rule::Form(form), at));
+    };
+    let split = match find(after, b"/") {
+        Some(split) => split,
+        None => after.len(),
+    };
+    let (Some(address), Some(cidr_text)) = (after.get(..split), after.get(split..)) else {
+        return Err(error(Rule::Form(form), at));
+    };
+    Ok((address, cidr_text, at + 1))
+}
+
+/// The offset of the first `needle` in `haystack`.
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    let mut at = 0;
+    while at + needle.len() <= haystack.len() {
+        if haystack.get(at..at + needle.len()) == Some(needle) {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
 /// The offset of the first byte that breaks `name = ALPHA *( ALPHA / DIGIT / "-" / "_" / "." )`
 /// (§4.6.1).
 fn bad_name(name: &[u8]) -> Option<usize> {
@@ -337,7 +619,8 @@ fn error(rule: Rule, at: usize) -> RecordError {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, Qualifier, Record, RecordError, Rule, Selection, select};
+    use super::{Mechanism, Qualifier, Record, RecordError, Rule, Selection, select};
+    use core::net::{Ipv4Addr, Ipv6Addr};
 
     /// The records of `texts`, as the TXT answer gives them with their strings joined.
     fn records(texts: &[&str]) -> Vec<Vec<u8>> {
@@ -359,11 +642,11 @@ mod tests {
         Err(RecordError { rule, at: offset })
     }
 
-    /// The mechanisms of `text`, which parses, with the ranges of their arguments.
-    fn mechanisms(text: &str) -> Vec<(Kind, core::ops::Range<usize>)> {
+    /// The mechanisms of `text`, which parses.
+    fn mechanisms(text: &str) -> Vec<Mechanism> {
         let mut out = Vec::new();
         for directive in parse(text).unwrap().directives {
-            out.push((directive.kind, directive.argument));
+            out.push(directive.mechanism);
         }
         out
     }
@@ -409,7 +692,7 @@ mod tests {
     #[test]
     fn spr_013_to_020_mechanisms_and_modifiers() {
         let upper = mechanisms("v=spf1 IP4:192.0.2.1 -ALL");
-        assert_eq!(upper[1].0, Kind::All);
+        assert_eq!(upper[1], Mechanism::All);
         let unknown = "v=spf1 ip4=192.0.2.1 -all";
         let parsed = parse(unknown).unwrap();
         assert_eq!(parsed.directives.len(), 1);
@@ -439,41 +722,110 @@ mod tests {
         let with_all = "v=spf1 redirect=other.void.test -all";
         let parsed = parse(with_all).unwrap();
         assert_eq!(parsed.redirect, Some(range(with_all, "other.void.test")));
-        assert_eq!(parsed.directives[0].kind, Kind::All);
+        assert_eq!(parsed.directives[0].mechanism, Mechanism::All);
         let ip5 = "v=spf1 ip5:192.0.2.1 -all";
         assert_eq!(parse(ip5), broke(ip5, Rule::Mechanism, "ip5"));
     }
 
-    /// REC-011 and RFC 7208 §5: each mechanism keeps the rest of its term for its arguments.
+    /// REC-011 and RFC 7208 §5: the arguments that each mechanism takes.
     #[test]
-    fn spr_013_mechanism_names_and_arguments() {
-        let text =
-            "v=spf1 include:i.test a mx//64 ptr:p.test ip4:192.0.2.0/24 exists:e.test Ip6:x all";
+    fn spr_013_and_021_the_forms_of_the_mechanisms() {
+        let text = "v=spf1 include:i.test a a:a.test/24 mx//64 mx:m.test/28//60 ptr ptr:p.test \
+                    exists:e.test exp=x.test";
         let found = mechanisms(text);
-        let kinds = [
-            Kind::Include,
-            Kind::A,
-            Kind::Mx,
-            Kind::Ptr,
-            Kind::Ip4,
-            Kind::Exists,
-            Kind::Ip6,
-            Kind::All,
-        ];
-        for (index, kind) in kinds.iter().enumerate() {
-            assert_eq!(found[index].0, *kind);
+        assert_eq!(found[0], Mechanism::Include(range(text, "i.test")));
+        let plain = Mechanism::A {
+            domain: None,
+            ip4: 32,
+            ip6: 128,
+        };
+        assert_eq!(found[1], plain);
+        let named = Mechanism::A {
+            domain: Some(range(text, "a.test")),
+            ip4: 24,
+            ip6: 128,
+        };
+        assert_eq!(found[2], named);
+        let ip6_only = Mechanism::Mx {
+            domain: None,
+            ip4: 32,
+            ip6: 64,
+        };
+        assert_eq!(found[3], ip6_only);
+        let both = Mechanism::Mx {
+            domain: Some(range(text, "m.test")),
+            ip4: 28,
+            ip6: 60,
+        };
+        assert_eq!(found[4], both);
+        assert_eq!(found[5], Mechanism::Ptr(None));
+        assert_eq!(found[6], Mechanism::Ptr(Some(range(text, "p.test"))));
+        assert_eq!(found[7], Mechanism::Exists(range(text, "e.test")));
+        assert_eq!(parse(text).unwrap().exp, Some(range(text, "x.test")));
+        for (bad, at, form) in [
+            ("v=spf1 all:x.void.test", ":x", "all"),
+            ("v=spf1 include", " ", "include"),
+            ("v=spf1 include:", ":", "include"),
+            ("v=spf1 exists", " ", "exists"),
+            ("v=spf1 ptr/24", "/24", "ptr"),
+            ("v=spf1 ip4", " ", "ip4"),
+        ] {
+            let offset = match bad.rfind(at) {
+                Some(offset) if at != " " => offset,
+                _ => bad.len(),
+            };
+            let expected = Err(RecordError {
+                rule: Rule::Form(form),
+                at: offset,
+            });
+            assert_eq!(parse(bad), expected, "{bad}");
         }
-        assert_eq!(found[0].1, range(text, ":i.test"));
-        assert_eq!(
-            found[1].1,
-            range(text, "a ").start + 1..range(text, "a ").start + 1
-        );
-        assert_eq!(found[2].1, range(text, "//64"));
-        assert_eq!(found[4].1, range(text, ":192.0.2.0/24"));
-        assert_eq!(found[7].1, text.len()..text.len());
         // With no colon, the whole term is a name, and `a.test` is no mechanism.
         let dotted = "v=spf1 a.test";
         assert_eq!(parse(dotted), broke(dotted, Rule::Mechanism, "a.test"));
+    }
+
+    /// REC-012, PAR-001, PAR-003, RFC 7208 §5.6 and RFC 4291 §2.2, for parsing.
+    #[test]
+    fn spr_030_to_039_and_prs_002_addresses_and_cidr_lengths() {
+        let zero = "v=spf1 ip4:192.0.2.01 -all";
+        assert_eq!(parse(zero), broke(zero, Rule::Qnum, "01"));
+        let short = "v=spf1 ip4:192.0.2 -all";
+        assert_eq!(parse(short).unwrap_err().rule, Rule::Ip4Network);
+        let length = "v=spf1 ip4:192.0.2.0/032 -all";
+        assert_eq!(parse(length), broke(length, Rule::Ip4Cidr, "/032"));
+        let network = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0);
+        let found = mechanisms("v=spf1 ip6:2001:db8::/32 -all");
+        assert_eq!(found[0], Mechanism::Ip6(network, 32));
+        let quad = mechanisms("v=spf1 ip6:2001:db8::192.0.2.1 -all");
+        let address = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0xc000, 0x201);
+        assert_eq!(quad[0], Mechanism::Ip6(address, 128));
+        let twice = "v=spf1 ip6:2001:db8::1::2 -all";
+        assert_eq!(parse(twice).unwrap_err().rule, Rule::Ip6Network);
+        let zone = "v=spf1 ip6:fe80::1%eth0 -all";
+        assert_eq!(parse(zone).unwrap_err().rule, Rule::Ip6Network);
+        let over = "v=spf1 ip6:2001:db8::/129 -all";
+        assert_eq!(parse(over), broke(over, Rule::Ip6Cidr, "/129"));
+        let dual = mechanisms("v=spf1 a//64 -all");
+        let expected = Mechanism::A {
+            domain: None,
+            ip4: 32,
+            ip6: 64,
+        };
+        assert_eq!(dual[0], expected);
+        let ip4 = mechanisms("v=spf1 ip4:192.0.2.0/24");
+        assert_eq!(ip4[0], Mechanism::Ip4(Ipv4Addr::new(192, 0, 2, 0), 24));
+        let over_ip4 = "v=spf1 a/33";
+        assert_eq!(parse(over_ip4), broke(over_ip4, Rule::Ip4Cidr, "/33"));
+        let both = "v=spf1 mx:m.void.test/28//60";
+        let expected = Mechanism::Mx {
+            domain: Some(range(both, "m.void.test")),
+            ip4: 28,
+            ip6: 60,
+        };
+        assert_eq!(mechanisms(both)[0], expected);
+        let prs = "v=spf1 ip4:192.0.2.0/33 -all";
+        assert_eq!(parse(prs), broke(prs, Rule::Ip4Cidr, "/33"));
     }
 
     /// The names that the trace records for each rule (`spf.parse`).
@@ -483,6 +835,12 @@ mod tests {
         assert_eq!(Rule::Mechanism.name(), "mechanism");
         assert_eq!(Rule::Name.name(), "name");
         assert_eq!(Rule::Redirect.name(), "redirect");
+        assert_eq!(Rule::Form("include").name(), "include");
+        assert_eq!(Rule::Qnum.name(), "qnum");
+        assert_eq!(Rule::Ip4Network.name(), "ip4-network");
+        assert_eq!(Rule::Ip6Network.name(), "ip6-network");
+        assert_eq!(Rule::Ip4Cidr.name(), "ip4-cidr-length");
+        assert_eq!(Rule::Ip6Cidr.name(), "ip6-cidr-length");
         assert_eq!(Rule::Exp.name(), "exp");
     }
 }
