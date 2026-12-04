@@ -9,6 +9,7 @@
 
 use super::record::{RecordError, Rule};
 use core::net::IpAddr;
+use std::borrow::Cow;
 
 /// Where a macro string stands, which decides what it may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,7 +180,8 @@ pub(crate) struct Values<'a> {
     pub(crate) sender_domain: &'a [u8],
     /// The current `<domain>`.
     pub(crate) domain: &'a [u8],
-    /// `<ip>`, the client's address.
+    /// `<ip>`, the client's address. An IPv4-mapped IPv6 address expands as the IPv4 address
+    /// it holds (RFC 7208 §5).
     pub(crate) client: IpAddr,
     /// The HELO name.
     pub(crate) helo: &'a [u8],
@@ -201,8 +203,9 @@ pub(crate) enum NameProblem {
     LongLabel(usize),
 }
 
-/// The expansion of `text`, a `macro-string` or `explain-string` that the grammar accepted
-/// (§7.3). `None` only for text the grammar refuses.
+/// The expansion of `text`, which [`macro_string`] has accepted for its place (§7.3). It
+/// doesn't check the grammar again: the letters that a place allows and the zero
+/// transformer are the grammar's to refuse. `None` for text that isn't a macro string.
 pub(crate) fn expand(text: &[u8], values: &Values<'_>) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     let mut index = 0;
@@ -269,31 +272,32 @@ fn expand_one(text: &[u8], start: usize, values: &Values<'_>, out: &mut Vec<u8>)
     Some(index + 1)
 }
 
-/// The value of the macro `letter`, in lowercase (§7.3).
-fn value(letter: u8, values: &Values<'_>) -> Option<Vec<u8>> {
-    let unknown = b"unknown".as_slice();
+/// The value of the macro `letter`, in lowercase (§7.3). It borrows what `values` holds.
+fn value<'a>(letter: u8, values: &Values<'a>) -> Option<Cow<'a, [u8]>> {
+    let unknown: &[u8] = b"unknown";
+    let client = values.client.to_canonical();
     let value = match letter {
-        b's' => [values.local, b"@", values.sender_domain].concat(),
-        b'l' => values.local.to_vec(),
-        b'o' => values.sender_domain.to_vec(),
-        b'd' => values.domain.to_vec(),
-        b'i' => dotted(values.client),
+        b's' => Cow::Owned([values.local, b"@", values.sender_domain].concat()),
+        b'l' => Cow::Borrowed(values.local),
+        b'o' => Cow::Borrowed(values.sender_domain),
+        b'd' => Cow::Borrowed(values.domain),
+        b'i' => Cow::Owned(dotted(client)),
         b'p' => match values.validated {
-            Some(name) => name.to_vec(),
-            None => unknown.to_vec(),
+            Some(name) => Cow::Borrowed(name),
+            None => Cow::Borrowed(unknown),
         },
-        b'v' => match values.client {
-            IpAddr::V4(_) => b"in-addr".to_vec(),
-            IpAddr::V6(_) => b"ip6".to_vec(),
+        b'v' => match client {
+            IpAddr::V4(_) => Cow::Borrowed(b"in-addr".as_slice()),
+            IpAddr::V6(_) => Cow::Borrowed(b"ip6".as_slice()),
         },
-        b'h' => values.helo.to_vec(),
+        b'h' => Cow::Borrowed(values.helo),
         // RFC 5952 §4 for IPv6, one of the forms §7.3 allows (REC-014).
-        b'c' => values.client.to_string().into_bytes(),
+        b'c' => Cow::Owned(client.to_string().into_bytes()),
         b'r' => match values.receiver {
-            Some(host) => host.to_vec(),
-            None => unknown.to_vec(),
+            Some(host) => Cow::Borrowed(host),
+            None => Cow::Borrowed(unknown),
         },
-        b't' => values.time.to_string().into_bytes(),
+        b't' => Cow::Owned(values.time.to_string().into_bytes()),
         _ => return None,
     };
     Some(value)
@@ -378,10 +382,11 @@ fn escape(text: &[u8], out: &mut Vec<u8>) {
 }
 
 /// The name that `expanded` gives for a DNS question: cut from the left, by whole labels, to
-/// 253 characters (§7.3), then checked against ADS-004 (REC-015).
+/// 253 characters, not counting a final dot for the root (§7.3), then checked against ADS-004
+/// (REC-015). A cut stops before it would leave only the root.
 pub(crate) fn target(expanded: &[u8]) -> Result<&[u8], NameProblem> {
     let mut name = expanded;
-    while name.len() > 253 {
+    while written_length(name) > 253 {
         let mut dot = None;
         for (index, octet) in name.iter().enumerate() {
             if *octet == b'.' {
@@ -395,6 +400,9 @@ pub(crate) fn target(expanded: &[u8]) -> Result<&[u8], NameProblem> {
         let Some(rest) = name.get(dot + 1..) else {
             break;
         };
+        if rest.is_empty() {
+            break;
+        }
         name = rest;
     }
     let mut label = 1;
@@ -423,6 +431,14 @@ pub(crate) fn target(expanded: &[u8]) -> Result<&[u8], NameProblem> {
         return Err(NameProblem::EmptyLabel(label));
     }
     Ok(name)
+}
+
+/// The length of `name` without a final dot for the root, as §7.3 counts it.
+fn written_length(name: &[u8]) -> usize {
+    match name.split_last() {
+        Some((b'.', rest)) => rest.len(),
+        _ => name.len(),
+    }
 }
 
 /// The error of `rule` at `at`.
@@ -611,6 +627,9 @@ mod tests {
             "1.0.b.c.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6._spf.void.test";
         assert_eq!(expanded(text, &values), nibbles);
         assert_eq!(expanded("%%%_%-", &values), "% %20");
+        // RFC 7208 §5: an IPv4-mapped client expands as IPv4.
+        values.client = IpAddr::V6(Ipv4Addr::new(192, 0, 2, 3).to_ipv6_mapped());
+        assert_eq!(expanded(text, &values), "3.2.0.192.in-addr._spf.void.test");
     }
 
     /// REC-014, TIM-001, GEN-002, RFC 7208 §7.3 and RFC 5952 §4, for the expansion.
@@ -655,5 +674,11 @@ mod tests {
         );
         assert_eq!(target(b".void.test"), Err(NameProblem::EmptyLabel(1)));
         assert_eq!(target(b""), Err(NameProblem::EmptyLabel(1)));
+        // A final dot doesn't count toward the 253 characters.
+        let fits = format!("{label}.{label}.{label}.{}.void.test.", "a".repeat(57));
+        assert_eq!(fits.len(), 254);
+        assert_eq!(target(fits.as_bytes()), Ok(fits.as_bytes()));
+        let one = format!("{}.", "a".repeat(300));
+        assert_eq!(target(one.as_bytes()), Err(NameProblem::LongLabel(1)));
     }
 }
