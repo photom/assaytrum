@@ -149,8 +149,12 @@ impl SecretKey {
         digest: &[u8; 32],
         random: &mut R,
     ) -> Result<Vec<u8>, SignError> {
-        let _ = (digest, random, Pkcs1v15Sign::new::<Sha256>);
-        Err(SignError::Key)
+        let scheme = Pkcs1v15Sign::new::<Sha256>();
+        match self.0.sign_with_rng(random, scheme, digest) {
+            Ok(signature) => Ok(signature),
+            Err(rsa::Error::Rng) => Err(SignError::Random),
+            Err(_) => Err(SignError::Key),
+        }
     }
 }
 
