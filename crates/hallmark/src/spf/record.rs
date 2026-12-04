@@ -489,25 +489,25 @@ fn dual_cidr(text: Option<&[u8]>, at: usize) -> Result<(u8, u8), RecordError> {
 }
 
 /// The CIDR length `text` at offset `at`: a `/`, then `0` or digits without a leading zero, no
-/// more than `max` (§5.6, PAR-003).
+/// more than `max` (§5.6, PAR-003). An error is at the offset of the `/` (PRS-002).
 fn cidr(text: &[u8], at: usize, max: u8, rule: Rule) -> Result<u8, RecordError> {
     let Some((b'/', digits)) = text.split_first() else {
         return Err(error(rule, at));
     };
     let leading_zero = digits.len() > 1 && digits.first() == Some(&b'0');
     if digits.is_empty() || digits.len() > 3 || leading_zero {
-        return Err(error(rule, at + 1));
+        return Err(error(rule, at));
     }
     let mut value: u16 = 0;
     for octet in digits {
         if !octet.is_ascii_digit() {
-            return Err(error(rule, at + 1));
+            return Err(error(rule, at));
         }
         value = value * 10 + u16::from(octet - b'0');
     }
     match u8::try_from(value) {
         Ok(length) if length <= max => Ok(length),
-        _ => Err(error(rule, at + 1)),
+        _ => Err(error(rule, at)),
     }
 }
 
@@ -549,8 +549,7 @@ fn ip6(argument: &[u8], at: usize) -> Result<Mechanism, RecordError> {
     Ok(Mechanism::Ip6(network, prefix))
 }
 
-/// The network and the CIDR length of an `ip4` or `ip6` `argument` at offset `at`, split at
-/// the first `/`, and the offset of the network. A network holds no `/`.
+/// The network, CIDR length and network offset of an `ip4` or `ip6` `argument` at `at`.
 fn network_parts<'a>(
     argument: &'a [u8],
     at: usize,
@@ -730,7 +729,7 @@ mod tests {
 
     /// REC-011 and RFC 7208 §5: the arguments that each mechanism takes.
     #[test]
-    fn spr_013_the_forms_of_the_mechanisms() {
+    fn spr_013_and_021_the_forms_of_the_mechanisms() {
         let text = "v=spf1 include:i.test a a:a.test/24 mx//64 mx:m.test/28//60 ptr ptr:p.test \
                     exists:e.test exp=x.test";
         let found = mechanisms(text);
@@ -764,7 +763,7 @@ mod tests {
         assert_eq!(found[7], Mechanism::Exists(range(text, "e.test")));
         assert_eq!(parse(text).unwrap().exp, Some(range(text, "x.test")));
         for (bad, at, form) in [
-            ("v=spf1 all:x.test", ":x", "all"),
+            ("v=spf1 all:x.void.test", ":x", "all"),
             ("v=spf1 include", " ", "include"),
             ("v=spf1 include:", ":", "include"),
             ("v=spf1 exists", " ", "exists"),
@@ -786,15 +785,15 @@ mod tests {
         assert_eq!(parse(dotted), broke(dotted, Rule::Mechanism, "a.test"));
     }
 
-    /// REC-012, PAR-003, RFC 7208 §5.6 and RFC 4291 §2.2, for parsing.
+    /// REC-012, PAR-001, PAR-003, RFC 7208 §5.6 and RFC 4291 §2.2, for parsing.
     #[test]
-    fn spr_030_to_038_addresses_and_cidr_lengths() {
+    fn spr_030_to_039_and_prs_002_addresses_and_cidr_lengths() {
         let zero = "v=spf1 ip4:192.0.2.01 -all";
         assert_eq!(parse(zero), broke(zero, Rule::Qnum, "01"));
         let short = "v=spf1 ip4:192.0.2 -all";
         assert_eq!(parse(short).unwrap_err().rule, Rule::Ip4Network);
         let length = "v=spf1 ip4:192.0.2.0/032 -all";
-        assert_eq!(parse(length), broke(length, Rule::Ip4Cidr, "032"));
+        assert_eq!(parse(length), broke(length, Rule::Ip4Cidr, "/032"));
         let network = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0);
         let found = mechanisms("v=spf1 ip6:2001:db8::/32 -all");
         assert_eq!(found[0], Mechanism::Ip6(network, 32));
@@ -806,7 +805,7 @@ mod tests {
         let zone = "v=spf1 ip6:fe80::1%eth0 -all";
         assert_eq!(parse(zone).unwrap_err().rule, Rule::Ip6Network);
         let over = "v=spf1 ip6:2001:db8::/129 -all";
-        assert_eq!(parse(over), broke(over, Rule::Ip6Cidr, "129"));
+        assert_eq!(parse(over), broke(over, Rule::Ip6Cidr, "/129"));
         let dual = mechanisms("v=spf1 a//64 -all");
         let expected = Mechanism::A {
             domain: None,
@@ -817,7 +816,16 @@ mod tests {
         let ip4 = mechanisms("v=spf1 ip4:192.0.2.0/24");
         assert_eq!(ip4[0], Mechanism::Ip4(Ipv4Addr::new(192, 0, 2, 0), 24));
         let over_ip4 = "v=spf1 a/33";
-        assert_eq!(parse(over_ip4), broke(over_ip4, Rule::Ip4Cidr, "33"));
+        assert_eq!(parse(over_ip4), broke(over_ip4, Rule::Ip4Cidr, "/33"));
+        let both = "v=spf1 mx:m.void.test/28//60";
+        let expected = Mechanism::Mx {
+            domain: Some(range(both, "m.void.test")),
+            ip4: 28,
+            ip6: 60,
+        };
+        assert_eq!(mechanisms(both)[0], expected);
+        let prs = "v=spf1 ip4:192.0.2.0/33 -all";
+        assert_eq!(parse(prs), broke(prs, Rule::Ip4Cidr, "/33"));
     }
 
     /// The names that the trace records for each rule (`spf.parse`).
@@ -827,6 +835,12 @@ mod tests {
         assert_eq!(Rule::Mechanism.name(), "mechanism");
         assert_eq!(Rule::Name.name(), "name");
         assert_eq!(Rule::Redirect.name(), "redirect");
+        assert_eq!(Rule::Form("include").name(), "include");
+        assert_eq!(Rule::Qnum.name(), "qnum");
+        assert_eq!(Rule::Ip4Network.name(), "ip4-network");
+        assert_eq!(Rule::Ip6Network.name(), "ip6-network");
+        assert_eq!(Rule::Ip4Cidr.name(), "ip4-cidr-length");
+        assert_eq!(Rule::Ip6Cidr.name(), "ip6-cidr-length");
         assert_eq!(Rule::Exp.name(), "exp");
     }
 }
