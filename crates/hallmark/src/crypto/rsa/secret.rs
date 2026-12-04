@@ -515,8 +515,8 @@ pub(crate) mod tests {
     }
 
     /// The DER of the RSAPrivateKey with the primes `prime1` and `prime2` and the public
-    /// exponent `exponent`, or `None` if `exponent` has no inverse. With `wide`, `rsa` checks the key with primes as wide
-    /// as the modulus, which allows an exponent of up to 2^33 - 1 only.
+    /// exponent `exponent`, or `None` if `exponent` has no inverse. With `wide`, `rsa` checks the
+    /// key with primes as wide as the modulus, which allows an exponent of up to 2^33 - 1 only.
     fn from_primes(
         prime1: &BoxedUint,
         prime2: &BoxedUint,
@@ -525,26 +525,29 @@ pub(crate) mod tests {
     ) -> Option<Vec<u8>> {
         let one = BoxedUint::one();
         let n = prime1.concatenating_mul(prime2);
-        let p1 = prime1.wrapping_sub(&one);
-        let q1 = prime2.wrapping_sub(&one);
-        let phi = NonZero::new(p1.concatenating_mul(&q1)).unwrap();
-        let wide_e = exponent.clone().try_resize(phi.bits_precision()).unwrap();
-        let private_exponent = wide_e.invert_mod(&phi).into_option()?;
-        let e1 = private_exponent.rem(&NonZero::new(p1).unwrap());
-        let e2 = private_exponent.rem(&NonZero::new(q1).unwrap());
-        let modulus_p = NonZero::new(prime1.clone()).unwrap();
-        let q_mod_p = prime2
-            .rem(&modulus_p)
+        let prime1_less_one = prime1.wrapping_sub(&one);
+        let prime2_less_one = prime2.wrapping_sub(&one);
+        let totient = NonZero::new(prime1_less_one.concatenating_mul(&prime2_less_one)).unwrap();
+        let wide_exponent = exponent
+            .clone()
+            .try_resize(totient.bits_precision())
+            .unwrap();
+        let private_exponent = wide_exponent.invert_mod(&totient).into_option()?;
+        let exponent1 = private_exponent.rem(&NonZero::new(prime1_less_one).unwrap());
+        let exponent2 = private_exponent.rem(&NonZero::new(prime2_less_one).unwrap());
+        let prime1_modulus = NonZero::new(prime1.clone()).unwrap();
+        let prime2_mod_prime1 = prime2
+            .rem(&prime1_modulus)
             .try_resize(prime1.bits_precision())
             .unwrap();
-        let coefficient = q_mod_p.invert_mod(&modulus_p).unwrap();
+        let coefficient = prime2_mod_prime1.invert_mod(&prime1_modulus).unwrap();
         if wide {
             let primes = vec![prime1.clone(), prime2.clone()];
-            let (wide_n, wide_d) = (n.clone(), private_exponent.clone());
+            let (wide_modulus, wide_private_exponent) = (n.clone(), private_exponent.clone());
             rsa::PrivateKey::from_components_with_wide_primes(
-                wide_n,
+                wide_modulus,
                 exponent.clone(),
-                wide_d,
+                wide_private_exponent,
                 primes,
             )
             .unwrap();
@@ -556,8 +559,8 @@ pub(crate) mod tests {
             &private_exponent,
             prime1,
             prime2,
-            &e1,
-            &e2,
+            &exponent1,
+            &exponent2,
             &coefficient,
         ] {
             owned.push(value.to_be_bytes_trimmed_vartime().to_vec());

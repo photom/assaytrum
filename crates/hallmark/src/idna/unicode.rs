@@ -32,7 +32,8 @@ pub(crate) enum Derived {
     Unassigned,
 }
 
-/// The derived property value of `character`: the value of the last run that starts at or before it.
+/// The derived property value of `character`: the value of the last run that starts at or before
+/// it.
 pub(crate) fn derived(character: char) -> Derived {
     let code = u32::from(character);
     let [(_, first), later @ ..] = &RUNS;
@@ -126,7 +127,8 @@ pub(crate) enum Decomposition {
     Two(char, char),
 }
 
-/// The Canonical_Combining_Class of `character` (UAX #44 §5.7.4), from the run of classes that holds it.
+/// The Canonical_Combining_Class of `character` (UAX #44 §5.7.4), from the run of classes that
+/// holds it.
 pub(crate) fn combining_class(character: char) -> u8 {
     let index = match CLASS_STARTS.binary_search(&u32::from(character)) {
         Ok(index) => index,

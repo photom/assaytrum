@@ -174,10 +174,11 @@ mod tests {
     const RELAXED_HEAD: &str = "dkim-signature:v=1; a=ed25519-sha256; c=relaxed; d=void.test; s=";
     const FROM: &str = "from:a@void.test\r\n";
 
-    /// S of the DKIM header hash section, with `c=`, `h=`, and `z` before `bh=`, then `after`.
-    fn section_s(c_tag: &str, h_tag: &str, z: &str, after: &str) -> Vec<u8> {
+    /// S of the DKIM header hash section, with `c=`, `h=`, and `z_tag` before `bh=`, then
+    /// `after`.
+    fn section_s(c_tag: &str, h_tag: &str, z_tag: &str, after: &str) -> Vec<u8> {
         let parts = [
-            S_HEAD, c_tag, S_TAGS, h_tag, "; ", z, "bh=", BH, S_END, after,
+            S_HEAD, c_tag, S_TAGS, h_tag, "; ", z_tag, "bh=", BH, S_END, after,
         ];
         parts.concat().into_bytes()
     }

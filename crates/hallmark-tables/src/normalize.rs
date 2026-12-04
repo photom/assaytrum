@@ -61,8 +61,8 @@ impl Ucd {
         self.compose(&decomposed)
     }
 
-    /// Appends the full decomposition of `character`, compatibility or canonical, which applies every
-    /// such mapping again to its result, and decomposes Hangul syllables (Unicode §3.12).
+    /// Appends the full decomposition of `character`, compatibility or canonical, which applies
+    /// every such mapping again to its result, and decomposes Hangul syllables (Unicode §3.12).
     fn decompose(&self, character: char, compatibility: bool, output: &mut Vec<char>) {
         if let Some(index) = u32::from(character).checked_sub(S_BASE)
             && index < S_COUNT
@@ -133,8 +133,8 @@ impl Ucd {
         output
     }
 
-    /// The primary composite of `base` and `character`: a Hangul syllable (Unicode §3.12) or a pair of
-    /// `compositions`.
+    /// The primary composite of `base` and `character`: a Hangul syllable (Unicode §3.12) or a
+    /// pair of `compositions`.
     fn composite(&self, base: char, character: char) -> Option<char> {
         let (base_code, code) = (u32::from(base), u32::from(character));
         if let (Some(l_index), Some(v_index)) =
