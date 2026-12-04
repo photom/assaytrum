@@ -248,7 +248,7 @@ pub(crate) mod tests {
     }
 
     /// An RSAPublicKey with `modulus` and `exponent`.
-    fn key(modulus: &[u8], exponent: &[u8]) -> Vec<u8> {
+    pub(crate) fn key(modulus: &[u8], exponent: &[u8]) -> Vec<u8> {
         let mut content = integer(modulus);
         content.extend_from_slice(&integer(exponent));
         tlv(0x30, &content)
