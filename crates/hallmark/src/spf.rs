@@ -1,6 +1,7 @@
 //! The result of SPF. The record parser, macro expansion and `check_host()`
 //! stay crate-private.
 
+pub(crate) mod macros;
 pub(crate) mod record;
 
 // The public items wait for the evaluation and stay in the docs until then.

@@ -2,17 +2,17 @@
 //! records of a name, and its terms. The parser reads the whole record before any term runs
 //! (REC-010).
 //!
-//! [`Record::parse`] checks the separators, the qualifiers, the mechanisms with their
-//! arguments, the names of the modifiers, and that `redirect` and `exp` appear once. It doesn't
-//! yet check a `domain-spec`, the value of a modifier, or bytes outside US-ASCII: each stays a
-//! range. The parser of the macro grammar joins `Record::parse` before any evaluation reads a
-//! record, so that a syntax error anywhere refuses the whole record (RFC 7208 §4.6).
+//! [`Record::parse`] checks the whole record: US-ASCII (§3.1), the separators, the qualifiers,
+//! the mechanisms with their arguments, the modifiers with their values, and that `redirect`
+//! and `exp` appear once. A syntax error anywhere refuses the whole record (§4.6). Each
+//! `domain-spec` and modifier value stays a range, which holds the macro grammar of §7.1.
 
 #![cfg_attr(
     not(test),
     expect(dead_code, reason = "the SPF evaluation comes later")
 )]
 
+use super::macros::{self, Place};
 use crate::ip::{self, Grammar, IpRule};
 use core::net::{Ipv4Addr, Ipv6Addr};
 use core::ops::Range;
@@ -166,6 +166,22 @@ pub(crate) enum Rule {
     Ip4Cidr,
     /// `ip6-cidr-length`.
     Ip6Cidr,
+    /// `US-ASCII`: a byte outside US-ASCII (§3.1).
+    UsAscii,
+    /// `macro-expand`: a `%` that starts no macro, or a macro that doesn't end with `}`.
+    MacroExpand,
+    /// `macro-letter`: a letter that isn't a macro, or `c`, `r` or `t` outside explanation
+    /// text.
+    MacroLetter,
+    /// `transformers`: a digit transformer of zero.
+    Transformers,
+    /// `macro-literal`: a control byte in a macro string.
+    MacroLiteral,
+    /// `domain-end`: a `domain-spec` that ends in neither a dot and a top label nor a macro.
+    DomainEnd,
+    /// `toplabel`: a top label that isn't letters, digits and hyphens, is all digits, or starts
+    /// or ends with a hyphen.
+    Toplabel,
     /// `redirect` appears twice.
     Redirect,
     /// `exp` appears twice.
@@ -194,6 +210,13 @@ impl Rule {
             Self::Ip6Network => "ip6-network",
             Self::Ip4Cidr => "ip4-cidr-length",
             Self::Ip6Cidr => "ip6-cidr-length",
+            Self::UsAscii => "US-ASCII",
+            Self::MacroExpand => "macro-expand",
+            Self::MacroLetter => "macro-letter",
+            Self::Transformers => "transformers",
+            Self::MacroLiteral => "macro-literal",
+            Self::DomainEnd => "domain-end",
+            Self::Toplabel => "toplabel",
             Self::Redirect => "redirect",
             Self::Exp => "exp",
         }
@@ -236,6 +259,12 @@ impl Record {
             exp: None,
             unknown: Vec::new(),
         };
+        // §3.1: the record is US-ASCII. A byte outside it is a syntax error (REC-001).
+        for (index, octet) in record.iter().enumerate() {
+            if !octet.is_ascii() {
+                return Err(error(Rule::UsAscii, index));
+            }
+        }
         let mut at = VERSION.len();
         loop {
             while record.get(at) == Some(&b' ') {
@@ -280,8 +309,7 @@ impl Record {
             if qualifier.is_some() {
                 return Err(error(Rule::Mechanism, name_start));
             }
-            let value = rest_start + 1..rest_start + 1 + value.len();
-            return self.modifier(name, name_start, value);
+            return self.modifier(name, name_start, value, rest_start + 1);
         }
         let kind = kind(name, name_start)?;
         let mechanism = mechanism(kind, rest, rest_start)?;
@@ -298,22 +326,30 @@ impl Record {
         Ok(())
     }
 
-    /// Reads the modifier named `name`, at offset `start`, whose value is at `value` (§6).
+    /// Reads the modifier named `name`, at offset `start`, whose `value` is at offset
+    /// `value_at` (§6). `redirect` and `exp` take a `domain-spec`, and the others a
+    /// `macro-string` (§4.6.1).
     fn modifier(
         &mut self,
         name: &[u8],
         start: usize,
-        value: Range<usize>,
+        value: &[u8],
+        value_at: usize,
     ) -> Result<(), RecordError> {
         if let Some(bad) = bad_name(name) {
             return Err(error(Rule::Name, start + bad));
         }
+        let range = value_at..value_at + value.len();
         if name.eq_ignore_ascii_case(b"redirect") {
-            return set_once(&mut self.redirect, value, Rule::Redirect, start);
+            macros::domain_spec(value, value_at)?;
+            return set_once(&mut self.redirect, range, Rule::Redirect, start);
         }
         if name.eq_ignore_ascii_case(b"exp") {
-            return set_once(&mut self.exp, value, Rule::Exp, start);
+            macros::domain_spec(value, value_at)?;
+            return set_once(&mut self.exp, range, Rule::Exp, start);
         }
+        macros::macro_string(value, value_at, Place::Term)?;
+        let value = range;
         self.unknown.push(Unknown {
             name: start..start + name.len(),
             value,
@@ -393,9 +429,13 @@ fn mechanism(kind: Kind, argument: &[u8], at: usize) -> Result<Mechanism, Record
 /// The `domain-spec` of `include` or `exists`, whose `argument` at offset `at` must be
 /// `":" domain-spec`.
 fn required(argument: &[u8], at: usize, form: &'static str) -> Result<Range<usize>, RecordError> {
-    if argument.first() != Some(&b':') || argument.len() < 2 {
+    let Some((b':', spec)) = argument.split_first() else {
+        return Err(error(Rule::Form(form), at));
+    };
+    if spec.is_empty() {
         return Err(error(Rule::Form(form), at));
     }
+    macros::domain_spec(spec, at + 1)?;
     Ok(at + 1..at + argument.len())
 }
 
@@ -412,9 +452,13 @@ fn optional(
         Some(b'/') => Ok((None, 0)),
         Some(b':') => {
             let cidr_at = argument.len() - cidr_suffix(argument);
-            if cidr_at < 2 {
+            let Some(spec) = argument.get(1..cidr_at) else {
+                return Err(error(Rule::Form(form), at));
+            };
+            if spec.is_empty() {
                 return Err(error(Rule::Form(form), at));
             }
+            macros::domain_spec(spec, at + 1)?;
             Ok((Some(at + 1..at + cidr_at), cidr_at))
         }
         Some(_) => Err(error(Rule::Form(form), at)),
@@ -828,6 +872,37 @@ mod tests {
         assert_eq!(parse(prs), broke(prs, Rule::Ip4Cidr, "/33"));
     }
 
+    /// RFC 7208 §3.1, §6 and §7.1, REC-001, REC-013, ADR 0021: `Record::parse` checks every
+    /// byte, `domain-spec` and modifier value.
+    #[test]
+    fn spr_007_and_040_to_047_the_macro_grammar_in_a_record() {
+        let accent = "v=spf1 a:café.void.test -all";
+        assert_eq!(parse(accent), broke(accent, Rule::UsAscii, "é"));
+        let local = "v=spf1 a:localhost -all";
+        assert_eq!(parse(local), broke(local, Rule::DomainEnd, "localhost"));
+        let digits = "v=spf1 a:192.0.2.1 -all";
+        let top = digits.find(".1 ").unwrap() + 1;
+        let expected = Err(RecordError {
+            rule: Rule::Toplabel,
+            at: top,
+        });
+        assert_eq!(parse(digits), expected);
+        let time = "v=spf1 exists:%{t}.void.test -all";
+        assert_eq!(parse(time), broke(time, Rule::MacroLetter, "t}"));
+        let receiver = "v=spf1 -all exp=%{r}.void.test";
+        assert_eq!(parse(receiver), broke(receiver, Rule::MacroLetter, "r}"));
+        let empty = "v=spf1 redirect= -all";
+        let end = empty.find(" -all").unwrap();
+        let expected = Err(RecordError {
+            rule: Rule::DomainEnd,
+            at: end,
+        });
+        assert_eq!(parse(empty), expected);
+        let letter = "v=spf1 foo=%{z} -all";
+        assert_eq!(parse(letter), broke(letter, Rule::MacroLetter, "z"));
+        assert!(parse("v=spf1 foo= -all").is_ok());
+    }
+
     /// The names that the trace records for each rule (`spf.parse`).
     #[test]
     fn spr_010_rule_names() {
@@ -841,6 +916,13 @@ mod tests {
         assert_eq!(Rule::Ip6Network.name(), "ip6-network");
         assert_eq!(Rule::Ip4Cidr.name(), "ip4-cidr-length");
         assert_eq!(Rule::Ip6Cidr.name(), "ip6-cidr-length");
+        assert_eq!(Rule::UsAscii.name(), "US-ASCII");
+        assert_eq!(Rule::MacroExpand.name(), "macro-expand");
+        assert_eq!(Rule::MacroLetter.name(), "macro-letter");
+        assert_eq!(Rule::Transformers.name(), "transformers");
+        assert_eq!(Rule::MacroLiteral.name(), "macro-literal");
+        assert_eq!(Rule::DomainEnd.name(), "domain-end");
+        assert_eq!(Rule::Toplabel.name(), "toplabel");
         assert_eq!(Rule::Exp.name(), "exp");
     }
 }
