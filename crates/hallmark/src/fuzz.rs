@@ -78,15 +78,25 @@ pub fn pasted_records(input: &[u8]) -> bool {
 /// whether an error's offset lies within the record, at its end at most, and whether each range
 /// of a record that parses runs forward and ends within it.
 pub fn spf_record(input: &[u8]) -> bool {
-    let _ = (input, Record::parse, record_ranges);
-    false
+    let record = [b"v=spf1 ".as_slice(), input].concat();
+    match Record::parse(&record) {
+        Ok(parsed) => record_ranges(&parsed, &record),
+        Err(error) => error.at <= record.len(),
+    }
 }
 
 /// Runs the IPv6 address parser on `input` under both grammars (SPR-102). Returns whether each
 /// address it accepts, written in the form of RFC 5952 §4, parses back to the same address.
 pub fn ipv6_address(input: &[u8]) -> bool {
-    let _ = (input, ip::ipv6, IpGrammar::Spf);
-    false
+    let mut kept = true;
+    for grammar in [IpGrammar::Smtp, IpGrammar::Spf] {
+        if let Ok(address) = ip::ipv6(input, grammar) {
+            // `Display` writes the form of RFC 5952 §4.
+            let text = address.to_string();
+            kept &= ip::ipv6(text.as_bytes(), grammar) == Ok(address);
+        }
+    }
+    kept
 }
 
 /// Whether every range that `parsed` holds runs forward and ends within `record`.
