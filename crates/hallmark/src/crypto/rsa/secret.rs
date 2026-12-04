@@ -39,8 +39,19 @@ pub(crate) struct SecretKey(
 impl<'a> PrivateKeyData<'a> {
     /// Reads the RSAPrivateKey in `der`.
     pub(crate) fn decode(der: &'a [u8]) -> Result<Self, PrivateKeyError> {
-        let _ = (der, Version::TwoPrime, bits);
-        Err(PrivateKeyError::Malformed)
+        let Ok(key) = RsaPrivateKeyRef::from_der(der) else {
+            return Err(PrivateKeyError::Malformed);
+        };
+        // `rsa` holds two primes only. Version 1 is a key with more (RFC 8017 Appendix A.1.2).
+        if key.version() != Version::TwoPrime {
+            return Err(PrivateKeyError::Malformed);
+        }
+        // DER keeps no leading zero octet, so the bits come from the first octet. A modulus of
+        // no octets is 0, which no key has.
+        let Some(modulus_bits) = bits(key.modulus.as_bytes()) else {
+            return Err(PrivateKeyError::Parts);
+        };
+        Ok(Self { key, modulus_bits })
     }
 
     /// The bits of the modulus, which VAL-402 limits.
@@ -61,8 +72,30 @@ impl SecretKey {
     /// The key of `data`, if its parts agree. Its arithmetic grows with the modulus, so the
     /// caller checks the size first.
     pub(crate) fn new(data: &PrivateKeyData<'_>) -> Result<Self, PrivateKeyError> {
-        let _ = (data, crt_values_agree);
-        Err(PrivateKeyError::Parts)
+        let key = &data.key;
+        let (Some(n), Some(e), Some(d)) = (
+            uint(key.modulus.as_bytes()),
+            uint(key.public_exponent.as_bytes()),
+            uint(key.private_exponent.as_bytes()),
+        ) else {
+            return Err(PrivateKeyError::Parts);
+        };
+        let (Some(p), Some(q)) = (uint(key.prime1.as_bytes()), uint(key.prime2.as_bytes())) else {
+            return Err(PrivateKeyError::Parts);
+        };
+        // `from_components_with_large_exponent` checks that the primes multiply to the
+        // modulus and that the exponents invert each other (RFC 8017 §3.2), and sets no limit
+        // on the public exponent.
+        let Ok(secret) = rsa::PrivateKey::from_components_with_large_exponent(n, e, d, vec![p, q])
+        else {
+            return Err(PrivateKeyError::Parts);
+        };
+        // `rsa` computes the CRT values itself. The RSAPrivateKey holds them too, and they have
+        // to agree (RFC 8017 Appendix A.1.2).
+        if !crt_values_agree(&secret, data) {
+            return Err(PrivateKeyError::Parts);
+        }
+        Ok(Self(secret))
     }
 }
 
