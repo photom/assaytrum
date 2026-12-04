@@ -54,6 +54,16 @@ impl MemorySigner {
 
     /// Adds an RSA private key, and gives its statement.
     ///
+    /// It reads the DER first, then checks the size of the modulus (VAL-402)
+    /// before any arithmetic with the key, and then checks that the parts
+    /// agree (VAL-401).
+    ///
+    /// The public exponent has no limit here. A key whose exponent has more
+    /// than 32 bits signs, but hallmark's own verification refuses its
+    /// signatures at the default `rsa_exponent_bits` of 32, which a verifying
+    /// caller can set from 2 to 16,384 bits
+    /// ([ADR 0043](https://github.com/photom/hallmark/blob/main/docs/adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md)).
+    ///
     /// # Parameters
     ///
     /// - `der`: an RSAPrivateKey in DER (RFC 8017 Appendix A.1.2). The signer
@@ -63,7 +73,7 @@ impl MemorySigner {
     ///
     /// | ID | Input | Rule | Error code | Requirement | Scenario |
     /// |---|---|---|---|---|---|
-    /// | VAL-401 | `der` | Decodes as an RSAPrivateKey whose parts agree | [`key.invalid`](KeyError::Invalid) | SGN-005, RFC 8017 Appendix A.1.2 | API-401 |
+    /// | VAL-401 | `der` | Decodes as an RSAPrivateKey with two primes, each with at most half the bits of the modulus, rounded up, whose parts agree | [`key.invalid`](KeyError::Invalid) | SGN-005, RFC 8017 Appendix A.1.2 | API-401 |
     /// | VAL-402 | `der` | The modulus has from 1,024 to 16,384 bits | [`key.rsa_size`](KeyError::RsaSize) | DKS-001, RFC 8301 §3.2 | API-402 |
     /// | VAL-403 | `der` | The signer holds no key with the same public key | [`key.duplicate`](KeyError::Duplicate) | SGN-005 | API-403 |
     ///

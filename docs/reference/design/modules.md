@@ -103,7 +103,7 @@ flowchart TB
 | `dns` | Supporting | Exchange | Yes | `Question`, `QuestionId`, `QuestionType`, `Answer`, `Record`, the crate-private `QuestionKey`, the `dns` codes | DNS-001 to DNS-009 |
 | `suffix` | Supporting | Exchange | Yes | `SuffixQuestion`, `SuffixAnswer` | DMC-010, DMC-011 |
 | `signing` | Supporting | Exchange | Yes | `SignerStatement`, `Algorithm`, `SigningKind`, `SigningRequest`, `RequestId`, `Signature`, `SignerFailure` | SGN-001 to SGN-006 |
-| `crypto` | Supporting | Cryptography | No | Hashes, signature verification, key data decoding | DKV-002, DK2-009, REC-051 |
+| `crypto` | Supporting | Cryptography | No | Hashes, signature verification, key data decoding, and the private keys and signing of the memory signer | DKV-002, DK2-009, REC-051, SGN-005 |
 | `spf` | Protocol | SPF | Results | See [Inside a protocol context](#inside-a-protocol-context) | SPF-001 to SPF-007, REC-010 to REC-017 |
 | `dkim` | Protocol | DKIM | Results | See [Inside a protocol context](#inside-a-protocol-context) | DKV-001 to DKV-014, DKS-001 to DKS-006, HCN-003, HCN-004, REC-050 to REC-052 |
 | `dkim2` | Protocol | DKIM2 | Results | See [Inside a protocol context](#inside-a-protocol-context) | DK2-001 to DK2-014, HCN-005 to HCN-007, REC-053, REC-054 |
