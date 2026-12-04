@@ -23,9 +23,29 @@ pub(crate) enum PrivateKeyError {
     /// Not an RSAPrivateKey with two primes in DER (RFC 8017 Appendix A.1.2), or octets after
     /// it.
     Malformed,
-    /// Parts that don't agree (RFC 8017 §3.2 and Appendix A.1.2), or a prime with more than
-    /// half the bits of the modulus, rounded up, which `rsa` doesn't hold.
+    /// Parts that don't agree (RFC 8017 §3.2 and Appendix A.1.2).
     Parts,
+    /// At [`PrimeWidth::Half`], a prime with more than half the bits of the modulus, rounded
+    /// up. RFC 8017 allows it, and [`PrimeWidth::Modulus`] holds it.
+    Primes,
+    /// At [`PrimeWidth::Modulus`], a public exponent above 2^33 - 1, which `rsa` doesn't hold at
+    /// that width.
+    Exponent,
+    /// A prime with more than half the bits of the modulus and a public exponent above
+    /// 2^33 - 1, which neither width holds.
+    Unsupported,
+}
+
+/// How wide `rsa` holds the primes and CRT exponents of a key ([ADR 0072]). The caller chooses
+/// it, and nothing here chooses it from the sizes of the primes.
+///
+/// [ADR 0072]: https://github.com/photom/hallmark/blob/main/docs/adr/0072-the-signing-caller-chooses-how-wide-the-memory-signer-holds-the-primes-of-an-rsa-key.md
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PrimeWidth {
+    /// Half the bits of the modulus, rounded up, with any public exponent.
+    Half,
+    /// The bits of the modulus, with a public exponent of at most 2^33 - 1. Signing is slower.
+    Modulus,
 }
 
 /// Why a key gave no signature.
@@ -84,57 +104,40 @@ impl core::fmt::Debug for PrivateKeyData<'_> {
 }
 
 impl SecretKey {
-    /// The key of `data`, if its parts agree. Its arithmetic grows with the modulus, so the
-    /// caller checks the size first.
-    pub(crate) fn new(data: &PrivateKeyData<'_>) -> Result<Self, PrivateKeyError> {
-        let key = &data.key;
-        let modulus = key.modulus.as_bytes();
-        // An odd modulus, and an odd public exponent from 3 below it (RFC 8017 §3.1). The
-        // constructor below checks no lower bound on the exponent.
-        if !values(modulus, key.public_exponent.as_bytes()) {
-            return Err(PrivateKeyError::Parts);
-        }
-        // Every other part is below the modulus (RFC 8017 §3.2), so none has more octets.
-        // Refusing longer ones before any arithmetic keeps it within the size that VAL-402
-        // checked.
-        let parts = [
-            &key.private_exponent,
-            &key.prime1,
-            &key.prime2,
-            &key.exponent1,
-            &key.exponent2,
-            &key.coefficient,
-        ];
-        for part in parts {
-            if part.as_bytes().len() > modulus.len() {
-                return Err(PrivateKeyError::Parts);
-            }
-        }
-        // `d`, `p` and `q` move into `rsa`, which zeroes them in the key it builds. When it
-        // refuses them before building one, it drops them without zeroing.
-        let (Some(n), Some(e), Some(d)) = (
-            uint(key.modulus.as_bytes()),
-            uint(key.public_exponent.as_bytes()),
-            uint(key.private_exponent.as_bytes()),
-        ) else {
-            return Err(PrivateKeyError::Parts);
+    /// The key of `data` at `width`, if its parts agree. Its arithmetic grows with the
+    /// modulus, so the caller checks the size first.
+    ///
+    /// When `width` doesn't hold the key, the key is checked once at the other width, which
+    /// is then dropped: the error of the width comes only for a key whose parts agree
+    /// ([ADR 0072]).
+    ///
+    /// [ADR 0072]: https://github.com/photom/hallmark/blob/main/docs/adr/0072-the-signing-caller-chooses-how-wide-the-memory-signer-holds-the-primes-of-an-rsa-key.md
+    pub(crate) fn new(
+        data: &PrivateKeyData<'_>,
+        width: PrimeWidth,
+    ) -> Result<Self, PrivateKeyError> {
+        shape(data)?;
+        let (primes_fit, exponent_fits) = fits(data)?;
+        let (holds, other, error) = match width {
+            PrimeWidth::Half => (primes_fit, PrimeWidth::Modulus, PrivateKeyError::Primes),
+            PrimeWidth::Modulus => (exponent_fits, PrimeWidth::Half, PrivateKeyError::Exponent),
         };
-        let (Some(p), Some(q)) = (uint(key.prime1.as_bytes()), uint(key.prime2.as_bytes())) else {
-            return Err(PrivateKeyError::Parts);
-        };
-        // `from_components_with_large_exponent` checks that the primes multiply to the
-        // modulus and that the exponents invert each other (RFC 8017 §3.2), and sets no limit
-        // on the public exponent.
-        let Ok(secret) = rsa::PrivateKey::from_components_with_large_exponent(n, e, d, vec![p, q])
-        else {
-            return Err(PrivateKeyError::Parts);
-        };
-        // `rsa` computes the CRT values itself. The RSAPrivateKey holds them too, and they have
-        // to agree (RFC 8017 Appendix A.1.2).
-        if !crt_values_agree(&secret, data) {
-            return Err(PrivateKeyError::Parts);
+        if holds {
+            return build(data, width);
         }
-        Ok(Self(secret))
+        let other_holds = match other {
+            PrimeWidth::Half => primes_fit,
+            PrimeWidth::Modulus => exponent_fits,
+        };
+        if !other_holds {
+            return Err(PrivateKeyError::Unsupported);
+        }
+        // This build only checks the parts, so that the error of `width` comes only for a
+        // valid key, and the key is dropped. It runs only on the way to refusing the key, whose
+        // error already tells the caller which limit the key passes. The width that holds a key
+        // stays the caller's choice, as `rsa` advises.
+        build(data, other)?;
+        Err(error)
     }
 
     /// The public key of this key.
@@ -162,6 +165,86 @@ impl SecretKey {
             Err(_) => Err(SignError::Key),
         }
     }
+}
+
+/// Checks the shape of the parts of `data` before any arithmetic: an odd modulus, an odd
+/// public exponent from 3 below it (RFC 8017 §3.1), and no other part with more octets than
+/// the modulus, since each is below it (RFC 8017 §3.2). This keeps the arithmetic within the
+/// size that VAL-402 checked.
+fn shape(data: &PrivateKeyData<'_>) -> Result<(), PrivateKeyError> {
+    let key = &data.key;
+    let modulus = key.modulus.as_bytes();
+    if !values(modulus, key.public_exponent.as_bytes()) {
+        return Err(PrivateKeyError::Parts);
+    }
+    let parts = [
+        &key.private_exponent,
+        &key.prime1,
+        &key.prime2,
+        &key.exponent1,
+        &key.exponent2,
+        &key.coefficient,
+    ];
+    for part in parts {
+        if part.as_bytes().len() > modulus.len() {
+            return Err(PrivateKeyError::Parts);
+        }
+    }
+    Ok(())
+}
+
+/// Whether half width fits the primes of `data`, each with at most half the bits of the
+/// modulus, rounded up, and whether modulus width fits its public exponent, at most 2^33 - 1,
+/// which has 33 bits ([ADR 0072]). These compare bit counts only. DER keeps no leading zero
+/// octet, so the bits come from the first octet, and a prime of no octets is 0, which no key
+/// has.
+///
+/// [ADR 0072]: https://github.com/photom/hallmark/blob/main/docs/adr/0072-the-signing-caller-chooses-how-wide-the-memory-signer-holds-the-primes-of-an-rsa-key.md
+fn fits(data: &PrivateKeyData<'_>) -> Result<(bool, bool), PrivateKeyError> {
+    let key = &data.key;
+    let half = data.modulus_bits.div_ceil(2);
+    let (Some(first), Some(second), Some(exponent)) = (
+        bits(key.prime1.as_bytes()),
+        bits(key.prime2.as_bytes()),
+        bits(key.public_exponent.as_bytes()),
+    ) else {
+        return Err(PrivateKeyError::Parts);
+    };
+    Ok((first <= half && second <= half, exponent <= 33))
+}
+
+/// The key of `data` at `width`, whose limit [`fits`] has checked, if its parts agree.
+fn build(data: &PrivateKeyData<'_>, width: PrimeWidth) -> Result<SecretKey, PrivateKeyError> {
+    let key = &data.key;
+    // `d`, `p` and `q` move into `rsa`, which zeroes them in the key it builds. When it
+    // refuses them before building one, it drops them without zeroing.
+    let (Some(n), Some(e), Some(d)) = (
+        uint(key.modulus.as_bytes()),
+        uint(key.public_exponent.as_bytes()),
+        uint(key.private_exponent.as_bytes()),
+    ) else {
+        return Err(PrivateKeyError::Parts);
+    };
+    let (Some(p), Some(q)) = (uint(key.prime1.as_bytes()), uint(key.prime2.as_bytes())) else {
+        return Err(PrivateKeyError::Parts);
+    };
+    // Both constructors check that the primes multiply to the modulus and that the exponents
+    // invert each other (RFC 8017 §3.2). The half-width one sets no bound on the public
+    // exponent, which `shape` has checked from below.
+    let primes = vec![p, q];
+    let built = match width {
+        PrimeWidth::Half => rsa::PrivateKey::from_components_with_large_exponent(n, e, d, primes),
+        PrimeWidth::Modulus => rsa::PrivateKey::from_components_with_wide_primes(n, e, d, primes),
+    };
+    let Ok(secret) = built else {
+        return Err(PrivateKeyError::Parts);
+    };
+    // `rsa` computes the CRT values itself. The RSAPrivateKey holds them too, and they have to
+    // agree (RFC 8017 Appendix A.1.2).
+    if !crt_values_agree(&secret, data) {
+        return Err(PrivateKeyError::Parts);
+    }
+    Ok(SecretKey(secret))
 }
 
 /// Whether `exponent1`, `exponent2` and `coefficient` of `data` are the CRT values that
@@ -209,7 +292,7 @@ impl core::fmt::Debug for SecretKey {
 pub(crate) mod tests {
     use super::super::tests::{integer, key, tlv};
     use super::super::{KeyData, PublicKey};
-    use super::{PrivateKeyData, PrivateKeyError, SecretKey, SignError};
+    use super::{PrimeWidth, PrivateKeyData, PrivateKeyError, SecretKey, SignError};
     use crypto_bigint::{ConcatenatingMul as _, NonZero, Resize as _};
     use rsa::BoxedUint;
     use rsa::pkcs1::der::Decode as _;
@@ -352,9 +435,20 @@ pub(crate) mod tests {
         private_key(&refs)
     }
 
+    /// The DER of `der` with the value at `index` raised by 1.
+    fn broken(der: &[u8], index: usize) -> Vec<u8> {
+        let parts = parts(der);
+        changed(&parts, index, &plus(&parts[index], 1))
+    }
+
     /// The key that `der` holds, read and built.
     fn hold(der: &[u8]) -> Result<SecretKey, PrivateKeyError> {
-        SecretKey::new(&PrivateKeyData::decode(der)?)
+        hold_at(der, PrimeWidth::Half)
+    }
+
+    /// The key that `der` holds, read and built at `width`.
+    fn hold_at(der: &[u8], width: PrimeWidth) -> Result<SecretKey, PrivateKeyError> {
+        SecretKey::new(&PrivateKeyData::decode(der)?, width)
     }
 
     /// The bits of the modulus that `der` gives.
@@ -395,7 +489,7 @@ pub(crate) mod tests {
             format!("{data:?}"),
             "PrivateKeyData { modulus_bits: 1024, .. }"
         );
-        let key = SecretKey::new(&data).unwrap();
+        let key = SecretKey::new(&data, PrimeWidth::Half).unwrap();
         assert_eq!(format!("{key:?}"), "SecretKey { .. }");
     }
 
@@ -472,9 +566,12 @@ pub(crate) mod tests {
         }
         let mut long = vec![1];
         long.extend_from_slice(&parts[1]);
-        let refused = [changed(&exponent_one, 0, &[0]), changed(&parts, 5, &long)];
-        for der in refused {
-            assert_eq!(hold(&der).err(), Some(PrivateKeyError::Parts));
+        let exponent_one = changed(&exponent_one, 0, &[0]);
+        assert_eq!(hold(&exponent_one).err(), Some(PrivateKeyError::Parts));
+        // A part longer than the modulus is refused before the rule of either width.
+        let long = changed(&parts, 5, &long);
+        for width in [PrimeWidth::Half, PrimeWidth::Modulus] {
+            assert_eq!(hold_at(&long, width).err(), Some(PrivateKeyError::Parts));
         }
         let mut after = der;
         after.push(0);
@@ -483,11 +580,16 @@ pub(crate) mod tests {
         }
         let e = BoxedUint::from(65_537_u64);
         let unbalanced = from_primes(&prime(512, 3), &prime(1536, 4), &e, true).unwrap();
-        assert_eq!(hold(&unbalanced).err(), Some(PrivateKeyError::Parts));
+        assert_eq!(hold(&unbalanced).err(), Some(PrivateKeyError::Primes));
+        // Half width reports a wide prime only for a key whose parts agree.
+        assert_eq!(
+            hold(&broken(&unbalanced, 6)).err(),
+            Some(PrivateKeyError::Parts)
+        );
     }
 
-    #[test]
-    fn sign_037_an_rsa_private_key_with_a_35_bit_exponent_signs() {
+    /// The DER of a 1,024-bit key with the public exponent 2^34 + 1 and balanced primes.
+    fn large_exponent() -> Vec<u8> {
         let e = BoxedUint::from((1_u64 << 34) + 1);
         // The exponent has no inverse when it shares a factor with p - 1 or q - 1, so the test
         // tries seeds until a key fits it, and fails if none of 40 does.
@@ -501,15 +603,51 @@ pub(crate) mod tests {
                 break;
             }
         }
-        let der = found.unwrap();
-        let secret = hold(&der).unwrap();
+        found.unwrap()
+    }
+
+    /// The DER of a 1,024-bit key with the public exponent 2^34 + 25 whose primes have 256 and
+    /// 768 bits, which neither width holds. The exponent is prime, so it has an inverse unless it
+    /// divides p - 1 or q - 1.
+    fn unbalanced_large_exponent() -> Vec<u8> {
+        let e = BoxedUint::from((1_u64 << 34) + 25);
+        from_primes(&prime(512, 3), &prime(1536, 4), &e, false).unwrap()
+    }
+
+    #[test]
+    fn sign_037_an_rsa_private_key_with_a_35_bit_exponent_signs() {
+        let der = large_exponent();
+        let der = der.as_slice();
+        let secret = hold(der).unwrap();
         let digest: [u8; 32] = Sha256::digest(b"SIGN-037").into();
         let signature = secret.sign_sha256(&digest, &mut Counter::new(0)).unwrap();
         assert!(secret.public_key().verify_sha256(&digest, &signature));
-        assert!(read_public_key(&der).verify_sha256(&digest, &signature));
-        let parts = parts(&der);
+        assert!(read_public_key(der).verify_sha256(&digest, &signature));
+        let parts = parts(der);
         let public = key(&parts[1], &parts[2]);
         let data = KeyData::decode(&public).unwrap();
         assert_eq!(data.exponent_bits(), 35);
+    }
+
+    #[test]
+    fn sign_038_modulus_width_holds_unbalanced_primes() {
+        let e = BoxedUint::from(65_537_u64);
+        let unbalanced = from_primes(&prime(512, 3), &prime(1536, 4), &e, true).unwrap();
+        let digest: [u8; 32] = Sha256::digest(b"SIGN-038").into();
+        for der in [unbalanced, generate(1024, 1)] {
+            let secret = hold_at(&der, PrimeWidth::Modulus).unwrap();
+            let signature = secret.sign_sha256(&digest, &mut Counter::new(0)).unwrap();
+            assert!(read_public_key(&der).verify_sha256(&digest, &signature));
+        }
+        let refused = hold_at(&large_exponent(), PrimeWidth::Modulus).err();
+        assert_eq!(refused, Some(PrivateKeyError::Exponent));
+        // Modulus width reports a large exponent only for a key whose parts agree.
+        let refused = hold_at(&broken(&large_exponent(), 6), PrimeWidth::Modulus).err();
+        assert_eq!(refused, Some(PrivateKeyError::Parts));
+        let neither = unbalanced_large_exponent();
+        for width in [PrimeWidth::Half, PrimeWidth::Modulus] {
+            let refused = hold_at(&neither, width).err();
+            assert_eq!(refused, Some(PrivateKeyError::Unsupported));
+        }
     }
 }

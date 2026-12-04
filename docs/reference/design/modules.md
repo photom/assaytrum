@@ -116,7 +116,7 @@ flowchart TB
 | `driver` | Adapters | Exchange | Yes | `Resolver`, `SuffixSource`, `Signer`, `NoSuffixSource`, `drive`, `drive_signing` and `DriveError` | CHK-005, DNS-003 |
 | `io` | Adapters | Check, Signing | Yes | `read_message`, `read_message_to_sign`, `write_trace` and `write_signing_trace` for a standard blocking reader and writer, and `StreamError` | STR-004 |
 | `snapshot` | Adapters | Exchange | Yes | `Snapshot`, `SnapshotResolver`, `PastedRecords`, `DocumentError`, extraction from a trace, demo cases | DNS-004, DNS-010, DEM-004 |
-| `keys` | Adapters | Exchange | Yes | `MemorySigner`, `RandomSource`, `RandomFailure` and `KeyError`. The private key types inside the signer are crate-private | SGN-005, SEC-001 to SEC-003 |
+| `keys` | Adapters | Exchange | Yes | `MemorySigner`, `RandomSource`, `RandomFailure`, `RsaPrimeWidth` and `KeyError`. The private key types inside the signer are crate-private | SGN-005, SEC-001 to SEC-003 |
 
 "Results" means that only the module's result and reason types are public. "Partly" means that the listed types are public and the parsers are crate-private. `lib.rs` re-exports every public type at the crate root, except those of the public module `io`, so no other module shows in a public path. The one exception is the hidden `fuzz` module of the `fuzzing` feature, which only the fuzz targets use.
 
