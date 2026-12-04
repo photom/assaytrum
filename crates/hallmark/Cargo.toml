@@ -38,10 +38,15 @@ ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast
 # RSA key data and RSASSA-PKCS1-v1_5 (ADR 0026, ADR 0049). 0.10.0 is the first
 # release that RUSTSEC-2023-0071 lists as patched. encoding reads RSAPublicKey,
 # SubjectPublicKeyInfo and RSAPrivateKey, pkcs1v15 verifies and signs. hazmat
-# brings no crate: it holds private keys whose public exponent is above
-# 2^33 - 1, which no specification refuses. getrandom stays off (IO-001), so
-# blinding takes the signing caller's random values (ADR 0071).
+# brings no crate. The library uses it only to hold private keys whose public
+# exponent is above 2^33 - 1, which no specification refuses. It also exposes
+# raw RSA operations and key generation without checks, which only the tests
+# use. getrandom stays off (IO-001), so blinding takes the signing caller's
+# random values (ADR 0071).
 rsa = { version = "0.10.0", default-features = false, features = ["encoding", "hazmat", "pkcs1v15"] }
+# Zeroing the copies of private key values that hallmark makes (SEC-001, ADR
+# 0049). rsa zeroes the keys it holds.
+zeroize = { version = "1.9.2", default-features = false }
 
 [dev-dependencies]
 # Arithmetic for an RSA key that rsa doesn't make, in the tests of SIGN-036. rsa

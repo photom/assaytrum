@@ -193,6 +193,7 @@ dependencies = [
  "ed25519-dalek",
  "rsa",
  "sha2",
+ "zeroize",
 ]
 
 [[package]]

@@ -290,5 +290,5 @@ Review checks each `use crate::` path against these rules, and once the modules 
 | `rsa`, 0.10.0 or later | `crypto`, `keys` |
 | `ed25519-dalek` | `crypto`, `keys` |
 | `ml-dsa` | `crypto`, `keys`, with `unstable-dkim2` only |
-| `zeroize` | `keys` |
+| `zeroize` | `crypto`, `keys` |
 | `thiserror` | Every public error type |

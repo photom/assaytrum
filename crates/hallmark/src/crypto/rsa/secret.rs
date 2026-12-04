@@ -4,11 +4,12 @@
 //! Reading applies no size limit. It gives the bits of the modulus, so the memory signer
 //! applies VAL-402 before a [`SecretKey`] does any arithmetic.
 
-use super::{bits, uint};
+use super::{bits, uint, values};
 use rsa::BoxedUint;
 use rsa::pkcs1::der::Decode as _;
 use rsa::pkcs1::{RsaPrivateKeyRef, Version};
 use rsa::traits::PrivateKeyParts as _;
+use zeroize::Zeroizing;
 
 /// Why octets aren't an RSA private key that a signer can hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +74,30 @@ impl SecretKey {
     /// caller checks the size first.
     pub(crate) fn new(data: &PrivateKeyData<'_>) -> Result<Self, PrivateKeyError> {
         let key = &data.key;
+        let modulus = key.modulus.as_bytes();
+        // An odd modulus, and an odd public exponent from 3 below it (RFC 8017 §3.1). The
+        // constructor below checks no lower bound on the exponent.
+        if !values(modulus, key.public_exponent.as_bytes()) {
+            return Err(PrivateKeyError::Parts);
+        }
+        // Every other part is below the modulus (RFC 8017 §3.2), so none has more octets.
+        // Refusing longer ones before any arithmetic keeps it within the size that VAL-402
+        // checked.
+        let parts = [
+            &key.private_exponent,
+            &key.prime1,
+            &key.prime2,
+            &key.exponent1,
+            &key.exponent2,
+            &key.coefficient,
+        ];
+        for part in parts {
+            if part.as_bytes().len() > modulus.len() {
+                return Err(PrivateKeyError::Parts);
+            }
+        }
+        // `d`, `p` and `q` move into `rsa`, which zeroes them in the key it builds. When it
+        // refuses them before building one, it drops them without zeroing.
         let (Some(n), Some(e), Some(d)) = (
             uint(key.modulus.as_bytes()),
             uint(key.public_exponent.as_bytes()),
@@ -108,6 +133,7 @@ fn crt_values_agree(secret: &rsa::PrivateKey, data: &PrivateKeyData<'_>) -> bool
     else {
         return false;
     };
+    let qinv = Zeroizing::new(qinv);
     let (Some(exponent1), Some(exponent2), Some(coefficient)) = (
         uint(key.exponent1.as_bytes()),
         uint(key.exponent2.as_bytes()),
@@ -115,6 +141,9 @@ fn crt_values_agree(secret: &rsa::PrivateKey, data: &PrivateKeyData<'_>) -> bool
     ) else {
         return false;
     };
+    let exponent1 = Zeroizing::new(exponent1);
+    let exponent2 = Zeroizing::new(exponent2);
+    let coefficient = Zeroizing::new(coefficient);
     let same: [bool; 3] = [
         same_value(dp, &exponent1),
         same_value(dq, &exponent2),
@@ -123,7 +152,9 @@ fn crt_values_agree(secret: &rsa::PrivateKey, data: &PrivateKeyData<'_>) -> bool
     same == [true; 3]
 }
 
-/// Whether `a` and `b` hold the same number, in a time that doesn't depend on it.
+/// Whether `a` and `b` hold the same number, in a time that doesn't depend on it:
+/// `BoxedUint`'s `==` is `ct_eq` in `crypto-bigint`, which `rsa` builds. A direct call to
+/// `ct_eq` would make `crypto-bigint` a dependency of this crate, which ADR 0049 doesn't list.
 fn same_value(a: &BoxedUint, b: &BoxedUint) -> bool {
     a == b
 }
@@ -320,6 +351,16 @@ pub(crate) mod tests {
         other.extend_from_slice(&integer(&parts[8]));
         multi.extend_from_slice(&tlv(0x30, &tlv(0x30, &other)));
         let multi = tlv(0x30, &multi);
+        let mut exponent_one = parts.clone();
+        for index in [2, 3, 6, 7] {
+            exponent_one[index] = vec![1];
+        }
+        let mut long = vec![1];
+        long.extend_from_slice(&parts[1]);
+        let refused = [changed(&exponent_one, 0, &[0]), changed(&parts, 5, &long)];
+        for der in refused {
+            assert_eq!(hold(&der).err(), Some(PrivateKeyError::Parts));
+        }
         let mut after = der;
         after.push(0);
         for der in [multi, after, Vec::new()] {
