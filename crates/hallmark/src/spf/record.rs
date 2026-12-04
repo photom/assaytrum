@@ -1,7 +1,13 @@
 //! The SPF record (RFC 7208 §4.5, §4.6, §5 and §6): the choice of the SPF record among the TXT
 //! records of a name, and its terms. The parser reads the whole record before any term runs
-//! (REC-010). A mechanism keeps the rest of its term as a range into the record, for the
-//! parser of its arguments.
+//! (REC-010).
+//!
+//! [`Record::parse`] checks the separators, the qualifiers, the names of the mechanisms and
+//! the modifiers, and that `redirect` and `exp` appear once. It doesn't yet check the
+//! arguments of a mechanism, the value of a modifier, or bytes outside US-ASCII: a mechanism
+//! keeps the rest of its term as a range, and a modifier its value. The parsers of those
+//! grammars join `Record::parse` before any evaluation reads a record, so that a syntax error
+//! anywhere refuses the whole record (RFC 7208 §4.6).
 
 #![cfg_attr(
     not(test),
@@ -161,8 +167,9 @@ pub(crate) fn select(records: &[Vec<u8>]) -> Selection<'_> {
 }
 
 impl Record {
-    /// Parses `record`, an SPF record that [`is_spf`] accepted. Every term is read before the
-    /// record is used, so a syntax error anywhere refuses it (REC-010).
+    /// Parses the terms of `record`, an SPF record that [`is_spf`] accepted. Every term is read
+    /// before the record is used (REC-010), with the checks that the module documentation
+    /// lists.
     pub(crate) fn parse(record: &[u8]) -> Result<Self, RecordError> {
         let mut parsed = Self {
             directives: Vec::new(),
@@ -273,18 +280,22 @@ fn term_end(record: &[u8], at: usize) -> Result<usize, RecordError> {
 
 /// The mechanism named `name`, at offset `start`, without regard to ASCII case (§4.6.1).
 fn kind(name: &[u8], start: usize) -> Result<Kind, RecordError> {
-    let lower = name.to_ascii_lowercase();
-    match lower.as_slice() {
-        b"all" => Ok(Kind::All),
-        b"include" => Ok(Kind::Include),
-        b"a" => Ok(Kind::A),
-        b"mx" => Ok(Kind::Mx),
-        b"ptr" => Ok(Kind::Ptr),
-        b"ip4" => Ok(Kind::Ip4),
-        b"ip6" => Ok(Kind::Ip6),
-        b"exists" => Ok(Kind::Exists),
-        _ => Err(error(Rule::Mechanism, start)),
+    let kinds = [
+        (b"all".as_slice(), Kind::All),
+        (b"include", Kind::Include),
+        (b"a", Kind::A),
+        (b"mx", Kind::Mx),
+        (b"ptr", Kind::Ptr),
+        (b"ip4", Kind::Ip4),
+        (b"ip6", Kind::Ip6),
+        (b"exists", Kind::Exists),
+    ];
+    for (text, kind) in kinds {
+        if name.eq_ignore_ascii_case(text) {
+            return Ok(kind);
+        }
     }
+    Err(error(Rule::Mechanism, start))
 }
 
 /// The offset of the first byte that breaks `name = ALPHA *( ALPHA / DIGIT / "-" / "_" / "." )`
@@ -471,6 +482,7 @@ mod tests {
         assert_eq!(Rule::Terms.name(), "terms");
         assert_eq!(Rule::Mechanism.name(), "mechanism");
         assert_eq!(Rule::Name.name(), "name");
+        assert_eq!(Rule::Redirect.name(), "redirect");
         assert_eq!(Rule::Exp.name(), "exp");
     }
 }
