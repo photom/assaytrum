@@ -138,8 +138,10 @@ impl Rule {
 /// Whether `record` is an SPF record: it begins with `v=spf1`, without regard to ASCII case,
 /// followed by a space or its end (RFC 7208 §4.5, SPF-007).
 pub(crate) fn is_spf(record: &[u8]) -> bool {
-    let _ = record;
-    false
+    let Some(version) = record.get(..VERSION.len()) else {
+        return false;
+    };
+    version.eq_ignore_ascii_case(VERSION) && matches!(record.get(VERSION.len()), None | Some(b' '))
 }
 
 /// The SPF record among `records`, the TXT records of a name with the strings of each joined
@@ -162,8 +164,27 @@ impl Record {
     /// Parses `record`, an SPF record that [`is_spf`] accepted. Every term is read before the
     /// record is used, so a syntax error anywhere refuses it (REC-010).
     pub(crate) fn parse(record: &[u8]) -> Result<Self, RecordError> {
-        let _ = record;
-        Err(error(Rule::Terms, 0))
+        let mut parsed = Self {
+            directives: Vec::new(),
+            redirect: None,
+            exp: None,
+            unknown: Vec::new(),
+        };
+        let mut at = VERSION.len();
+        loop {
+            while record.get(at) == Some(&b' ') {
+                at += 1;
+            }
+            if at >= record.len() {
+                return Ok(parsed);
+            }
+            let end = term_end(record, at)?;
+            let Some(text) = record.get(at..end) else {
+                return Err(error(Rule::Terms, at));
+            };
+            parsed.term(text, at)?;
+            at = end;
+        }
     }
 
     /// Reads `text`, the term at offset `start`, into the record.
