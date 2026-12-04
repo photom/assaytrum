@@ -41,13 +41,15 @@ pub(crate) struct SecretKey(SigningKey<MlDsa44>);
 impl PublicKey {
     /// The public key that `bytes` encode (FIPS 204 Algorithm 23). Every 1,312 octets decode.
     pub(crate) fn from_bytes(bytes: &[u8]) -> Result<Self, PublicKeyError> {
-        let _ = bytes;
-        Err(PublicKeyError::Length(0))
+        let Ok(encoded) = EncodedVerifyingKey::<MlDsa44>::try_from(bytes) else {
+            return Err(PublicKeyError::Length(bytes.len()));
+        };
+        Ok(Self(VerifyingKey::decode(&encoded)))
     }
 
     /// The 1,312 octets of the key (FIPS 204 Algorithm 22).
     pub(crate) fn to_bytes(&self) -> [u8; PUBLIC_KEY_LEN] {
-        [0; PUBLIC_KEY_LEN]
+        self.0.encode().into()
     }
 
     /// Whether `signature` is this key's signature of `message` with the context string
@@ -59,8 +61,13 @@ impl PublicKey {
     /// Whether `signature` is this key's signature of `message` with the context string
     /// `context`.
     fn verify_with(&self, message: &[u8], context: &[u8], signature: &[u8]) -> bool {
-        let _ = (message, context, signature);
-        false
+        let Ok(encoded) = EncodedSignature::<MlDsa44>::try_from(signature) else {
+            return false;
+        };
+        let Some(signature) = Signature::decode(&encoded) else {
+            return false;
+        };
+        self.0.verify_with_context(message, context, &signature)
     }
 }
 
@@ -84,8 +91,15 @@ impl SecretKey {
         message: &[u8],
         random: &[u8; SEED_LEN],
     ) -> Option<[u8; SIGNATURE_LEN]> {
-        let _ = (message, random);
-        None
+        let mut once = Once(Some(random));
+        let signed = self
+            .0
+            .expanded_key()
+            .sign_randomized(message, CONTEXT, &mut once);
+        let Ok(signature) = signed else {
+            return None;
+        };
+        Some(signature.encode().into())
     }
 }
 
@@ -123,8 +137,14 @@ impl TryRng for Once<'_> {
     }
 
     fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
-        let _ = dst;
-        Err(Used)
+        let Some(value) = self.0.take() else {
+            return Err(Used);
+        };
+        let Ok(dst) = <&mut [u8; SEED_LEN]>::try_from(dst) else {
+            return Err(Used);
+        };
+        *dst = *value;
+        Ok(())
     }
 }
 
