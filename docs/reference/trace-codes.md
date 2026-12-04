@@ -251,9 +251,9 @@ An answer that several steps read sits under each of them (TRC-008).
 |---|---|
 | Kind | `fact` |
 | Position | Child 4 of `spf.check_host` |
-| Parameters | When the outcome is `permerror`: `rule`: keyword, the ABNF rule of RFC 7208 that failed, or `redirect` or `exp` for a modifier that appears twice; `offset`: count, the byte offset in the record |
+| Parameters | When the outcome is `permerror`: `rule`: keyword, the ABNF rule of RFC 7208 that failed, `US-ASCII` for a byte outside US-ASCII (RFC 7208 §3.1), `macro-letter` for `c`, `r` or `t` outside explanation text (RFC 7208 §7.2, ADR 0021), `transformers` for a digit transformer of zero (RFC 7208 §7.3), or `redirect` or `exp` for a modifier that appears twice; `offset`: count, the byte offset in the record |
 | Outcomes | `parsed`, `permerror` |
-| Cites | `RFC 7208 §4.6`, and `RFC 7208 §6` for a modifier that appears twice |
+| Cites | `RFC 7208 §4.6`, `RFC 7208 §3.1` for a byte outside US-ASCII, `RFC 7208 §7.1` to `§7.3` for a macro, and `RFC 7208 §6` for a modifier that appears twice |
 | English | "The record parses." or "The record doesn't parse: {rule} at byte {offset}." |
 | Requirement | REC-010 to REC-013, PAR-001 |
 
