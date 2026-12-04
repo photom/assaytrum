@@ -144,6 +144,12 @@ impl SecretKey {
 
     /// The RSASSA-PKCS1-v1_5 signature of the SHA-256 `digest` (RFC 8017 §8.2.1), as long as
     /// the modulus, blinded with values from `random`.
+    ///
+    /// `rsa` draws blinding values until one works, so `random` has to vary its output. A
+    /// generator that gives the same octets each time can keep the signature from finishing
+    /// ([ADR 0071]).
+    ///
+    /// [ADR 0071]: https://github.com/photom/hallmark/blob/main/docs/adr/0071-signing-goes-through-a-signer-the-caller-supplies-the-caller-can-have-each-signature-verified-and-the-memory-signer-takes-random-values-from-the-caller.md
     pub(crate) fn sign_sha256<R: TryCryptoRng + ?Sized>(
         &self,
         digest: &[u8; 32],
@@ -201,8 +207,8 @@ impl core::fmt::Debug for SecretKey {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::super::KeyData;
     use super::super::tests::{integer, key, tlv};
+    use super::super::{KeyData, PublicKey};
     use super::{PrivateKeyData, PrivateKeyError, SecretKey, SignError};
     use crypto_bigint::{ConcatenatingMul as _, NonZero, Resize as _};
     use rsa::BoxedUint;
@@ -368,7 +374,16 @@ pub(crate) mod tests {
             assert_eq!(first, second);
             assert_eq!(first.len(), bits / 8);
             assert!(key.public_key().verify_sha256(&digest, &first));
+            assert!(read_public_key(&der).verify_sha256(&digest, &first));
         }
+    }
+
+    /// The public key of the RSAPrivateKey in `der`, read back from an RSAPublicKey of its
+    /// modulus and public exponent.
+    fn read_public_key(der: &[u8]) -> PublicKey {
+        let parts = parts(der);
+        let public = key(&parts[1], &parts[2]);
+        PublicKey::new(&KeyData::decode(&public).unwrap()).unwrap()
     }
 
     #[test]
@@ -474,22 +489,26 @@ pub(crate) mod tests {
     #[test]
     fn sign_037_an_rsa_private_key_with_a_35_bit_exponent_signs() {
         let e = BoxedUint::from((1_u64 << 34) + 1);
-        let mut seed = 5;
-        let der = loop {
-            let primes = rsa::PrivateKey::new(&mut Counter::new(seed), 1024).unwrap();
-            let p = primes.primes()[0].clone().get();
-            let q = primes.primes()[1].clone().get();
-            if let Some(der) = from_primes(&p, &q, &e, false) {
-                break der;
+        // The exponent has no inverse when it shares a factor with p - 1 or q - 1, so the test
+        // tries seeds until a key fits it, and fails if none of 40 does.
+        let mut found = None;
+        for seed in 5..45 {
+            let generated = rsa::PrivateKey::new(&mut Counter::new(seed), 1024).unwrap();
+            let p = generated.primes()[0].clone().get();
+            let q = generated.primes()[1].clone().get();
+            found = from_primes(&p, &q, &e, false);
+            if found.is_some() {
+                break;
             }
-            seed += 1;
-        };
+        }
+        let der = found.unwrap();
+        let secret = hold(&der).unwrap();
+        let digest: [u8; 32] = Sha256::digest(b"SIGN-037").into();
+        let signature = secret.sign_sha256(&digest, &mut Counter::new(0)).unwrap();
+        assert!(secret.public_key().verify_sha256(&digest, &signature));
+        assert!(read_public_key(&der).verify_sha256(&digest, &signature));
         let parts = parts(&der);
         let public = key(&parts[1], &parts[2]);
-        let key = hold(&der).unwrap();
-        let digest: [u8; 32] = Sha256::digest(b"SIGN-037").into();
-        let signature = key.sign_sha256(&digest, &mut Counter::new(0)).unwrap();
-        assert!(key.public_key().verify_sha256(&digest, &signature));
         let data = KeyData::decode(&public).unwrap();
         assert_eq!(data.exponent_bits(), 35);
     }
