@@ -74,24 +74,29 @@ pub fn pasted_records(input: &[u8]) -> bool {
     }
 }
 
+/// The version and the space that start every record that [`spf_record`] parses.
+const SPF_START: &[u8] = b"v=spf1 ";
+
 /// Runs the SPF record parser on `v=spf1 ` followed by `input` (SPR-100, SPR-101). Returns
-/// whether an error's offset lies within the record, at its end at most, and whether each range
-/// of a record that parses runs forward and ends within it.
+/// whether an error's offset lies within `input` or at its end, and whether each range of a
+/// record that parses lies within `input`, inside its term where it belongs to one.
 pub fn spf_record(input: &[u8]) -> bool {
-    let record = [b"v=spf1 ".as_slice(), input].concat();
+    let record = [SPF_START, input].concat();
     match Record::parse(&record) {
         Ok(parsed) => record_ranges(&parsed, &record),
-        Err(error) => error.at <= record.len(),
+        Err(error) => SPF_START.len() <= error.at && error.at <= record.len(),
     }
 }
 
 /// Runs the IPv6 address parser on `input` under both grammars (SPR-102). Returns whether each
-/// address it accepts, written in the form of RFC 5952 §4, parses back to the same address.
+/// address it accepts, written in the form of RFC 5952 §4 or §5, parses back to the same
+/// address.
 pub fn ipv6_address(input: &[u8]) -> bool {
     let mut kept = true;
     for grammar in [IpGrammar::Smtp, IpGrammar::Spf] {
         if let Ok(address) = ip::ipv6(input, grammar) {
-            // `Display` writes the form of RFC 5952 §4.
+            // `Display` writes the form of RFC 5952 §4, and the mixed notation of §5 for an
+            // IPv4-mapped address.
             let text = address.to_string();
             kept &= ip::ipv6(text.as_bytes(), grammar) == Ok(address);
         }
@@ -99,11 +104,14 @@ pub fn ipv6_address(input: &[u8]) -> bool {
     kept
 }
 
-/// Whether every range that `parsed` holds runs forward and ends within `record`.
+/// Whether every range that `parsed` holds lies within the input after `v=spf1 `, with a
+/// `domain-spec` and a modifier name that aren't empty, and each `domain-spec` of a mechanism
+/// inside its term.
 fn record_ranges(parsed: &Record, record: &[u8]) -> bool {
     let mut kept = true;
     for directive in &parsed.directives {
-        kept &= range_within(&directive.term, record);
+        let term = &directive.term;
+        kept &= spf_range(term, record, false);
         let domain = match &directive.mechanism {
             Mechanism::Include(range) | Mechanism::Exists(range) => Some(range),
             Mechanism::A { domain, .. } | Mechanism::Mx { domain, .. } | Mechanism::Ptr(domain) => {
@@ -112,19 +120,32 @@ fn record_ranges(parsed: &Record, record: &[u8]) -> bool {
             Mechanism::All | Mechanism::Ip4(..) | Mechanism::Ip6(..) => None,
         };
         if let Some(range) = domain {
-            kept &= range_within(range, record) && range.start < range.end;
+            kept &= spf_range(range, record, false) && term.start < range.start;
+            kept &= range.end <= term.end;
         }
     }
     if let Some(range) = &parsed.redirect {
-        kept &= range_within(range, record);
+        kept &= spf_range(range, record, false);
     }
     if let Some(range) = &parsed.exp {
-        kept &= range_within(range, record);
+        kept &= spf_range(range, record, false);
     }
     for unknown in &parsed.unknown {
-        kept &= range_within(&unknown.name, record) && range_within(&unknown.value, record);
+        kept &= spf_range(&unknown.name, record, false);
+        kept &= spf_range(&unknown.value, record, true) && unknown.name.end < unknown.value.start;
     }
     kept
+}
+
+/// Whether `range` lies within `record` after `v=spf1 `, and isn't empty unless `empty` allows
+/// it.
+fn spf_range(range: &Range<usize>, record: &[u8], empty: bool) -> bool {
+    let size = if empty {
+        range.start <= range.end
+    } else {
+        range.start < range.end
+    };
+    size && SPF_START.len() <= range.start && range_within(range, record)
 }
 
 /// Runs the reader of RSA key data on `input` (KEY-091). Returns whether each key data it
@@ -486,8 +507,9 @@ mod tests {
         }
     }
 
-    /// SAF-001, SAF-003, REC-010 and PAR-001: the SPF record parser keeps its errors and ranges
-    /// within the record (SPR-100, SPR-101).
+    /// SAF-001, SAF-003, REC-010, PAR-001, RFC 7208 §3.1 and §4.6: the SPF record parser keeps
+    /// its errors and ranges within the record, for chosen inputs and for inputs from a seeded
+    /// generator of up to 64 KiB (SPR-100, SPR-101).
     #[test]
     fn spr_100_101_spf_record_results_stay_within_the_record() {
         let cases: [&[u8]; 9] = [
@@ -504,11 +526,58 @@ mod tests {
         for input in cases {
             assert!(spf_record(input));
         }
+        // A record of exactly 64 KiB, with `v=spf1 ` before the input.
         let mut large = Vec::new();
         while large.len() < 64 * 1024 {
             large.extend_from_slice(b"a:%{d2r}.void.test ");
         }
+        large.truncate(64 * 1024 - 7);
         assert!(spf_record(&large));
+        // Inputs from a seeded generator: pieces of SPF syntax and any octet, of lengths up to
+        // 64 KiB, the same on every run.
+        let mut state: u64 = 0x5350_5231_3030;
+        for round in 0..200_usize {
+            let length = if round == 199 {
+                64 * 1024 - 7
+            } else {
+                round % 40 * 9
+            };
+            let input = generated(&mut state, length);
+            assert!(spf_record(&input), "round {round}");
+        }
+    }
+
+    /// `length` octets of pieces of SPF syntax and single octets, from the generator `state`.
+    fn generated(state: &mut u64, length: usize) -> Vec<u8> {
+        let pieces: [&[u8]; 12] = [
+            b" ",
+            b"-all",
+            b"a",
+            b":",
+            b"/",
+            b"//",
+            b"%{d2r}",
+            b"ip4:192.0.2.0",
+            b"=",
+            b".void.test",
+            b"%",
+            b"\xff",
+        ];
+        let mut input = Vec::new();
+        while input.len() < length {
+            // A linear congruential step, with the constants of Knuth's MMIX.
+            *state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            let pick = usize::try_from(*state >> 33).unwrap();
+            if pick % 4 == 0 {
+                input.push(u8::try_from(pick >> 8 & 0xff).unwrap());
+            } else {
+                input.extend_from_slice(pieces[pick % pieces.len()]);
+            }
+        }
+        input.truncate(length);
+        input
     }
 
     /// SAF-003, REC-012 and RFC 5952 §4: each IPv6 address the parser accepts reads back from
