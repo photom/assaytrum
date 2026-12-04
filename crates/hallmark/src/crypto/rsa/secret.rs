@@ -31,6 +31,9 @@ pub(crate) enum PrivateKeyError {
     /// At [`PrimeWidth::Modulus`], a public exponent above 2^33 - 1, which `rsa` doesn't hold at
     /// that width.
     Exponent,
+    /// A prime with more than half the bits of the modulus and a public exponent above
+    /// 2^33 - 1, which neither width holds.
+    Unsupported,
 }
 
 /// How wide `rsa` holds the primes and CRT exponents of a key ([ADR 0072]). The caller chooses
@@ -414,6 +417,12 @@ pub(crate) mod tests {
         private_key(&refs)
     }
 
+    /// The DER of `der` with the value at `index` raised by 1.
+    fn broken(der: &[u8], index: usize) -> Vec<u8> {
+        let parts = parts(der);
+        changed(&parts, index, &plus(&parts[index], 1))
+    }
+
     /// The key that `der` holds, read and built.
     fn hold(der: &[u8]) -> Result<SecretKey, PrivateKeyError> {
         hold_at(der, PrimeWidth::Half)
@@ -541,12 +550,11 @@ pub(crate) mod tests {
         long.extend_from_slice(&parts[1]);
         let exponent_one = changed(&exponent_one, 0, &[0]);
         assert_eq!(hold(&exponent_one).err(), Some(PrivateKeyError::Parts));
-        // The width rule comes first, so half width refuses the long prime as too wide, and
-        // modulus width, whose rule doesn't look at the primes, as longer than the modulus.
+        // A part longer than the modulus is refused before the rule of either width.
         let long = changed(&parts, 5, &long);
-        assert_eq!(hold(&long).err(), Some(PrivateKeyError::Primes));
-        let at_modulus = hold_at(&long, PrimeWidth::Modulus).err();
-        assert_eq!(at_modulus, Some(PrivateKeyError::Parts));
+        for width in [PrimeWidth::Half, PrimeWidth::Modulus] {
+            assert_eq!(hold_at(&long, width).err(), Some(PrivateKeyError::Parts));
+        }
         let mut after = der;
         after.push(0);
         for der in [multi, after, Vec::new()] {
@@ -555,10 +563,22 @@ pub(crate) mod tests {
         let e = BoxedUint::from(65_537_u64);
         let unbalanced = from_primes(&prime(512, 3), &prime(1536, 4), &e, true).unwrap();
         assert_eq!(hold(&unbalanced).err(), Some(PrivateKeyError::Primes));
+        // Half width reports a wide prime only for a key whose parts agree.
+        assert_eq!(
+            hold(&broken(&unbalanced, 6)).err(),
+            Some(PrivateKeyError::Parts)
+        );
     }
 
-    /// The DER of a 1,024-bit key with the public exponent 2^34 + 1 and balanced primes.
-    fn large_exponent() -> Vec<u8> {
+    /// The DER of a 1,024-bit key with the public exponent 2^34 + 1 and balanced primes, made
+    /// once for the tests that use it.
+    fn large_exponent() -> &'static [u8] {
+        static KEY: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        KEY.get_or_init(make_large_exponent)
+    }
+
+    /// The key of [`large_exponent`].
+    fn make_large_exponent() -> Vec<u8> {
         let e = BoxedUint::from((1_u64 << 34) + 1);
         // The exponent has no inverse when it shares a factor with p - 1 or q - 1, so the test
         // tries seeds until a key fits it, and fails if none of 40 does.
@@ -568,6 +588,21 @@ pub(crate) mod tests {
             let p = generated.primes()[0].clone().get();
             let q = generated.primes()[1].clone().get();
             found = from_primes(&p, &q, &e, false);
+            if found.is_some() {
+                break;
+            }
+        }
+        found.unwrap()
+    }
+
+    /// The DER of a key with the public exponent 2^34 + 1 whose primes have 512 and 1,536
+    /// bits, which neither width holds.
+    fn unbalanced_large_exponent() -> Vec<u8> {
+        let e = BoxedUint::from((1_u64 << 34) + 1);
+        let small = prime(512, 3);
+        let mut found = None;
+        for seed in 4..44 {
+            found = from_primes(&small, &prime(1536, seed), &e, false);
             if found.is_some() {
                 break;
             }
@@ -599,7 +634,15 @@ pub(crate) mod tests {
             let signature = secret.sign_sha256(&digest, &mut Counter::new(0)).unwrap();
             assert!(read_public_key(&der).verify_sha256(&digest, &signature));
         }
-        let refused = hold_at(&large_exponent(), PrimeWidth::Modulus).err();
+        let refused = hold_at(large_exponent(), PrimeWidth::Modulus).err();
         assert_eq!(refused, Some(PrivateKeyError::Exponent));
+        // Modulus width reports a large exponent only for a key whose parts agree.
+        let refused = hold_at(&broken(large_exponent(), 6), PrimeWidth::Modulus).err();
+        assert_eq!(refused, Some(PrivateKeyError::Parts));
+        let neither = unbalanced_large_exponent();
+        for width in [PrimeWidth::Half, PrimeWidth::Modulus] {
+            let refused = hold_at(&neither, width).err();
+            assert_eq!(refused, Some(PrivateKeyError::Unsupported));
+        }
     }
 }
