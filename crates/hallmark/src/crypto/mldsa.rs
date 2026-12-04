@@ -8,8 +8,10 @@
 //!
 //! [ADR 0071]: https://github.com/photom/hallmark/blob/main/docs/adr/0071-signing-goes-through-a-signer-the-caller-supplies-the-caller-can-have-each-signature-verified-and-the-memory-signer-takes-random-values-from-the-caller.md
 
-use ml_dsa::{EncodedSignature, EncodedVerifyingKey, MlDsa44, Signature, SigningKey, VerifyingKey};
-use rsa::rand_core::{TryCryptoRng, TryRng};
+use ml_dsa::signature::rand_core::{TryCryptoRng, TryRng};
+use ml_dsa::{
+    EncodedSignature, EncodedVerifyingKey, ExpandedSigningKey, MlDsa44, Signature, VerifyingKey,
+};
 
 /// Octets of a public key (FIPS 204 Table 2, dkim2-dns-03 §4.3).
 pub(crate) const PUBLIC_KEY_LEN: usize = 1312;
@@ -34,9 +36,15 @@ pub(crate) enum PublicKeyError {
 #[derive(Clone)]
 pub(crate) struct PublicKey(VerifyingKey<MlDsa44>);
 
-/// An ML-DSA-44 key held for signing, made from its seed. The key is zeroed when dropped
-/// (SEC-001), and its `Debug` output shows none of it.
-pub(crate) struct SecretKey(SigningKey<MlDsa44>);
+/// An ML-DSA-44 key held for signing, made from its seed, with its public key. The key is
+/// zeroed when dropped (SEC-001), and its `Debug` output shows none of it.
+pub(crate) struct SecretKey {
+    /// The key.
+    key: ExpandedSigningKey<MlDsa44>,
+    /// Its public key, computed once: each computation expands the matrix of FIPS 204
+    /// Algorithm 32.
+    public: PublicKey,
+}
 
 impl PublicKey {
     /// The public key that `bytes` encode (FIPS 204 Algorithm 23). Every 1,312 octets decode.
@@ -75,12 +83,15 @@ impl SecretKey {
     /// The key that `seed`, the ξ of FIPS 204 Algorithm 6, gives. The caller keeps its own
     /// copy and zeroes it.
     pub(crate) fn from_seed(seed: &[u8; SEED_LEN]) -> Self {
-        Self(SigningKey::from_seed(&(*seed).into()))
+        // The seed is passed by reference, so no copy of it is left to zero.
+        let key = ExpandedSigningKey::<MlDsa44>::from_seed(seed.into());
+        let public = PublicKey(key.verifying_key());
+        Self { key, public }
     }
 
     /// The public key of this key.
     pub(crate) fn public_key(&self) -> PublicKey {
-        PublicKey(self.0.expanded_key().verifying_key())
+        self.public.clone()
     }
 
     /// The signature of `message` with the context string `DKIM2`, by the hedged variant of
@@ -92,10 +103,7 @@ impl SecretKey {
         random: &[u8; SEED_LEN],
     ) -> Option<[u8; SIGNATURE_LEN]> {
         let mut once = Once(Some(random));
-        let signed = self
-            .0
-            .expanded_key()
-            .sign_randomized(message, CONTEXT, &mut once);
+        let signed = self.key.sign_randomized(message, CONTEXT, &mut once);
         let Ok(signature) = signed else {
             return None;
         };
