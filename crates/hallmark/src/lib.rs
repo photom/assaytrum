@@ -211,7 +211,6 @@ mod render;
 mod sign;
 mod signing;
 mod snapshot;
-#[cfg(doc)]
 mod spf;
 mod suffix;
 mod tags;
