@@ -132,6 +132,10 @@ impl SecretKey {
         if !other_holds {
             return Err(PrivateKeyError::Unsupported);
         }
+        // This build only checks the parts, so that the error of `width` comes only for a
+        // valid key, and the key is dropped. It runs only on the way to refusing the key, whose
+        // error already tells the caller which limit the key passes. The width that holds a key
+        // stays the caller's choice, as `rsa` advises.
         build(data, other)?;
         Err(error)
     }
@@ -584,15 +588,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// The DER of a 1,024-bit key with the public exponent 2^34 + 1 and balanced primes, made
-    /// once for the tests that use it.
-    fn large_exponent() -> &'static [u8] {
-        static KEY: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-        KEY.get_or_init(make_large_exponent)
-    }
-
-    /// The key of [`large_exponent`].
-    fn make_large_exponent() -> Vec<u8> {
+    /// The DER of a 1,024-bit key with the public exponent 2^34 + 1 and balanced primes.
+    fn large_exponent() -> Vec<u8> {
         let e = BoxedUint::from((1_u64 << 34) + 1);
         // The exponent has no inverse when it shares a factor with p - 1 or q - 1, so the test
         // tries seeds until a key fits it, and fails if none of 40 does.
@@ -609,8 +606,8 @@ pub(crate) mod tests {
         found.unwrap()
     }
 
-    /// The DER of a key with the public exponent 2^34 + 25 whose primes have 512 and 1,536
-    /// bits, which neither width holds. The exponent is prime, so it has an inverse unless it
+    /// The DER of a 1,024-bit key with the public exponent 2^34 + 25 whose primes have 256 and
+    /// 768 bits, which neither width holds. The exponent is prime, so it has an inverse unless it
     /// divides p - 1 or q - 1.
     fn unbalanced_large_exponent() -> Vec<u8> {
         let e = BoxedUint::from((1_u64 << 34) + 25);
@@ -620,6 +617,7 @@ pub(crate) mod tests {
     #[test]
     fn sign_037_an_rsa_private_key_with_a_35_bit_exponent_signs() {
         let der = large_exponent();
+        let der = der.as_slice();
         let secret = hold(der).unwrap();
         let digest: [u8; 32] = Sha256::digest(b"SIGN-037").into();
         let signature = secret.sign_sha256(&digest, &mut Counter::new(0)).unwrap();
@@ -641,10 +639,10 @@ pub(crate) mod tests {
             let signature = secret.sign_sha256(&digest, &mut Counter::new(0)).unwrap();
             assert!(read_public_key(&der).verify_sha256(&digest, &signature));
         }
-        let refused = hold_at(large_exponent(), PrimeWidth::Modulus).err();
+        let refused = hold_at(&large_exponent(), PrimeWidth::Modulus).err();
         assert_eq!(refused, Some(PrivateKeyError::Exponent));
         // Modulus width reports a large exponent only for a key whose parts agree.
-        let refused = hold_at(&broken(large_exponent(), 6), PrimeWidth::Modulus).err();
+        let refused = hold_at(&broken(&large_exponent(), 6), PrimeWidth::Modulus).err();
         assert_eq!(refused, Some(PrivateKeyError::Parts));
         let neither = unbalanced_large_exponent();
         for width in [PrimeWidth::Half, PrimeWidth::Modulus] {

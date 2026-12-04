@@ -64,8 +64,9 @@ impl MemorySigner {
     /// sizes of the primes
     /// ([ADR 0072](https://github.com/photom/hallmark/blob/main/docs/adr/0072-the-signing-caller-chooses-how-wide-the-memory-signer-holds-the-primes-of-an-rsa-key.md)).
     ///
-    /// The public exponent has no limit here. A key whose exponent has more
-    /// than 32 bits signs, but hallmark's own verification refuses its
+    /// With [`RsaPrimeWidth::Half`] the public exponent has no limit, and with
+    /// [`RsaPrimeWidth::Modulus`] it is at most 2^33 − 1 (VAL-407). A key
+    /// whose exponent has more than 32 bits signs, but hallmark's own verification refuses its
     /// signatures at the default `rsa_exponent_bits` of 32, which a verifying
     /// caller can set from 2 to 16,384 bits
     /// ([ADR 0043](https://github.com/photom/hallmark/blob/main/docs/adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md)).
@@ -266,7 +267,8 @@ pub enum RsaPrimeWidth {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum KeyError {
-    /// `key.invalid`: key data that doesn't decode.
+    /// `key.invalid`: key data that doesn't decode, or an RSA key whose parts
+    /// don't agree (VAL-401).
     Invalid,
     /// `key.rsa_size`: an RSA key outside 1,024 to 16,384 bits.
     RsaSize,
