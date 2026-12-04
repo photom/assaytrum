@@ -1,0 +1,373 @@
+//! RSA private keys that the memory signer holds: an RSAPrivateKey with two primes (RFC 8017
+//! Appendix A.1.2), whose parts agree.
+//!
+//! Reading applies no size limit. It gives the bits of the modulus, so the memory signer
+//! applies VAL-402 before a [`SecretKey`] does any arithmetic.
+
+use super::{bits, uint, values};
+use rsa::BoxedUint;
+use rsa::pkcs1::der::Decode as _;
+use rsa::pkcs1::{RsaPrivateKeyRef, Version};
+use rsa::traits::PrivateKeyParts as _;
+use zeroize::Zeroizing;
+
+/// Why octets aren't an RSA private key that a signer can hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PrivateKeyError {
+    /// Not an RSAPrivateKey with two primes in DER (RFC 8017 Appendix A.1.2), or octets after
+    /// it.
+    Malformed,
+    /// Parts that don't agree (RFC 8017 §3.2 and Appendix A.1.2), or a prime with more than
+    /// half the bits of the modulus, rounded up, which `rsa` doesn't hold.
+    Parts,
+}
+
+/// An RSAPrivateKey with two primes in DER, before any arithmetic. It borrows the octets of
+/// the key, and its `Debug` output shows only the bits of the modulus.
+pub(crate) struct PrivateKeyData<'a> {
+    /// The decoded key.
+    key: RsaPrivateKeyRef<'a>,
+    /// The bits of the modulus.
+    modulus_bits: u64,
+}
+
+/// An RSA private key with two primes, held for signing. `rsa` zeroes its parts when it is
+/// dropped (SEC-001), and its `Debug` output shows none of them.
+pub(crate) struct SecretKey(
+    #[cfg_attr(test, expect(dead_code, reason = "nothing signs with the key yet"))] rsa::PrivateKey,
+);
+
+impl<'a> PrivateKeyData<'a> {
+    /// Reads the RSAPrivateKey in `der`.
+    pub(crate) fn decode(der: &'a [u8]) -> Result<Self, PrivateKeyError> {
+        let Ok(key) = RsaPrivateKeyRef::from_der(der) else {
+            return Err(PrivateKeyError::Malformed);
+        };
+        // `rsa` holds two primes only. Version 1 is a key with more (RFC 8017 Appendix A.1.2).
+        if key.version() != Version::TwoPrime {
+            return Err(PrivateKeyError::Malformed);
+        }
+        // DER keeps no leading zero octet, so the bits come from the first octet. A modulus of
+        // no octets is 0, which no key has.
+        let Some(modulus_bits) = bits(key.modulus.as_bytes()) else {
+            return Err(PrivateKeyError::Parts);
+        };
+        Ok(Self { key, modulus_bits })
+    }
+
+    /// The bits of the modulus, which VAL-402 limits.
+    pub(crate) fn modulus_bits(&self) -> u64 {
+        self.modulus_bits
+    }
+}
+
+impl core::fmt::Debug for PrivateKeyData<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("PrivateKeyData")
+            .field("modulus_bits", &self.modulus_bits)
+            .finish_non_exhaustive()
+    }
+}
+
+impl SecretKey {
+    /// The key of `data`, if its parts agree. Its arithmetic grows with the modulus, so the
+    /// caller checks the size first.
+    pub(crate) fn new(data: &PrivateKeyData<'_>) -> Result<Self, PrivateKeyError> {
+        let key = &data.key;
+        let modulus = key.modulus.as_bytes();
+        // An odd modulus, and an odd public exponent from 3 below it (RFC 8017 §3.1). The
+        // constructor below checks no lower bound on the exponent.
+        if !values(modulus, key.public_exponent.as_bytes()) {
+            return Err(PrivateKeyError::Parts);
+        }
+        // Every other part is below the modulus (RFC 8017 §3.2), so none has more octets.
+        // Refusing longer ones before any arithmetic keeps it within the size that VAL-402
+        // checked.
+        let parts = [
+            &key.private_exponent,
+            &key.prime1,
+            &key.prime2,
+            &key.exponent1,
+            &key.exponent2,
+            &key.coefficient,
+        ];
+        for part in parts {
+            if part.as_bytes().len() > modulus.len() {
+                return Err(PrivateKeyError::Parts);
+            }
+        }
+        // `d`, `p` and `q` move into `rsa`, which zeroes them in the key it builds. When it
+        // refuses them before building one, it drops them without zeroing.
+        let (Some(n), Some(e), Some(d)) = (
+            uint(key.modulus.as_bytes()),
+            uint(key.public_exponent.as_bytes()),
+            uint(key.private_exponent.as_bytes()),
+        ) else {
+            return Err(PrivateKeyError::Parts);
+        };
+        let (Some(p), Some(q)) = (uint(key.prime1.as_bytes()), uint(key.prime2.as_bytes())) else {
+            return Err(PrivateKeyError::Parts);
+        };
+        // `from_components_with_large_exponent` checks that the primes multiply to the
+        // modulus and that the exponents invert each other (RFC 8017 §3.2), and sets no limit
+        // on the public exponent.
+        let Ok(secret) = rsa::PrivateKey::from_components_with_large_exponent(n, e, d, vec![p, q])
+        else {
+            return Err(PrivateKeyError::Parts);
+        };
+        // `rsa` computes the CRT values itself. The RSAPrivateKey holds them too, and they have
+        // to agree (RFC 8017 Appendix A.1.2).
+        if !crt_values_agree(&secret, data) {
+            return Err(PrivateKeyError::Parts);
+        }
+        Ok(Self(secret))
+    }
+}
+
+/// Whether `exponent1`, `exponent2` and `coefficient` of `data` are the CRT values that
+/// `secret` computed. Each comparison takes the same time whatever the values, and all three
+/// run.
+fn crt_values_agree(secret: &rsa::PrivateKey, data: &PrivateKeyData<'_>) -> bool {
+    let key = &data.key;
+    let (Some(dp), Some(dq), Some(qinv)) = (secret.dp(), secret.dq(), secret.crt_coefficient())
+    else {
+        return false;
+    };
+    let qinv = Zeroizing::new(qinv);
+    let (Some(exponent1), Some(exponent2), Some(coefficient)) = (
+        uint(key.exponent1.as_bytes()),
+        uint(key.exponent2.as_bytes()),
+        uint(key.coefficient.as_bytes()),
+    ) else {
+        return false;
+    };
+    let exponent1 = Zeroizing::new(exponent1);
+    let exponent2 = Zeroizing::new(exponent2);
+    let coefficient = Zeroizing::new(coefficient);
+    let same: [bool; 3] = [
+        same_value(dp, &exponent1),
+        same_value(dq, &exponent2),
+        same_value(&qinv, &coefficient),
+    ];
+    same == [true; 3]
+}
+
+/// Whether `a` and `b` hold the same number, in a time that doesn't depend on it:
+/// `BoxedUint`'s `==` is `ct_eq` in `crypto-bigint`, which `rsa` builds. A direct call to
+/// `ct_eq` would make `crypto-bigint` a dependency of this crate, which ADR 0049 doesn't list.
+fn same_value(a: &BoxedUint, b: &BoxedUint) -> bool {
+    a == b
+}
+
+impl core::fmt::Debug for SecretKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("SecretKey").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::super::tests::{integer, tlv};
+    use super::{PrivateKeyData, PrivateKeyError, SecretKey};
+    use crypto_bigint::{ConcatenatingMul as _, NonZero, Resize as _};
+    use rsa::BoxedUint;
+    use rsa::pkcs1::der::Decode as _;
+    use rsa::pkcs1::{EncodeRsaPrivateKey as _, RsaPrivateKeyRef};
+    use rsa::rand_core::{TryCryptoRng, TryRng};
+    use rsa::traits::PrivateKeyParts as _;
+    use sha2::{Digest as _, Sha256};
+
+    /// A generator whose octets are the SHA-256 of a counter, so a test gets the same values on
+    /// every run, and different values from one call to the next (testing rule 9).
+    pub(crate) struct Counter(u64);
+
+    impl Counter {
+        /// A generator that counts from `start`.
+        pub(crate) fn new(start: u64) -> Self {
+            Self(start)
+        }
+    }
+
+    impl TryRng for Counter {
+        type Error = core::convert::Infallible;
+
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            let mut octets = [0; 4];
+            self.try_fill_bytes(&mut octets)?;
+            Ok(u32::from_be_bytes(octets))
+        }
+
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            let mut octets = [0; 8];
+            self.try_fill_bytes(&mut octets)?;
+            Ok(u64::from_be_bytes(octets))
+        }
+
+        fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+            for chunk in dst.chunks_mut(32) {
+                let block = Sha256::digest(self.0.to_be_bytes());
+                self.0 += 1;
+                chunk.copy_from_slice(&block[..chunk.len()]);
+            }
+            Ok(())
+        }
+    }
+
+    impl TryCryptoRng for Counter {}
+
+    /// The DER of an RSA private key of `bits` generated from a counter that starts at `seed`.
+    pub(crate) fn generate(bits: usize, seed: u64) -> Vec<u8> {
+        let key = rsa::PrivateKey::new(&mut Counter::new(seed), bits).unwrap();
+        key.to_pkcs1_der().unwrap().as_bytes().to_vec()
+    }
+
+    /// The big-endian `value` plus `add`.
+    fn plus(value: &[u8], add: u8) -> Vec<u8> {
+        let mut out = value.to_vec();
+        let mut carry = u16::from(add);
+        for octet in out.iter_mut().rev() {
+            let sum = u16::from(*octet) + carry;
+            *octet = u8::try_from(sum & 0xff).unwrap();
+            carry = sum >> 8;
+        }
+        if carry > 0 {
+            out.insert(0, u8::try_from(carry).unwrap());
+        }
+        out
+    }
+
+    /// An RSAPrivateKey with the nine values in `parts`, version first.
+    fn private_key(parts: &[&[u8]]) -> Vec<u8> {
+        let mut content = Vec::new();
+        for part in parts {
+            content.extend_from_slice(&integer(part));
+        }
+        tlv(0x30, &content)
+    }
+
+    /// The nine values of the RSAPrivateKey in `der`, version first.
+    fn parts(der: &[u8]) -> Vec<Vec<u8>> {
+        let key = RsaPrivateKeyRef::from_der(der).unwrap();
+        let values = [
+            key.modulus,
+            key.public_exponent,
+            key.private_exponent,
+            key.prime1,
+            key.prime2,
+            key.exponent1,
+            key.exponent2,
+            key.coefficient,
+        ];
+        let mut out = vec![vec![0]];
+        for value in values {
+            out.push(value.as_bytes().to_vec());
+        }
+        out
+    }
+
+    /// The DER of `parts` with the value at `index` replaced by `value`.
+    fn changed(parts: &[Vec<u8>], index: usize, value: &[u8]) -> Vec<u8> {
+        let mut refs: Vec<&[u8]> = Vec::new();
+        for (at, part) in parts.iter().enumerate() {
+            if at == index {
+                refs.push(value);
+            } else {
+                refs.push(part);
+            }
+        }
+        private_key(&refs)
+    }
+
+    /// The key that `der` holds, read and built.
+    fn hold(der: &[u8]) -> Result<SecretKey, PrivateKeyError> {
+        SecretKey::new(&PrivateKeyData::decode(der)?)
+    }
+
+    #[test]
+    fn sign_034_an_rsa_private_key_shows_no_byte_in_debug() {
+        let der = generate(1024, 1);
+        let data = PrivateKeyData::decode(&der).unwrap();
+        assert_eq!(data.modulus_bits(), 1024);
+        assert_eq!(
+            format!("{data:?}"),
+            "PrivateKeyData { modulus_bits: 1024, .. }"
+        );
+        let key = SecretKey::new(&data).unwrap();
+        assert_eq!(format!("{key:?}"), "SecretKey { .. }");
+    }
+
+    /// The DER of the RSAPrivateKey with the primes `p` and `q` and the public exponent `e`,
+    /// or `None` if `e` has no inverse. `rsa` checks the key, with primes as wide as the
+    /// modulus.
+    fn from_primes(p: &BoxedUint, q: &BoxedUint, e: &BoxedUint) -> Option<Vec<u8>> {
+        let one = BoxedUint::one();
+        let n = p.concatenating_mul(q);
+        let p1 = p.wrapping_sub(&one);
+        let q1 = q.wrapping_sub(&one);
+        let phi = NonZero::new(p1.concatenating_mul(&q1)).unwrap();
+        let wide_e = e.clone().try_resize(phi.bits_precision()).unwrap();
+        let d = wide_e.invert_mod(&phi).into_option()?;
+        let e1 = d.rem(&NonZero::new(p1).unwrap());
+        let e2 = d.rem(&NonZero::new(q1).unwrap());
+        let modulus_p = NonZero::new(p.clone()).unwrap();
+        let q_mod_p = q.rem(&modulus_p).try_resize(p.bits_precision()).unwrap();
+        let coefficient = q_mod_p.invert_mod(&modulus_p).unwrap();
+        let primes = vec![p.clone(), q.clone()];
+        let (wide_n, wide_d) = (n.clone(), d.clone());
+        rsa::PrivateKey::from_components_with_wide_primes(wide_n, e.clone(), wide_d, primes)
+            .unwrap();
+        let mut owned = vec![vec![0]];
+        for value in [&n, e, &d, p, q, &e1, &e2, &coefficient] {
+            owned.push(value.to_be_bytes_trimmed_vartime().to_vec());
+        }
+        Some(changed(&owned, 0, &[0]))
+    }
+
+    /// The first prime of a key of `bits` generated from a counter that starts at `seed`.
+    fn prime(bits: usize, seed: u64) -> BoxedUint {
+        let key = rsa::PrivateKey::new_unchecked(&mut Counter::new(seed), bits).unwrap();
+        key.primes()[0].clone().get()
+    }
+
+    #[test]
+    fn sign_036_rsa_private_keys_that_are_refused() {
+        let der = generate(1024, 1);
+        let parts = parts(&der);
+        assert!(hold(&changed(&parts, 0, &[0])).is_ok());
+        for (index, add) in [(5, 2), (6, 1), (7, 1), (8, 1)] {
+            let der = changed(&parts, index, &plus(&parts[index], add));
+            assert_eq!(hold(&der).err(), Some(PrivateKeyError::Parts), "{index}");
+        }
+        let mut multi = Vec::new();
+        for (at, part) in parts.iter().enumerate() {
+            if at == 0 {
+                multi.extend_from_slice(&integer(&[1]));
+            } else {
+                multi.extend_from_slice(&integer(part));
+            }
+        }
+        let mut other = integer(&parts[4]);
+        other.extend_from_slice(&integer(&parts[6]));
+        other.extend_from_slice(&integer(&parts[8]));
+        multi.extend_from_slice(&tlv(0x30, &tlv(0x30, &other)));
+        let multi = tlv(0x30, &multi);
+        let mut exponent_one = parts.clone();
+        for index in [2, 3, 6, 7] {
+            exponent_one[index] = vec![1];
+        }
+        let mut long = vec![1];
+        long.extend_from_slice(&parts[1]);
+        let refused = [changed(&exponent_one, 0, &[0]), changed(&parts, 5, &long)];
+        for der in refused {
+            assert_eq!(hold(&der).err(), Some(PrivateKeyError::Parts));
+        }
+        let mut after = der;
+        after.push(0);
+        for der in [multi, after, Vec::new()] {
+            assert_eq!(hold(&der).err(), Some(PrivateKeyError::Malformed));
+        }
+        let e = BoxedUint::from(65_537_u64);
+        let unbalanced = from_primes(&prime(512, 3), &prime(1536, 4), &e).unwrap();
+        assert_eq!(hold(&unbalanced).err(), Some(PrivateKeyError::Parts));
+    }
+}

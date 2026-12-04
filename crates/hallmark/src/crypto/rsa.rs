@@ -14,6 +14,8 @@
     expect(dead_code, reason = "the checks and signings come later")
 )]
 
+pub(crate) mod secret;
+
 use rsa::pkcs1::der::Decode as _;
 use rsa::pkcs1::{ALGORITHM_ID, RsaPublicKeyRef};
 use rsa::pkcs8::SubjectPublicKeyInfoRef;
@@ -218,7 +220,7 @@ pub(crate) mod tests {
     pub(crate) const SPKI_HEAD: usize = 22;
 
     /// The DER of `tag` and `content`.
-    fn tlv(tag: u8, content: &[u8]) -> Vec<u8> {
+    pub(crate) fn tlv(tag: u8, content: &[u8]) -> Vec<u8> {
         let mut out = vec![tag];
         let len = content.len();
         if len < 0x80 {
@@ -234,7 +236,7 @@ pub(crate) mod tests {
     }
 
     /// The DER INTEGER of the unsigned big-endian `value`.
-    fn integer(value: &[u8]) -> Vec<u8> {
+    pub(crate) fn integer(value: &[u8]) -> Vec<u8> {
         let mut content = Vec::new();
         if let Some(first) = value.first()
             && *first >= 0x80
