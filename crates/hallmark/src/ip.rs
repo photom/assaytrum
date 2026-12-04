@@ -2,7 +2,7 @@
 //! `ip6` terms (RFC 7208 §5.6, with RFC 4291 §2.2).
 
 #![cfg_attr(
-    not(test),
+    not(any(test, feature = "fuzzing")),
     expect(dead_code, reason = "the address and SPF parsers come later")
 )]
 

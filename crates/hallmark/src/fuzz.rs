@@ -8,6 +8,8 @@ use core::ops::Range;
 
 use crate::base64::{self, Base64Error};
 use crate::crypto::rsa::{KeyData, KeyForm, PublicKey};
+use crate::ip::{self, Grammar as IpGrammar};
+use crate::spf::record::{Mechanism, Record};
 use crate::tags::canon::{self, Algorithm, CanonError, Canonicalization};
 use crate::tags::fields::{self, CopiedField, FieldsError};
 use crate::tags::groups::{self, GroupsError, HashValues, SignatureValue};
@@ -70,6 +72,49 @@ pub fn pasted_records(input: &[u8]) -> bool {
         Err(DocumentError::TooLarge { .. }) => true,
         Err(_) => false,
     }
+}
+
+/// Runs the SPF record parser on `v=spf1 ` followed by `input` (SPR-100, SPR-101). Returns
+/// whether an error's offset lies within the record, at its end at most, and whether each range
+/// of a record that parses runs forward and ends within it.
+pub fn spf_record(input: &[u8]) -> bool {
+    let _ = (input, Record::parse, record_ranges);
+    false
+}
+
+/// Runs the IPv6 address parser on `input` under both grammars (SPR-102). Returns whether each
+/// address it accepts, written in the form of RFC 5952 §4, parses back to the same address.
+pub fn ipv6_address(input: &[u8]) -> bool {
+    let _ = (input, ip::ipv6, IpGrammar::Spf);
+    false
+}
+
+/// Whether every range that `parsed` holds runs forward and ends within `record`.
+fn record_ranges(parsed: &Record, record: &[u8]) -> bool {
+    let mut kept = true;
+    for directive in &parsed.directives {
+        kept &= range_within(&directive.term, record);
+        let domain = match &directive.mechanism {
+            Mechanism::Include(range) | Mechanism::Exists(range) => Some(range),
+            Mechanism::A { domain, .. } | Mechanism::Mx { domain, .. } | Mechanism::Ptr(domain) => {
+                domain.as_ref()
+            }
+            Mechanism::All | Mechanism::Ip4(..) | Mechanism::Ip6(..) => None,
+        };
+        if let Some(range) = domain {
+            kept &= range_within(range, record) && range.start < range.end;
+        }
+    }
+    if let Some(range) = &parsed.redirect {
+        kept &= range_within(range, record);
+    }
+    if let Some(range) = &parsed.exp {
+        kept &= range_within(range, record);
+    }
+    for unknown in &parsed.unknown {
+        kept &= range_within(&unknown.name, record) && range_within(&unknown.value, record);
+    }
+    kept
 }
 
 /// Runs the reader of RSA key data on `input` (KEY-091). Returns whether each key data it
@@ -352,7 +397,7 @@ fn recipes(input: &[u8], limits: &Limits) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{offset_in_line, pasted_records, rsa_key_data, tags};
+    use super::{ipv6_address, offset_in_line, pasted_records, rsa_key_data, spf_record, tags};
     use crate::base64;
     use crate::crypto::rsa::KeyData;
     use crate::crypto::rsa::tests::{RFC_6376, RFC_8463, SPKI_HEAD};
@@ -428,6 +473,50 @@ mod tests {
         }
         for input in &cases {
             assert!(rsa_key_data(input), "{input:x?}");
+        }
+    }
+
+    /// SAF-001, SAF-003, REC-010 and PAR-001: the SPF record parser keeps its errors and ranges
+    /// within the record (SPR-100, SPR-101).
+    #[test]
+    fn spr_100_101_spf_record_results_stay_within_the_record() {
+        let cases: [&[u8]; 9] = [
+            b"",
+            b"-all",
+            b"include:_spf.void.test a mx:m.void.test/24//64 ptr ip4:192.0.2.0/24 -all",
+            b"redirect=%{d}. exp=x.void.test foo=%{l}",
+            b"ip6:2001:db8::/129",
+            b"a:caf\xc3\xa9.void.test",
+            b"exists:%{i99999999999999999999r}.void.test include",
+            b"\t\x00%{",
+            b"     ",
+        ];
+        for input in cases {
+            assert!(spf_record(input));
+        }
+        let mut large = Vec::new();
+        while large.len() < 64 * 1024 {
+            large.extend_from_slice(b"a:%{d2r}.void.test ");
+        }
+        assert!(spf_record(&large));
+    }
+
+    /// SAF-003, REC-012 and RFC 5952 §4: each IPv6 address the parser accepts reads back from
+    /// its text form (SPR-102).
+    #[test]
+    fn spr_102_ipv6_addresses_read_back_from_their_text() {
+        let cases: [&[u8]; 8] = [
+            b"::",
+            b"::1",
+            b"2001:db8::cb01",
+            b"2001:DB8:0:0:1:0:0:1",
+            b"::ffff:192.0.2.1",
+            b"2001:db8:0:1:1:1:1:1",
+            b"fe80::1%eth0",
+            b"1:2:3:4:5:6:7:8:9",
+        ];
+        for input in cases {
+            assert!(ipv6_address(input));
         }
     }
 }
