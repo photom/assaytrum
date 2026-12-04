@@ -8,6 +8,8 @@
 )]
 
 pub(crate) mod ed25519;
+#[cfg(feature = "unstable-dkim2")]
+pub(crate) mod mldsa;
 pub(crate) mod rsa;
 
 #[cfg(feature = "unstable-dkim2")]

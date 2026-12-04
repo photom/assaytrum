@@ -11,6 +11,7 @@ Unless a row says otherwise, the signature has `d=void.test` and `s=sel`, the ke
 - [Several records at a DKIM selector](#several-records-at-a-dkim-selector)
 - [RSA key sizes](#rsa-key-sizes)
 - [DKIM2 key records](#dkim2-key-records)
+- [ML-DSA-44 key data](#ml-dsa-44-key-data)
 - [Domain Policy Records](#domain-policy-records)
 - [Properties](#properties)
 
@@ -92,6 +93,15 @@ In these rows the message has one DKIM2-Signature, with `i=1` and the selector `
 | KEY-057 | unit | A 2048-bit RSA key published as a SubjectPublicKeyInfo, and an `rsa-sha256` signature | the message is verified | PASS | [REC-053](../reference/requirements.md#dns-records), [DK2-011](../reference/requirements.md#dkim2), [ADR 0026](../adr/0026-rsa-keys-in-key-records-may-be-rsapublickey-or-subjectpublickeyinfo.md), [dns-03 §4.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-4.2) |
 | KEY-058 | unit | The record `v=DKIM1; k=ed25519; h=sha1; s=other; t=y; p=<key>` | the message is verified | PASS: DKIM2 ignores `h=`, `s=` and `t=` | [REC-053](../reference/requirements.md#dns-records), [DK2-011](../reference/requirements.md#dkim2), [dns-03 §4](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-4) |
 | KEY-059 | unit | A 2048-bit RSA key with the public exponent 3, and an `rsa-sha256` signature made with it | the message is verified | PERMERROR `DKIM2-Signature i=1 public key sel algorithm mismatch`, and a trace step that records the exponent and cites draft-09 §3.2 | [REC-053](../reference/requirements.md#dns-records), [ADR 0043](../adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md), [draft-09 §3.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-3.2) |
+
+## ML-DSA-44 key data
+
+Keys in these rows are made from seeds in the test, and the rows need the `unstable-dkim2` feature.
+
+| ID | Level | Given | When | Then | Spec |
+|----|-------|-------|------|------|------|
+| KEY-060 | unit | Key data of 1,311, 1,312 and 1,313 octets, the middle one the public key of a key made from a seed | each is read as an ML-DSA-44 public key | only the 1,312 octets read, as the same octets; the others are refused with their length | [DK2-011](../reference/requirements.md#dkim2), [REC-053](../reference/requirements.md#dns-records), [draft-09 §14.5](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-14.5), [dkim2-dns-03 §4.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-4.2) and [§4.3](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-4.3) |
+| KEY-061 | unit | A key made from a seed, a message, and the key's signature of the message with the context string `DKIM2` | the signature is verified with the public key, then with the context string empty, then with one octet of the signature changed, then one octet short, then with another message | it verifies only the first time: the context string, every octet and the length count (FIPS 204 Algorithm 3) | [DK2-009](../reference/requirements.md#dkim2), [draft-09 §3.4](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-3.4) |
 
 ## Domain Policy Records
 
