@@ -359,8 +359,35 @@ fn kind(name: &[u8], start: usize) -> Result<Kind, RecordError> {
 
 /// The mechanism `kind` with `argument`, the rest of its term, at offset `at` (§5).
 fn mechanism(kind: Kind, argument: &[u8], at: usize) -> Result<Mechanism, RecordError> {
-    let _ = (kind, argument, at, required, optional, dual_cidr, ip4, ip6);
-    Err(error(Rule::Form("all"), at))
+    match kind {
+        Kind::All => {
+            if !argument.is_empty() {
+                return Err(error(Rule::Form("all"), at));
+            }
+            Ok(Mechanism::All)
+        }
+        Kind::Include => Ok(Mechanism::Include(required(argument, at, "include")?)),
+        Kind::Exists => Ok(Mechanism::Exists(required(argument, at, "exists")?)),
+        Kind::Ptr => {
+            let (domain, cidr_at) = optional(argument, at, "ptr")?;
+            if cidr_at < argument.len() {
+                return Err(error(Rule::Form("ptr"), at + cidr_at));
+            }
+            Ok(Mechanism::Ptr(domain))
+        }
+        Kind::A => {
+            let (domain, cidr_at) = optional(argument, at, "a")?;
+            let (ip4, ip6) = dual_cidr(argument.get(cidr_at..), at + cidr_at)?;
+            Ok(Mechanism::A { domain, ip4, ip6 })
+        }
+        Kind::Mx => {
+            let (domain, cidr_at) = optional(argument, at, "mx")?;
+            let (ip4, ip6) = dual_cidr(argument.get(cidr_at..), at + cidr_at)?;
+            Ok(Mechanism::Mx { domain, ip4, ip6 })
+        }
+        Kind::Ip4 => ip4(argument, at),
+        Kind::Ip6 => ip6(argument, at),
+    }
 }
 
 /// The `domain-spec` of `include` or `exists`, whose `argument` at offset `at` must be
