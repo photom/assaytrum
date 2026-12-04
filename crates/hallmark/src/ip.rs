@@ -122,9 +122,9 @@ fn groups(part: &[u8], at: usize, quad_last: bool) -> Result<Vec<u16>, IpError> 
             return Err(error(IpRule::Ipv6, at + start));
         }
         if last && quad_last && field.contains(&b'.') {
-            let [a, b, c, d] = quad(field, at + start, Grammar::Smtp)?;
-            groups.push(u16::from_be_bytes([a, b]));
-            groups.push(u16::from_be_bytes([c, d]));
+            let [first, second, third, fourth] = quad(field, at + start, Grammar::Smtp)?;
+            groups.push(u16::from_be_bytes([first, second]));
+            groups.push(u16::from_be_bytes([third, fourth]));
         } else {
             groups.push(group(field, at + start)?);
         }

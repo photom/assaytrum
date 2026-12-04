@@ -51,6 +51,11 @@ wildcard_imports = "deny"
 # clippy.toml sets the limits of these two (ADR 0064). excessive_nesting
 # comes with all, and too_many_lines is in the pedantic group.
 too_many_lines = "deny"
+# Names have more than one character, so a reader doesn't have to guess what a
+# one-letter name holds. clippy's default list still allows i, j, x, y, z, w
+# and n. The lint is in the restriction group, and clippy.toml sets the
+# threshold.
+min_ident_chars = "deny"
 # These lints suggest a method that takes a closure, such as map, filter,
 # find, retain, or entry().or_insert_with(). hallmark writes the match or
 # the loop instead (ADR 0064).

@@ -105,17 +105,18 @@ pub(crate) fn encode(input: &[char], output: &mut Vec<u8>) -> Result<(), Punycod
 }
 
 /// The main loop of §6.3, after the `basic` code points went out. Each pass takes the lowest
-/// code point not yet handled, and the loop ends when no code point is left.
+/// code point not yet handled, which §6.3 calls `m`, and the loop ends when no code point is
+/// left.
 fn encode_deltas(input: &[char], basic: u32, output: &mut Vec<u8>) -> Result<(), PunycodeError> {
     let overflow = PunycodeError::Overflow;
     let mut n = INITIAL_N;
     let mut delta: u32 = 0;
     let mut bias = INITIAL_BIAS;
     let mut handled = basic;
-    while let Some(m) = lowest_from(input, n) {
-        let step = (m - n).checked_mul(handled + 1).ok_or(overflow)?;
+    while let Some(lowest) = lowest_from(input, n) {
+        let step = (lowest - n).checked_mul(handled + 1).ok_or(overflow)?;
         delta = delta.checked_add(step).ok_or(overflow)?;
-        n = m;
+        n = lowest;
         for code_point in input {
             let code_point = u32::from(*code_point);
             if code_point < n {
@@ -144,7 +145,7 @@ fn read_integer(
 ) -> Result<(u32, usize), PunycodeError> {
     let overflow = PunycodeError::Overflow;
     let mut weight: u32 = 1;
-    let mut k = BASE;
+    let mut scale = BASE;
     loop {
         let Some(octet) = input.get(at).copied() else {
             return Err(PunycodeError::Truncated);
@@ -155,26 +156,27 @@ fn read_integer(
         at += 1;
         let add = digit.checked_mul(weight).ok_or(overflow)?;
         i = i.checked_add(add).ok_or(overflow)?;
-        let t = threshold(k, bias);
-        if digit < t {
+        let limit = threshold(scale, bias);
+        if digit < limit {
             return Ok((i, at));
         }
-        weight = weight.checked_mul(BASE - t).ok_or(overflow)?;
-        k += BASE;
+        weight = weight.checked_mul(BASE - limit).ok_or(overflow)?;
+        scale += BASE;
     }
 }
 
-/// Appends `q` as a generalized variable-length integer (§3.3, §6.3).
-fn write_integer(mut q: u32, bias: u32, output: &mut Vec<u8>) -> Result<(), PunycodeError> {
-    let mut k = BASE;
+/// Appends `remaining`, which §6.3 calls `q`, as a generalized variable-length integer (§3.3,
+/// §6.3). The loop's `scale` is the `k` of §6.3, and `limit` its `t`.
+fn write_integer(mut remaining: u32, bias: u32, output: &mut Vec<u8>) -> Result<(), PunycodeError> {
+    let mut scale = BASE;
     loop {
-        let t = threshold(k, bias);
-        if q < t {
-            return push_digit(q, output);
+        let limit = threshold(scale, bias);
+        if remaining < limit {
+            return push_digit(remaining, output);
         }
-        push_digit(t + (q - t) % (BASE - t), output)?;
-        q = (q - t) / (BASE - t);
-        k += BASE;
+        push_digit(limit + (remaining - limit) % (BASE - limit), output)?;
+        remaining = (remaining - limit) / (BASE - limit);
+        scale += BASE;
     }
 }
 
@@ -190,23 +192,24 @@ fn push_digit(digit: u32, output: &mut Vec<u8>) -> Result<(), PunycodeError> {
 fn adapt(delta: u32, points: u32, first: bool) -> u32 {
     let mut delta = if first { delta / DAMP } else { delta / 2 };
     delta += delta / points;
-    let mut k = 0;
+    let mut scale = 0;
     while delta > ((BASE - TMIN) * TMAX) / 2 {
         delta /= BASE - TMIN;
-        k += BASE;
+        scale += BASE;
     }
-    k + ((BASE - TMIN + 1) * delta) / (delta + SKEW)
+    scale + ((BASE - TMIN + 1) * delta) / (delta + SKEW)
 }
 
-/// The threshold `t` of §6.2 and §6.3, clamped to `tmin` through `tmax`. The `+ tmin` of the
-/// pseudocode is left out, as §6.2 allows.
-fn threshold(k: u32, bias: u32) -> u32 {
-    if k <= bias {
+/// The threshold `t` of §6.2 and §6.3 for `scale`, the multiple of `base` that they call `k`,
+/// clamped to `tmin` through `tmax`. The `+ tmin` of the pseudocode is left out, as §6.2
+/// allows.
+fn threshold(scale: u32, bias: u32) -> u32 {
+    if scale <= bias {
         TMIN
-    } else if k >= bias + TMAX {
+    } else if scale >= bias + TMAX {
         TMAX
     } else {
-        k - bias
+        scale - bias
     }
 }
 

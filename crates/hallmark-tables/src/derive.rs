@@ -99,8 +99,8 @@ impl Ucd {
         }
         // toNFKC takes scalar values, so a surrogate isn't Unstable. It is in none of the later
         // categories either, and ends as DISALLOWED.
-        if let Some(c) = char::from_u32(code)
-            && self.unstable(c)
+        if let Some(character) = char::from_u32(code)
+            && self.unstable(character)
         {
             return Derived::Disallowed;
         }

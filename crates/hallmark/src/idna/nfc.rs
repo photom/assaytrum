@@ -17,17 +17,17 @@ const S_COUNT: u32 = L_COUNT * N_COUNT;
 /// Whether `label` is in Normalization Form C: toNFC leaves it as it is.
 pub(crate) fn is_nfc(label: &[char]) -> bool {
     let mut decomposed = Vec::with_capacity(label.len());
-    for c in label {
-        decompose(*c, &mut decomposed);
+    for character in label {
+        decompose(*character, &mut decomposed);
     }
     reorder(&mut decomposed);
     compose(&decomposed) == label
 }
 
-/// Appends the full canonical decomposition of `c`, which applies every canonical mapping again
-/// to its result, and decomposes Hangul syllables (Unicode §3.12).
-fn decompose(c: char, output: &mut Vec<char>) {
-    if let Some(index) = u32::from(c).checked_sub(S_BASE)
+/// Appends the full canonical decomposition of `character`, which applies every canonical mapping
+/// again to its result, and decomposes Hangul syllables (Unicode §3.12).
+fn decompose(character: char, output: &mut Vec<char>) {
+    if let Some(index) = u32::from(character).checked_sub(S_BASE)
         && index < S_COUNT
     {
         push_code(output, L_BASE + index / N_COUNT);
@@ -37,13 +37,13 @@ fn decompose(c: char, output: &mut Vec<char>) {
         }
         return;
     }
-    match canonical_decomposition(c) {
+    match canonical_decomposition(character) {
         Some(Decomposition::Two(first, second)) => {
             decompose(first, output);
             decompose(second, output);
         }
         Some(Decomposition::One(single)) => decompose(single, output),
-        None => output.push(c),
+        None => output.push(character),
     }
 }
 
@@ -54,17 +54,17 @@ fn decompose(c: char, output: &mut Vec<char>) {
 fn reorder(chars: &mut [char]) {
     let mut keyed = Vec::with_capacity(chars.len());
     let mut starters = 0_usize;
-    for (position, c) in chars.iter().enumerate() {
-        let class = combining_class(*c);
+    for (position, character) in chars.iter().enumerate() {
+        let class = combining_class(*character);
         if class == 0 {
             starters += 1;
         }
-        keyed.push((starters, class, position, *c));
+        keyed.push((starters, class, position, *character));
     }
     // The positions differ, so no two keys are equal and the sort keeps equal classes in order.
     keyed.sort_unstable();
-    for (slot, (.., c)) in chars.iter_mut().zip(&keyed) {
-        *slot = *c;
+    for (slot, (.., character)) in chars.iter_mut().zip(&keyed) {
+        *slot = *character;
     }
 }
 
@@ -77,14 +77,14 @@ fn compose(chars: &[char]) -> Vec<char> {
     let mut starter = None;
     // The combining class of the last code point in `output`.
     let mut last_class = 0;
-    for c in chars {
-        let class = combining_class(*c);
+    for character in chars {
+        let class = combining_class(*character);
         // Not blocked: next to the starter, or after code points of lower classes only, which
         // the canonical ordering puts in ascending order.
         if let Some(at) = starter
             && (at + 1 == output.len() || (last_class != 0 && last_class < class))
             && let Some(base) = output.get_mut(at)
-            && let Some(composite) = composite(*base, *c)
+            && let Some(composite) = composite(*base, *character)
         {
             *base = composite;
             continue;
@@ -92,38 +92,40 @@ fn compose(chars: &[char]) -> Vec<char> {
         if class == 0 {
             starter = Some(output.len());
         }
-        output.push(*c);
+        output.push(*character);
         last_class = class;
     }
     output
 }
 
-/// The primary composite of `base` and `c`: a Hangul syllable (Unicode §3.12) or a pair of the
-/// table.
-fn composite(base: char, c: char) -> Option<char> {
-    let (base_code, code) = (u32::from(base), u32::from(c));
-    if let (Some(l), Some(v)) = (base_code.checked_sub(L_BASE), code.checked_sub(V_BASE))
-        && l < L_COUNT
-        && v < V_COUNT
+/// The primary composite of `base` and `character`: a Hangul syllable (Unicode §3.12) or a pair
+/// of the table.
+fn composite(base: char, character: char) -> Option<char> {
+    let (base_code, code) = (u32::from(base), u32::from(character));
+    if let (Some(l_index), Some(v_index)) =
+        (base_code.checked_sub(L_BASE), code.checked_sub(V_BASE))
+        && l_index < L_COUNT
+        && v_index < V_COUNT
     {
-        return char::from_u32(S_BASE + (l * V_COUNT + v) * T_COUNT);
+        return char::from_u32(S_BASE + (l_index * V_COUNT + v_index) * T_COUNT);
     }
-    if let (Some(s), Some(t)) = (base_code.checked_sub(S_BASE), code.checked_sub(T_BASE))
-        && s < S_COUNT
-        && s.is_multiple_of(T_COUNT)
-        && t > 0
-        && t < T_COUNT
+    if let (Some(s_index), Some(t_index)) =
+        (base_code.checked_sub(S_BASE), code.checked_sub(T_BASE))
+        && s_index < S_COUNT
+        && s_index.is_multiple_of(T_COUNT)
+        && t_index > 0
+        && t_index < T_COUNT
     {
-        return char::from_u32(base_code + t);
+        return char::from_u32(base_code + t_index);
     }
-    primary_composite(base, c)
+    primary_composite(base, character)
 }
 
 /// Appends the code point `code`. The Hangul arithmetic keeps it within U+1100..U+11FF, where
 /// every value is a scalar value, so `from_u32` never gives `None` here.
 fn push_code(output: &mut Vec<char>, code: u32) {
-    if let Some(c) = char::from_u32(code) {
-        output.push(c);
+    if let Some(character) = char::from_u32(code) {
+        output.push(character);
     }
 }
 

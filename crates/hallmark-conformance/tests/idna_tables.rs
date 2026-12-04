@@ -53,7 +53,7 @@ fn dom_032_the_derived_values_match_the_iana_registry() {
 }
 
 /// RFC 5892 §5.1 and ADR 0012: the value of every code point in the table of the `hallmark`
-/// crate, read from its text, whose runs each give a first code point and a letter.
+/// crate, read from its text, whose runs each give a first code point and a two-letter name.
 #[test]
 fn dom_014_the_generated_table_matches_the_iana_registry() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -65,12 +65,12 @@ fn dom_014_the_generated_table_matches_the_iana_registry() {
     let mut runs: Vec<(u32, Derived)> = Vec::new();
     for entry in body.split(" (0x").skip(1) {
         let (start, rest) = entry.split_once(", ").unwrap();
-        let value = match rest.get(..1) {
-            Some("P") => Derived::Pvalid,
-            Some("J") => Derived::ContextJ,
-            Some("O") => Derived::ContextO,
-            Some("D") => Derived::Disallowed,
-            Some("U") => Derived::Unassigned,
+        let value = match rest.get(..2) {
+            Some("DP") => Derived::Pvalid,
+            Some("DJ") => Derived::ContextJ,
+            Some("DO") => Derived::ContextO,
+            Some("DD") => Derived::Disallowed,
+            Some("DU") => Derived::Unassigned,
             other => panic!("{other:?}"),
         };
         let start = u32::from_str_radix(start, 16).unwrap();
