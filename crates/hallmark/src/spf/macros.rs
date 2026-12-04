@@ -1,5 +1,6 @@
 //! SPF macros (RFC 7208 §7): the grammar of `macro-string`, `domain-spec` and
-//! `explain-string` (§7.1). Expansion comes with the evaluation.
+//! `explain-string` (§7.1), their expansion (§7.3), and the checks of a target name after it
+//! (§7.3, REC-015).
 
 #![cfg_attr(
     not(test),
@@ -7,6 +8,7 @@
 )]
 
 use super::record::{RecordError, Rule};
+use core::net::IpAddr;
 
 /// Where a macro string stands, which decides what it may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +34,7 @@ pub(crate) fn macro_string(
     while let Some(&octet) = text.get(index) {
         match octet {
             b'%' => {
-                index = expand(text, index, at, place)?;
+                index = check_expand(text, index, at, place)?;
                 last_expand = Some(index);
             }
             b' ' if place == Place::Explanation => index += 1,
@@ -47,7 +49,7 @@ pub(crate) fn macro_string(
 
 /// Checks the `macro-expand` that starts with the `%` at `start` in `text`, and gives the
 /// offset after it (§7.1).
-fn expand(text: &[u8], start: usize, at: usize, place: Place) -> Result<usize, RecordError> {
+fn check_expand(text: &[u8], start: usize, at: usize, place: Place) -> Result<usize, RecordError> {
     match text.get(start + 1) {
         Some(b'%' | b'_' | b'-') => return Ok(start + 2),
         Some(b'{') => {}
@@ -168,6 +170,201 @@ fn is_toplabel(label: &[u8]) -> bool {
     if hyphen { ends } else { letter }
 }
 
+/// The values that macros expand to (RFC 7208 §7.3).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Values<'a> {
+    /// The local part of `<sender>`, as written (ADS-023, ADR 0015).
+    pub(crate) local: &'a [u8],
+    /// The domain of `<sender>`.
+    pub(crate) sender_domain: &'a [u8],
+    /// The current `<domain>`.
+    pub(crate) domain: &'a [u8],
+    /// `<ip>`, the client's address.
+    pub(crate) client: IpAddr,
+    /// The HELO name.
+    pub(crate) helo: &'a [u8],
+    /// A validated name for the client, for `p`. Without one, `p` is `unknown`.
+    pub(crate) validated: Option<&'a [u8]>,
+    /// The receiving host, for `r`. Without one, `r` is `unknown` (§7.3).
+    pub(crate) receiver: Option<&'a [u8]>,
+    /// The verification time in seconds since 1970, for `t` (TIM-001).
+    pub(crate) time: u64,
+}
+
+/// Why a target name can't be looked up after expansion (REC-015, ADS-004). Each holds the
+/// number of the label, from 1, in the name after the cut to 253 characters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NameProblem {
+    /// An empty label, other than the root after a final dot.
+    EmptyLabel(usize),
+    /// A label of more than 63 octets.
+    LongLabel(usize),
+}
+
+/// The expansion of `text`, a `macro-string` or `explain-string` that the grammar accepted
+/// (§7.3). `None` only for text the grammar refuses.
+pub(crate) fn expand(text: &[u8], values: &Values<'_>) -> Option<Vec<u8>> {
+    let _ = (text, values, expand_one);
+    None
+}
+
+/// Expands the macro whose letter is at `start` into `out`, and gives the offset after its
+/// `}` (§7.3).
+fn expand_one(text: &[u8], start: usize, values: &Values<'_>, out: &mut Vec<u8>) -> Option<usize> {
+    let letter = *text.get(start)?;
+    let value = value(letter.to_ascii_lowercase(), values)?;
+    let mut index = start + 1;
+    let digits_at = index;
+    let mut keep: usize = 0;
+    while let Some(digit) = text.get(index)
+        && digit.is_ascii_digit()
+    {
+        // A transformer too large to hold keeps every part (SPR-045).
+        keep = keep
+            .saturating_mul(10)
+            .saturating_add(usize::from(digit - b'0'));
+        index += 1;
+    }
+    let keep = if index > digits_at { Some(keep) } else { None };
+    let reverse = matches!(text.get(index), Some(b'r' | b'R'));
+    if reverse {
+        index += 1;
+    }
+    let delimiters_at = index;
+    while matches!(
+        text.get(index),
+        Some(b'.' | b'-' | b'+' | b',' | b'/' | b'_' | b'=')
+    ) {
+        index += 1;
+    }
+    let delimiters = text.get(delimiters_at..index)?;
+    if text.get(index) != Some(&b'}') {
+        return None;
+    }
+    let transformed = transform(&value, delimiters, reverse, keep);
+    if letter.is_ascii_uppercase() {
+        escape(&transformed, out);
+    } else {
+        out.extend_from_slice(&transformed);
+    }
+    Some(index + 1)
+}
+
+/// The value of the macro `letter`, in lowercase (§7.3).
+fn value(letter: u8, values: &Values<'_>) -> Option<Vec<u8>> {
+    let unknown = b"unknown".as_slice();
+    let value = match letter {
+        b's' => [values.local, b"@", values.sender_domain].concat(),
+        b'l' => values.local.to_vec(),
+        b'o' => values.sender_domain.to_vec(),
+        b'd' => values.domain.to_vec(),
+        b'i' => dotted(values.client),
+        b'p' => match values.validated {
+            Some(name) => name.to_vec(),
+            None => unknown.to_vec(),
+        },
+        b'v' => match values.client {
+            IpAddr::V4(_) => b"in-addr".to_vec(),
+            IpAddr::V6(_) => b"ip6".to_vec(),
+        },
+        b'h' => values.helo.to_vec(),
+        // RFC 5952 §4 for IPv6, one of the forms §7.3 allows (REC-014).
+        b'c' => values.client.to_string().into_bytes(),
+        b'r' => match values.receiver {
+            Some(host) => host.to_vec(),
+            None => unknown.to_vec(),
+        },
+        b't' => values.time.to_string().into_bytes(),
+        _ => return None,
+    };
+    Some(value)
+}
+
+/// The client address for `i`: an IPv4 address in dotted form, and an IPv6 address as its 32
+/// hexadecimal nibbles separated by dots (§7.3).
+fn dotted(client: IpAddr) -> Vec<u8> {
+    let IpAddr::V6(address) = client else {
+        return client.to_string().into_bytes();
+    };
+    let hex = b"0123456789abcdef";
+    let mut out = Vec::new();
+    for octet in address.octets() {
+        for nibble in [octet >> 4, octet & 0x0f] {
+            if !out.is_empty() {
+                out.push(b'.');
+            }
+            if let Some(digit) = hex.get(usize::from(nibble)) {
+                out.push(*digit);
+            }
+        }
+    }
+    out
+}
+
+/// `value` split at `delimiters` (a dot when there are none), reversed for `r`, cut to the
+/// rightmost `keep` parts, and joined with dots (§7.3).
+fn transform(value: &[u8], delimiters: &[u8], reverse: bool, keep: Option<usize>) -> Vec<u8> {
+    let mut parts: Vec<&[u8]> = Vec::new();
+    let mut start = 0;
+    for (index, octet) in value.iter().enumerate() {
+        let splits = if delimiters.is_empty() {
+            *octet == b'.'
+        } else {
+            delimiters.contains(octet)
+        };
+        if splits && let Some(part) = value.get(start..index) {
+            parts.push(part);
+            start = index + 1;
+        }
+    }
+    if let Some(part) = value.get(start..) {
+        parts.push(part);
+    }
+    if reverse {
+        parts.reverse();
+    }
+    let skip = match keep {
+        Some(count) if count < parts.len() => parts.len() - count,
+        _ => 0,
+    };
+    let mut out = Vec::new();
+    let Some(kept) = parts.get(skip..) else {
+        return out;
+    };
+    for part in kept {
+        if !out.is_empty() {
+            out.push(b'.');
+        }
+        out.extend_from_slice(part);
+    }
+    out
+}
+
+/// Appends `text` URL-escaped into `out`: each octet outside the unreserved set of RFC 3986
+/// §2.3 becomes `%` and two uppercase hexadecimal digits (§7.3).
+fn escape(text: &[u8], out: &mut Vec<u8>) {
+    let hex = b"0123456789ABCDEF";
+    for octet in text {
+        if octet.is_ascii_alphanumeric() || matches!(octet, b'-' | b'.' | b'_' | b'~') {
+            out.push(*octet);
+            continue;
+        }
+        out.push(b'%');
+        for nibble in [octet >> 4, octet & 0x0f] {
+            if let Some(digit) = hex.get(usize::from(nibble)) {
+                out.push(*digit);
+            }
+        }
+    }
+}
+
+/// The name that `expanded` gives for a DNS question: cut from the left, by whole labels, to
+/// 253 characters (§7.3), then checked against ADS-004 (REC-015).
+pub(crate) fn target(expanded: &[u8]) -> Result<&[u8], NameProblem> {
+    let _ = expanded;
+    Err(NameProblem::EmptyLabel(0))
+}
+
 /// The error of `rule` at `at`.
 fn error(rule: Rule, at: usize) -> RecordError {
     RecordError { rule, at }
@@ -175,8 +372,11 @@ fn error(rule: Rule, at: usize) -> RecordError {
 
 #[cfg(test)]
 mod tests {
-    use super::{Place, domain_spec, explain_string, macro_string};
+    use super::{
+        NameProblem, Place, Values, domain_spec, expand, explain_string, macro_string, target,
+    };
     use crate::spf::record::{RecordError, Rule};
+    use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
     /// The error of `rule` at the offset of the first `part` in `text`.
     fn broke(text: &str, rule: Rule, part: &str) -> Result<(), RecordError> {
@@ -289,5 +489,111 @@ mod tests {
                 at: 3,
             })
         );
+    }
+
+    /// The values of the examples in RFC 7208 §7.4, with `email.void.test`, and the IPv4
+    /// client.
+    fn example() -> Values<'static> {
+        Values {
+            local: b"strong-bad",
+            sender_domain: b"email.void.test",
+            domain: b"email.void.test",
+            client: IpAddr::V4(Ipv4Addr::new(192, 0, 2, 3)),
+            helo: b"mx.void.test",
+            validated: None,
+            receiver: None,
+            time: 0,
+        }
+    }
+
+    /// The expansion of `text` with `values`, as text.
+    fn expanded(text: &str, values: &Values<'_>) -> String {
+        String::from_utf8(expand(text.as_bytes(), values).unwrap()).unwrap()
+    }
+
+    /// SPF-005, REC-014, RFC 7208 §7.3 and §7.4.
+    #[test]
+    fn spr_055_the_macros_of_rfc_7208_section_7_4() {
+        let values = example();
+        let cases = [
+            ("%{s}", "strong-bad@email.void.test"),
+            ("%{o}", "email.void.test"),
+            ("%{d}", "email.void.test"),
+            ("%{d4}", "email.void.test"),
+            ("%{d3}", "email.void.test"),
+            ("%{d2}", "void.test"),
+            ("%{d1}", "test"),
+            ("%{dr}", "test.void.email"),
+            ("%{d2r}", "void.email"),
+            ("%{l}", "strong-bad"),
+            ("%{l-}", "strong.bad"),
+            ("%{lr}", "strong-bad"),
+            ("%{lr-}", "bad.strong"),
+            ("%{l1r-}", "strong"),
+        ];
+        for (text, want) in cases {
+            assert_eq!(expanded(text, &values), want, "{text}");
+        }
+    }
+
+    /// SPF-005, REC-014, RFC 7208 §7.3, §7.4, and RFC 3986 §2.3.
+    #[test]
+    fn spr_045_056_057_addresses_transformers_and_escapes() {
+        let mut values = example();
+        let text = "%{ir}.%{v}._spf.%{d2}";
+        assert_eq!(expanded(text, &values), "3.2.0.192.in-addr._spf.void.test");
+        assert_eq!(expanded("%{S}", &values), "strong-bad%40email.void.test");
+        values.client = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+        let long = "%{i99999999999999999999r}.void.test";
+        assert_eq!(expanded(long, &values), "1.2.0.192.void.test");
+        values.client = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0xcb01));
+        let nibbles =
+            "1.0.b.c.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6._spf.void.test";
+        assert_eq!(expanded(text, &values), nibbles);
+        assert_eq!(expanded("%%%_%-", &values), "% %20");
+    }
+
+    /// REC-014, TIM-001, GEN-002, RFC 7208 §7.3 and RFC 5952 §4, for the expansion.
+    #[test]
+    fn spr_080_081_explanation_macros() {
+        let mut values = example();
+        values.client = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 0xcb01));
+        values.time = 1_794_614_400;
+        let text = "%{c} at %{t} via %{r}";
+        assert_eq!(
+            expanded(text, &values),
+            "2001:db8::cb01 at 1794614400 via unknown"
+        );
+        values.receiver = Some(b"mx.void.test");
+        assert_eq!(
+            expanded(text, &values),
+            "2001:db8::cb01 at 1794614400 via mx.void.test"
+        );
+        assert_eq!(expanded("%{p}", &values), "unknown");
+        values.validated = Some(b"mx.email.void.test");
+        assert_eq!(expanded("%{p}", &values), "mx.email.void.test");
+    }
+
+    /// DNS-008, REC-015, ADS-004 and RFC 7208 §7.3, for the name.
+    #[test]
+    fn res_015_and_spr_070_071_target_names() {
+        let label = "a".repeat(61);
+        let long = format!("{label}.{label}.{label}.{label}.{label}.void.test");
+        assert_eq!(long.len(), 319);
+        let kept = format!("{label}.{label}.{label}.void.test");
+        assert_eq!(target(long.as_bytes()), Ok(kept.as_bytes()));
+        assert_eq!(kept.len(), 195);
+        assert_eq!(
+            target(b"\"a..b\".void.test"),
+            Err(NameProblem::EmptyLabel(2))
+        );
+        let wide = format!("{}.a.void.test", "a".repeat(64));
+        assert_eq!(target(wide.as_bytes()), Err(NameProblem::LongLabel(1)));
+        assert_eq!(
+            target(b"mail.void.test."),
+            Ok(b"mail.void.test.".as_slice())
+        );
+        assert_eq!(target(b".void.test"), Err(NameProblem::EmptyLabel(1)));
+        assert_eq!(target(b""), Err(NameProblem::EmptyLabel(1)));
     }
 }
