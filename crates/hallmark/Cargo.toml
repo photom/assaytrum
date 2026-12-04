@@ -18,7 +18,7 @@ workspace = true
 [features]
 # DKIM2 targets IETF drafts, and its API can change in any release (DK2-001,
 # DK2-005).
-unstable-dkim2 = []
+unstable-dkim2 = ["dep:ml-dsa"]
 # Entry points for the fuzz targets in fuzz/, for those targets alone. No
 # caller uses this feature, and it isn't part of the API (ADR 0069).
 fuzzing = []
@@ -47,6 +47,11 @@ rsa = { version = "0.10.0", default-features = false, features = ["encoding", "h
 # Zeroing the copies of private key values that hallmark makes (SEC-001, ADR
 # 0049). rsa zeroes the keys it holds.
 zeroize = { version = "1.9.2", default-features = false }
+# ML-DSA-44 verification and signing with keys in memory, for DKIM2 only
+# (ADR 0049, draft-09 §3.4). rand_core takes the signing caller's random value
+# for the hedged variant and zeroize zeroes the secret key (SEC-001). The
+# default features getrandom, alloc and pkcs8 stay off (IO-001).
+ml-dsa = { version = "0.1.2", default-features = false, features = ["rand_core", "zeroize"], optional = true }
 
 [dev-dependencies]
 # Arithmetic for an RSA key that rsa doesn't make, in the tests of SIGN-036. rsa
