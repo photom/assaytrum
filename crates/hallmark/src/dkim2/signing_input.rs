@@ -21,7 +21,7 @@ pub(crate) enum OwnField<'a> {
     /// empties (§14.6), with its `s=` tag as ranges into the value of this same field, from the
     /// tag-list parser (HDR-006). A field whose `s=` doesn't decode is invalid (§14.2) and has
     /// no input.
-    Checked { raw: &'a [u8], s: &'a Tag },
+    Checked { raw: &'a [u8], s_tag: &'a Tag },
     /// The field that a signer is creating, whose signature values are still null (§12.8). A
     /// null value is no base64string (§10.9), so the input takes the field as it stands.
     Created(&'a [u8]),
@@ -55,7 +55,7 @@ pub(crate) fn signing_input(
         }
     }
     let written = match *own {
-        OwnField::Checked { raw, s } => match emptied_field(raw, s) {
+        OwnField::Checked { raw, s_tag } => match emptied_field(raw, s_tag) {
             Some(emptied) => write_own(&emptied, output),
             None => false,
         },
@@ -78,18 +78,18 @@ fn write_own(raw: &[u8], output: &mut Vec<u8>) -> bool {
 /// The raw bytes of the checked field `raw` with each message-sig of its `s=` tag deleted. The
 /// selectors, the algorithm names and the `:`, `,` and `|` between them stay (§12.8, §14.6).
 /// The WSP around a deleted value goes with the other WSP when the field is put in form.
-fn emptied_field(raw: &[u8], s: &Tag) -> Option<Vec<u8>> {
+fn emptied_field(raw: &[u8], s_tag: &Tag) -> Option<Vec<u8>> {
     let lines = split(raw).lines;
     let LineKind::Field { value, .. } = &lines.first()?.kind else {
         return None;
     };
     let field_value = raw.get(value.clone())?;
     // The ranges come from parsing this value, folds included, so the name reads `s`.
-    if field_value.get(s.name.clone())? != b"s" {
+    if field_value.get(s_tag.name.clone())? != b"s" {
         return None;
     }
-    let sets = groups::signatures(field_value.get(s.value.clone())?).ok()?;
-    let offset = value.start + s.value.start;
+    let sets = groups::signatures(field_value.get(s_tag.value.clone())?).ok()?;
+    let offset = value.start + s_tag.value.start;
     let mut emptied = Vec::with_capacity(raw.len());
     let mut kept = 0;
     for group in &sets {
@@ -145,8 +145,11 @@ mod tests {
     /// The signing input of the checked field `own` after the given lines of [`SECTION`], as
     /// text.
     fn text(instances: &[usize], signatures: &[usize], own: &[u8]) -> String {
-        let s = s_tag(own);
-        let own = OwnField::Checked { raw: own, s: &s };
+        let tag = s_tag(own);
+        let own = OwnField::Checked {
+            raw: own,
+            s_tag: &tag,
+        };
         let mut output = Vec::new();
         assert!(build([instances, signatures], &own, &mut output));
         String::from_utf8(output).unwrap()
@@ -214,8 +217,8 @@ mod tests {
     #[test]
     fn can_247_a_line_past_the_end_gives_nothing() {
         let raw = line(SECTION, 2);
-        let s = s_tag(raw);
-        let own = OwnField::Checked { raw, s: &s };
+        let tag = s_tag(raw);
+        let own = OwnField::Checked { raw, s_tag: &tag };
         let mut output = b"kept".to_vec();
         assert!(!build([&[3, 9], &[]], &own, &mut output));
         assert_eq!(output, b"kept");
@@ -226,8 +229,8 @@ mod tests {
     #[test]
     fn can_248_an_s_value_that_does_not_decode_gives_nothing() {
         let raw = b"DKIM2-Signature: i=1; m=1; d=void.test; s=sel1:ed25519-sha256:C!CC\r\n";
-        let s = s_tag(raw);
-        let own = OwnField::Checked { raw, s: &s };
+        let tag = s_tag(raw);
+        let own = OwnField::Checked { raw, s_tag: &tag };
         let mut output = b"kept".to_vec();
         assert!(!build([&[3], &[]], &own, &mut output));
         assert_eq!(output, b"kept");

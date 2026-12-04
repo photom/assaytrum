@@ -635,14 +635,14 @@ impl core::fmt::Display for TraceError {
 }
 
 /// Writes a position as the trace writes it, such as `[3,1]`.
-fn write_path(f: &mut core::fmt::Formatter<'_>, path: &[u64]) -> core::fmt::Result {
-    f.write_str("[")?;
+fn write_path(formatter: &mut core::fmt::Formatter<'_>, path: &[u64]) -> core::fmt::Result {
+    formatter.write_str("[")?;
     let mut separator = "";
     for number in path {
-        write!(f, "{separator}{number}")?;
+        write!(formatter, "{separator}{number}")?;
         separator = ",";
     }
-    f.write_str("]")
+    formatter.write_str("]")
 }
 
 impl std::error::Error for TraceError {

@@ -49,6 +49,10 @@ pub enum QuestionType {
     /// TXT records.
     Txt,
     /// A records.
+    #[expect(
+        clippy::min_ident_chars,
+        reason = "RFC 1035 §3.2.2 names the record type A"
+    )]
     A,
     /// AAAA records.
     Aaaa,
@@ -92,6 +96,10 @@ pub enum Record {
     /// §3.3.14).
     Txt(Vec<Vec<u8>>),
     /// An A record.
+    #[expect(
+        clippy::min_ident_chars,
+        reason = "RFC 1035 §3.2.2 names the record type A"
+    )]
     A(Ipv4Addr),
     /// An AAAA record (RFC 3596 §2.2).
     Aaaa(Ipv6Addr),

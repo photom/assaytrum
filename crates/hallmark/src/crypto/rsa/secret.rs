@@ -216,25 +216,36 @@ fn fits(data: &PrivateKeyData<'_>) -> Result<(bool, bool), PrivateKeyError> {
 /// The key of `data` at `width`, whose limit [`fits`] has checked, if its parts agree.
 fn build(data: &PrivateKeyData<'_>, width: PrimeWidth) -> Result<SecretKey, PrivateKeyError> {
     let key = &data.key;
-    // `d`, `p` and `q` move into `rsa`, which zeroes them in the key it builds. When it
-    // refuses them before building one, it drops them without zeroing.
-    let (Some(n), Some(e), Some(d)) = (
+    // The private exponent and the primes move into `rsa`, which zeroes them in the key it
+    // builds. When it refuses them before building one, it drops them without zeroing.
+    let (Some(n), Some(public_exponent), Some(private_exponent)) = (
         uint(key.modulus.as_bytes()),
         uint(key.public_exponent.as_bytes()),
         uint(key.private_exponent.as_bytes()),
     ) else {
         return Err(PrivateKeyError::Parts);
     };
-    let (Some(p), Some(q)) = (uint(key.prime1.as_bytes()), uint(key.prime2.as_bytes())) else {
+    let (Some(prime1), Some(prime2)) = (uint(key.prime1.as_bytes()), uint(key.prime2.as_bytes()))
+    else {
         return Err(PrivateKeyError::Parts);
     };
     // Both constructors check that the primes multiply to the modulus and that the exponents
     // invert each other (RFC 8017 §3.2). The half-width one sets no bound on the public
     // exponent, which `shape` has checked from below.
-    let primes = vec![p, q];
+    let primes = vec![prime1, prime2];
     let built = match width {
-        PrimeWidth::Half => rsa::PrivateKey::from_components_with_large_exponent(n, e, d, primes),
-        PrimeWidth::Modulus => rsa::PrivateKey::from_components_with_wide_primes(n, e, d, primes),
+        PrimeWidth::Half => rsa::PrivateKey::from_components_with_large_exponent(
+            n,
+            public_exponent,
+            private_exponent,
+            primes,
+        ),
+        PrimeWidth::Modulus => rsa::PrivateKey::from_components_with_wide_primes(
+            n,
+            public_exponent,
+            private_exponent,
+            primes,
+        ),
     };
     let Ok(secret) = built else {
         return Err(PrivateKeyError::Parts);
@@ -275,11 +286,11 @@ fn crt_values_agree(secret: &rsa::PrivateKey, data: &PrivateKeyData<'_>) -> bool
     same == [true; 3]
 }
 
-/// Whether `a` and `b` hold the same number, in a time that doesn't depend on it:
+/// Whether `first` and `second` hold the same number, in a time that doesn't depend on it:
 /// `BoxedUint`'s `==` is `ct_eq` in `crypto-bigint`, which `rsa` builds. A direct call to
 /// `ct_eq` would make `crypto-bigint` a dependency of this crate, which ADR 0049 doesn't list.
-fn same_value(a: &BoxedUint, b: &BoxedUint) -> bool {
-    a == b
+fn same_value(first: &BoxedUint, second: &BoxedUint) -> bool {
+    first == second
 }
 
 impl core::fmt::Debug for SecretKey {
@@ -503,30 +514,52 @@ pub(crate) mod tests {
         );
     }
 
-    /// The DER of the RSAPrivateKey with the primes `p` and `q` and the public exponent `e`,
-    /// or `None` if `e` has no inverse. With `wide`, `rsa` checks the key with primes as wide
+    /// The DER of the RSAPrivateKey with the primes `prime1` and `prime2` and the public
+    /// exponent `exponent`, or `None` if `exponent` has no inverse. With `wide`, `rsa` checks the key with primes as wide
     /// as the modulus, which allows an exponent of up to 2^33 - 1 only.
-    fn from_primes(p: &BoxedUint, q: &BoxedUint, e: &BoxedUint, wide: bool) -> Option<Vec<u8>> {
+    fn from_primes(
+        prime1: &BoxedUint,
+        prime2: &BoxedUint,
+        exponent: &BoxedUint,
+        wide: bool,
+    ) -> Option<Vec<u8>> {
         let one = BoxedUint::one();
-        let n = p.concatenating_mul(q);
-        let p1 = p.wrapping_sub(&one);
-        let q1 = q.wrapping_sub(&one);
+        let n = prime1.concatenating_mul(prime2);
+        let p1 = prime1.wrapping_sub(&one);
+        let q1 = prime2.wrapping_sub(&one);
         let phi = NonZero::new(p1.concatenating_mul(&q1)).unwrap();
-        let wide_e = e.clone().try_resize(phi.bits_precision()).unwrap();
-        let d = wide_e.invert_mod(&phi).into_option()?;
-        let e1 = d.rem(&NonZero::new(p1).unwrap());
-        let e2 = d.rem(&NonZero::new(q1).unwrap());
-        let modulus_p = NonZero::new(p.clone()).unwrap();
-        let q_mod_p = q.rem(&modulus_p).try_resize(p.bits_precision()).unwrap();
+        let wide_e = exponent.clone().try_resize(phi.bits_precision()).unwrap();
+        let private_exponent = wide_e.invert_mod(&phi).into_option()?;
+        let e1 = private_exponent.rem(&NonZero::new(p1).unwrap());
+        let e2 = private_exponent.rem(&NonZero::new(q1).unwrap());
+        let modulus_p = NonZero::new(prime1.clone()).unwrap();
+        let q_mod_p = prime2
+            .rem(&modulus_p)
+            .try_resize(prime1.bits_precision())
+            .unwrap();
         let coefficient = q_mod_p.invert_mod(&modulus_p).unwrap();
         if wide {
-            let primes = vec![p.clone(), q.clone()];
-            let (wide_n, wide_d) = (n.clone(), d.clone());
-            rsa::PrivateKey::from_components_with_wide_primes(wide_n, e.clone(), wide_d, primes)
-                .unwrap();
+            let primes = vec![prime1.clone(), prime2.clone()];
+            let (wide_n, wide_d) = (n.clone(), private_exponent.clone());
+            rsa::PrivateKey::from_components_with_wide_primes(
+                wide_n,
+                exponent.clone(),
+                wide_d,
+                primes,
+            )
+            .unwrap();
         }
         let mut owned = vec![vec![0]];
-        for value in [&n, e, &d, p, q, &e1, &e2, &coefficient] {
+        for value in [
+            &n,
+            exponent,
+            &private_exponent,
+            prime1,
+            prime2,
+            &e1,
+            &e2,
+            &coefficient,
+        ] {
             owned.push(value.to_be_bytes_trimmed_vartime().to_vec());
         }
         Some(changed(&owned, 0, &[0]))
@@ -578,8 +611,8 @@ pub(crate) mod tests {
         for der in [multi, after, Vec::new()] {
             assert_eq!(hold(&der).err(), Some(PrivateKeyError::Malformed));
         }
-        let e = BoxedUint::from(65_537_u64);
-        let unbalanced = from_primes(&prime(512, 3), &prime(1536, 4), &e, true).unwrap();
+        let exponent = BoxedUint::from(65_537_u64);
+        let unbalanced = from_primes(&prime(512, 3), &prime(1536, 4), &exponent, true).unwrap();
         assert_eq!(hold(&unbalanced).err(), Some(PrivateKeyError::Primes));
         // Half width reports a wide prime only for a key whose parts agree.
         assert_eq!(
@@ -590,15 +623,15 @@ pub(crate) mod tests {
 
     /// The DER of a 1,024-bit key with the public exponent 2^34 + 1 and balanced primes.
     fn large_exponent() -> Vec<u8> {
-        let e = BoxedUint::from((1_u64 << 34) + 1);
+        let exponent = BoxedUint::from((1_u64 << 34) + 1);
         // The exponent has no inverse when it shares a factor with p - 1 or q - 1, so the test
         // tries seeds until a key fits it, and fails if none of 40 does.
         let mut found = None;
         for seed in 5..45 {
             let generated = rsa::PrivateKey::new(&mut Counter::new(seed), 1024).unwrap();
-            let p = generated.primes()[0].clone().get();
-            let q = generated.primes()[1].clone().get();
-            found = from_primes(&p, &q, &e, false);
+            let prime1 = generated.primes()[0].clone().get();
+            let prime2 = generated.primes()[1].clone().get();
+            found = from_primes(&prime1, &prime2, &exponent, false);
             if found.is_some() {
                 break;
             }
@@ -610,8 +643,8 @@ pub(crate) mod tests {
     /// 768 bits, which neither width holds. The exponent is prime, so it has an inverse unless it
     /// divides p - 1 or q - 1.
     fn unbalanced_large_exponent() -> Vec<u8> {
-        let e = BoxedUint::from((1_u64 << 34) + 25);
-        from_primes(&prime(512, 3), &prime(1536, 4), &e, false).unwrap()
+        let exponent = BoxedUint::from((1_u64 << 34) + 25);
+        from_primes(&prime(512, 3), &prime(1536, 4), &exponent, false).unwrap()
     }
 
     #[test]
@@ -631,8 +664,8 @@ pub(crate) mod tests {
 
     #[test]
     fn sign_038_modulus_width_holds_unbalanced_primes() {
-        let e = BoxedUint::from(65_537_u64);
-        let unbalanced = from_primes(&prime(512, 3), &prime(1536, 4), &e, true).unwrap();
+        let exponent = BoxedUint::from(65_537_u64);
+        let unbalanced = from_primes(&prime(512, 3), &prime(1536, 4), &exponent, true).unwrap();
         let digest: [u8; 32] = Sha256::digest(b"SIGN-038").into();
         for der in [unbalanced, generate(1024, 1)] {
             let secret = hold_at(&der, PrimeWidth::Modulus).unwrap();

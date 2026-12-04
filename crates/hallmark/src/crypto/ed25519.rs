@@ -180,10 +180,10 @@ mod tests {
     /// `signature` with the group order L added to its S, the last 32 octets in little-endian
     /// order (RFC 8032 §5.1.6). S is below L, so the sum fits.
     fn add_l(signature: &[u8]) -> Vec<u8> {
-        let l = hex("edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010");
+        let order = hex("edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010");
         let mut changed = signature.to_vec();
         let mut carry = 0;
-        for (at, octet) in l.iter().enumerate() {
+        for (at, octet) in order.iter().enumerate() {
             let sum = u16::from(changed[32 + at]) + u16::from(*octet) + carry;
             changed[32 + at] = u8::try_from(sum & 0xff).unwrap();
             carry = sum >> 8;
@@ -208,8 +208,11 @@ mod tests {
         y[0] = 2;
         assert_eq!(PublicKey::from_bytes(&y), Err(PublicKeyError::NotAPoint));
         // y = p, which is y = 0 reduced, and y = 1 with the sign bit set when x is 0.
-        let p = hex("edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f");
-        assert_eq!(PublicKey::from_bytes(&p), Err(PublicKeyError::NotAPoint));
+        let field_prime = hex("edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f");
+        assert_eq!(
+            PublicKey::from_bytes(&field_prime),
+            Err(PublicKeyError::NotAPoint)
+        );
         let mut x_zero = [0; KEY_LEN];
         x_zero[0] = 1;
         x_zero[31] = 0x80;

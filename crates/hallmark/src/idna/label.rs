@@ -59,19 +59,19 @@ pub(crate) fn check(label: &[char]) -> Result<(), Broken> {
     {
         return Err(Broken::LeadingCombiningMark(*first));
     }
-    for c in label {
-        if derived(*c) == Derived::Disallowed {
-            return Err(Broken::Disallowed(*c));
+    for character in label {
+        if derived(*character) == Derived::Disallowed {
+            return Err(Broken::Disallowed(*character));
         }
     }
-    for c in label {
-        if derived(*c) == Derived::Unassigned {
-            return Err(Broken::Unassigned(*c));
+    for character in label {
+        if derived(*character) == Derived::Unassigned {
+            return Err(Broken::Unassigned(*character));
         }
     }
-    for (at, c) in label.iter().enumerate() {
-        if derived(*c) == Derived::ContextJ && !contextj_holds(label, at) {
-            return Err(Broken::ContextJ(*c));
+    for (at, character) in label.iter().enumerate() {
+        if derived(*character) == Derived::ContextJ && !contextj_holds(label, at) {
+            return Err(Broken::ContextJ(*character));
         }
     }
     check_contexto(label)
@@ -81,8 +81,8 @@ pub(crate) fn check(label: &[char]) -> Result<(), Broken> {
 /// §1.4). A domain name with an RTL label is a Bidi domain name, each of whose labels the Bidi
 /// Rule applies to.
 pub(crate) fn is_rtl(label: &[char]) -> bool {
-    for c in label {
-        let class = bidi_class(*c);
+    for character in label {
+        let class = bidi_class(*character);
         if matches!(class, Bidi::Right | Bidi::ArabicLetter | Bidi::ArabicNumber) {
             return true;
         }
@@ -95,7 +95,7 @@ pub(crate) fn is_rtl(label: &[char]) -> bool {
 pub(crate) fn check_bidi(label: &[char]) -> Result<(), Broken> {
     // Condition 1: the first code point decides whether the label is RTL or LTR.
     let rtl = match label.first() {
-        Some(c) => match bidi_class(*c) {
+        Some(character) => match bidi_class(*character) {
             Bidi::Left => false,
             Bidi::Right | Bidi::ArabicLetter => true,
             _ => return Err(Broken::Bidi),
@@ -106,8 +106,8 @@ pub(crate) fn check_bidi(label: &[char]) -> Result<(), Broken> {
     // The class of the last code point that isn't NSM, for conditions 3 and 6. The first code
     // point isn't NSM, so the label always has one.
     let mut last = Bidi::Left;
-    for c in label {
-        let class = bidi_class(*c);
+    for character in label {
+        let class = bidi_class(*character);
         if !allowed(class, rtl) {
             return Err(Broken::Bidi);
         }
@@ -156,8 +156,8 @@ fn allowed(class: Bidi, rtl: bool) -> bool {
 /// CONTEXTO code point.
 fn check_contexto(label: &[char]) -> Result<(), Broken> {
     let mut first = None;
-    for (at, c) in label.iter().enumerate() {
-        if derived(*c) == Derived::ContextO {
+    for (at, character) in label.iter().enumerate() {
+        if derived(*character) == Derived::ContextO {
             first = Some(at);
             break;
         }
@@ -166,9 +166,9 @@ fn check_contexto(label: &[char]) -> Result<(), Broken> {
         return Ok(());
     };
     let whole = Whole::of(label);
-    for (at, c) in label.iter().enumerate().skip(first) {
-        if derived(*c) == Derived::ContextO && !contexto_holds(label, at, &whole) {
-            return Err(Broken::ContextO(*c));
+    for (at, character) in label.iter().enumerate().skip(first) {
+        if derived(*character) == Derived::ContextO && !contexto_holds(label, at, &whole) {
+            return Err(Broken::ContextO(*character));
         }
     }
     Ok(())
@@ -195,13 +195,13 @@ impl Whole {
             arabic_indic: false,
             extended_arabic_indic: false,
         };
-        for c in label {
+        for character in label {
             whole.japanese |= matches!(
-                script(*c),
+                script(*character),
                 Script::Hiragana | Script::Katakana | Script::Han
             );
-            whole.arabic_indic |= matches!(c, '\u{660}'..='\u{669}');
-            whole.extended_arabic_indic |= matches!(c, '\u{6F0}'..='\u{6F9}');
+            whole.arabic_indic |= matches!(character, '\u{660}'..='\u{669}');
+            whole.extended_arabic_indic |= matches!(character, '\u{6F0}'..='\u{6F9}');
         }
         whole
     }
@@ -220,8 +220,10 @@ fn contexto_holds(label: &[char], at: usize, whole: &Whole) -> bool {
     let after = label.get(at + 1);
     match label.get(at) {
         Some('\u{B7}') => before == Some(&'l') && after == Some(&'l'),
-        Some('\u{375}') => matches!(after, Some(c) if script(*c) == Script::Greek),
-        Some('\u{5F3}' | '\u{5F4}') => matches!(before, Some(c) if script(*c) == Script::Hebrew),
+        Some('\u{375}') => matches!(after, Some(character) if script(*character) == Script::Greek),
+        Some('\u{5F3}' | '\u{5F4}') => {
+            matches!(before, Some(character) if script(*character) == Script::Hebrew)
+        }
         Some('\u{30FB}') => whole.japanese,
         Some('\u{660}'..='\u{669}') => !whole.extended_arabic_indic,
         Some('\u{6F0}'..='\u{6F9}') => !whole.arabic_indic,
@@ -257,8 +259,8 @@ fn contextj_holds(label: &[char], at: usize) -> bool {
 
 /// The joining type of the first code point of `chars` that isn't transparent, if one is.
 fn first_not_transparent<'a>(chars: impl Iterator<Item = &'a char>) -> Option<Joining> {
-    for c in chars {
-        let joining = joining_type(*c);
+    for character in chars {
+        let joining = joining_type(*character);
         if joining != Joining::Transparent {
             return Some(joining);
         }

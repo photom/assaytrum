@@ -15,23 +15,23 @@ const N_COUNT: u32 = V_COUNT * T_COUNT;
 const S_COUNT: u32 = L_COUNT * N_COUNT;
 
 impl Ucd {
-    /// Whether `c` is in the category Unstable (B) of RFC 5892 §2.2:
+    /// Whether `character` is in the category Unstable (B) of RFC 5892 §2.2:
     /// toNFKC(toCaseFold(toNFKC(cp))) != cp.
     #[must_use]
-    pub fn unstable(&self, c: char) -> bool {
-        let once = self.nfkc(&[c]);
+    pub fn unstable(&self, character: char) -> bool {
+        let once = self.nfkc(&[character]);
         let folded = self.case_fold(&once);
-        self.nfkc(&folded) != [c]
+        self.nfkc(&folded) != [character]
     }
 
     /// toCaseFold (Unicode §3.13), with the full foldings of `CaseFolding.txt`.
     #[must_use]
     pub fn case_fold(&self, input: &[char]) -> Vec<char> {
         let mut output = Vec::with_capacity(input.len());
-        for c in input {
-            match self.folding.get(c) {
+        for character in input {
+            match self.folding.get(character) {
                 Some(folded) => output.extend_from_slice(folded),
-                None => output.push(*c),
+                None => output.push(*character),
             }
         }
         output
@@ -54,17 +54,17 @@ impl Ucd {
     /// toNFKC when `compatibility` holds, and toNFC otherwise.
     fn normalize(&self, input: &[char], compatibility: bool) -> Vec<char> {
         let mut decomposed = Vec::with_capacity(input.len());
-        for c in input {
-            self.decompose(*c, compatibility, &mut decomposed);
+        for character in input {
+            self.decompose(*character, compatibility, &mut decomposed);
         }
         self.reorder(&mut decomposed);
         self.compose(&decomposed)
     }
 
-    /// Appends the full decomposition of `c`, compatibility or canonical, which applies every
+    /// Appends the full decomposition of `character`, compatibility or canonical, which applies every
     /// such mapping again to its result, and decomposes Hangul syllables (Unicode §3.12).
-    fn decompose(&self, c: char, compatibility: bool, output: &mut Vec<char>) {
-        if let Some(index) = u32::from(c).checked_sub(S_BASE)
+    fn decompose(&self, character: char, compatibility: bool, output: &mut Vec<char>) {
+        if let Some(index) = u32::from(character).checked_sub(S_BASE)
             && index < S_COUNT
         {
             push_code(output, L_BASE + index / N_COUNT);
@@ -79,13 +79,13 @@ impl Ucd {
         } else {
             &self.canonical
         };
-        match mappings.get(&c) {
+        match mappings.get(&character) {
             Some(parts) => {
                 for part in parts {
                     self.decompose(*part, compatibility, output);
                 }
             }
-            None => output.push(c),
+            None => output.push(character),
         }
     }
 
@@ -112,14 +112,14 @@ impl Ucd {
         let mut starter = None;
         // The combining class of the last code point in `output`.
         let mut last_class = 0;
-        for c in chars {
-            let class = self.class(*c);
+        for character in chars {
+            let class = self.class(*character);
             // Not blocked: next to the starter, or after code points of lower classes only,
             // which the canonical ordering puts in ascending order.
             if let Some(at) = starter
                 && (at + 1 == output.len() || (last_class != 0 && last_class < class))
                 && let Some(base) = output.get_mut(at)
-                && let Some(composite) = self.composite(*base, *c)
+                && let Some(composite) = self.composite(*base, *character)
             {
                 *base = composite;
                 continue;
@@ -127,36 +127,38 @@ impl Ucd {
             if class == 0 {
                 starter = Some(output.len());
             }
-            output.push(*c);
+            output.push(*character);
             last_class = class;
         }
         output
     }
 
-    /// The primary composite of `base` and `c`: a Hangul syllable (Unicode §3.12) or a pair of
+    /// The primary composite of `base` and `character`: a Hangul syllable (Unicode §3.12) or a pair of
     /// `compositions`.
-    fn composite(&self, base: char, c: char) -> Option<char> {
-        let (base_code, code) = (u32::from(base), u32::from(c));
-        if let (Some(l), Some(v)) = (base_code.checked_sub(L_BASE), code.checked_sub(V_BASE))
-            && l < L_COUNT
-            && v < V_COUNT
+    fn composite(&self, base: char, character: char) -> Option<char> {
+        let (base_code, code) = (u32::from(base), u32::from(character));
+        if let (Some(l_index), Some(v_index)) =
+            (base_code.checked_sub(L_BASE), code.checked_sub(V_BASE))
+            && l_index < L_COUNT
+            && v_index < V_COUNT
         {
-            return char::from_u32(S_BASE + (l * V_COUNT + v) * T_COUNT);
+            return char::from_u32(S_BASE + (l_index * V_COUNT + v_index) * T_COUNT);
         }
-        if let (Some(s), Some(t)) = (base_code.checked_sub(S_BASE), code.checked_sub(T_BASE))
-            && s < S_COUNT
-            && s.is_multiple_of(T_COUNT)
-            && t > 0
-            && t < T_COUNT
+        if let (Some(s_index), Some(t_index)) =
+            (base_code.checked_sub(S_BASE), code.checked_sub(T_BASE))
+            && s_index < S_COUNT
+            && s_index.is_multiple_of(T_COUNT)
+            && t_index > 0
+            && t_index < T_COUNT
         {
-            return char::from_u32(base_code + t);
+            return char::from_u32(base_code + t_index);
         }
-        self.compositions.get(&(base, c)).copied()
+        self.compositions.get(&(base, character)).copied()
     }
 
-    /// The Canonical_Combining_Class of `c`, 0 unless `UnicodeData.txt` gives another.
-    pub(crate) fn class(&self, c: char) -> u8 {
-        match self.combining.get(&c) {
+    /// The Canonical_Combining_Class of `character`, 0 unless `UnicodeData.txt` gives another.
+    pub(crate) fn class(&self, character: char) -> u8 {
+        match self.combining.get(&character) {
             Some(class) => *class,
             None => 0,
         }
@@ -165,8 +167,8 @@ impl Ucd {
 
 /// Appends the code point `code`, which the Hangul arithmetic keeps within U+1100..U+11FF.
 fn push_code(output: &mut Vec<char>, code: u32) {
-    if let Some(c) = char::from_u32(code) {
-        output.push(c);
+    if let Some(character) = char::from_u32(code) {
+        output.push(character);
     }
 }
 
@@ -219,9 +221,14 @@ mod tests {
             }
         }
         assert!(listed.len() > 10_000, "{}", listed.len());
-        for c in '\0'..=char::MAX {
-            if !listed.contains(&c) {
-                assert_eq!(ucd.nfkc(&[c]), [c], "U+{:04X}", u32::from(c));
+        for character in '\0'..=char::MAX {
+            if !listed.contains(&character) {
+                assert_eq!(
+                    ucd.nfkc(&[character]),
+                    [character],
+                    "U+{:04X}",
+                    u32::from(character)
+                );
             }
         }
     }
@@ -256,9 +263,14 @@ mod tests {
                 assert_eq!(ucd.nfc(source), columns[3], "{line}");
             }
         }
-        for c in '\0'..=char::MAX {
-            if !listed.contains(&c) {
-                assert_eq!(ucd.nfc(&[c]), [c], "U+{:04X}", u32::from(c));
+        for character in '\0'..=char::MAX {
+            if !listed.contains(&character) {
+                assert_eq!(
+                    ucd.nfc(&[character]),
+                    [character],
+                    "U+{:04X}",
+                    u32::from(character)
+                );
             }
         }
     }
@@ -267,11 +279,11 @@ mod tests {
     #[test]
     fn dom_029_the_unstable_category() {
         let ucd = Ucd::load(&dir()).unwrap();
-        for c in ['\u{61}', '\u{E5}'] {
-            assert!(!ucd.unstable(c), "U+{:04X}", u32::from(c));
+        for character in ['\u{61}', '\u{E5}'] {
+            assert!(!ucd.unstable(character), "U+{:04X}", u32::from(character));
         }
-        for c in ['\u{41}', '\u{C5}', '\u{DF}', '\u{2126}', '\u{FB01}'] {
-            assert!(ucd.unstable(c), "U+{:04X}", u32::from(c));
+        for character in ['\u{41}', '\u{C5}', '\u{DF}', '\u{2126}', '\u{FB01}'] {
+            assert!(ucd.unstable(character), "U+{:04X}", u32::from(character));
         }
     }
 

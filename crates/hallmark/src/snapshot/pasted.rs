@@ -580,8 +580,8 @@ mod tests {
     #[test]
     fn res_038_lines_with_comments_ttls_and_classes() {
         let text = "; the zone\r\n\r\nvoid.test. 300 IN A 192.0.2.1\r\nvoid.test. IN 300 AAAA 2001:db8::1 ; v6\r\nvoid.test. AAAA 2001:db8::1\r\nvoid.test. MX 0 .\r\nVOID.test. TXT v=spf1 -all\r\n1.2.0.192.in-addr.arpa. PTR void.test.\r\n1.2.0.192.in-addr.arpa. PTR VOID.test.\r\n";
-        let a = Answer::Records(vec![Record::A(Ipv4Addr::new(192, 0, 2, 1))]);
-        assert_eq!(ask(text, QuestionType::A, "void.test"), a);
+        let a_records = Answer::Records(vec![Record::A(Ipv4Addr::new(192, 0, 2, 1))]);
+        assert_eq!(ask(text, QuestionType::A, "void.test"), a_records);
         let v6 = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1);
         let aaaa = Answer::Records(vec![Record::Aaaa(v6)]);
         assert_eq!(ask(text, QuestionType::Aaaa, "void.test"), aaaa);

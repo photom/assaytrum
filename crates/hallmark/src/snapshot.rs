@@ -71,9 +71,16 @@ enum StoredResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum StoredRecord {
     Txt(Vec<Data>),
+    #[expect(
+        clippy::min_ident_chars,
+        reason = "RFC 1035 §3.2.2 names the record type A"
+    )]
     A(Ipv4Addr),
     Aaaa(Ipv6Addr),
-    Mx { preference: u16, exchange: Data },
+    Mx {
+        preference: u16,
+        exchange: Data,
+    },
     Ptr(Data),
 }
 
@@ -618,16 +625,22 @@ impl core::fmt::Display for DocumentError {
 }
 
 /// Writes the rule, the offset and the input of a parse error (PAR-001).
-fn write_parse_error(f: &mut core::fmt::Formatter<'_>, error: &ParseError) -> core::fmt::Result {
+fn write_parse_error(
+    formatter: &mut core::fmt::Formatter<'_>,
+    error: &ParseError,
+) -> core::fmt::Result {
     let ParseError {
         rule,
         offset,
         input,
         limit,
     } = error;
-    write!(f, "the {input} breaks the rule {rule} at offset {offset}")?;
+    write!(
+        formatter,
+        "the {input} breaks the rule {rule} at offset {offset}"
+    )?;
     match limit {
-        Some(limit) => write!(f, ", where it reached {}", limit.name()),
+        Some(limit) => write!(formatter, ", where it reached {}", limit.name()),
         None => Ok(()),
     }
 }
@@ -1516,11 +1529,11 @@ mod tests {
             limit: None,
         });
         assert_eq!(read(b" []"), Err(not_object));
-        let v = DocumentError::MemberInvalid {
+        let version = DocumentError::MemberInvalid {
             member: "v".to_owned(),
         };
-        assert_eq!(read(br#"{"type":"snapshot"}"#), Err(v.clone()));
-        assert_eq!(read(br#"{"v":[1],"type":"snapshot"}"#), Err(v));
+        assert_eq!(read(br#"{"type":"snapshot"}"#), Err(version.clone()));
+        assert_eq!(read(br#"{"v":[1],"type":"snapshot"}"#), Err(version));
         let kind = DocumentError::MemberInvalid {
             member: "type".to_owned(),
         };
@@ -1635,10 +1648,10 @@ mod tests {
             (parsed.answers[0].record_type, &parsed.answers[0].result),
             (QuestionType::Ptr, &ptr)
         );
-        let a = StoredResult::Records(vec![StoredRecord::A("192.0.2.1".parse().unwrap())]);
+        let a_records = StoredResult::Records(vec![StoredRecord::A("192.0.2.1".parse().unwrap())]);
         assert_eq!(
             (parsed.answers[1].record_type, &parsed.answers[1].result),
-            (QuestionType::A, &a)
+            (QuestionType::A, &a_records)
         );
         let aaaa = StoredResult::Records(vec![StoredRecord::Aaaa("2001:db8::1".parse().unwrap())]);
         assert_eq!(
@@ -1702,15 +1715,21 @@ mod tests {
     /// only the case of a letter differs (API-907).
     #[test]
     fn api_907_answers_in_order_once_each() {
-        let b = answer("TXT", "b.void.test", r#""result":"nodata""#);
-        let a = answer("TXT", "a.void.test", r#""result":"nodata""#);
-        assert_eq!(snapshot(&format!("{b},{a}"), ""), Err(DocumentError::Order));
-        assert_eq!(snapshot(&format!("{a},{a}"), ""), Err(DocumentError::Order));
-        let b = format!(
+        let b_answer = answer("TXT", "b.void.test", r#""result":"nodata""#);
+        let a_answer = answer("TXT", "a.void.test", r#""result":"nodata""#);
+        assert_eq!(
+            snapshot(&format!("{b_answer},{a_answer}"), ""),
+            Err(DocumentError::Order)
+        );
+        assert_eq!(
+            snapshot(&format!("{a_answer},{a_answer}"), ""),
+            Err(DocumentError::Order)
+        );
+        let b_answer = format!(
             r#"{{"name":{},"result":"unavailable"}}"#,
             json("b.void.test")
         );
-        let a = format!(
+        let a_answer = format!(
             r#"{{"name":{},"result":"unavailable"}}"#,
             json("a.void.test")
         );
@@ -1718,9 +1737,12 @@ mod tests {
             r#"{{"name":{},"result":"unavailable"}}"#,
             json("A.void.test")
         );
-        assert_eq!(snapshot("", &format!("{b},{a}")), Err(DocumentError::Order));
         assert_eq!(
-            snapshot("", &format!("{upper},{a}")),
+            snapshot("", &format!("{b_answer},{a_answer}")),
+            Err(DocumentError::Order)
+        );
+        assert_eq!(
+            snapshot("", &format!("{upper},{a_answer}")),
             Err(DocumentError::Order)
         );
     }
@@ -1847,8 +1869,8 @@ mod tests {
             ask(&resolver, QuestionType::Ptr, "3.2.0.192.in-addr.arpa"),
             ptr
         );
-        let a = Answer::Records(vec![Record::A("192.0.2.1".parse().unwrap())]);
-        assert_eq!(ask(&resolver, QuestionType::A, "A.VOID.TEST"), a);
+        let a_records = Answer::Records(vec![Record::A("192.0.2.1".parse().unwrap())]);
+        assert_eq!(ask(&resolver, QuestionType::A, "A.VOID.TEST"), a_records);
         let aaaa = Answer::Records(vec![Record::Aaaa("2001:db8::1".parse().unwrap())]);
         assert_eq!(ask(&resolver, QuestionType::Aaaa, "a.void.test"), aaaa);
         let mx = Answer::Records(vec![Record::Mx {

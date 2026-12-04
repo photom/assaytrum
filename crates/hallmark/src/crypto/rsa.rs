@@ -149,10 +149,10 @@ impl PublicKey {
     /// sizes first.
     pub(crate) fn new(data: &KeyData<'_>) -> Option<Self> {
         let n = uint(data.modulus)?;
-        let e = uint(data.exponent)?;
+        let exponent = uint(data.exponent)?;
         // `KeyData` holds an odd modulus and an odd exponent from 3 below it, the checks that
         // `new_unchecked` leaves out besides the sizes.
-        Some(Self(rsa::PublicKey::new_unchecked(n, e)))
+        Some(Self(rsa::PublicKey::new_unchecked(n, exponent)))
     }
 
     /// Whether `signature` is this key's RSASSA-PKCS1-v1_5 signature of the SHA-256 `digest`

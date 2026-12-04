@@ -22,11 +22,11 @@ const HEADER: [&str; 45] = [
     "/// The Unicode version of the table (ADR 0055).",
     "pub(crate) const UNICODE_VERSION: &str = \"{VERSION}\";",
     "",
-    "const P: Derived = Derived::Pvalid;",
-    "const J: Derived = Derived::ContextJ;",
-    "const O: Derived = Derived::ContextO;",
-    "const D: Derived = Derived::Disallowed;",
-    "const U: Derived = Derived::Unassigned;",
+    "const DP: Derived = Derived::Pvalid;",
+    "const DJ: Derived = Derived::ContextJ;",
+    "const DO: Derived = Derived::ContextO;",
+    "const DD: Derived = Derived::Disallowed;",
+    "const DU: Derived = Derived::Unassigned;",
     "",
     "const JL: Joining = Joining::Left;",
     "const JD: Joining = Joining::Dual;",
@@ -168,7 +168,7 @@ impl Ucd {
         for code in 0..=0x10_FFFF {
             let value = self.derived(code);
             if last != Some(value) {
-                runs.push(format!("(0x{code:06X}, {}),", letter(value)));
+                runs.push(format!("(0x{code:06X}, {}),", name(value)));
                 last = Some(value);
             }
         }
@@ -194,7 +194,7 @@ impl Ucd {
         let mut last = None;
         for code in 0..=0x10_FFFF {
             let class = match char::from_u32(code) {
-                Some(c) => self.class(c),
+                Some(character) => self.class(character),
                 None => 0,
             };
             if last != Some(class) {
@@ -211,8 +211,8 @@ impl Ucd {
     /// point, as entries of the table.
     fn decomposition_entries(&self) -> [Vec<String>; 4] {
         let [mut pair_codes, mut pairs, mut single_codes, mut singles] = [const { Vec::new() }; 4];
-        for (c, mapping) in &self.canonical {
-            let code = u32::from(*c);
+        for (character, mapping) in &self.canonical {
+            let code = u32::from(*character);
             match mapping.as_slice() {
                 [first, second] => {
                     let (first, second) = (u32::from(*first), u32::from(*second));
@@ -320,13 +320,13 @@ fn push_array(
 }
 
 /// The name of `value` in the table.
-fn letter(value: Derived) -> char {
+fn name(value: Derived) -> &'static str {
     match value {
-        Derived::Pvalid => 'P',
-        Derived::ContextJ => 'J',
-        Derived::ContextO => 'O',
-        Derived::Disallowed => 'D',
-        Derived::Unassigned => 'U',
+        Derived::Pvalid => "DP",
+        Derived::ContextJ => "DJ",
+        Derived::ContextO => "DO",
+        Derived::Disallowed => "DD",
+        Derived::Unassigned => "DU",
     }
 }
 

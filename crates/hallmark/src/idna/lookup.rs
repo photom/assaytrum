@@ -132,8 +132,8 @@ fn a_label(lowered: &str) -> Option<Vec<char>> {
     let punycode = lowered.get(ACE_PREFIX.len()..)?;
     let decoded = decode(punycode.as_bytes()).ok()?;
     let mut non_ascii = false;
-    for c in &decoded {
-        non_ascii |= !c.is_ascii();
+    for character in &decoded {
+        non_ascii |= !character.is_ascii();
     }
     let mut encoded = Vec::new();
     encode(&decoded, &mut encoded).ok()?;

@@ -32,9 +32,9 @@ pub(crate) enum Derived {
     Unassigned,
 }
 
-/// The derived property value of `c`: the value of the last run that starts at or before it.
-pub(crate) fn derived(c: char) -> Derived {
-    let code = u32::from(c);
+/// The derived property value of `character`: the value of the last run that starts at or before it.
+pub(crate) fn derived(character: char) -> Derived {
+    let code = u32::from(character);
     let [(_, first), later @ ..] = &RUNS;
     // The runs are in ascending order, so a binary search finds `low`, the number of the later
     // runs that start at or before `code`. The first run starts at U+0000 and holds the rest.
@@ -126,9 +126,9 @@ pub(crate) enum Decomposition {
     Two(char, char),
 }
 
-/// The Canonical_Combining_Class of `c` (UAX #44 §5.7.4), from the run of classes that holds it.
-pub(crate) fn combining_class(c: char) -> u8 {
-    let index = match CLASS_STARTS.binary_search(&u32::from(c)) {
+/// The Canonical_Combining_Class of `character` (UAX #44 §5.7.4), from the run of classes that holds it.
+pub(crate) fn combining_class(character: char) -> u8 {
+    let index = match CLASS_STARTS.binary_search(&u32::from(character)) {
         Ok(index) => index,
         // The first run starts at U+0000, so a code point between two starts is in the run
         // before.
@@ -141,11 +141,11 @@ pub(crate) fn combining_class(c: char) -> u8 {
     }
 }
 
-/// The canonical decomposition of `c` one level deep, if it has one. Hangul syllables
+/// The canonical decomposition of `character` one level deep, if it has one. Hangul syllables
 /// decompose by arithmetic instead (Unicode §3.12). Each key array shares its length with its
 /// value array, so a code point found in `PAIR_CODES` or `SINGLE_CODES` has its decomposition.
-pub(crate) fn canonical_decomposition(c: char) -> Option<Decomposition> {
-    let code = u32::from(c);
+pub(crate) fn canonical_decomposition(character: char) -> Option<Decomposition> {
+    let code = u32::from(character);
     if let Ok(index) = PAIR_CODES.binary_search(&code)
         && let Some((first, second)) = PAIRS.get(index)
         && let (Some(first), Some(second)) = (char::from_u32(*first), char::from_u32(*second))
@@ -170,9 +170,9 @@ pub(crate) fn primary_composite(first: char, second: char) -> Option<char> {
     char::from_u32(*COMPOSITES.get(index)?)
 }
 
-/// The Joining_Type of `c`, from the run of joining types that holds it.
-pub(crate) fn joining_type(c: char) -> Joining {
-    let index = match JOINING_STARTS.binary_search(&u32::from(c)) {
+/// The Joining_Type of `character`, from the run of joining types that holds it.
+pub(crate) fn joining_type(character: char) -> Joining {
+    let index = match JOINING_STARTS.binary_search(&u32::from(character)) {
         Ok(index) => index,
         // The first run starts at U+0000, so a code point between two starts is in the run
         // before.
@@ -186,9 +186,9 @@ pub(crate) fn joining_type(c: char) -> Joining {
     }
 }
 
-/// The Script of `c`, from the run of scripts that holds it.
-pub(crate) fn script(c: char) -> Script {
-    let index = match SCRIPT_STARTS.binary_search(&u32::from(c)) {
+/// The Script of `character`, from the run of scripts that holds it.
+pub(crate) fn script(character: char) -> Script {
+    let index = match SCRIPT_STARTS.binary_search(&u32::from(character)) {
         Ok(index) => index,
         // The first run starts at U+0000, so a code point between two starts is in the run
         // before.
@@ -202,9 +202,9 @@ pub(crate) fn script(c: char) -> Script {
     }
 }
 
-/// The Bidi_Class of `c`, from the run of classes that holds it.
-pub(crate) fn bidi_class(c: char) -> Bidi {
-    let index = match BIDI_STARTS.binary_search(&u32::from(c)) {
+/// The Bidi_Class of `character`, from the run of classes that holds it.
+pub(crate) fn bidi_class(character: char) -> Bidi {
+    let index = match BIDI_STARTS.binary_search(&u32::from(character)) {
         Ok(index) => index,
         // The first run starts at U+0000, so a code point between two starts is in the run
         // before.
@@ -217,9 +217,9 @@ pub(crate) fn bidi_class(c: char) -> Bidi {
     }
 }
 
-/// Whether `c` is a combining mark: its General_Category is Mn, Mc or Me (UAX #44 §5.7.1).
-pub(crate) fn combining_mark(c: char) -> bool {
-    let code = u32::from(c);
+/// Whether `character` is a combining mark: its General_Category is Mn, Mc or Me (UAX #44 §5.7.1).
+pub(crate) fn combining_mark(character: char) -> bool {
+    let code = u32::from(character);
     // The ranges are in ascending order and don't touch, so a binary search finds the one that
     // could hold `code`.
     let (mut low, mut high) = (0, MARKS.len());
@@ -263,19 +263,19 @@ mod tests {
             ('\u{E0000}', Derived::Unassigned),
             ('\u{10FFFF}', Derived::Disallowed),
         ];
-        for (c, value) in expected {
-            assert_eq!(derived(c), value, "U+{:04X}", u32::from(c));
+        for (character, value) in expected {
+            assert_eq!(derived(character), value, "U+{:04X}", u32::from(character));
         }
         // Every code point gets the value of the run that holds it.
         let mut run = 0;
-        for c in '\0'..=char::MAX {
-            let code = u32::from(c);
+        for character in '\0'..=char::MAX {
+            let code = u32::from(character);
             if let Some((start, _)) = tables::RUNS.get(run + 1)
                 && *start <= code
             {
                 run += 1;
             }
-            assert_eq!(derived(c), tables::RUNS[run].1, "U+{code:04X}");
+            assert_eq!(derived(character), tables::RUNS[run].1, "U+{code:04X}");
         }
     }
 
@@ -290,16 +290,16 @@ mod tests {
             '\u{1D165}',
             '\u{E01EF}',
         ];
-        for c in marks {
-            assert!(combining_mark(c), "U+{:04X}", u32::from(c));
+        for character in marks {
+            assert!(combining_mark(character), "U+{:04X}", u32::from(character));
         }
-        for c in ['\u{41}', '\u{2FF}', '\u{370}', '\u{E01F0}'] {
-            assert!(!combining_mark(c), "U+{:04X}", u32::from(c));
+        for character in ['\u{41}', '\u{2FF}', '\u{370}', '\u{E01F0}'] {
+            assert!(!combining_mark(character), "U+{:04X}", u32::from(character));
         }
         // The lookup agrees with the ranges of the table at every code point.
         let mut range = 0;
-        for c in '\0'..=char::MAX {
-            let code = u32::from(c);
+        for character in '\0'..=char::MAX {
+            let code = u32::from(character);
             if let Some((_, last)) = tables::MARKS.get(range)
                 && *last < code
             {
@@ -309,7 +309,7 @@ mod tests {
                 Some((first, last)) => *first <= code && code <= *last,
                 None => false,
             };
-            assert_eq!(combining_mark(c), held, "U+{code:04X}");
+            assert_eq!(combining_mark(character), held, "U+{code:04X}");
         }
     }
 
@@ -326,8 +326,13 @@ mod tests {
             ('\u{1D165}', 216),
             ('\u{10FFFF}', 0),
         ];
-        for (c, class) in classes {
-            assert_eq!(combining_class(c), class, "U+{:04X}", u32::from(c));
+        for (character, class) in classes {
+            assert_eq!(
+                combining_class(character),
+                class,
+                "U+{:04X}",
+                u32::from(character)
+            );
         }
         let decompositions = [
             ('\u{C5}', Some(Decomposition::Two('A', '\u{30A}'))),
@@ -338,12 +343,12 @@ mod tests {
             ('\u{AC00}', None),
             ('A', None),
         ];
-        for (c, decomposition) in decompositions {
+        for (character, decomposition) in decompositions {
             assert_eq!(
-                canonical_decomposition(c),
+                canonical_decomposition(character),
                 decomposition,
                 "U+{:04X}",
-                u32::from(c)
+                u32::from(character)
             );
         }
         assert_eq!(primary_composite('A', '\u{30A}'), Some('\u{C5}'));
@@ -367,8 +372,13 @@ mod tests {
             ('\u{640}', Joining::Other),
             ('A', Joining::Other),
         ];
-        for (c, joining) in expected {
-            assert_eq!(joining_type(c), joining, "U+{:04X}", u32::from(c));
+        for (character, joining) in expected {
+            assert_eq!(
+                joining_type(character),
+                joining,
+                "U+{:04X}",
+                u32::from(character)
+            );
         }
     }
 
@@ -387,8 +397,8 @@ mod tests {
             ('\u{30FB}', Script::Other),
             ('a', Script::Other),
         ];
-        for (c, value) in expected {
-            assert_eq!(script(c), value, "U+{:04X}", u32::from(c));
+        for (character, value) in expected {
+            assert_eq!(script(character), value, "U+{:04X}", u32::from(character));
         }
     }
 
@@ -413,8 +423,13 @@ mod tests {
             ('\u{202E}', Bidi::Other),
             ('\u{E0000}', Bidi::BoundaryNeutral),
         ];
-        for (c, class) in expected {
-            assert_eq!(bidi_class(c), class, "U+{:04X}", u32::from(c));
+        for (character, class) in expected {
+            assert_eq!(
+                bidi_class(character),
+                class,
+                "U+{:04X}",
+                u32::from(character)
+            );
         }
     }
 }

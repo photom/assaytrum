@@ -22,7 +22,7 @@ pub(crate) struct Signature<'a> {
     /// The names of its `h=` tag, in order.
     pub(crate) names: &'a [&'a [u8]],
     /// Its `b=` tag, as ranges into the field value, from the tag-list parser (HDR-006).
-    pub(crate) b: &'a Tag,
+    pub(crate) b_tag: &'a Tag,
     /// The header canonicalization of its `c=` tag (RFC 6376 §3.4).
     pub(crate) header: Algorithm,
 }
@@ -75,7 +75,7 @@ pub(crate) fn hash_input(
         }
         picks.push(pick);
     }
-    let emptied = emptied_field(input, lines.get(signature.line)?, signature.b)?;
+    let emptied = emptied_field(input, lines.get(signature.line)?, signature.b_tag)?;
     let emptied_lines = split(&emptied).lines;
     let mut signature_form = Vec::new();
     if !write_field(&emptied, emptied_lines.first()?, mode, &mut signature_form) {
@@ -120,22 +120,22 @@ fn picked_line(lines: &[HeaderLine], own: usize, pick: Pick) -> Option<&HeaderLi
 /// space around that value deleted (RFC 6376 §3.7). The deletion runs from the octet after the
 /// equals sign over the value and the FWS after it, up to the semicolon or the end of the field
 /// value. A bare CR or LF is no white space (HDR-012), so it stays.
-fn emptied_field(input: &[u8], line: &HeaderLine, b: &Tag) -> Option<Vec<u8>> {
+fn emptied_field(input: &[u8], line: &HeaderLine, b_tag: &Tag) -> Option<Vec<u8>> {
     let LineKind::Field { value, .. } = &line.kind else {
         return None;
     };
     let field_value = input.get(value.clone())?;
     // The ranges come from parsing this value, folds included, so the name reads `b`.
-    if field_value.get(b.name.clone())? != b"b" {
+    if field_value.get(b_tag.name.clone())? != b"b" {
         return None;
     }
     // Only FWS comes between the tag name and the equals sign (RFC 6376 §3.2).
-    let mut start = b.name.end;
+    let mut start = b_tag.name.end;
     while *field_value.get(start)? != b'=' {
         start += 1;
     }
     start += 1;
-    let mut end = b.value.end;
+    let mut end = b_tag.value.end;
     loop {
         match field_value.get(end..) {
             Some([b' ' | b'\t', ..]) => end += 1,
@@ -175,26 +175,28 @@ mod tests {
     const FROM: &str = "from:a@void.test\r\n";
 
     /// S of the DKIM header hash section, with `c=`, `h=`, and `z` before `bh=`, then `after`.
-    fn s(c: &str, h: &str, z: &str, after: &str) -> Vec<u8> {
-        let parts = [S_HEAD, c, S_TAGS, h, "; ", z, "bh=", BH, S_END, after];
+    fn section_s(c_tag: &str, h_tag: &str, z: &str, after: &str) -> Vec<u8> {
+        let parts = [
+            S_HEAD, c_tag, S_TAGS, h_tag, "; ", z, "bh=", BH, S_END, after,
+        ];
         parts.concat().into_bytes()
     }
 
     /// A signature of the section on DKIM-Signature fields in `h=`.
-    fn sig(selector: &str, h: &str, b: &str) -> String {
-        let parts = [SIG_HEAD, selector, SIG_H, h, SIG_BH, b, "\r\n"];
+    fn sig(selector: &str, h_tag: &str, b_tag: &str) -> String {
+        let parts = [SIG_HEAD, selector, SIG_H, h_tag, SIG_BH, b_tag, "\r\n"];
         parts.concat()
     }
 
     /// The `relaxed` form of [`sig`] with an empty `b=` and no CRLF.
-    fn relaxed(selector: &str, h: &str) -> String {
-        let parts = [RELAXED_HEAD, selector, "; h=", h, SIG_BH];
+    fn relaxed(selector: &str, h_tag: &str) -> String {
+        let parts = [RELAXED_HEAD, selector, "; h=", h_tag, SIG_BH];
         parts.concat()
     }
 
-    /// S2, S1 and From, top to bottom, with `h` in S2.
-    fn s2_s1_from(h: &str) -> Vec<u8> {
-        let s2 = sig("new", h, "BBBB");
+    /// S2, S1 and From, top to bottom, with `h_tag` in S2.
+    fn s2_s1_from(h_tag: &str) -> Vec<u8> {
+        let s2 = sig("new", h_tag, "BBBB");
         let s1 = sig("old", "From", "AAAA");
         let parts = [s2.as_str(), &s1, "From: a@void.test\r\n"];
         parts.concat().into_bytes()
@@ -216,32 +218,32 @@ mod tests {
         };
         let field = &input[value.clone()];
         let list = TagList::parse(field, Grammar::Dkim).unwrap();
-        let (mut h, mut b, mut c) = (None, None, None);
+        let (mut h_value, mut b_tag, mut c_value) = (None, None, None);
         for tag in list.tags() {
             match &field[tag.name.clone()] {
-                b"h" => h = Some(&field[tag.value.clone()]),
-                b"b" => b = Some(tag),
-                b"c" => c = Some(&field[tag.value.clone()]),
+                b"h" => h_value = Some(&field[tag.value.clone()]),
+                b"b" => b_tag = Some(tag),
+                b"c" => c_value = Some(&field[tag.value.clone()]),
                 _ => {}
             }
         }
-        let h = h.unwrap();
+        let h_value = h_value.unwrap();
         let mut selected = Vec::new();
-        for range in names(h).unwrap() {
-            selected.push(&h[range]);
+        for range in names(h_value).unwrap() {
+            selected.push(&h_value[range]);
         }
         let signature = Signature {
             line: own,
             names: &selected,
-            b: b.unwrap(),
-            header: canonicalization(c).unwrap().header,
+            b_tag: b_tag.unwrap(),
+            header: canonicalization(c_value).unwrap().header,
         };
         hash_input(&input[..cut], &lines, &signature, output)
     }
 
     #[test]
     fn can_180_the_named_fields_then_the_signature_with_b_empty() {
-        let input = s("relaxed", "From:Subject", "", REST);
+        let input = section_s("relaxed", "From:Subject", "", REST);
         let expected = concat!(
             "from:a@void.test\r\nsubject:Hi\r\ndkim-signature:v=1; a=ed25519-sha256; ",
             "c=relaxed; d=void.test; s=s; h=From:Subject; ",
@@ -292,11 +294,11 @@ mod tests {
         let digest = state.finish();
         let public = base64::decode(b"11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=").unwrap();
         let key = PublicKey::from_bytes(&public).unwrap();
-        let b = concat!(
+        let b_value = concat!(
             "/gCrinpcQOoIfuHNQIbq4pgh9kyIK3AQUdt9OdqQehSwhEIug4D11Bus",
             "Fa3bT3FY5OsU7ZbnKELq+eXdp1Q1Dw==",
         );
-        let signature = base64::decode(b.as_bytes()).unwrap();
+        let signature = base64::decode(b_value.as_bytes()).unwrap();
         assert!(key.verify(digest.as_bytes(), &signature));
     }
 
@@ -312,12 +314,12 @@ mod tests {
         let digest: [u8; 32] = state.finish().as_bytes().try_into().unwrap();
         let der = base64::decode(rsa::tests::RFC_8463.as_bytes()).unwrap();
         let key = rsa::PublicKey::new(&rsa::KeyData::decode(&der).unwrap()).unwrap();
-        let b = concat!(
+        let b_value = concat!(
             "F45dVWDfMbQDGHJFlXUNB2HKfbCeLRyhDXgFpEL8GwpsRe0IeIixNTe3",
             "DhCVlUrSjV4BwcVcOF6+FF3Zo9Rpo1tFOeS9mPYQTnGdaSGsgeefOsk2Jz",
             "dA+L10TeYt9BgDfQNZtKdN1WO//KgIqXP7OdEFE4LjFYNcUxZQ4FADY+8=",
         );
-        let signature = base64::decode(b.as_bytes()).unwrap();
+        let signature = base64::decode(b_value.as_bytes()).unwrap();
         assert!(key.verify_sha256(&digest, &signature));
         for at in 0..signature.len() {
             let mut changed = signature.clone();
@@ -346,17 +348,17 @@ mod tests {
 
     #[test]
     fn can_182_a_b_inside_another_value_stays() {
-        let input = s("relaxed", "From:Subject", "z=Subject:b=3D1; ", REST);
+        let input = section_s("relaxed", "From:Subject", "z=Subject:b=3D1; ", REST);
         let end = ["z=Subject:b=3D1; bh=", BH, "; b="].concat();
         assert!(text(&input, 0).0.ends_with(&end));
     }
 
     #[test]
     fn can_183_a_name_with_no_field_left_adds_nothing() {
-        let h = "From:Subject:Subject:Reply-To";
-        let (bytes, picks) = text(&s("relaxed", h, "", REST), 0);
+        let h_tag = "From:Subject:Subject:Reply-To";
+        let (bytes, picks) = text(&section_s("relaxed", h_tag, "", REST), 0);
         let start = "from:a@void.test\r\nsubject:Hi\r\ndkim-signature:";
-        let end = ["h=", h, "; bh=", BH, "; b="].concat();
+        let end = ["h=", h_tag, "; bh=", BH, "; b="].concat();
         assert!(bytes.starts_with(start));
         assert!(bytes.ends_with(&end));
         assert_eq!(picks, [Field(1), Field(3), NoneLeft, NoneLeft]);
@@ -365,7 +367,10 @@ mod tests {
     #[test]
     fn can_184_instances_go_from_the_bottom_up() {
         let received = "Received: <A>\r\nReceived: <B>\r\nReceived: <C>\r\nFrom: a@void.test\r\n";
-        let (bytes, picks) = text(&s("relaxed", "From:Received:Received", "", received), 0);
+        let (bytes, picks) = text(
+            &section_s("relaxed", "From:Received:Received", "", received),
+            0,
+        );
         let start = "from:a@void.test\r\nreceived:<C>\r\nreceived:<B>\r\n";
         assert!(bytes.starts_with(start));
         assert!(!bytes.contains("<A>"));
@@ -374,7 +379,10 @@ mod tests {
 
     #[test]
     fn can_185_names_match_without_regard_to_case() {
-        let (bytes, picks) = text(&s("simple/simple", "FROM", "", "fROM: a@void.test\r\n"), 0);
+        let (bytes, picks) = text(
+            &section_s("simple/simple", "FROM", "", "fROM: a@void.test\r\n"),
+            0,
+        );
         let start = "fROM: a@void.test\r\nDKIM-Signature: v=1;";
         assert!(bytes.starts_with(start));
         assert_eq!(picks, [Field(1)]);
@@ -400,7 +408,7 @@ mod tests {
     /// output keeps what it held.
     #[test]
     fn can_189_a_name_outside_the_input_gives_nothing() {
-        let input = s("relaxed", "From", "", REST);
+        let input = section_s("relaxed", "From", "", REST);
         let cut = input.len() - "ject: Hi\r\n".len();
         let mut output = b"kept".to_vec();
         assert_eq!(run(&input, 0, cut, &mut output), None);
@@ -409,34 +417,34 @@ mod tests {
 
     #[test]
     fn can_200_an_older_signature_is_a_field_like_any_other() {
-        let h = "From:DKIM-Signature";
-        let (bytes, picks) = text(&s2_s1_from(h), 0);
+        let h_tag = "From:DKIM-Signature";
+        let (bytes, picks) = text(&s2_s1_from(h_tag), 0);
         let s1 = relaxed("old", "From") + "AAAA\r\n";
-        let parts = [FROM, &s1, &relaxed("new", h)];
+        let parts = [FROM, &s1, &relaxed("new", h_tag)];
         assert_eq!(bytes, parts.concat());
         assert_eq!(picks, [Field(2), Field(1)]);
     }
 
     #[test]
     fn can_201_a_name_beyond_the_older_signatures_selects_the_own_field() {
-        let h = "From:DKIM-Signature:DKIM-Signature";
-        let (bytes, picks) = text(&s2_s1_from(h), 0);
+        let h_tag = "From:DKIM-Signature:DKIM-Signature";
+        let (bytes, picks) = text(&s2_s1_from(h_tag), 0);
         let s1 = relaxed("old", "From") + "AAAA\r\n";
-        let s2 = relaxed("new", h) + "BBBB\r\n";
-        let parts = [FROM, &s1, &s2, &relaxed("new", h)];
+        let s2 = relaxed("new", h_tag) + "BBBB\r\n";
+        let parts = [FROM, &s1, &s2, &relaxed("new", h_tag)];
         assert_eq!(bytes, parts.concat());
         assert_eq!(picks, [Field(2), Field(1), OwnField]);
     }
 
     #[test]
     fn can_202_a_moved_signature_leaves_the_own_field_lowest() {
-        let h = "From:DKIM-Signature";
+        let h_tag = "From:DKIM-Signature";
         let s1 = sig("old", "From", "AAAA");
-        let s2 = sig("new", h, "BBBB");
+        let s2 = sig("new", h_tag, "BBBB");
         let input = [s1.as_str(), &s2, "From: a@void.test\r\n"].concat();
         let (bytes, picks) = text(input.as_bytes(), 1);
-        let s2 = relaxed("new", h) + "BBBB\r\n";
-        let parts = [FROM, &s2, &relaxed("new", h)];
+        let s2 = relaxed("new", h_tag) + "BBBB\r\n";
+        let parts = [FROM, &s2, &relaxed("new", h_tag)];
         assert_eq!(bytes, parts.concat());
         assert_eq!(picks, [Field(2), OwnField]);
     }
@@ -444,7 +452,7 @@ mod tests {
     #[test]
     fn can_262_no_name_selects_a_malformed_line() {
         let fields = "Subject: Hi\r\nnot a field\r\nFrom: a@void.test\r\n";
-        let (bytes, picks) = text(&s("relaxed", "From:Subject", "", fields), 0);
+        let (bytes, picks) = text(&section_s("relaxed", "From:Subject", "", fields), 0);
         let start = "from:a@void.test\r\nsubject:Hi\r\ndkim-signature:";
         assert!(bytes.starts_with(start));
         assert_eq!(picks, [Field(3), Field(1)]);
@@ -452,10 +460,10 @@ mod tests {
 
     #[test]
     fn can_266_a_signature_at_the_end_of_the_input_gets_no_crlf() {
-        let field = s("relaxed", "From:Subject", "", "");
+        let field = section_s("relaxed", "From:Subject", "", "");
         let unterminated = &field[..field.len() - 2];
         let at_end = text(&[REST.as_bytes(), unterminated].concat(), 3);
-        let on_top = text(&s("relaxed", "From:Subject", "", REST), 0);
+        let on_top = text(&section_s("relaxed", "From:Subject", "", REST), 0);
         assert_eq!(at_end.0, on_top.0);
         assert_eq!(at_end.1, [Field(0), Field(2)]);
     }
