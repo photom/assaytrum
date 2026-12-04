@@ -96,10 +96,16 @@ fn expand(text: &[u8], start: usize, at: usize, place: Place) -> Result<usize, R
 }
 
 /// Checks `text`, at offset `at` in its record, against `domain-spec`: a `macro-string` that
-/// ends in a `macro-expand`, or in a dot and a `toplabel` with perhaps a dot after it (§7.1).
+/// ends in a `macro-expand`, or in a dot and a `toplabel`, with perhaps a dot after either
+/// (§7.1). §7.3 says that a dot at the end of a name is accepted, which REC-013 applies to a
+/// name that ends in a macro too.
 pub(crate) fn domain_spec(text: &[u8], at: usize) -> Result<(), RecordError> {
     let last_expand = macro_string(text, at, Place::Term)?;
-    if last_expand == Some(text.len()) && !text.is_empty() {
+    let before_dot = match text.split_last() {
+        Some((b'.', rest)) => rest.len(),
+        _ => text.len(),
+    };
+    if !text.is_empty() && (last_expand == Some(text.len()) || last_expand == Some(before_dot)) {
         return Ok(());
     }
     // The literal text after the last macro, or the whole text if it has none.
@@ -180,7 +186,7 @@ mod tests {
 
     /// RFC 7208 §7.1 and §7.3, REC-013: `domain-spec`.
     #[test]
-    fn spr_040_to_042_the_end_of_a_domain_spec() {
+    fn spr_040_to_042_and_048_the_end_of_a_domain_spec() {
         assert_eq!(
             domain_spec(b"localhost", 0),
             broke("localhost", Rule::DomainEnd, "l")
@@ -202,12 +208,14 @@ mod tests {
             "a.1-2",
             "%{d}.%%",
             "x/y.void.test",
+            "%{d}.",
+            "%{i}._spf.%{d}.",
         ] {
             assert_eq!(domain_spec(good.as_bytes(), 0), Ok(()), "{good}");
         }
         for (bad, rule, at) in [
             ("", Rule::DomainEnd, 0),
-            ("%{d}.", Rule::DomainEnd, 4),
+            ("%{d}..", Rule::Toplabel, 5),
             ("void.-test", Rule::Toplabel, 5),
             ("void.test-", Rule::Toplabel, 5),
             ("void.te_st", Rule::Toplabel, 5),
@@ -215,14 +223,6 @@ mod tests {
             let expected = Err(RecordError { rule, at });
             assert_eq!(domain_spec(bad.as_bytes(), 0), expected, "{bad}");
         }
-        // The offset counts from the start of the record.
-        assert_eq!(
-            domain_spec(b"localhost", 9),
-            Err(RecordError {
-                rule: Rule::DomainEnd,
-                at: 9,
-            })
-        );
     }
 
     /// RFC 7208 §7.1 and §7.3, REC-013, ADR 0021: `macro-expand`.

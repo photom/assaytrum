@@ -340,13 +340,14 @@ impl Record {
             return Err(error(Rule::Name, start + bad));
         }
         let range = value_at..value_at + value.len();
+        // A second `redirect` or `exp` is the error, whatever its value holds (§6).
         if name.eq_ignore_ascii_case(b"redirect") {
-            macros::domain_spec(value, value_at)?;
-            return set_once(&mut self.redirect, range, Rule::Redirect, start);
+            set_once(&mut self.redirect, range, Rule::Redirect, start)?;
+            return macros::domain_spec(value, value_at);
         }
         if name.eq_ignore_ascii_case(b"exp") {
-            macros::domain_spec(value, value_at)?;
-            return set_once(&mut self.exp, range, Rule::Exp, start);
+            set_once(&mut self.exp, range, Rule::Exp, start)?;
+            return macros::domain_spec(value, value_at);
         }
         macros::macro_string(value, value_at, Place::Term)?;
         let value = range;
@@ -898,6 +899,11 @@ mod tests {
             at: end,
         });
         assert_eq!(parse(empty), expected);
+        let dotted = parse("v=spf1 redirect=%{d}. -all").unwrap();
+        assert!(dotted.redirect.is_some());
+        // The second `redirect` is the error, though its value breaks `domain-end` too.
+        let twice = "v=spf1 redirect=a.void.test redirect=localhost";
+        assert_eq!(parse(twice).unwrap_err().rule, Rule::Redirect);
         let letter = "v=spf1 foo=%{z} -all";
         assert_eq!(parse(letter), broke(letter, Rule::MacroLetter, "z"));
         assert!(parse("v=spf1 foo= -all").is_ok());
