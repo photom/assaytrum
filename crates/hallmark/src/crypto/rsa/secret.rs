@@ -107,9 +107,10 @@ impl SecretKey {
         data: &PrivateKeyData<'_>,
         width: PrimeWidth,
     ) -> Result<Self, PrivateKeyError> {
-        let _ = width;
         let key = &data.key;
         let modulus = key.modulus.as_bytes();
+        // The rule of the width comes before the parts (ADR 0072). It compares bit counts only.
+        width_allows(data, width)?;
         // An odd modulus, and an odd public exponent from 3 below it (RFC 8017 §3.1). The
         // constructor below checks no lower bound on the exponent.
         if !values(modulus, key.public_exponent.as_bytes()) {
@@ -143,11 +144,19 @@ impl SecretKey {
         let (Some(p), Some(q)) = (uint(key.prime1.as_bytes()), uint(key.prime2.as_bytes())) else {
             return Err(PrivateKeyError::Parts);
         };
-        // `from_components_with_large_exponent` checks that the primes multiply to the
-        // modulus and that the exponents invert each other (RFC 8017 §3.2), and sets no limit
-        // on the public exponent.
-        let Ok(secret) = rsa::PrivateKey::from_components_with_large_exponent(n, e, d, vec![p, q])
-        else {
+        // Both constructors check that the primes multiply to the modulus and that the
+        // exponents invert each other (RFC 8017 §3.2). `width_allows` has checked the limit of
+        // each: the bits of the primes at half width, and the exponent at modulus width.
+        let primes = vec![p, q];
+        let built = match width {
+            PrimeWidth::Half => {
+                rsa::PrivateKey::from_components_with_large_exponent(n, e, d, primes)
+            }
+            PrimeWidth::Modulus => {
+                rsa::PrivateKey::from_components_with_wide_primes(n, e, d, primes)
+            }
+        };
+        let Ok(secret) = built else {
             return Err(PrivateKeyError::Parts);
         };
         // `rsa` computes the CRT values itself. The RSAPrivateKey holds them too, and they have
@@ -183,6 +192,38 @@ impl SecretKey {
             Err(_) => Err(SignError::Key),
         }
     }
+}
+
+/// Whether `width` holds the key of `data`: at half width, each prime has at most half the bits
+/// of the modulus, rounded up, and at modulus width, the public exponent is at most 2^33 - 1,
+/// which has 33 bits ([ADR 0072]). DER keeps no leading zero octet, so the bits come from the
+/// first octet. A part of no octets is 0, which no key has.
+///
+/// [ADR 0072]: https://github.com/photom/hallmark/blob/main/docs/adr/0072-the-signing-caller-chooses-how-wide-the-memory-signer-holds-the-primes-of-an-rsa-key.md
+fn width_allows(data: &PrivateKeyData<'_>, width: PrimeWidth) -> Result<(), PrivateKeyError> {
+    let key = &data.key;
+    match width {
+        PrimeWidth::Half => {
+            let half = data.modulus_bits.div_ceil(2);
+            let (Some(first), Some(second)) =
+                (bits(key.prime1.as_bytes()), bits(key.prime2.as_bytes()))
+            else {
+                return Err(PrivateKeyError::Parts);
+            };
+            if first > half || second > half {
+                return Err(PrivateKeyError::Primes);
+            }
+        }
+        PrimeWidth::Modulus => {
+            let Some(exponent) = bits(key.public_exponent.as_bytes()) else {
+                return Err(PrivateKeyError::Parts);
+            };
+            if exponent > 33 {
+                return Err(PrivateKeyError::Exponent);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether `exponent1`, `exponent2` and `coefficient` of `data` are the CRT values that
@@ -498,10 +539,14 @@ pub(crate) mod tests {
         }
         let mut long = vec![1];
         long.extend_from_slice(&parts[1]);
-        let refused = [changed(&exponent_one, 0, &[0]), changed(&parts, 5, &long)];
-        for der in refused {
-            assert_eq!(hold(&der).err(), Some(PrivateKeyError::Parts));
-        }
+        let exponent_one = changed(&exponent_one, 0, &[0]);
+        assert_eq!(hold(&exponent_one).err(), Some(PrivateKeyError::Parts));
+        // The width rule comes first, so half width refuses the long prime as too wide, and
+        // modulus width, whose rule doesn't look at the primes, as longer than the modulus.
+        let long = changed(&parts, 5, &long);
+        assert_eq!(hold(&long).err(), Some(PrivateKeyError::Primes));
+        let at_modulus = hold_at(&long, PrimeWidth::Modulus).err();
+        assert_eq!(at_modulus, Some(PrivateKeyError::Parts));
         let mut after = der;
         after.push(0);
         for der in [multi, after, Vec::new()] {
