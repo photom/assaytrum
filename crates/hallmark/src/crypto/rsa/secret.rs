@@ -1,14 +1,20 @@
 //! RSA private keys that the memory signer holds: an RSAPrivateKey with two primes (RFC 8017
-//! Appendix A.1.2), whose parts agree.
+//! Appendix A.1.2), whose parts agree, and RSASSA-PKCS1-v1_5 signatures of SHA-256 digests
+//! (RFC 8017 §8.2.1), blinded with the random values of a generator that the caller passes
+//! ([ADR 0071]).
 //!
 //! Reading applies no size limit. It gives the bits of the modulus, so the memory signer
 //! applies VAL-402 before a [`SecretKey`] does any arithmetic.
+//!
+//! [ADR 0071]: https://github.com/photom/hallmark/blob/main/docs/adr/0071-signing-goes-through-a-signer-the-caller-supplies-the-caller-can-have-each-signature-verified-and-the-memory-signer-takes-random-values-from-the-caller.md
 
-use super::{bits, uint, values};
-use rsa::BoxedUint;
+use super::{PublicKey, bits, uint, values};
 use rsa::pkcs1::der::Decode as _;
 use rsa::pkcs1::{RsaPrivateKeyRef, Version};
+use rsa::rand_core::TryCryptoRng;
+use rsa::sha2::Sha256;
 use rsa::traits::PrivateKeyParts as _;
+use rsa::{BoxedUint, Pkcs1v15Sign};
 use zeroize::Zeroizing;
 
 /// Why octets aren't an RSA private key that a signer can hold.
@@ -22,6 +28,16 @@ pub(crate) enum PrivateKeyError {
     Parts,
 }
 
+/// Why a key gave no signature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SignError {
+    /// The generator failed, so blinding got no random values.
+    Random,
+    /// `rsa` refused: a modulus too short for the DigestInfo of SHA-256 (RFC 8017 §9.2), or a
+    /// private operation whose check failed.
+    Key,
+}
+
 /// An RSAPrivateKey with two primes in DER, before any arithmetic. It borrows the octets of
 /// the key, and its `Debug` output shows only the bits of the modulus.
 pub(crate) struct PrivateKeyData<'a> {
@@ -33,9 +49,7 @@ pub(crate) struct PrivateKeyData<'a> {
 
 /// An RSA private key with two primes, held for signing. `rsa` zeroes its parts when it is
 /// dropped (SEC-001), and its `Debug` output shows none of them.
-pub(crate) struct SecretKey(
-    #[cfg_attr(test, expect(dead_code, reason = "nothing signs with the key yet"))] rsa::PrivateKey,
-);
+pub(crate) struct SecretKey(rsa::PrivateKey);
 
 impl<'a> PrivateKeyData<'a> {
     /// Reads the RSAPrivateKey in `der`.
@@ -122,6 +136,32 @@ impl SecretKey {
         }
         Ok(Self(secret))
     }
+
+    /// The public key of this key.
+    pub(crate) fn public_key(&self) -> PublicKey {
+        PublicKey(self.0.to_public_key())
+    }
+
+    /// The RSASSA-PKCS1-v1_5 signature of the SHA-256 `digest` (RFC 8017 §8.2.1), as long as
+    /// the modulus, blinded with values from `random`.
+    ///
+    /// `rsa` draws blinding values until one works, so `random` has to vary its output. A
+    /// generator that gives the same octets each time can keep the signature from finishing
+    /// ([ADR 0071]).
+    ///
+    /// [ADR 0071]: https://github.com/photom/hallmark/blob/main/docs/adr/0071-signing-goes-through-a-signer-the-caller-supplies-the-caller-can-have-each-signature-verified-and-the-memory-signer-takes-random-values-from-the-caller.md
+    pub(crate) fn sign_sha256<R: TryCryptoRng + ?Sized>(
+        &self,
+        digest: &[u8; 32],
+        random: &mut R,
+    ) -> Result<Vec<u8>, SignError> {
+        let scheme = Pkcs1v15Sign::new::<Sha256>();
+        match self.0.sign_with_rng(random, scheme, digest) {
+            Ok(signature) => Ok(signature),
+            Err(rsa::Error::Rng) => Err(SignError::Random),
+            Err(_) => Err(SignError::Key),
+        }
+    }
 }
 
 /// Whether `exponent1`, `exponent2` and `coefficient` of `data` are the CRT values that
@@ -167,8 +207,9 @@ impl core::fmt::Debug for SecretKey {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::super::tests::{integer, tlv};
-    use super::{PrivateKeyData, PrivateKeyError, SecretKey};
+    use super::super::tests::{integer, key, tlv};
+    use super::super::{KeyData, PublicKey};
+    use super::{PrivateKeyData, PrivateKeyError, SecretKey, SignError};
     use crypto_bigint::{ConcatenatingMul as _, NonZero, Resize as _};
     use rsa::BoxedUint;
     use rsa::pkcs1::der::Decode as _;
@@ -214,6 +255,39 @@ pub(crate) mod tests {
     }
 
     impl TryCryptoRng for Counter {}
+
+    /// The failure of [`Broken`].
+    #[derive(Debug)]
+    struct Failure;
+
+    impl core::fmt::Display for Failure {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            f.write_str("no random values")
+        }
+    }
+
+    impl core::error::Error for Failure {}
+
+    /// A generator that always fails.
+    struct Broken;
+
+    impl TryRng for Broken {
+        type Error = Failure;
+
+        fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+            Err(Failure)
+        }
+
+        fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+            Err(Failure)
+        }
+
+        fn try_fill_bytes(&mut self, _dst: &mut [u8]) -> Result<(), Self::Error> {
+            Err(Failure)
+        }
+    }
+
+    impl TryCryptoRng for Broken {}
 
     /// The DER of an RSA private key of `bits` generated from a counter that starts at `seed`.
     pub(crate) fn generate(bits: usize, seed: u64) -> Vec<u8> {
@@ -283,6 +357,35 @@ pub(crate) mod tests {
         SecretKey::new(&PrivateKeyData::decode(der)?)
     }
 
+    /// The bits of the modulus that `der` gives.
+    fn modulus_bits(der: &[u8]) -> u64 {
+        PrivateKeyData::decode(der).unwrap().modulus_bits()
+    }
+
+    #[test]
+    fn sign_033_rsa_private_keys_sign_sha_256_digests() {
+        let digest: [u8; 32] = Sha256::digest(b"SIGN-033").into();
+        for (bits, seed) in [(1024, 1), (2048, 2)] {
+            let der = generate(bits, seed);
+            assert_eq!(modulus_bits(&der), u64::try_from(bits).unwrap());
+            let key = hold(&der).unwrap();
+            let first = key.sign_sha256(&digest, &mut Counter::new(0)).unwrap();
+            let second = key.sign_sha256(&digest, &mut Counter::new(1000)).unwrap();
+            assert_eq!(first, second);
+            assert_eq!(first.len(), bits / 8);
+            assert!(key.public_key().verify_sha256(&digest, &first));
+            assert!(read_public_key(&der).verify_sha256(&digest, &first));
+        }
+    }
+
+    /// The public key of the RSAPrivateKey in `der`, read back from an RSAPublicKey of its
+    /// modulus and public exponent.
+    fn read_public_key(der: &[u8]) -> PublicKey {
+        let parts = parts(der);
+        let public = key(&parts[1], &parts[2]);
+        PublicKey::new(&KeyData::decode(&public).unwrap()).unwrap()
+    }
+
     #[test]
     fn sign_034_an_rsa_private_key_shows_no_byte_in_debug() {
         let der = generate(1024, 1);
@@ -296,10 +399,20 @@ pub(crate) mod tests {
         assert_eq!(format!("{key:?}"), "SecretKey { .. }");
     }
 
+    #[test]
+    fn sign_035_an_rsa_signature_stops_when_the_generator_fails() {
+        let key = hold(&generate(1024, 1)).unwrap();
+        let digest: [u8; 32] = Sha256::digest(b"SIGN-035").into();
+        assert_eq!(
+            key.sign_sha256(&digest, &mut Broken),
+            Err(SignError::Random)
+        );
+    }
+
     /// The DER of the RSAPrivateKey with the primes `p` and `q` and the public exponent `e`,
-    /// or `None` if `e` has no inverse. `rsa` checks the key, with primes as wide as the
-    /// modulus.
-    fn from_primes(p: &BoxedUint, q: &BoxedUint, e: &BoxedUint) -> Option<Vec<u8>> {
+    /// or `None` if `e` has no inverse. With `wide`, `rsa` checks the key with primes as wide
+    /// as the modulus, which allows an exponent of up to 2^33 - 1 only.
+    fn from_primes(p: &BoxedUint, q: &BoxedUint, e: &BoxedUint, wide: bool) -> Option<Vec<u8>> {
         let one = BoxedUint::one();
         let n = p.concatenating_mul(q);
         let p1 = p.wrapping_sub(&one);
@@ -312,10 +425,12 @@ pub(crate) mod tests {
         let modulus_p = NonZero::new(p.clone()).unwrap();
         let q_mod_p = q.rem(&modulus_p).try_resize(p.bits_precision()).unwrap();
         let coefficient = q_mod_p.invert_mod(&modulus_p).unwrap();
-        let primes = vec![p.clone(), q.clone()];
-        let (wide_n, wide_d) = (n.clone(), d.clone());
-        rsa::PrivateKey::from_components_with_wide_primes(wide_n, e.clone(), wide_d, primes)
-            .unwrap();
+        if wide {
+            let primes = vec![p.clone(), q.clone()];
+            let (wide_n, wide_d) = (n.clone(), d.clone());
+            rsa::PrivateKey::from_components_with_wide_primes(wide_n, e.clone(), wide_d, primes)
+                .unwrap();
+        }
         let mut owned = vec![vec![0]];
         for value in [&n, e, &d, p, q, &e1, &e2, &coefficient] {
             owned.push(value.to_be_bytes_trimmed_vartime().to_vec());
@@ -367,7 +482,34 @@ pub(crate) mod tests {
             assert_eq!(hold(&der).err(), Some(PrivateKeyError::Malformed));
         }
         let e = BoxedUint::from(65_537_u64);
-        let unbalanced = from_primes(&prime(512, 3), &prime(1536, 4), &e).unwrap();
+        let unbalanced = from_primes(&prime(512, 3), &prime(1536, 4), &e, true).unwrap();
         assert_eq!(hold(&unbalanced).err(), Some(PrivateKeyError::Parts));
+    }
+
+    #[test]
+    fn sign_037_an_rsa_private_key_with_a_35_bit_exponent_signs() {
+        let e = BoxedUint::from((1_u64 << 34) + 1);
+        // The exponent has no inverse when it shares a factor with p - 1 or q - 1, so the test
+        // tries seeds until a key fits it, and fails if none of 40 does.
+        let mut found = None;
+        for seed in 5..45 {
+            let generated = rsa::PrivateKey::new(&mut Counter::new(seed), 1024).unwrap();
+            let p = generated.primes()[0].clone().get();
+            let q = generated.primes()[1].clone().get();
+            found = from_primes(&p, &q, &e, false);
+            if found.is_some() {
+                break;
+            }
+        }
+        let der = found.unwrap();
+        let secret = hold(&der).unwrap();
+        let digest: [u8; 32] = Sha256::digest(b"SIGN-037").into();
+        let signature = secret.sign_sha256(&digest, &mut Counter::new(0)).unwrap();
+        assert!(secret.public_key().verify_sha256(&digest, &signature));
+        assert!(read_public_key(&der).verify_sha256(&digest, &signature));
+        let parts = parts(&der);
+        let public = key(&parts[1], &parts[2]);
+        let data = KeyData::decode(&public).unwrap();
+        assert_eq!(data.exponent_bits(), 35);
     }
 }
