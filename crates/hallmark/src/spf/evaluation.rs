@@ -1196,11 +1196,9 @@ mod tests {
                 "{lookup}"
             );
         }
-        assert!(
-            event(&events, &[2, 1, 7, 3])
-                .unwrap()
-                .contains("spf.limit.void_lookups")
-        );
+        let limit = event(&events, &[2, 1, 7, 3]).unwrap();
+        let expected = r#""code":"spf.limit.void_lookups","outcome":"permerror","params":{"term":[2,1,7],"count":3,"limit":2}"#;
+        assert!(limit.contains(expected), "{limit}");
     }
 
     /// RFC 7208 §4.6.4, REC-015: terms with invalid targets still count, so
@@ -1253,6 +1251,27 @@ mod tests {
             event(&events, &[2, 1, 5])
                 .unwrap()
                 .contains(r#""outcome":"no_match""#)
+        );
+    }
+
+    /// RFC 7208 §5.3 and §7.1: the default `<domain>` of `a` is a name, so
+    /// a `%` in the sender's domain is no macro (SPR-095).
+    #[test]
+    fn spr_095_the_default_domain_holds_no_macro() {
+        let mut recorder = Recorder::new(Level::Off, None, 1 << 20);
+        let mut mail = identity(SpfIdentity::MailFrom, "user", "%{l}.void.test");
+        mail.client = "192.0.2.3".parse().unwrap();
+        let mut evaluation = Evaluation::start(mail, &mut recorder);
+        let txt = txt(&["v=spf1 a -all"]);
+        evaluation.answer(
+            QuestionType::Txt,
+            "%{l}.void.test",
+            &Lookup::Answer(&txt),
+            &mut recorder,
+        );
+        assert_eq!(
+            evaluation.question(),
+            Some((QuestionType::A, "%{l}.void.test"))
         );
     }
 }

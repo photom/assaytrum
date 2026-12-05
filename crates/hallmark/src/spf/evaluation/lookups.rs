@@ -98,7 +98,12 @@ impl Evaluation {
             Some(spec) => range(&terms.text, spec),
             None => domain.bytes.as_slice(),
         };
-        let letters = macro_letters(spec);
+        // The default <domain> is a name, not a macro-string, so it holds no
+        // macro to expand.
+        let letters = match written {
+            Some(_) => macro_letters(spec),
+            None => Vec::new(),
+        };
         if letters.contains(&b'p') {
             return Start::Later;
         }
@@ -195,19 +200,15 @@ impl Evaluation {
     ) -> Target {
         let subject = &self.subject;
         let domain = subject.domain_data();
-        let values = Values {
-            local: &subject.local,
-            sender_domain: &domain.bytes,
-            domain: &domain.bytes,
-            client: subject.client,
-            helo: &subject.helo,
-            validated: None,
-            receiver: subject.receiver.as_deref(),
-            time: subject.time,
-        };
-        // The parse accepted the domain-spec, so it expands.
-        let Some(expanded) = macros::expand(spec, &values) else {
-            return Target::Invalid;
+        // The parse accepted the domain-spec, so it expands. The default
+        // <domain> stays as it is.
+        let expanded = if default {
+            spec.to_vec()
+        } else {
+            let Some(expanded) = self.expand(spec, &domain.bytes) else {
+                return Target::Invalid;
+            };
+            expanded
         };
         // `s`, `l`, `o`, `d` and `h` expand values from the envelope (TRC-013).
         let mut envelope = false;
@@ -276,6 +277,23 @@ impl Evaluation {
             Ok(text) => Target::Valid(text, asked),
             Err(_) => Target::Invalid,
         }
+    }
+
+    /// The expansion of a `domain-spec` with the values of the evaluation,
+    /// where `domain` is `<domain>` as check_host() uses it (RFC 7208 §7.3).
+    fn expand(&self, spec: &[u8], domain: &[u8]) -> Option<Vec<u8>> {
+        let subject = &self.subject;
+        let values = Values {
+            local: &subject.local,
+            sender_domain: domain,
+            domain,
+            client: subject.client,
+            helo: &subject.helo,
+            validated: None,
+            receiver: subject.receiver.as_deref(),
+            time: subject.time,
+        };
+        macros::expand(spec, &values)
     }
 
     /// Takes the answer to the question a term waits for, and goes on with the
