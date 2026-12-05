@@ -5,6 +5,8 @@
 use crate::{Check, Request, Snapshot, drive};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
+pub(crate) mod codes;
+
 /// A DNS question that a check hands the verifying caller (DNS-001).
 ///
 /// [`Check::take_requests`] gives it inside [`Request::Question`], and the

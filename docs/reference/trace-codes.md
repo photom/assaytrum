@@ -1091,7 +1091,7 @@ A step that names a rule also gives `label`: count, the label that broke it, cou
 
 ## DNS
 
-A DNS lookup step holds one question and the answer to it, as the resolver gave it, under the step that read the answer (TRC-008). It never holds the question's identifier (DNS-007). The outcomes keep the names of the [snapshot](trace-format.md#snapshots) results. Scenarios RUN-004, RES-004, RES-020, API-125 and STEP-080 to STEP-093 check them.
+A DNS lookup step holds one question and the answer to it, as the resolver gave it, under the step that read the answer (TRC-008). It never holds the question's identifier (DNS-007). The outcomes keep the names of the [snapshot](trace-format.md#snapshots) results. Scenarios RUN-004, RES-004, RES-020, RES-048, API-125 and STEP-080 to STEP-093 check them.
 
 Each lookup code has these parameters first, then its records:
 

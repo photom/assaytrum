@@ -5,8 +5,8 @@
 use crate::{DocumentLimits, LimitsError, base64, json};
 use std::net::IpAddr;
 
-mod recorder;
-mod writer;
+pub(crate) mod recorder;
+pub(crate) mod writer;
 
 // The doc comments link to items of other modules.
 #[cfg(doc)]
