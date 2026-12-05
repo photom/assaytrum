@@ -152,8 +152,7 @@ impl Evaluation {
         // `redirect` applies after the mechanisms, in a record without `all`
         // (RFC 7208 §6.1).
         if terms.record.redirect.is_some() && !terms.has_all() {
-            self.state = State::Terms(terms);
-            return;
+            return self.start_redirect(terms, recorder);
         }
         let position = self.frame.at(&[5 + wide(terms.order.len())]);
         let default = step(
