@@ -1,6 +1,6 @@
-//! The evaluation of one SPF identity: `check_host()` from the identity
-//! (RFC 7208 §4), with its trace steps. The record lookup and the terms come
-//! in the next changes.
+//! The evaluation of one SPF identity: `check_host()` from the identity to the
+//! SPF record (RFC 7208 §4), with its trace steps. The parse and the terms
+//! come in the next changes.
 
 #![cfg_attr(
     not(test),
@@ -8,8 +8,10 @@
 )]
 
 use super::codes::SpfCode;
+use super::record::{self, Selection};
 use super::{SpfIdentity, SpfOutcome, SpfReason, SpfResult};
-use crate::dns::QuestionType;
+use crate::dns::codes::{Lookup, dns_data, record_lookup};
+use crate::dns::{Answer, QuestionType, Record as DnsRecord};
 use crate::idna::facts::RuleFacts;
 use crate::idna::lookup::NoLookupForm;
 use crate::trace::recorder::Recorder;
@@ -33,10 +35,6 @@ pub(crate) struct Identity {
 
 /// The `spf::Evaluation` of one identity.
 pub(crate) struct Evaluation {
-    #[cfg_attr(
-        test,
-        expect(dead_code, reason = "the record lookup reads it in the next change")
-    )]
     subject: Subject,
     state: State,
 }
@@ -55,6 +53,15 @@ enum State {
     /// It waits for the TXT answer at this name, the lookup form of
     /// `<domain>` (RFC 7208 §4.4).
     Lookup(String),
+    /// The SPF record, selected and joined (DNS-006), which the parse reads
+    /// next (RFC 7208 §4.6).
+    Selected(
+        #[cfg_attr(
+            test,
+            expect(dead_code, reason = "the parse reads the record in the next change")
+        )]
+        Vec<u8>,
+    ),
     /// The result.
     Done(SpfResult),
 }
@@ -92,7 +99,7 @@ impl Evaluation {
     pub(crate) fn question(&self) -> Option<(QuestionType, &str)> {
         match &self.state {
             State::Lookup(name) => Some((QuestionType::Txt, name)),
-            State::Done(_) => None,
+            State::Selected(_) | State::Done(_) => None,
         }
     }
 
@@ -100,8 +107,113 @@ impl Evaluation {
     pub(crate) fn result(&self) -> Option<&SpfResult> {
         match &self.state {
             State::Done(result) => Some(result),
-            State::Lookup(_) => None,
+            State::Lookup(_) | State::Selected(_) => None,
         }
+    }
+
+    /// Takes what the check got for a question. Only the question the
+    /// evaluation waits for moves it on.
+    pub(crate) fn answer(
+        &mut self,
+        record_type: QuestionType,
+        name: &str,
+        lookup: &Lookup<'_>,
+        recorder: &mut Recorder,
+    ) {
+        let State::Lookup(asked) = &self.state else {
+            return;
+        };
+        if record_type != QuestionType::Txt || !asked.eq_ignore_ascii_case(name) {
+            return;
+        }
+        let asked = Data {
+            bytes: asked.as_bytes().to_vec(),
+            from: self.subject.domain.written.from,
+        };
+        let slot = self.subject.slot();
+        let records = match lookup {
+            Lookup::Answer(Answer::Records(records)) => records,
+            Lookup::Answer(Answer::NameNotFound | Answer::NoRecords) => {
+                record_lookup(recorder, &[slot, 1, 2], record_type, &asked, lookup, true);
+                return self.end(SpfOutcome::None, SpfReason::NoRecord, recorder);
+            }
+            Lookup::Answer(Answer::TemporaryFailure(description)) => {
+                record_lookup(recorder, &[slot, 1, 2], record_type, &asked, lookup, true);
+                let reason = SpfReason::TemporaryFailure {
+                    record_type,
+                    name: asked.bytes,
+                    description: description.clone(),
+                    limit: None,
+                };
+                return self.end(SpfOutcome::Temperror, reason, recorder);
+            }
+            Lookup::Limited(limit) => {
+                record_lookup(recorder, &[slot, 1, 2], record_type, &asked, lookup, true);
+                let reason = SpfReason::TemporaryFailure {
+                    record_type,
+                    name: asked.bytes,
+                    description: None,
+                    limit: Some(*limit),
+                };
+                return self.end(SpfOutcome::Temperror, reason, recorder);
+            }
+        };
+        record_lookup(recorder, &[slot, 1, 2], record_type, &asked, lookup, false);
+        self.select(records, recorder);
+    }
+
+    /// Selects the SPF record among the TXT records (RFC 7208 §4.5), which the
+    /// parse reads next. Each record's strings are joined (DNS-006).
+    fn select(&mut self, records: &[DnsRecord], recorder: &mut Recorder) {
+        let mut joined = Vec::with_capacity(records.len());
+        for found in records {
+            if let DnsRecord::Txt(strings) = found {
+                joined.push(strings.concat());
+            }
+        }
+        let selection = record::select(&joined);
+        let outcome = match selection {
+            Selection::None => "none",
+            Selection::One(_) => "one",
+            Selection::Many => "several",
+        };
+        let slot = self.subject.slot();
+        if recorder.records() {
+            let mut selected = 0;
+            for (index, text) in joined.iter().enumerate() {
+                let position = [slot, 1, 3, wide(index) + 1];
+                let spf = record::is_spf(text);
+                selected += u64::from(spf);
+                // A record decided the selection when it left no SPF record, or
+                // when it is one of the several (RFC 7208 §4.5).
+                let decided = match selection {
+                    Selection::None => true,
+                    Selection::One(_) => false,
+                    Selection::Many => spf,
+                };
+                record_step(recorder, &position, text, spf, decided);
+            }
+            let params = [("selected", Value::Count(selected))];
+            let position = [slot, 1, 3];
+            let cite = ["RFC 7208 §4.5"];
+            let records_step = step(&position, &SpfCode::Records, outcome, &params, &cite);
+            recorder.record(&Step {
+                decided: !matches!(selection, Selection::One(_)),
+                ..records_step
+            });
+        }
+        match selection {
+            Selection::None => self.end(SpfOutcome::None, SpfReason::NoRecord, recorder),
+            Selection::Many => {
+                self.end(SpfOutcome::Permerror, SpfReason::SeveralRecords, recorder);
+            }
+            Selection::One(text) => self.state = State::Selected(text.to_vec()),
+        }
+    }
+
+    /// Ends the evaluation with `outcome`.
+    fn end(&mut self, outcome: SpfOutcome, reason: SpfReason, recorder: &mut Recorder) {
+        self.state = State::Done(self.subject.finish(outcome, reason, recorder));
     }
 }
 
@@ -222,6 +334,25 @@ fn step<'a>(
     }
 }
 
+/// The `spf.record` step of one TXT record: the record joined, and its version
+/// as published, up to the first space (RFC 7208 §4.5).
+fn record_step(recorder: &mut Recorder, position: &[u64], text: &[u8], spf: bool, decided: bool) {
+    let mut version = text;
+    for (index, byte) in text.iter().enumerate() {
+        if *byte == b' ' {
+            if let Some(first) = text.get(..index) {
+                version = first;
+            }
+            break;
+        }
+    }
+    let outcome = if spf { "selected" } else { "dropped" };
+    let params = [("record", dns_data(text)), ("version", dns_data(version))];
+    let cite = ["RFC 7208 §4.5"];
+    let record = step(position, &SpfCode::Record, outcome, &params, &cite);
+    recorder.record(&Step { decided, ..record });
+}
+
 /// The parameters of a broken domain name rule: `rule`, and `label` and
 /// `code_point` when the rule names them (Trace codes, Domain name rules).
 fn rule_params(facts: &RuleFacts, params: &mut Vec<(&'static str, Value)>) {
@@ -255,10 +386,11 @@ fn wide(count: usize) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{Evaluation, Identity};
-    use crate::dns::QuestionType;
+    use crate::dns::codes::Lookup;
+    use crate::dns::{Answer, QuestionType, Record};
     use crate::trace::recorder::Recorder;
     use crate::trace::{event_position, split_records};
-    use crate::{Domain, Level, Parties, SpfIdentity, SpfOutcome, SpfReason, SpfResult};
+    use crate::{Domain, Level, Limit, Parties, SpfIdentity, SpfOutcome, SpfReason, SpfResult};
 
     /// The sender as the party that controls envelope values.
     const SENDER: Parties = Parties {
@@ -277,11 +409,24 @@ mod tests {
         }
     }
 
-    /// Starts the evaluation at the full level, and gives the evaluation and
-    /// each event by its position.
-    fn run(identity: Identity) -> (Evaluation, Vec<(Vec<u64>, String)>) {
+    /// A TXT answer of records, each one string.
+    fn txt(records: &[&str]) -> Answer {
+        let mut found = Vec::new();
+        for record in records {
+            found.push(Record::Txt(vec![record.as_bytes().to_vec()]));
+        }
+        Answer::Records(found)
+    }
+
+    /// Runs the evaluation at the full level with `answer` to its TXT question,
+    /// and gives the evaluation and each event by its position.
+    fn run(identity: Identity, answer: Option<&Answer>) -> (Evaluation, Vec<(Vec<u64>, String)>) {
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
-        let evaluation = Evaluation::start(identity, &mut recorder);
+        let mut evaluation = Evaluation::start(identity, &mut recorder);
+        if let (Some(answer), Some((record_type, name))) = (answer, evaluation.question()) {
+            let name = name.to_owned();
+            evaluation.answer(record_type, &name, &Lookup::Answer(answer), &mut recorder);
+        }
         recorder.finish();
         let mut buffer = vec![0_u8; 1 << 16];
         let length = recorder.read(&mut buffer);
@@ -316,7 +461,7 @@ mod tests {
     /// rule it broke (STEP-081, SPR-008).
     #[test]
     fn step_081_and_spr_008_a_domain_that_fails_initial_processing() {
-        let (helo, events) = run(identity(SpfIdentity::Helo, "postmaster", "localhost"));
+        let (helo, events) = run(identity(SpfIdentity::Helo, "postmaster", "localhost"), None);
         assert_eq!(
             outcome(&helo),
             (SpfOutcome::None, &SpfReason::NoValidDomain)
@@ -331,7 +476,7 @@ mod tests {
                 .unwrap()
                 .contains(r#""outcome":"none""#)
         );
-        let (mail, events) = run(identity(SpfIdentity::MailFrom, "user", "localhost"));
+        let (mail, events) = run(identity(SpfIdentity::MailFrom, "user", "localhost"), None);
         assert_eq!(
             outcome(&mail),
             (SpfOutcome::None, &SpfReason::NoValidDomain)
@@ -344,17 +489,168 @@ mod tests {
         let sender = r#""ip":"192.0.2.1","sender":{"text":"user@localhost","from":["sender"]}"#;
         assert!(top.contains(sender), "{top}");
         let long = format!("{}.void.test", "a".repeat(64));
-        let (broken, events) = run(identity(SpfIdentity::MailFrom, "user", &long));
+        let (broken, events) = run(identity(SpfIdentity::MailFrom, "user", &long), None);
         assert_eq!(outcome(&broken).0, SpfOutcome::None);
         let invalid = event(&events, &[2, 1, 1]).unwrap();
         let rule = r#""rule":"label_length","label":1},"cite":["RFC 7208 §4.3","RFC 1035 §2.3.4"]"#;
         assert!(invalid.contains(rule), "{invalid}");
         // A multi-label <domain> asks for its TXT records instead, in lookup form (§4.4).
-        let (valid, events) = run(identity(SpfIdentity::MailFrom, "user", "café.Test"));
+        let (valid, events) = run(identity(SpfIdentity::MailFrom, "user", "café.Test"), None);
         assert_eq!(
             valid.question(),
             Some((QuestionType::Txt, "xn--caf-dma.Test"))
         );
         assert!(valid.result().is_none() && events.len() == 1);
+    }
+
+    /// RFC 7208 §4.3 and §4.4, GEN-005, DNS-009: no record, no name, and a
+    /// temporary failure (STEP-088, RUN-004).
+    #[test]
+    fn step_088_and_run_004_the_record_lookup() {
+        for (answer, keyword) in [
+            (Answer::NoRecords, "nodata"),
+            (Answer::NameNotFound, "nxdomain"),
+        ] {
+            let (evaluation, events) = run(
+                identity(SpfIdentity::MailFrom, "user", "void.test"),
+                Some(&answer),
+            );
+            assert_eq!(
+                outcome(&evaluation),
+                (SpfOutcome::None, &SpfReason::NoRecord)
+            );
+            let lookup = event(&events, &[2, 1, 2]).unwrap();
+            assert!(
+                lookup.contains(&format!(r#""outcome":"{keyword}""#)),
+                "{lookup}"
+            );
+            assert!(event(&events, &[2, 1, 3]).is_none());
+        }
+        let failure = Answer::TemporaryFailure(Some(b"timeout".to_vec()));
+        let (evaluation, events) = run(
+            identity(SpfIdentity::MailFrom, "user", "void.test"),
+            Some(&failure),
+        );
+        let expected = SpfReason::TemporaryFailure {
+            record_type: QuestionType::Txt,
+            name: b"void.test".to_vec(),
+            description: Some(b"timeout".to_vec()),
+            limit: None,
+        };
+        assert_eq!(outcome(&evaluation), (SpfOutcome::Temperror, &expected));
+        assert!(
+            event(&events, &[2, 1])
+                .unwrap()
+                .contains(r#""outcome":"temperror""#)
+        );
+        let lookup = event(&events, &[2, 1, 2]).unwrap();
+        let description = r#""outcome":"tempfail","params":{"name":{"text":"void.test","from":["sender"]},"description":{"text":"timeout","from":["dns"]}}"#;
+        assert!(lookup.contains(description), "{lookup}");
+        // An answer over a limit is a temporary failure that names the limit (SAF-004).
+        let mut recorder = Recorder::new(Level::Off, None, 1 << 20);
+        let mut limited = Evaluation::start(
+            identity(SpfIdentity::MailFrom, "user", "void.test"),
+            &mut recorder,
+        );
+        let over = Lookup::Limited(Limit::AnswerSize);
+        limited.answer(QuestionType::Txt, "void.test", &over, &mut recorder);
+        let SpfReason::TemporaryFailure { limit, .. } = outcome(&limited).1 else {
+            panic!("{:?}", limited.result());
+        };
+        assert_eq!(*limit, Some(Limit::AnswerSize));
+    }
+
+    /// RFC 7208 §4.5, SPF-007, REC-001: the record selection (SPR-002 to
+    /// SPR-005).
+    #[test]
+    fn spr_002_to_005_the_record_selection() {
+        for record in ["v=spf10 -all", "v=spf1\t-all"] {
+            let answer = txt(&[record]);
+            let (evaluation, events) = run(
+                identity(SpfIdentity::MailFrom, "user", "void.test"),
+                Some(&answer),
+            );
+            assert_eq!(
+                outcome(&evaluation),
+                (SpfOutcome::None, &SpfReason::NoRecord)
+            );
+            let dropped = event(&events, &[2, 1, 3, 1]).unwrap();
+            assert!(dropped.contains(r#""outcome":"dropped""#), "{dropped}");
+        }
+        let version = event(&run_txt(&["v=spf10 -all"]), &[2, 1, 3, 1])
+            .unwrap()
+            .to_owned();
+        assert!(version.contains(r#""version":{"text":"v=spf10","from":["dns"]}"#));
+        let answer = txt(&["v=spf1 -all", "v=spf1 +all"]);
+        let (evaluation, events) = run(
+            identity(SpfIdentity::MailFrom, "user", "void.test"),
+            Some(&answer),
+        );
+        assert_eq!(
+            outcome(&evaluation),
+            (SpfOutcome::Permerror, &SpfReason::SeveralRecords)
+        );
+        assert!(
+            event(&events, &[2, 1, 3])
+                .unwrap()
+                .contains(r#""outcome":"several""#)
+        );
+        assert!(
+            event(&events, &[2, 1, 3, 2])
+                .unwrap()
+                .contains("v=spf1 +all")
+        );
+        // At the summary level the several SPF records are on the path, and a
+        // dropped record isn't (TRC-004).
+        let mut recorder = Recorder::new(Level::Summary, None, 1 << 20);
+        let mut several = Evaluation::start(
+            identity(SpfIdentity::MailFrom, "user", "void.test"),
+            &mut recorder,
+        );
+        let answer = txt(&["hello", "v=spf1 -all", "v=spf1 +all"]);
+        several.answer(
+            QuestionType::Txt,
+            "void.test",
+            &Lookup::Answer(&answer),
+            &mut recorder,
+        );
+        recorder.finish();
+        let mut buffer = vec![0_u8; 1 << 16];
+        let length = recorder.read(&mut buffer);
+        let summary = String::from_utf8_lossy(&buffer[..length]);
+        assert!(!summary.contains(r#""pos":[2,1,3,1]"#), "{summary}");
+        assert!(summary.contains(r#""pos":[2,1,3,2]"#) && summary.contains(r#""pos":[2,1,3,3]"#));
+        let answer = txt(&["hello", "v=spf1 -all"]);
+        let (evaluation, events) = run(
+            identity(SpfIdentity::MailFrom, "user", "void.test"),
+            Some(&answer),
+        );
+        assert!(evaluation.result().is_none() && evaluation.question().is_none());
+        assert!(
+            event(&events, &[2, 1, 3])
+                .unwrap()
+                .contains(r#""outcome":"one""#)
+        );
+        assert!(
+            event(&events, &[2, 1, 3, 1])
+                .unwrap()
+                .contains(r#""outcome":"dropped""#)
+        );
+        assert!(
+            event(&events, &[2, 1, 3, 2])
+                .unwrap()
+                .contains(r#""outcome":"selected""#)
+        );
+        assert!(event(&events, &[2, 1, 4]).is_none());
+    }
+
+    /// The events of a MAIL FROM evaluation of `user@void.test` with the TXT
+    /// records `records`.
+    fn run_txt(records: &[&str]) -> Vec<(Vec<u64>, String)> {
+        run(
+            identity(SpfIdentity::MailFrom, "user", "void.test"),
+            Some(&txt(records)),
+        )
+        .1
     }
 }
