@@ -19,6 +19,8 @@ pub(crate) enum SpfCode {
     Records,
     /// `spf.record`: one TXT record in the selection.
     Record,
+    /// `spf.parse`: the parse of the SPF record.
+    Parse,
 }
 
 impl Code for SpfCode {
@@ -30,6 +32,7 @@ impl Code for SpfCode {
             SpfCode::DomainInvalid => "spf.domain_invalid",
             SpfCode::Records => "spf.records",
             SpfCode::Record => "spf.record",
+            SpfCode::Parse => "spf.parse",
         }
     }
 }

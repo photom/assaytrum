@@ -1,6 +1,6 @@
 //! The evaluation of one SPF identity: `check_host()` from the identity to the
-//! SPF record (RFC 7208 §4), with its trace steps. The parse and the terms
-//! come in the next changes.
+//! parsed SPF record (RFC 7208 §4), with its trace steps. The terms come in
+//! the next changes.
 
 #![cfg_attr(
     not(test),
@@ -8,7 +8,7 @@
 )]
 
 use super::codes::SpfCode;
-use super::record::{self, Selection};
+use super::record::{self, Record, RecordError, Rule, Selection};
 use super::{SpfIdentity, SpfOutcome, SpfReason, SpfResult};
 use crate::dns::codes::{Lookup, dns_data, record_lookup};
 use crate::dns::{Answer, QuestionType, Record as DnsRecord};
@@ -16,7 +16,7 @@ use crate::idna::facts::RuleFacts;
 use crate::idna::lookup::NoLookupForm;
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
-use crate::{Data, Domain, EventKind, Position, Value};
+use crate::{Data, Domain, EventKind, ParseError, Position, Value};
 use std::net::IpAddr;
 
 /// One identity to check: `<ip>`, and `<sender>` as its local part and its
@@ -53,14 +53,13 @@ enum State {
     /// It waits for the TXT answer at this name, the lookup form of
     /// `<domain>` (RFC 7208 §4.4).
     Lookup(String),
-    /// The SPF record, selected and joined (DNS-006), which the parse reads
-    /// next (RFC 7208 §4.6).
-    Selected(
+    /// The record parsed, and its terms run next (RFC 7208 §4.6).
+    Parsed(
         #[cfg_attr(
             test,
-            expect(dead_code, reason = "the parse reads the record in the next change")
+            expect(dead_code, reason = "the terms read the record in a later change")
         )]
-        Vec<u8>,
+        Record,
     ),
     /// The result.
     Done(SpfResult),
@@ -99,7 +98,7 @@ impl Evaluation {
     pub(crate) fn question(&self) -> Option<(QuestionType, &str)> {
         match &self.state {
             State::Lookup(name) => Some((QuestionType::Txt, name)),
-            State::Selected(_) | State::Done(_) => None,
+            State::Parsed(_) | State::Done(_) => None,
         }
     }
 
@@ -107,7 +106,7 @@ impl Evaluation {
     pub(crate) fn result(&self) -> Option<&SpfResult> {
         match &self.state {
             State::Done(result) => Some(result),
-            State::Lookup(_) | State::Selected(_) => None,
+            State::Lookup(_) | State::Parsed(_) => None,
         }
     }
 
@@ -162,8 +161,8 @@ impl Evaluation {
         self.select(records, recorder);
     }
 
-    /// Selects the SPF record among the TXT records (RFC 7208 §4.5), which the
-    /// parse reads next. Each record's strings are joined (DNS-006).
+    /// Selects the SPF record among the TXT records and parses it (RFC 7208
+    /// §4.5, §4.6). Each record's strings are joined (DNS-006).
     fn select(&mut self, records: &[DnsRecord], recorder: &mut Recorder) {
         let mut joined = Vec::with_capacity(records.len());
         for found in records {
@@ -207,7 +206,44 @@ impl Evaluation {
             Selection::Many => {
                 self.end(SpfOutcome::Permerror, SpfReason::SeveralRecords, recorder);
             }
-            Selection::One(text) => self.state = State::Selected(text.to_vec()),
+            Selection::One(text) => self.parse(text, recorder),
+        }
+    }
+
+    /// Parses the SPF record: a syntax error anywhere gives `permerror`
+    /// (RFC 7208 §4.6, REC-010).
+    fn parse(&mut self, text: &[u8], recorder: &mut Recorder) {
+        if !text.is_empty() {
+            return;
+        }
+        let position = [self.subject.slot(), 1, 4];
+        match Record::parse(text) {
+            Ok(parsed) => {
+                let cite = ["RFC 7208 §4.6"];
+                recorder.record(&step(&position, &SpfCode::Parse, "parsed", &[], &cite));
+                self.state = State::Parsed(parsed);
+            }
+            Err(RecordError { rule, at }) => {
+                if recorder.records() {
+                    let params = [
+                        ("rule", Value::Keyword(rule.name().to_owned())),
+                        ("offset", Value::Count(wide(at))),
+                    ];
+                    let cites = parse_cites(rule);
+                    let parse_step = step(&position, &SpfCode::Parse, "permerror", &params, cites);
+                    recorder.record(&Step {
+                        decided: true,
+                        ..parse_step
+                    });
+                }
+                let error = ParseError {
+                    rule: rule.name().to_owned(),
+                    offset: wide(at),
+                    input: "SPF record".to_owned(),
+                    limit: None,
+                };
+                self.end(SpfOutcome::Permerror, SpfReason::Syntax(error), recorder);
+            }
         }
     }
 
@@ -351,6 +387,26 @@ fn record_step(recorder: &mut Recorder, position: &[u64], text: &[u8], spf: bool
     let cite = ["RFC 7208 §4.5"];
     let record = step(position, &SpfCode::Record, outcome, &params, &cite);
     recorder.record(&Step { decided, ..record });
+}
+
+/// The cites of a parse error: RFC 7208 §4.6, and the section of the rule.
+fn parse_cites(rule: Rule) -> &'static [&'static str] {
+    match rule {
+        Rule::UsAscii => &["RFC 7208 §4.6", "RFC 7208 §3.1"],
+        Rule::MacroExpand
+        | Rule::MacroLetter
+        | Rule::Transformers
+        | Rule::MacroLiteral
+        | Rule::DomainEnd
+        | Rule::Toplabel => &[
+            "RFC 7208 §4.6",
+            "RFC 7208 §7.1",
+            "RFC 7208 §7.2",
+            "RFC 7208 §7.3",
+        ],
+        Rule::Redirect | Rule::Exp => &["RFC 7208 §4.6", "RFC 7208 §6"],
+        _ => &["RFC 7208 §4.6"],
+    }
 }
 
 /// The parameters of a broken domain name rule: `rule`, and `label` and
@@ -641,7 +697,11 @@ mod tests {
                 .unwrap()
                 .contains(r#""outcome":"selected""#)
         );
-        assert!(event(&events, &[2, 1, 4]).is_none());
+        assert!(
+            event(&events, &[2, 1, 4])
+                .unwrap()
+                .contains(r#""outcome":"parsed""#)
+        );
     }
 
     /// The events of a MAIL FROM evaluation of `user@void.test` with the TXT
@@ -652,5 +712,31 @@ mod tests {
             Some(&txt(records)),
         )
         .1
+    }
+
+    /// RFC 7208 §3.1 and §4.6, REC-001, REC-010: a syntax error anywhere
+    /// refuses the record before any term runs (STEP-082, SPR-007).
+    #[test]
+    fn step_082_and_spr_007_a_record_that_doesnt_parse() {
+        let answer = txt(&["v=spf1 -all foo"]);
+        let (evaluation, events) = run(
+            identity(SpfIdentity::MailFrom, "user", "void.test"),
+            Some(&answer),
+        );
+        let (found, reason) = outcome(&evaluation);
+        assert_eq!(found, SpfOutcome::Permerror);
+        let SpfReason::Syntax(error) = reason else {
+            panic!("{reason:?}");
+        };
+        assert_eq!((error.rule.as_str(), error.offset), ("mechanism", 12));
+        let parse = event(&events, &[2, 1, 4]).unwrap();
+        assert!(
+            parse.contains(r#""params":{"rule":"mechanism","offset":12},"cite":["RFC 7208 §4.6"]"#)
+        );
+        assert!(event(&events, &[2, 1, 5]).is_none());
+        let events = run_txt(&["v=spf1 a:café.void.test -all"]);
+        let parse = event(&events, &[2, 1, 4]).unwrap();
+        let expected = r#""rule":"US-ASCII","offset":12},"cite":["RFC 7208 §4.6","RFC 7208 §3.1"]"#;
+        assert!(parse.contains(expected), "{parse}");
     }
 }
