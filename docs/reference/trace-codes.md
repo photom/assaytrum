@@ -215,9 +215,9 @@ An answer that several steps read sits under each of them (TRC-008).
 |---|---|
 | Kind | `fact` |
 | Position | Child 1 of `spf.check_host` |
-| Parameters | `rule`: keyword, `single_label` for a HELO name that isn't a multi-label domain name, or a keyword of [Domain name rules](#domain-name-rules); `label` and `code_point`: counts, as [Domain name rules](#domain-name-rules) gives them |
+| Parameters | `rule`: keyword, `single_label` for a `<domain>` that isn't a multi-label domain name, whether the HELO name, the MAIL FROM domain or the target of an `include` or `redirect`, or a keyword of [Domain name rules](#domain-name-rules); `label` and `code_point`: counts, as [Domain name rules](#domain-name-rules) gives them |
 | Outcomes | `none` |
-| Cites | `RFC 7208 §4.3`, `RFC 7208 §2.3` for `single_label`, and the cites of the rule |
+| Cites | `RFC 7208 §4.3`, then `RFC 7208 §2.3` for `single_label` on the HELO identity, or the cites of the rule |
 | English | "The domain isn't a valid domain name ({rule}), so the result is none." |
 | Requirement | ADS-002, ADS-004, ADS-023 |
 

@@ -259,7 +259,6 @@ pub use signing::{Algorithm, Signature, SignerFailure, SignerStatement};
 #[cfg(doc)]
 pub use signing::{RequestId, SigningKind, SigningRequest};
 pub use snapshot::{DocumentError, PastedRecords, Snapshot, SnapshotResolver};
-#[cfg(doc)]
 pub use spf::{SpfIdentity, SpfOutcome, SpfReason, SpfResult};
 pub use suffix::{SuffixAnswer, SuffixQuestion};
 pub use time::{TimeError, VerificationTime};

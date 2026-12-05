@@ -155,7 +155,11 @@ fn record_length(bytes: &[u8]) -> Option<usize> {
 /// at `offset` in the trace (VAL-503 to VAL-505 of [`sort_trace`]). Within
 /// major version 1, the event's other members can be any that a later minor
 /// version adds (TRC-007).
-fn event_position(record: &[u8], offset: u64, depth_limit: u32) -> Result<Position, TraceError> {
+pub(crate) fn event_position(
+    record: &[u8],
+    offset: u64,
+    depth_limit: u32,
+) -> Result<Position, TraceError> {
     // split_records gives each record from RS to LF, so this pattern matches.
     let [RS, text @ .., LF] = record else {
         return Err(TraceError::RecordMalformed { offset });
