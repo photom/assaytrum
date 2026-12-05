@@ -1,0 +1,310 @@
+//! The terms of a parsed record, left to right (RFC 7208 §4.6.2, §5, §6):
+//! the mechanisms that need no DNS answer, the modifiers that hallmark
+//! ignores, and the default result (§4.7). The mechanisms that ask DNS
+//! questions, and `redirect`, come in the next changes.
+
+use super::{Evaluation, State, step, wide};
+use crate::dns::codes::dns_data;
+use crate::spf::codes::SpfCode;
+use crate::spf::record::{Mechanism, Qualifier, Record};
+use crate::spf::{SpfOutcome, SpfReason};
+use crate::trace::recorder::Recorder;
+use crate::trace::writer::Step;
+use crate::{Position, Value};
+use core::ops::Range;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+/// A record that parsed, with its terms in record order, and the index of
+/// the next term to run.
+pub(super) struct Terms {
+    /// The record as selected, which the term ranges point into.
+    pub(super) text: Vec<u8>,
+    pub(super) record: Record,
+    order: Vec<Term>,
+    next: usize,
+}
+
+/// One term of the record, by where it starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Term {
+    start: usize,
+    kind: TermKind,
+}
+
+/// Which term it is: an index into the record's directives or unknown
+/// modifiers, or one of the two modifiers that appear at most once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum TermKind {
+    Directive(usize),
+    Unknown(usize),
+    Redirect,
+    Exp,
+}
+
+/// The lengths of `redirect=` and `exp=`, which come before the ranges of
+/// their values (RFC 7208 §6).
+const REDIRECT: usize = "redirect=".len();
+const EXP: usize = "exp=".len();
+
+impl Terms {
+    /// The terms of `record`, read from `text`, in record order.
+    pub(super) fn new(text: Vec<u8>, record: Record) -> Terms {
+        let mut order = Vec::new();
+        for (index, directive) in record.directives.iter().enumerate() {
+            let kind = TermKind::Directive(index);
+            order.push(Term {
+                start: directive.term.start,
+                kind,
+            });
+        }
+        for (index, unknown) in record.unknown.iter().enumerate() {
+            let kind = TermKind::Unknown(index);
+            order.push(Term {
+                start: unknown.name.start,
+                kind,
+            });
+        }
+        if let Some(value) = &record.redirect {
+            let start = value.start.saturating_sub(REDIRECT);
+            let kind = TermKind::Redirect;
+            order.push(Term { start, kind });
+        }
+        if let Some(value) = &record.exp {
+            let start = value.start.saturating_sub(EXP);
+            let kind = TermKind::Exp;
+            order.push(Term { start, kind });
+        }
+        order.sort_unstable();
+        Terms {
+            text,
+            record,
+            order,
+            next: 0,
+        }
+    }
+
+    /// Whether the record holds `all`, which makes `redirect` ignored (RFC
+    /// 7208 §6.1).
+    fn has_all(&self) -> bool {
+        for directive in &self.record.directives {
+            if directive.mechanism == Mechanism::All {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+impl Evaluation {
+    /// Runs the terms from the next one, until one ends the evaluation or
+    /// needs a DNS answer.
+    pub(super) fn run_terms(&mut self, mut terms: Terms, recorder: &mut Recorder) {
+        if terms.next == 0 {
+            self.state = State::Terms(terms);
+            return;
+        }
+        let client = self.subject.client.to_canonical();
+        while let Some(term) = terms.order.get(terms.next).copied() {
+            let index = terms.next;
+            terms.next += 1;
+            let position = [self.subject.slot(), 1, 5 + wide(index)];
+            match term.kind {
+                TermKind::Directive(directive) => {
+                    let Some(found) = terms.record.directives.get(directive) else {
+                        continue;
+                    };
+                    let matched = match &found.mechanism {
+                        Mechanism::All => true,
+                        Mechanism::Ip4(network, length) => in_ip4(client, *network, *length),
+                        Mechanism::Ip6(network, length) => in_ip6(client, *network, *length),
+                        // The mechanisms that ask DNS questions come next.
+                        Mechanism::Include(_)
+                        | Mechanism::A { .. }
+                        | Mechanism::Mx { .. }
+                        | Mechanism::Ptr(_)
+                        | Mechanism::Exists(_) => {
+                            terms.next = index;
+                            self.state = State::Terms(terms);
+                            return;
+                        }
+                    };
+                    let qualifier = found.qualifier;
+                    let text = range(&terms.text, &found.term);
+                    record_term(
+                        recorder,
+                        &position,
+                        text,
+                        &found.mechanism,
+                        qualifier,
+                        matched,
+                    );
+                    if matched {
+                        let reason = SpfReason::Matched {
+                            term: Position {
+                                path: position.to_vec(),
+                            },
+                        };
+                        return self.end(outcome_of(qualifier), reason, recorder);
+                    }
+                }
+                TermKind::Unknown(unknown) => {
+                    let Some(found) = terms.record.unknown.get(unknown) else {
+                        continue;
+                    };
+                    let text = range(&terms.text, &(found.name.start..found.value.end));
+                    record_modifier(recorder, &position, text, "unknown", &["RFC 7208 §6"]);
+                }
+                TermKind::Redirect if terms.has_all() => {
+                    let Some(value) = &terms.record.redirect else {
+                        continue;
+                    };
+                    let text = range(&terms.text, &(term.start..value.end));
+                    let cites = ["RFC 7208 §6.1", "RFC 7208 §5.1"];
+                    record_modifier(recorder, &position, text, "redirect", &cites);
+                }
+                // `redirect` without `all` applies after the mechanisms, in the
+                // next changes, and `exp=` gets no term step (§6.2).
+                TermKind::Redirect | TermKind::Exp => {}
+            }
+        }
+        if terms.record.redirect.is_some() && !terms.has_all() {
+            self.state = State::Terms(terms);
+            return;
+        }
+        let position = [self.subject.slot(), 1, 5 + wide(terms.order.len())];
+        let default = step(
+            &position,
+            &SpfCode::Default,
+            "neutral",
+            &[],
+            &["RFC 7208 §4.7"],
+        );
+        recorder.record(&Step {
+            decided: true,
+            ..default
+        });
+        self.end(SpfOutcome::Neutral, SpfReason::Default, recorder);
+    }
+}
+
+/// Records the `spf.term` step of a mechanism: `match` or `no_match`, which
+/// decides its parent when it matched.
+fn record_term(
+    recorder: &mut Recorder,
+    position: &[u64],
+    text: &[u8],
+    mechanism: &Mechanism,
+    qualifier: Qualifier,
+    matched: bool,
+) {
+    if !recorder.records() {
+        return;
+    }
+    let (name, cite) = mechanism_facts(mechanism);
+    let params = [
+        ("text", dns_data(text)),
+        ("name", Value::Keyword(name.to_owned())),
+        (
+            "qualifier",
+            Value::Keyword(qualifier_keyword(qualifier).to_owned()),
+        ),
+        ("lookups", Value::Count(0)),
+        ("void_lookups", Value::Count(0)),
+    ];
+    let outcome = if matched { "match" } else { "no_match" };
+    let cite = [cite];
+    let term = step(position, &SpfCode::Term, outcome, &params, &cite);
+    recorder.record(&Step {
+        decided: matched,
+        ..term
+    });
+}
+
+/// Records the `spf.term` step of a modifier that has no effect: an unknown
+/// one (RFC 7208 §6), or `redirect` in a record that holds `all` (§6.1).
+fn record_modifier(
+    recorder: &mut Recorder,
+    position: &[u64],
+    text: &[u8],
+    name: &'static str,
+    cites: &[&'static str],
+) {
+    if !recorder.records() {
+        return;
+    }
+    let params = [
+        ("text", dns_data(text)),
+        ("name", Value::Keyword(name.to_owned())),
+        ("lookups", Value::Count(0)),
+        ("void_lookups", Value::Count(0)),
+    ];
+    recorder.record(&step(position, &SpfCode::Term, "ignored", &params, cites));
+}
+
+/// Whether `client` is in the IPv4 network of `length` bits (RFC 7208
+/// §5.6). An IPv6 client never is.
+fn in_ip4(client: IpAddr, network: Ipv4Addr, length: u8) -> bool {
+    let IpAddr::V4(address) = client else {
+        return false;
+    };
+    let mask = match u32::MAX.checked_shl(32 - u32::from(length.min(32))) {
+        Some(mask) => mask,
+        None => 0,
+    };
+    u32::from(address) & mask == u32::from(network) & mask
+}
+
+/// Whether `client` is in the IPv6 network of `length` bits (RFC 7208
+/// §5.6). An IPv4 client, or an IPv4-mapped one (§5), never is.
+fn in_ip6(client: IpAddr, network: Ipv6Addr, length: u8) -> bool {
+    let IpAddr::V6(address) = client else {
+        return false;
+    };
+    let mask = match u128::MAX.checked_shl(128 - u32::from(length.min(128))) {
+        Some(mask) => mask,
+        None => 0,
+    };
+    u128::from(address) & mask == u128::from(network) & mask
+}
+
+/// The bytes of `range` in the record.
+fn range<'a>(text: &'a [u8], span: &Range<usize>) -> &'a [u8] {
+    match text.get(span.clone()) {
+        Some(bytes) => bytes,
+        None => &[],
+    }
+}
+
+/// The result that a matching mechanism's qualifier gives (RFC 7208 §4.6.2).
+fn outcome_of(qualifier: Qualifier) -> SpfOutcome {
+    match qualifier {
+        Qualifier::Pass => SpfOutcome::Pass,
+        Qualifier::Fail => SpfOutcome::Fail,
+        Qualifier::SoftFail => SpfOutcome::Softfail,
+        Qualifier::Neutral => SpfOutcome::Neutral,
+    }
+}
+
+/// The keyword of the result that a qualifier gives.
+fn qualifier_keyword(qualifier: Qualifier) -> &'static str {
+    match qualifier {
+        Qualifier::Pass => "pass",
+        Qualifier::Fail => "fail",
+        Qualifier::SoftFail => "softfail",
+        Qualifier::Neutral => "neutral",
+    }
+}
+
+/// The name of a mechanism in lowercase, and its section (RFC 7208 §5).
+fn mechanism_facts(mechanism: &Mechanism) -> (&'static str, &'static str) {
+    match mechanism {
+        Mechanism::All => ("all", "RFC 7208 §5.1"),
+        Mechanism::Include(_) => ("include", "RFC 7208 §5.2"),
+        Mechanism::A { .. } => ("a", "RFC 7208 §5.3"),
+        Mechanism::Mx { .. } => ("mx", "RFC 7208 §5.4"),
+        Mechanism::Ptr(_) => ("ptr", "RFC 7208 §5.5"),
+        Mechanism::Ip4(..) => ("ip4", "RFC 7208 §5.6"),
+        Mechanism::Ip6(..) => ("ip6", "RFC 7208 §5.6"),
+        Mechanism::Exists(_) => ("exists", "RFC 7208 §5.7"),
+    }
+}

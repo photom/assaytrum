@@ -49,6 +49,7 @@ Unless a row says otherwise, the record is the only TXT record at `void.test`, M
 
 | ID | Level | Given | When | Then | Spec |
 |----|-------|-------|------|------|------|
+| SPR-029 | unit | The client `::ffff:192.0.2.1`, an IPv4-mapped IPv6 address, and the records `v=spf1 ip4:192.0.2.0/24 -all` and `v=spf1 ip6:::ffff:192.0.2.1 -all` | SPF runs | `pass` for the first and `fail` for the second: the client counts as the IPv4 address it holds, so only `ip4` can match it | [REC-012](../reference/requirements.md#dns-records), [RFC 7208 §5](https://www.rfc-editor.org/rfc/rfc7208.html#section-5), [RFC 4291 §2.5.5.2](https://www.rfc-editor.org/rfc/rfc4291.html#section-2.5.5.2) |
 | SPR-030 | unit | The record `v=spf1 ip4:192.0.2.01 -all` | SPF runs | `permerror`, and the error names the `qnum` rule at the offset of `01` | [REC-012](../reference/requirements.md#dns-records), [RFC 7208 §5.6](https://www.rfc-editor.org/rfc/rfc7208.html#section-5.6) |
 | SPR-031 | unit | The record `v=spf1 ip4:192.0.2 -all` | SPF runs | `permerror`: an address can't leave out parts | [REC-012](../reference/requirements.md#dns-records), [RFC 7208 §5.6](https://www.rfc-editor.org/rfc/rfc7208.html#section-5.6) |
 | SPR-032 | unit | The record `v=spf1 ip4:192.0.2.0/032 -all` | SPF runs | `permerror`: a CIDR length has no leading zeros | [REC-012](../reference/requirements.md#dns-records), [RFC 7208 §5.6](https://www.rfc-editor.org/rfc/rfc7208.html#section-5.6) |

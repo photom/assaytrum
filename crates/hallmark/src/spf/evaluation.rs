@@ -18,6 +18,9 @@ use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
 use crate::{Data, Domain, EventKind, ParseError, Position, Value};
 use std::net::IpAddr;
+use terms::Terms;
+
+mod terms;
 
 /// One identity to check: `<ip>`, and `<sender>` as its local part and its
 /// `<domain>` (RFC 7208 §4.1, ADS-023).
@@ -53,14 +56,10 @@ enum State {
     /// It waits for the TXT answer at this name, the lookup form of
     /// `<domain>` (RFC 7208 §4.4).
     Lookup(String),
-    /// The record parsed, and its terms run next (RFC 7208 §4.6).
-    Parsed(
-        #[cfg_attr(
-            test,
-            expect(dead_code, reason = "the terms read the record in a later change")
-        )]
-        Record,
-    ),
+    /// The record parsed, and its terms run (RFC 7208 §4.6.2). The
+    /// evaluation waits here at a term that asks a DNS question, which the
+    /// next changes run.
+    Terms(Terms),
     /// The result.
     Done(SpfResult),
 }
@@ -98,7 +97,7 @@ impl Evaluation {
     pub(crate) fn question(&self) -> Option<(QuestionType, &str)> {
         match &self.state {
             State::Lookup(name) => Some((QuestionType::Txt, name)),
-            State::Parsed(_) | State::Done(_) => None,
+            State::Terms(_) | State::Done(_) => None,
         }
     }
 
@@ -106,7 +105,7 @@ impl Evaluation {
     pub(crate) fn result(&self) -> Option<&SpfResult> {
         match &self.state {
             State::Done(result) => Some(result),
-            State::Lookup(_) | State::Parsed(_) => None,
+            State::Lookup(_) | State::Terms(_) => None,
         }
     }
 
@@ -218,7 +217,7 @@ impl Evaluation {
             Ok(parsed) => {
                 let cite = ["RFC 7208 §4.6"];
                 recorder.record(&step(&position, &SpfCode::Parse, "parsed", &[], &cite));
-                self.state = State::Parsed(parsed);
+                self.run_terms(Terms::new(text.to_vec(), parsed), recorder);
             }
             Err(RecordError { rule, at }) => {
                 if recorder.records() {
@@ -687,7 +686,7 @@ mod tests {
             identity(SpfIdentity::MailFrom, "user", "void.test"),
             Some(&answer),
         );
-        assert!(evaluation.result().is_none() && evaluation.question().is_none());
+        assert_eq!(outcome(&evaluation).0, SpfOutcome::Fail);
         assert!(
             event(&events, &[2, 1, 3])
                 .unwrap()
@@ -752,5 +751,152 @@ mod tests {
         let parse = event(&events, &[2, 1, 4]).unwrap();
         let expected = r#""rule":"US-ASCII","offset":12},"cite":["RFC 7208 §4.6","RFC 7208 §3.1"]"#;
         assert!(parse.contains(expected), "{parse}");
+    }
+
+    /// Runs a MAIL FROM evaluation of `user@void.test` from `client`, with the
+    /// TXT records `records`.
+    fn from_client(client: &str, records: &[&str]) -> (Evaluation, Vec<(Vec<u64>, String)>) {
+        let mut mail = identity(SpfIdentity::MailFrom, "user", "void.test");
+        mail.client = client.parse().unwrap();
+        run(mail, Some(&txt(records)))
+    }
+
+    /// The outcome and the position of the matching term.
+    fn matched(evaluation: &Evaluation) -> (SpfOutcome, Vec<u64>) {
+        match outcome(evaluation) {
+            (found, SpfReason::Matched { term }) => (found, term.path.clone()),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// RFC 7208 §4.6.1, §4.6.2 and §5.6, TRC-012, DNS-006: a matching `ip4`
+    /// gives its qualifier's result, and the terms after it don't run
+    /// (STEP-080, SPR-011, SPR-013, STEP-093).
+    #[test]
+    fn step_080_a_matching_term_ends_the_evaluation() {
+        let (evaluation, events) = from_client("192.0.2.1", &["v=spf1 ip4:192.0.2.1 -all"]);
+        assert_eq!(matched(&evaluation), (SpfOutcome::Pass, vec![2, 1, 5]));
+        let term = event(&events, &[2, 1, 5]).unwrap();
+        let expected = r#""outcome":"match","params":{"text":{"text":"ip4:192.0.2.1","from":["dns"]},"name":"ip4","qualifier":"pass","lookups":0,"void_lookups":0},"cite":["RFC 7208 §5.6"]"#;
+        assert!(term.contains(expected), "{term}");
+        assert!(event(&events, &[2, 1, 6]).is_none() && event(&events, &[2, 1, 1]).is_none());
+        assert!(
+            event(&events, &[2])
+                .unwrap()
+                .contains(r#""outcome":"pass""#)
+        );
+        for record in [
+            "v=spf1  ip4:192.0.2.1   -all  ",
+            "v=spf1 IP4:192.0.2.1 -ALL",
+        ] {
+            let (evaluation, _) = from_client("192.0.2.1", &[record]);
+            assert_eq!(matched(&evaluation).0, SpfOutcome::Pass, "{record}");
+        }
+        let split = Answer::Records(vec![Record::Txt(vec![
+            b"v=spf1 ip4:192.0.2.1".to_vec(),
+            b" -all".to_vec(),
+        ])]);
+        let (evaluation, events) = run(
+            identity(SpfIdentity::MailFrom, "user", "void.test"),
+            Some(&split),
+        );
+        assert_eq!(matched(&evaluation).0, SpfOutcome::Pass);
+        assert!(
+            event(&events, &[2, 1, 3, 1])
+                .unwrap()
+                .contains("v=spf1 ip4:192.0.2.1 -all")
+        );
+    }
+
+    /// RFC 7208 §4.5, §4.7 and §5.1, ADR 0021: `all` and the default result
+    /// (SPR-001, SPR-004, SPR-006, STEP-083).
+    #[test]
+    fn spr_001_004_006_and_step_083_all_and_the_default() {
+        for records in [&["V=SPF1 -all"][..], &["hello", "v=spf1 -all"]] {
+            let (evaluation, _) = from_client("192.0.2.9", records);
+            assert_eq!(matched(&evaluation).0, SpfOutcome::Fail, "{records:?}");
+        }
+        let (evaluation, events) = from_client("192.0.2.9", &["v=spf1"]);
+        assert_eq!(
+            outcome(&evaluation),
+            (SpfOutcome::Neutral, &SpfReason::Default)
+        );
+        assert!(
+            event(&events, &[2, 1, 5])
+                .unwrap()
+                .contains(r#""code":"spf.default","outcome":"neutral""#)
+        );
+        let (evaluation, events) =
+            from_client("192.0.2.9", &["v=spf1 ip4:192.0.2.1 exp=x.void.test"]);
+        assert_eq!(outcome(&evaluation).0, SpfOutcome::Neutral);
+        assert!(
+            event(&events, &[2, 1, 5])
+                .unwrap()
+                .contains(r#""outcome":"no_match""#)
+        );
+        assert!(event(&events, &[2, 1, 6]).is_none());
+        assert!(event(&events, &[2, 1, 7]).unwrap().contains("spf.default"));
+    }
+
+    /// RFC 7208 §5.1, §6 and §6.1, REC-011: unknown modifiers are ignored and
+    /// listed, and `redirect` has no effect in a record that holds `all`
+    /// (SPR-014, SPR-015, SPR-019).
+    #[test]
+    fn spr_014_015_and_019_modifiers_without_an_effect() {
+        let (evaluation, events) = from_client("192.0.2.9", &["v=spf1 ip4=192.0.2.1 -all"]);
+        assert_eq!(matched(&evaluation), (SpfOutcome::Fail, vec![2, 1, 6]));
+        let unknown = event(&events, &[2, 1, 5]).unwrap();
+        assert!(unknown.contains(r#""outcome":"ignored","params":{"text":{"text":"ip4=192.0.2.1","from":["dns"]},"name":"unknown""#), "{unknown}");
+        let (evaluation, events) = from_client("192.0.2.9", &["v=spf1 foo=bar foo=baz -all"]);
+        assert_eq!(matched(&evaluation), (SpfOutcome::Fail, vec![2, 1, 7]));
+        assert!(
+            event(&events, &[2, 1, 6])
+                .unwrap()
+                .contains(r#""text":"foo=baz""#)
+        );
+        let (evaluation, events) =
+            from_client("192.0.2.9", &["v=spf1 redirect=other.void.test -all"]);
+        assert_eq!(matched(&evaluation).0, SpfOutcome::Fail);
+        assert!(evaluation.question().is_none());
+        let redirect = event(&events, &[2, 1, 5]).unwrap();
+        assert!(redirect.contains(r#""name":"redirect","lookups":0,"void_lookups":0},"cite":["RFC 7208 §6.1","RFC 7208 §5.1"]"#), "{redirect}");
+    }
+
+    /// RFC 7208 §5 and §5.6, RFC 4291 §2.2 and §2.5.5.2: IPv6 networks, and a
+    /// client on an IPv4-mapped address (SPR-029, SPR-033, SPR-034).
+    #[test]
+    fn spr_029_033_and_034_ip_networks() {
+        let cases = [
+            (
+                "2001:db8::1",
+                "v=spf1 ip6:2001:db8::/32 -all",
+                SpfOutcome::Pass,
+            ),
+            (
+                "2001:db8::c000:201",
+                "v=spf1 ip6:2001:db8::192.0.2.1 -all",
+                SpfOutcome::Pass,
+            ),
+            (
+                "2001:db9::1",
+                "v=spf1 ip6:2001:db8::/32 -all",
+                SpfOutcome::Fail,
+            ),
+            (
+                "::ffff:192.0.2.1",
+                "v=spf1 ip4:192.0.2.0/24 -all",
+                SpfOutcome::Pass,
+            ),
+            (
+                "::ffff:192.0.2.1",
+                "v=spf1 ip6:::ffff:192.0.2.1 -all",
+                SpfOutcome::Fail,
+            ),
+            ("192.0.2.200", "v=spf1 ip4:0.0.0.0/0 -all", SpfOutcome::Pass),
+        ];
+        for (client, record, expected) in cases {
+            let (evaluation, _) = from_client(client, &[record]);
+            assert_eq!(matched(&evaluation).0, expected, "{client} {record}");
+        }
     }
 }

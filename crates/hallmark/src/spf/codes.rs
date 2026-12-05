@@ -21,6 +21,10 @@ pub(crate) enum SpfCode {
     Record,
     /// `spf.parse`: the parse of the SPF record.
     Parse,
+    /// `spf.term`: one term of the record.
+    Term,
+    /// `spf.default`: no mechanism matched and no `redirect` applies.
+    Default,
 }
 
 impl Code for SpfCode {
@@ -33,6 +37,8 @@ impl Code for SpfCode {
             SpfCode::Records => "spf.records",
             SpfCode::Record => "spf.record",
             SpfCode::Parse => "spf.parse",
+            SpfCode::Term => "spf.term",
+            SpfCode::Default => "spf.default",
         }
     }
 }
