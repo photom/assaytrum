@@ -1,7 +1,9 @@
 //! The frames of `check_host()` (RFC 7208 §4): where each one records its
 //! steps, its `<domain>`, and the outer frames that wait while an `include`
 //! runs its inner `check_host()` (§5.2). The frames sit on an explicit
-//! stack, so a deep chain uses no call stack (PAR-005).
+//! stack, so no frame stays on the call stack while the evaluation waits for
+//! an answer (PAR-005). Within one call, the limit of 10 terms that cause
+//! lookups bounds how deep the frames that need no answer can go (§4.6.4).
 
 use super::terms::{Terms, outcome_of, range, record_term};
 use super::{Evaluation, State, step};
@@ -49,6 +51,15 @@ impl Evaluation {
         domain: Data,
         recorder: &mut Recorder,
     ) {
+        // The inner <domain> is the target in lookup form, without the final
+        // dot that a domain-spec may end in (§7.3), and with its parties.
+        let domain = match &target {
+            Ok(name) => Data {
+                bytes: name.as_bytes().to_vec(),
+                from: domain.from,
+            },
+            Err(_) => domain,
+        };
         let inner = Frame {
             base: [position, &[2]].concat(),
             domain,

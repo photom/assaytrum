@@ -222,6 +222,12 @@ impl Evaluation {
             Lookup::Answer(Answer::Records(records)) => records,
             Lookup::Answer(Answer::NameNotFound | Answer::NoRecords) => {
                 record_lookup(recorder, &txt, record_type, &asked, lookup, true);
+                // The TXT query of an include is that term's DNS query, so a void
+                // answer is a void lookup (RFC 7208 §4.6.4). The include gives
+                // permerror for the none either way.
+                if !self.outer.is_empty() {
+                    self.counters.void_lookups += 1;
+                }
                 return self.end(SpfOutcome::None, SpfReason::NoRecord, recorder);
             }
             Lookup::Answer(Answer::TemporaryFailure(description)) => {
@@ -1542,7 +1548,7 @@ mod tests {
                 .unwrap()
                 .contains(r#""name":"all""#)
         );
-        for inner in ["v=spf1 -all", "v=spf1 ?all"] {
+        for inner in ["v=spf1 -all", "v=spf1 ~all", "v=spf1 ?all"] {
             let (evaluation, _) = walk("user", &[record], &[("inner.void.test", txt(&[inner]))]);
             assert_eq!(
                 matched(&evaluation),
@@ -1563,8 +1569,10 @@ mod tests {
     }
 
     /// RFC 7208 §4.3, §4.6.4 and §5.2, REC-015: an invalid include target
-    /// gives none inside, hence permerror, and each include counts (SPR-073,
-    /// RUN-010).
+    /// gives none inside, hence permerror (SPR-073), and each include counts
+    /// toward the lookup limit (the count of RUN-010; asking a.void.test once
+    /// is the check's part, DNS-007). A target with a final dot is the inner
+    /// <domain> without it.
     #[test]
     fn spr_073_and_run_010_include_targets() {
         let long = "a".repeat(64);
@@ -1586,5 +1594,17 @@ mod tests {
                 .unwrap()
                 .contains(r#""lookups":2"#)
         );
+        let answers = [
+            (
+                "inner.void.test",
+                txt(&["v=spf1 exists:%{d}._spf.void.test -all"]),
+            ),
+            (
+                "inner.void.test._spf.void.test",
+                Answer::Records(vec![Record::A("192.0.2.9".parse().unwrap())]),
+            ),
+        ];
+        let (evaluation, _) = walk("user", &["v=spf1 include:inner.void.test. -all"], &answers);
+        assert_eq!(matched(&evaluation), (SpfOutcome::Pass, vec![2, 1, 5]));
     }
 }

@@ -98,7 +98,7 @@ impl Evaluation {
             return Start::Later;
         };
         // A term without a domain-spec takes the current <domain> (§5.3).
-        let domain = self.frame.domain.clone();
+        let domain = &self.frame.domain;
         let spec = match written {
             Some(spec) => range(&terms.text, spec),
             None => domain.bytes.as_slice(),
@@ -212,7 +212,7 @@ impl Evaluation {
         recorder: &mut Recorder,
     ) -> Target {
         let subject = &self.subject;
-        let domain = self.frame.domain.clone();
+        let domain = &self.frame.domain;
         // The parse accepted the domain-spec, so it expands. The default
         // <domain> stays as it is.
         let expanded = if default {
