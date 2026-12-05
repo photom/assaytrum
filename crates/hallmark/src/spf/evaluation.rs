@@ -17,6 +17,7 @@ use crate::idna::lookup::NoLookupForm;
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
 use crate::{Data, Domain, EventKind, ParseError, Position, Value};
+use lookups::Pending;
 use std::net::IpAddr;
 use terms::{Counters, Terms};
 
@@ -41,6 +42,8 @@ pub(crate) struct Identity {
     pub(crate) receiver: Option<Vec<u8>>,
     /// The verification time in seconds since 1970, for `%{t}` (TIM-001).
     pub(crate) time: u64,
+    /// The limit `spf_void_lookups` (SPF-006).
+    pub(crate) void_limit: u32,
 }
 
 /// The `spf::Evaluation` of one identity.
@@ -61,6 +64,7 @@ struct Subject {
     helo: Vec<u8>,
     receiver: Option<Vec<u8>>,
     time: u64,
+    void_limit: u32,
 }
 
 /// Where the evaluation stands.
@@ -81,6 +85,10 @@ enum State {
         )]
         Terms,
     ),
+    /// A term waits for the answer to its question.
+    Waiting(Terms, Pending),
+    /// The evaluation is taking an answer. No caller sees this state.
+    Running,
     /// The result.
     Done(SpfResult),
 }
@@ -97,6 +105,7 @@ impl Evaluation {
             helo,
             receiver,
             time,
+            void_limit,
         } = identity;
         let (domain, broken) = match domain {
             Ok(domain) => (domain, None),
@@ -110,6 +119,7 @@ impl Evaluation {
             helo,
             receiver,
             time,
+            void_limit,
         };
         let state = match (&subject.domain.lookup, broken) {
             (Some(name), None) if name.trim_end_matches('.').contains('.') => {
@@ -132,7 +142,8 @@ impl Evaluation {
     pub(crate) fn question(&self) -> Option<(QuestionType, &str)> {
         match &self.state {
             State::Lookup(name) => Some((QuestionType::Txt, name)),
-            State::Terms(_) | State::Done(_) => None,
+            State::Waiting(_, pending) => Some((pending.record_type, &pending.name)),
+            State::Terms(_) | State::Running | State::Done(_) => None,
         }
     }
 
@@ -140,7 +151,7 @@ impl Evaluation {
     pub(crate) fn result(&self) -> Option<&SpfResult> {
         match &self.state {
             State::Done(result) => Some(result),
-            State::Lookup(_) | State::Terms(_) => None,
+            State::Lookup(_) | State::Terms(_) | State::Waiting(..) | State::Running => None,
         }
     }
 
@@ -153,14 +164,23 @@ impl Evaluation {
         lookup: &Lookup<'_>,
         recorder: &mut Recorder,
     ) {
-        let State::Lookup(asked) = &self.state else {
-            return;
+        let waits = match &self.state {
+            State::Lookup(asked) => {
+                record_type == QuestionType::Txt && asked.eq_ignore_ascii_case(name)
+            }
+            State::Waiting(_, pending) => {
+                record_type == pending.record_type && pending.name.eq_ignore_ascii_case(name)
+            }
+            State::Terms(_) | State::Running | State::Done(_) => false,
         };
-        if record_type != QuestionType::Txt || !asked.eq_ignore_ascii_case(name) {
+        if !waits {
             return;
         }
-        let asked = asked.clone();
-        self.answer_record(&asked, lookup, recorder);
+        match core::mem::replace(&mut self.state, State::Running) {
+            State::Lookup(asked) => self.answer_record(&asked, lookup, recorder),
+            State::Waiting(terms, pending) => self.answer_lookup(terms, pending, lookup, recorder),
+            other => self.state = other,
+        }
     }
 
     /// Takes the answer to the TXT question at `asked`, the lookup form of
@@ -494,7 +514,9 @@ mod tests {
     use crate::dns::{Answer, QuestionType, Record};
     use crate::trace::recorder::Recorder;
     use crate::trace::{event_position, split_records};
-    use crate::{Domain, Level, Limit, Parties, SpfIdentity, SpfOutcome, SpfReason, SpfResult};
+    use crate::{
+        Domain, Level, Limit, Parties, Position, SpfIdentity, SpfOutcome, SpfReason, SpfResult,
+    };
 
     /// The sender as the party that controls envelope values.
     const SENDER: Parties = Parties {
@@ -513,6 +535,7 @@ mod tests {
             helo: b"mail.void.test".to_vec(),
             receiver: None,
             time: 0,
+            void_limit: 2,
         }
     }
 
@@ -950,8 +973,14 @@ mod tests {
     }
 
     /// Runs a MAIL FROM evaluation of `local@void.test` from 192.0.2.3 with
-    /// the TXT records `records` at `void.test`.
-    fn walk(local: &str, records: &[&str]) -> (Evaluation, Vec<(Vec<u64>, String)>) {
+    /// the TXT records `records` at `void.test`, answering each later
+    /// question from `answers`, and stops at the first question it can't
+    /// answer.
+    fn walk(
+        local: &str,
+        records: &[&str],
+        answers: &[(&str, Answer)],
+    ) -> (Evaluation, Vec<(Vec<u64>, String)>) {
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
         let mut mail = identity(SpfIdentity::MailFrom, local, "void.test");
         mail.client = "192.0.2.3".parse().unwrap();
@@ -963,6 +992,12 @@ mod tests {
             &Lookup::Answer(&txt),
             &mut recorder,
         );
+        while let Some((record_type, name)) = evaluation.question() {
+            let (record_type, name) = (record_type, name.to_owned());
+            let found = answer_for(answers, &name);
+            let Some(answer) = found else { break };
+            evaluation.answer(record_type, &name, &Lookup::Answer(answer), &mut recorder);
+        }
         recorder.finish();
         let mut buffer = vec![0_u8; 1 << 18];
         let length = recorder.read(&mut buffer);
@@ -974,12 +1009,22 @@ mod tests {
         (evaluation, events)
     }
 
+    /// The answer in `answers` for `name`.
+    fn answer_for<'a>(answers: &'a [(&str, Answer)], name: &str) -> Option<&'a Answer> {
+        for (asked, answer) in answers {
+            if asked.eq_ignore_ascii_case(name) {
+                return Some(answer);
+            }
+        }
+        None
+    }
+
     /// RFC 7208 §4.6.4, §5.7 and §7.3, REC-015, ADR 0022: a target name that
     /// expansion makes invalid matches nothing, asks nothing, and still
     /// counts toward the 10 (SPR-070, SPR-071).
     #[test]
     fn spr_070_and_071_invalid_target_names() {
-        let (evaluation, events) = walk("\"a..b\"", &["v=spf1 exists:%{l}.void.test -all"]);
+        let (evaluation, events) = walk("\"a..b\"", &["v=spf1 exists:%{l}.void.test -all"], &[]);
         assert_eq!(outcome(&evaluation).0, SpfOutcome::Fail);
         let target = event(&events, &[2, 1, 5, 1]).unwrap();
         let expected = r#""outcome":"invalid","params":{"spec":{"text":"%{l}.void.test","from":["dns"]},"name":{"text":"\"a..b\".void.test","from":["dns","sender"]},"rule":"empty_label"},"cite":["RFC 7208 §7.3","RFC 7208 §4.3"]"#;
@@ -988,7 +1033,7 @@ mod tests {
         let long = "a".repeat(64);
         let record =
             "v=spf1 exists:%{l}.a.void.test exists:%{l}.b.void.test exists:%{l}.c.void.test -all";
-        let (evaluation, events) = walk(&long, &[record]);
+        let (evaluation, events) = walk(&long, &[record], &[]);
         assert_eq!(outcome(&evaluation).0, SpfOutcome::Fail);
         let third = event(&events, &[2, 1, 7]).unwrap();
         assert!(third.contains(r#""lookups":3,"void_lookups":0"#), "{third}");
@@ -1003,7 +1048,7 @@ mod tests {
     /// term match nothing, and the trace says why (PATH-043).
     #[test]
     fn path_043_a_local_part_outside_ascii() {
-        let (evaluation, events) = walk("用户", &["v=spf1 exists:%{l}.void.test -all"]);
+        let (evaluation, events) = walk("用户", &["v=spf1 exists:%{l}.void.test -all"], &[]);
         assert_eq!(outcome(&evaluation).0, SpfOutcome::Fail);
         let target = event(&events, &[2, 1, 5, 1]).unwrap();
         let expected = r#""rule":"local_part_not_ascii"},"cite":["RFC 7208 §7.3","RFC 8616 §4"]"#;
@@ -1050,11 +1095,67 @@ mod tests {
             ("v=spf1 exists:%%{p}.void.test -all", "%{p}.void.test"),
         ];
         for (record, name) in cases {
-            let (_, events) = walk("user", &[record]);
+            let (_, events) = walk("user", &[record], &[]);
             let target = event(&events, &[2, 1, 5, 1]).unwrap();
             assert!(target.contains(r#""outcome":"valid""#), "{target}");
             let from_dns = format!(r#""name":{{"text":"{name}","from":["dns"]}}"#);
             assert!(target.contains(&from_dns), "{target}");
         }
+    }
+
+    /// RFC 7208 §5.7: `exists` asks for A records for any client (SPR-092).
+    #[test]
+    fn spr_092_exists_asks_for_a_records() {
+        let mut recorder = Recorder::new(Level::Off, None, 1 << 20);
+        let mut mail = identity(SpfIdentity::MailFrom, "user", "void.test");
+        mail.client = "2001:db8::1".parse().unwrap();
+        let mut evaluation = Evaluation::start(mail, &mut recorder);
+        let txt = txt(&["v=spf1 exists:%{d} -all"]);
+        evaluation.answer(
+            QuestionType::Txt,
+            "void.test",
+            &Lookup::Answer(&txt),
+            &mut recorder,
+        );
+        assert_eq!(evaluation.question(), Some((QuestionType::A, "void.test")));
+    }
+
+    /// RFC 7208 §4.6.4 and §5.7, SPF-006: void lookups and their limit, a
+    /// match, and a temporary failure (SPR-094).
+    #[test]
+    fn spr_094_exists_answers() {
+        let record = "v=spf1 exists:x1.void.test exists:x2.void.test exists:x3.void.test -all";
+        let none = [
+            ("x1.void.test", Answer::NameNotFound),
+            ("x2.void.test", Answer::NameNotFound),
+            ("x3.void.test", Answer::NameNotFound),
+        ];
+        let (evaluation, events) = walk("user", &[record], &none);
+        let term = Position {
+            path: vec![2, 1, 7],
+        };
+        assert_eq!(
+            outcome(&evaluation),
+            (SpfOutcome::Permerror, &SpfReason::VoidLookupLimit { term })
+        );
+        assert!(
+            event(&events, &[2, 1, 6])
+                .unwrap()
+                .contains(r#""void_lookups":2"#)
+        );
+        let limit = event(&events, &[2, 1, 7, 3]).unwrap();
+        assert!(
+            limit
+                .contains(r#""outcome":"permerror","params":{"term":[2,1,7],"count":3,"limit":2}"#),
+            "{limit}"
+        );
+        let found = Answer::Records(vec![Record::A("198.51.100.7".parse().unwrap())]);
+        let answers = [("x1.void.test", Answer::NoRecords), ("x2.void.test", found)];
+        let (evaluation, _) = walk("user", &[record], &answers);
+        assert_eq!(matched(&evaluation), (SpfOutcome::Pass, vec![2, 1, 6]));
+        let failure = [("x1.void.test", Answer::TemporaryFailure(None))];
+        let (evaluation, events) = walk("user", &[record], &failure);
+        assert_eq!(outcome(&evaluation).0, SpfOutcome::Temperror);
+        assert!(event(&events, &[2, 1, 6]).is_none());
     }
 }

@@ -126,8 +126,8 @@ impl Evaluation {
                     self.state = State::Terms(terms);
                     return;
                 }
-                Start::Started => {
-                    self.state = State::Terms(terms);
+                Start::Ask(pending) => {
+                    self.state = State::Waiting(terms, pending);
                     return;
                 }
                 Start::End(outcome, reason) => return self.end(outcome, reason, recorder),

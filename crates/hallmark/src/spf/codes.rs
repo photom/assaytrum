@@ -29,6 +29,8 @@ pub(crate) enum SpfCode {
     Target,
     /// `spf.limit.lookups`: the eleventh term that causes a DNS lookup.
     LimitLookups,
+    /// `spf.limit.void_lookups`: a void lookup over `spf_void_lookups`.
+    LimitVoidLookups,
 }
 
 impl Code for SpfCode {
@@ -45,6 +47,7 @@ impl Code for SpfCode {
             SpfCode::Default => "spf.default",
             SpfCode::Target => "spf.target",
             SpfCode::LimitLookups => "spf.limit.lookups",
+            SpfCode::LimitVoidLookups => "spf.limit.void_lookups",
         }
     }
 }
