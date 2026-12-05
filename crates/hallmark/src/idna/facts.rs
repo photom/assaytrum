@@ -95,8 +95,10 @@ fn context_cites(character: char) -> &'static [&'static str] {
         '\u{5f4}' => &[U_LABEL, "RFC 5892 Appendix A.6"],
         '\u{30fb}' => &[U_LABEL, "RFC 5892 Appendix A.7"],
         '\u{660}'..='\u{669}' => &[U_LABEL, "RFC 5892 Appendix A.8"],
-        // The other CONTEXTO code points of RFC 5892 §2.6 are U+06F0 to U+06F9.
-        _ => &[U_LABEL, "RFC 5892 Appendix A.9"],
+        '\u{6f0}'..='\u{6f9}' => &[U_LABEL, "RFC 5892 Appendix A.9"],
+        // RFC 5892 §2.6 lists no other CONTEXTJ or CONTEXTO code point, and
+        // a code point without a rule of its own cites only §5.4.
+        _ => &[U_LABEL],
     }
 }
 
@@ -160,66 +162,56 @@ mod tests {
     /// point, and the appendix of each CONTEXTJ and CONTEXTO rule (DOM-056).
     #[test]
     fn dom_056_rules_with_a_code_point() {
-        let cases: [(Broken, &str, u32, &str); 9] = [
-            (
-                Broken::LeadingCombiningMark('\u{301}'),
-                "leading_combining_mark",
-                0x301,
-                "",
-            ),
-            (
-                Broken::Disallowed('\u{2028}'),
-                "disallowed",
-                0x2028,
-                "RFC 5892 §3",
-            ),
-            (
-                Broken::Unassigned('\u{378}'),
-                "unassigned",
-                0x378,
-                "RFC 5892 §2.10",
-            ),
-            (
-                Broken::ContextJ('\u{200c}'),
-                "contextj",
-                0x200c,
-                "RFC 5892 Appendix A.1",
-            ),
-            (
-                Broken::ContextJ('\u{200d}'),
-                "contextj",
-                0x200d,
-                "RFC 5892 Appendix A.2",
-            ),
-            (
-                Broken::ContextO('\u{b7}'),
-                "contexto",
-                0xb7,
-                "RFC 5892 Appendix A.3",
-            ),
-            (
-                Broken::ContextO('\u{375}'),
-                "contexto",
-                0x375,
-                "RFC 5892 Appendix A.4",
-            ),
-            (
-                Broken::ContextO('\u{5f4}'),
-                "contexto",
-                0x5f4,
-                "RFC 5892 Appendix A.6",
-            ),
-            (
-                Broken::ContextO('\u{660}'),
-                "contexto",
-                0x660,
-                "RFC 5892 Appendix A.8",
-            ),
+        let mark = Broken::LeadingCombiningMark('\u{301}');
+        check(
+            LabelRule::Label(mark),
+            "leading_combining_mark",
+            Some(0x301),
+            &[S54],
+        );
+        let disallowed = Broken::Disallowed('\u{2028}');
+        check(
+            LabelRule::Label(disallowed),
+            "disallowed",
+            Some(0x2028),
+            &[S54, "RFC 5892 §3"],
+        );
+        let unassigned = Broken::Unassigned('\u{378}');
+        check(
+            LabelRule::Label(unassigned),
+            "unassigned",
+            Some(0x378),
+            &[S54, "RFC 5892 §2.10"],
+        );
+        let contexts = [
+            (0x200c, "A.1"),
+            (0x200d, "A.2"),
+            (0xb7, "A.3"),
+            (0x375, "A.4"),
+            (0x5f3, "A.5"),
+            (0x5f4, "A.6"),
+            (0x30fb, "A.7"),
+            (0x660, "A.8"),
+            (0x669, "A.8"),
+            (0x6f1, "A.9"),
         ];
-        for (broken, keyword, code_point, second) in cases {
-            let both = [S54, second];
-            let cites: &[&str] = if second.is_empty() { &both[..1] } else { &both };
-            check(LabelRule::Label(broken), keyword, Some(code_point), cites);
+        for (value, appendix) in contexts {
+            let character = char::from_u32(value).unwrap();
+            let (broken, keyword) = if matches!(value, 0x200c..=0x200d) {
+                (Broken::ContextJ(character), "contextj")
+            } else {
+                (Broken::ContextO(character), "contexto")
+            };
+            let cite = format!("RFC 5892 Appendix {appendix}");
+            check(
+                LabelRule::Label(broken),
+                keyword,
+                Some(value),
+                &[S54, &cite],
+            );
         }
+        // U+0041 has no rule of its own.
+        let other = Broken::ContextO('A');
+        check(LabelRule::Label(other), "contexto", Some(0x41), &[S54]);
     }
 }
