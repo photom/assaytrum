@@ -66,7 +66,7 @@ flowchart TD
 | `include` | The questions of the inner `check_host()` | The inner result is `pass` | Yes | RFC 7208 §5.2 |
 | `a` | A or AAAA, by the client's family | An address is in the CIDR range | Yes | REC-017 |
 | `mx` | MX, then A or AAAA for each exchange, at most 10 | An address of an exchange is in the CIDR range | Yes | REC-017 |
-| `ptr` | PTR for the client, then A or AAAA for at most 10 names | A validated name is the target or below it | Yes | REC-017, SPF-004 |
+| `ptr` | PTR for the client, then A or AAAA for at most 10 names | A validated name is the target or below it. A DNS error on the PTR question matches nothing, and one on an address question skips that name. An answer over a limit such as `answer_size` counts as a DNS error here | Yes | REC-017, SPF-004 |
 | `ip4`, `ip6` | None | The client is in the range | No | REC-012 |
 | `exists` | A, for either family | The answer has records | Yes | REC-017 |
 
@@ -106,7 +106,7 @@ Each frame holds its domain, its parsed record and the index of the next term, a
 | Counter | Limit | Effect of reaching it | Requirements |
 |---|---|---|---|
 | Terms that cause DNS lookups: `include`, `a`, `mx`, `ptr`, `exists`, `redirect` | 10 | `permerror`, and the trace names the term | SPF-006, RFC 7208 §4.6.4 |
-| Void lookups: answers with no name or no records. For `mx`, only the MX answer counts, never the address answers of its exchanges | `spf_void_lookups`, 2 by default | `permerror` | SPF-006 |
+| Void lookups: answers with no name or no records. For `mx` and `ptr`, only the MX or PTR answer counts, never the address answers of the names in it | `spf_void_lookups`, 2 by default | `permerror` | SPF-006 |
 | MX records for one `mx` | 10 | `permerror` | REC-017 |
 | PTR names validated | The first 10 | The rest are ignored | REC-017 |
 | Distinct questions in the check | `dns_questions` | `permerror` | SAF-002 |
