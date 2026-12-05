@@ -1,8 +1,9 @@
 //! The terms of a parsed record, left to right (RFC 7208 §4.6.2, §5, §6):
 //! the mechanisms that need no DNS answer, the modifiers that hallmark
-//! ignores, and the default result (§4.7). The mechanisms that ask DNS
-//! questions, and `redirect`, come in the next changes.
+//! ignores, and the default result (§4.7). `lookups` runs the mechanisms that
+//! ask DNS questions, and `redirect` comes in a later change.
 
+use super::lookups::Start;
 use super::{Evaluation, State, step, wide};
 use crate::dns::codes::dns_data;
 use crate::spf::codes::SpfCode;
@@ -113,14 +114,23 @@ impl Evaluation {
             let index = terms.next;
             terms.next += 1;
             let position = [self.subject.slot(), 1, 5 + wide(index)];
-            match run_term(&terms, term, &position, client, self.counters, recorder) {
-                Flow::Next => {}
-                Flow::Wait => {
+            let start = match run_term(&terms, term, &position, client, self.counters, recorder) {
+                Flow::Next => Start::Next,
+                Flow::Dns(directive) => self.start_lookup(&terms, directive, &position, recorder),
+                Flow::End(outcome, reason) => Start::End(outcome, reason),
+            };
+            match start {
+                Start::Next => {}
+                Start::Later => {
                     terms.next = index;
                     self.state = State::Terms(terms);
                     return;
                 }
-                Flow::End(outcome, reason) => return self.end(outcome, reason, recorder),
+                Start::Started => {
+                    self.state = State::Terms(terms);
+                    return;
+                }
+                Start::End(outcome, reason) => return self.end(outcome, reason, recorder),
             }
         }
         if terms.record.redirect.is_some() && !terms.has_all() {
@@ -147,8 +157,8 @@ impl Evaluation {
 enum Flow {
     /// Go on with the next term.
     Next,
-    /// Wait at this term for a DNS answer.
-    Wait,
+    /// Start the directive at this index, which asks DNS questions.
+    Dns(usize),
     /// End with this result.
     End(SpfOutcome, SpfReason),
 }
@@ -211,16 +221,17 @@ fn run_directive(
         | Mechanism::A { .. }
         | Mechanism::Mx { .. }
         | Mechanism::Ptr(_)
-        | Mechanism::Exists(_) => return Flow::Wait,
+        | Mechanism::Exists(_) => return Flow::Dns(index),
     };
     let text = range(&terms.text, &found.term);
+    let outcome = if matched { "match" } else { "no_match" };
     record_term(
         recorder,
         position,
         text,
         &found.mechanism,
         found.qualifier,
-        matched,
+        outcome,
         counters,
     );
     if !matched {
@@ -232,15 +243,16 @@ fn run_directive(
     Flow::End(outcome_of(found.qualifier), SpfReason::Matched { term })
 }
 
-/// Records the `spf.term` step of a mechanism: `match` or `no_match`, which
-/// decides its parent when it matched.
-fn record_term(
+/// Records the `spf.term` step of a mechanism with `outcome`: `match` or
+/// `no_match`, or the `temperror` or `permerror` that stopped the evaluation.
+/// Any outcome but `no_match` decides its parent.
+pub(super) fn record_term(
     recorder: &mut Recorder,
     position: &[u64],
     text: &[u8],
     mechanism: &Mechanism,
     qualifier: Qualifier,
-    matched: bool,
+    outcome: &'static str,
     counters: Counters,
 ) {
     if !recorder.records() {
@@ -257,11 +269,10 @@ fn record_term(
         ("lookups", Value::Count(counters.lookups)),
         ("void_lookups", Value::Count(counters.void_lookups)),
     ];
-    let outcome = if matched { "match" } else { "no_match" };
     let cite = [cite];
     let term = step(position, &SpfCode::Term, outcome, &params, &cite);
     recorder.record(&Step {
-        decided: matched,
+        decided: outcome != "no_match",
         ..term
     });
 }
@@ -318,7 +329,7 @@ fn in_ip6(client: IpAddr, network: Ipv6Addr, length: u8) -> bool {
 }
 
 /// The bytes of `range` in the record.
-fn range<'a>(text: &'a [u8], span: &Range<usize>) -> &'a [u8] {
+pub(super) fn range<'a>(text: &'a [u8], span: &Range<usize>) -> &'a [u8] {
     match text.get(span.clone()) {
         Some(bytes) => bytes,
         None => &[],
@@ -326,7 +337,7 @@ fn range<'a>(text: &'a [u8], span: &Range<usize>) -> &'a [u8] {
 }
 
 /// The result that a matching mechanism's qualifier gives (RFC 7208 §4.6.2).
-fn outcome_of(qualifier: Qualifier) -> SpfOutcome {
+pub(super) fn outcome_of(qualifier: Qualifier) -> SpfOutcome {
     match qualifier {
         Qualifier::Pass => SpfOutcome::Pass,
         Qualifier::Fail => SpfOutcome::Fail,
