@@ -104,8 +104,9 @@ enum State {
     Waiting(Terms, Pending),
     /// An `mx` or `ptr` term waits for the addresses of its names.
     Exchanges(Terms, Exchanges),
-    /// A term's target waits for the lookups of `%{p}` (RFC 7208 §7.3).
-    Validating(Terms, Validation),
+    /// A target or an explanation waits for the lookups of `%{p}` (RFC 7208
+    /// §7.3).
+    Validating(Validation),
     /// A `fail` waits for the TXT answer of its explanation (RFC 7208 §6.2).
     Explaining(Explaining),
     /// The evaluation is taking an answer. No caller sees this state.
@@ -174,7 +175,7 @@ impl Evaluation {
             State::Lookup(name) => vec![(QuestionType::Txt, name.as_str())],
             State::Waiting(_, pending) => vec![(pending.record_type, pending.name.as_str())],
             State::Exchanges(_, exchanges) => exchanges.questions(),
-            State::Validating(_, validation) => validation.questions(),
+            State::Validating(validation) => validation.questions(),
             State::Explaining(explaining) => vec![(QuestionType::Txt, explaining.name.as_str())],
             State::Terms(_) | State::Running | State::Done(_) => Vec::new(),
         }
@@ -188,7 +189,7 @@ impl Evaluation {
             | State::Terms(_)
             | State::Waiting(..)
             | State::Exchanges(..)
-            | State::Validating(..)
+            | State::Validating(_)
             | State::Explaining(_)
             | State::Running => None,
         }
@@ -211,7 +212,7 @@ impl Evaluation {
                 record_type == pending.record_type && pending.name.eq_ignore_ascii_case(name)
             }
             State::Exchanges(_, exchanges) => exchanges.waits_for(record_type, name),
-            State::Validating(_, validation) => validation.waits_for(record_type, name),
+            State::Validating(validation) => validation.waits_for(record_type, name),
             State::Explaining(explaining) => {
                 record_type == QuestionType::Txt && explaining.name.eq_ignore_ascii_case(name)
             }
@@ -226,8 +227,8 @@ impl Evaluation {
             State::Exchanges(terms, exchanges) => {
                 self.answer_exchange(terms, exchanges, name, lookup, recorder);
             }
-            State::Validating(terms, validation) => {
-                self.answer_validation(terms, validation, name, lookup, recorder);
+            State::Validating(validation) => {
+                self.answer_validation(validation, name, lookup, recorder);
             }
             State::Explaining(explaining) => self.answer_explanation(explaining, lookup, recorder),
             other => self.state = other,
@@ -2342,5 +2343,50 @@ mod tests {
         assert_eq!(matched(&evaluation), (SpfOutcome::Fail, vec![2, 1, 6]));
         assert_eq!(explained(&evaluation), Some(("Outer".to_owned(), false)));
         assert!(!asks_txt(&events, "other.void.test"));
+    }
+
+    /// RFC 7208 §6.2 and §7.3: `%{p}` in the `exp=` target and in the text
+    /// each run their lookups, the text's after its TXT lookup (SPR-107).
+    #[test]
+    fn spr_107_p_in_an_explanation() {
+        let answers = [
+            (REVERSE4, ptr(&["mail.void.test"])),
+            ("mail.void.test", a_record("192.0.2.3")),
+            (
+                "mail.void.test.explain.void.test",
+                txt(&["%{p} is not allowed"]),
+            ),
+        ];
+        let records = ["v=spf1 -all exp=%{p}.explain.void.test"];
+        let (evaluation, events) = walk("user", &records, &answers);
+        let expected = ("mail.void.test is not allowed".to_owned(), false);
+        assert_eq!(explained(&evaluation), Some(expected));
+        let expected_steps = [
+            (vec![2, 1, 8, 1, 1], "dns.ptr"),
+            (vec![2, 1, 8, 1, 2], "dns.a"),
+            (vec![2, 1, 8, 2], "dns.txt"),
+            (vec![2, 1, 8, 3], "dns.ptr"),
+            (vec![2, 1, 8, 4], "dns.a"),
+        ];
+        for (position, code) in expected_steps {
+            let step = event(&events, &position).unwrap();
+            assert!(step.contains(&format!(r#""code":"{code}""#)), "{step}");
+        }
+        let text = [("explain.void.test", txt(&["%{p} is not allowed"]))];
+        let names = [
+            (REVERSE4, ptr(&["a.void.test", "mail.void.test"])),
+            ("a.void.test", Answer::NoRecords),
+            ("mail.void.test", a_record("192.0.2.3")),
+        ];
+        let answers = [&text[..], &names[..]].concat();
+        let (evaluation, events) = walk("user", &[EXPLAINED], &answers);
+        let expected = ("mail.void.test is not allowed".to_owned(), false);
+        assert_eq!(explained(&evaluation), Some(expected));
+        let second = event(&events, &[2, 1, 8, 5]).unwrap();
+        assert!(second.contains(r#""text":"mail.void.test""#), "{second}");
+        let none = [&text[..], &[(REVERSE4, Answer::NameNotFound)]].concat();
+        let (evaluation, _) = walk("user", &[EXPLAINED], &none);
+        let expected = ("unknown is not allowed".to_owned(), false);
+        assert_eq!(explained(&evaluation), Some(expected));
     }
 }
