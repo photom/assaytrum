@@ -18,6 +18,7 @@ use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
 use crate::{Data, Domain, EventKind, ParseError, Position, Value};
 use exchanges::Exchanges;
+use explanation::Explaining;
 use frames::{Frame, Suspended};
 use lookups::Pending;
 use std::net::IpAddr;
@@ -25,6 +26,7 @@ use terms::{Counters, Terms};
 use validation::Validation;
 
 mod exchanges;
+mod explanation;
 mod frames;
 mod lookups;
 mod terms;
@@ -61,6 +63,9 @@ pub(crate) struct Evaluation {
     outer: Vec<Suspended>,
     /// The counts that every `check_host()` of the evaluation shares.
     counters: Counters,
+    /// The frame whose own term gave the last `fail`, whose `exp=` may
+    /// explain the result (RFC 7208 §6.2).
+    explain: Option<Frame>,
     state: State,
 }
 
@@ -101,6 +106,8 @@ enum State {
     Exchanges(Terms, Exchanges),
     /// A term's target waits for the lookups of `%{p}` (RFC 7208 §7.3).
     Validating(Terms, Validation),
+    /// A `fail` waits for the TXT answer of its explanation (RFC 7208 §6.2).
+    Explaining(Explaining),
     /// The evaluation is taking an answer. No caller sees this state.
     Running,
     /// The result.
@@ -148,12 +155,14 @@ impl Evaluation {
         let frame = Frame {
             base: vec![subject.slot(), 1],
             domain: subject.domain_data(),
+            exp: None,
         };
         Evaluation {
             subject,
             frame,
             outer: Vec::new(),
             counters,
+            explain: None,
             state,
         }
     }
@@ -166,6 +175,7 @@ impl Evaluation {
             State::Waiting(_, pending) => vec![(pending.record_type, pending.name.as_str())],
             State::Exchanges(_, exchanges) => exchanges.questions(),
             State::Validating(_, validation) => validation.questions(),
+            State::Explaining(explaining) => vec![(QuestionType::Txt, explaining.name.as_str())],
             State::Terms(_) | State::Running | State::Done(_) => Vec::new(),
         }
     }
@@ -179,6 +189,7 @@ impl Evaluation {
             | State::Waiting(..)
             | State::Exchanges(..)
             | State::Validating(..)
+            | State::Explaining(_)
             | State::Running => None,
         }
     }
@@ -201,6 +212,9 @@ impl Evaluation {
             }
             State::Exchanges(_, exchanges) => exchanges.waits_for(record_type, name),
             State::Validating(_, validation) => validation.waits_for(record_type, name),
+            State::Explaining(explaining) => {
+                record_type == QuestionType::Txt && explaining.name.eq_ignore_ascii_case(name)
+            }
             State::Terms(_) | State::Running | State::Done(_) => false,
         };
         if !waits {
@@ -215,6 +229,7 @@ impl Evaluation {
             State::Validating(terms, validation) => {
                 self.answer_validation(terms, validation, name, lookup, recorder);
             }
+            State::Explaining(explaining) => self.answer_explanation(explaining, lookup, recorder),
             other => self.state = other,
         }
     }
@@ -316,7 +331,10 @@ impl Evaluation {
             Ok(parsed) => {
                 let cite = ["RFC 7208 §4.6"];
                 recorder.record(&step(&position, &SpfCode::Parse, "parsed", &[], &cite));
-                self.run_terms(Terms::new(text.to_vec(), parsed), recorder);
+                let terms = Terms::new(text.to_vec(), parsed);
+                // The explanation of a `fail` may need the `exp=` (§6.2).
+                self.frame.exp = terms.exp();
+                self.run_terms(terms, recorder);
             }
             Err(RecordError { rule, at }) => {
                 if recorder.records() {
@@ -366,8 +384,23 @@ impl Evaluation {
     /// The outermost one gives the result, and an inner one goes back to the
     /// `include` or `redirect` that started it.
     fn end(&mut self, outcome: SpfOutcome, reason: SpfReason, recorder: &mut Recorder) {
+        // The frame whose own term gave a `fail` holds the `exp=` that may
+        // explain it. A `fail` that a `redirect` passes up keeps its frame
+        // (RFC 7208 §6.2).
+        if outcome == SpfOutcome::Fail
+            && let SpfReason::Matched { term } = &reason
+            && term.path.len() == self.frame.base.len() + 1
+            && term.path.starts_with(&self.frame.base)
+        {
+            self.explain = Some(self.frame.clone());
+        }
         if let Some(outer) = self.outer.pop() {
             return self.return_frame(outer, outcome, reason, recorder);
+        }
+        if outcome == SpfOutcome::Fail
+            && let Some(source) = self.explain.take()
+        {
+            return self.start_explanation(source, reason, recorder);
         }
         self.state = State::Done(self.subject.finish(outcome, reason, recorder));
     }
@@ -1055,9 +1088,19 @@ mod tests {
         answers: &[(&str, Answer)],
         reverse: bool,
     ) -> (Evaluation, Vec<(Vec<u64>, String)>) {
-        let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
         let mut mail = identity(SpfIdentity::MailFrom, local, "void.test");
         mail.client = client.parse().unwrap();
+        walk_identity(mail, records, answers, reverse)
+    }
+
+    /// [`walk`] for the identity `mail`.
+    fn walk_identity(
+        mail: Identity,
+        records: &[&str],
+        answers: &[(&str, Answer)],
+        reverse: bool,
+    ) -> (Evaluation, Vec<(Vec<u64>, String)>) {
+        let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
         let mut evaluation = Evaluation::start(mail, &mut recorder);
         let txt = txt(records);
         evaluation.answer(
@@ -2128,5 +2171,176 @@ mod tests {
                 assert!(!text.contains(r#""code":"dns.ptr""#), "{text}");
             }
         }
+    }
+
+    /// The text of the evaluation's explanation, and whether a macro brought
+    /// a value from the sender into it.
+    fn explained(evaluation: &Evaluation) -> Option<(String, bool)> {
+        let explanation = evaluation.result()?.explanation.as_ref()?;
+        let text = String::from_utf8(explanation.bytes.clone()).unwrap();
+        Some((text, explanation.from.sender))
+    }
+
+    /// The record of the explanation scenarios.
+    const EXPLAINED: &str = "v=spf1 -all exp=explain.void.test";
+
+    /// RFC 7208 §6.2, TRC-013: the explanation of a `fail`, expanded and
+    /// marked as from DNS, at child 6 + n of `spf.check_host` (STEP-021).
+    #[test]
+    fn step_021_the_explanation() {
+        let text = "%{i} is not allowed <a href=x>";
+        let answers = [("explain.void.test", txt(&[text]))];
+        let (evaluation, events) = walk_from("192.0.2.1", "user", &[EXPLAINED], &answers, false);
+        assert_eq!(matched(&evaluation), (SpfOutcome::Fail, vec![2, 1, 5]));
+        let expected = "192.0.2.1 is not allowed <a href=x>";
+        assert_eq!(explained(&evaluation), Some((expected.to_owned(), false)));
+        let step = event(&events, &[2, 1, 8]).unwrap();
+        assert!(
+            step.contains(r#""code":"spf.explanation","outcome":"explained""#),
+            "{step}"
+        );
+        assert!(
+            step.contains(
+                r#""explanation":{"text":"192.0.2.1 is not allowed <a href=x>","from":["dns"]}"#
+            ),
+            "{step}"
+        );
+        assert!(
+            event(&events, &[2, 1, 8, 2])
+                .unwrap()
+                .contains(r#""code":"dns.txt""#)
+        );
+    }
+
+    /// RFC 7208 §6.2, REC-016: a DNS error leaves the `fail` without an
+    /// explanation, and the step says why (STEP-092, SPR-085).
+    #[test]
+    fn step_092_and_spr_085_an_explanation_lookup_that_fails() {
+        let answers = [("explain.void.test", Answer::TemporaryFailure(None))];
+        let (evaluation, events) = walk("user", &[EXPLAINED], &answers);
+        assert_eq!(matched(&evaluation), (SpfOutcome::Fail, vec![2, 1, 5]));
+        assert_eq!(explained(&evaluation), None);
+        let step = event(&events, &[2, 1, 8]).unwrap();
+        assert!(
+            step.contains(r#""outcome":"unexplained","params":{"reason":"dns_error"}"#),
+            "{step}"
+        );
+        assert!(
+            event(&events, &[2, 1, 8, 1])
+                .unwrap()
+                .contains(r#""code":"spf.target""#)
+        );
+        let txt_step = event(&events, &[2, 1, 8, 2]).unwrap();
+        assert!(txt_step.contains(r#""outcome":"tempfail""#), "{txt_step}");
+    }
+
+    /// RFC 7208 §7.3, REC-014, TIM-001: `%{c}`, `%{t}` and `%{r}` expand in
+    /// an explanation (SPR-080, SPR-081).
+    #[test]
+    fn spr_080_and_081_macros_of_explanations() {
+        let answers = [("explain.void.test", txt(&["%{c} at %{t} via %{r}"]))];
+        let cases = [
+            (None, "unknown"),
+            (Some(b"mx.void.test".to_vec()), "mx.void.test"),
+        ];
+        for (receiver, host) in cases {
+            let mut mail = identity(SpfIdentity::MailFrom, "user", "void.test");
+            mail.client = "2001:db8::cb01".parse().unwrap();
+            mail.time = 1_794_614_400;
+            mail.receiver = receiver;
+            let (evaluation, _) = walk_identity(mail, &[EXPLAINED], &answers, false);
+            let expected = format!("2001:db8::cb01 at 1794614400 via {host}");
+            assert_eq!(explained(&evaluation), Some((expected, false)));
+        }
+    }
+
+    /// RFC 7208 §6.2 and §7.1, REC-016: two records, a byte outside
+    /// US-ASCII, or text that isn't an `explain-string` leave no explanation
+    /// (SPR-082, SPR-083, SPR-084).
+    #[test]
+    fn spr_082_to_084_text_that_gives_no_explanation() {
+        let cases = [
+            (txt(&["One", "Two"]), "several_records"),
+            (txt(&["café"]), "not_ascii"),
+            (txt(&["100% sure"]), "syntax"),
+        ];
+        for (answer, reason) in cases {
+            let answers = [("explain.void.test", answer)];
+            let (evaluation, events) = walk("user", &[EXPLAINED], &answers);
+            assert_eq!(outcome(&evaluation).0, SpfOutcome::Fail);
+            assert_eq!(explained(&evaluation), None, "{reason}");
+            let step = event(&events, &[2, 1, 8]).unwrap();
+            assert!(step.contains(&format!(r#""reason":"{reason}""#)), "{step}");
+        }
+    }
+
+    /// RFC 7208 §6.2: an expansion outside US-ASCII leaves no explanation
+    /// (SPR-106).
+    #[test]
+    fn spr_106_an_expansion_outside_ascii() {
+        let answers = [("explain.void.test", txt(&["%{l} is not allowed"]))];
+        let (evaluation, events) = walk("josé", &[EXPLAINED], &answers);
+        assert_eq!(explained(&evaluation), None);
+        let step = event(&events, &[2, 1, 8]).unwrap();
+        assert!(step.contains(r#""reason":"not_ascii""#), "{step}");
+    }
+
+    /// Whether `events` hold a TXT question at `name`.
+    fn asks_txt(events: &[(Vec<u64>, String)], name: &str) -> bool {
+        let wanted = format!(r#""name":{{"text":"{name}""#);
+        for (_, text) in events {
+            if text.contains(r#""code":"dns.txt""#) && text.contains(&wanted) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// RFC 7208 §6.1 and §6.2, REC-016: after a `redirect`, the target's
+    /// `exp=` applies and the original's doesn't (SPR-086, SPR-087).
+    #[test]
+    fn spr_086_and_087_explanations_after_a_redirect() {
+        let original = ["v=spf1 redirect=_spf.void.test exp=explain.void.test"];
+        let cases = [
+            (
+                "v=spf1 -all exp=other.void.test",
+                Some(("Target".to_owned(), false)),
+            ),
+            ("v=spf1 -all", None),
+        ];
+        for (target, expected) in cases {
+            let answers = [
+                ("_spf.void.test", txt(&[target])),
+                ("explain.void.test", txt(&["Original"])),
+                ("other.void.test", txt(&["Target"])),
+            ];
+            let (evaluation, events) = walk("user", &original, &answers);
+            assert_eq!(explained(&evaluation), expected, "{target}");
+            assert!(!asks_txt(&events, "explain.void.test"), "{target}");
+        }
+        let answers = [
+            ("_spf.void.test", txt(&["v=spf1 -all exp=other.void.test"])),
+            ("other.void.test", txt(&["Target"])),
+        ];
+        let (_, events) = walk("user", &original, &answers);
+        // The target's record has two terms, so the explanation is child 8 of
+        // its check_host (RFC 7208 §6.2).
+        assert!(event(&events, &[2, 1, 5, 2, 8]).is_some());
+    }
+
+    /// RFC 7208 §5.2 and §6.2, REC-016: an include target's `exp=` never
+    /// applies (SPR-088).
+    #[test]
+    fn spr_088_no_explanation_from_an_include_target() {
+        let records = ["v=spf1 include:_spf.void.test -all exp=explain.void.test"];
+        let answers = [
+            ("_spf.void.test", txt(&["v=spf1 -all exp=other.void.test"])),
+            ("explain.void.test", txt(&["Outer"])),
+            ("other.void.test", txt(&["Inner"])),
+        ];
+        let (evaluation, events) = walk("user", &records, &answers);
+        assert_eq!(matched(&evaluation), (SpfOutcome::Fail, vec![2, 1, 6]));
+        assert_eq!(explained(&evaluation), Some(("Outer".to_owned(), false)));
+        assert!(!asks_txt(&events, "other.void.test"));
     }
 }

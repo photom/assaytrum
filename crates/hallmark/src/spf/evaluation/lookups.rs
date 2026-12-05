@@ -80,7 +80,7 @@ pub(super) enum Start {
 }
 
 /// How a target name came out of expansion (RFC 7208 §7.3, REC-015).
-enum Target {
+pub(super) enum Target {
     /// The name to ask, in lookup form without a final dot, and as the trace
     /// gives it.
     Valid(String, Data),
@@ -317,7 +317,7 @@ impl Evaluation {
     /// (RFC 7208 §7.3, REC-015, ADS-023), and records `spf.target` at
     /// `position` with the name after the cut. Only the local part and the
     /// HELO name can bring a byte outside ASCII.
-    fn target(
+    pub(super) fn target(
         &self,
         spec: &[u8],
         default: bool,
@@ -338,11 +338,6 @@ impl Evaluation {
             };
             expanded
         };
-        // `s`, `l`, `o`, `d` and `h` expand values from the envelope (TRC-013).
-        let mut envelope = false;
-        for letter in letters {
-            envelope |= matches!(letter, b's' | b'l' | b'o' | b'd' | b'h');
-        }
         // The default domain carries the parties of <domain>.
         let from = if default {
             domain.from
@@ -350,7 +345,7 @@ impl Evaluation {
             Parties {
                 caller: false,
                 dns: true,
-                sender: envelope,
+                sender: envelope(letters),
             }
         };
         let checked = if expanded.is_ascii() {
@@ -412,7 +407,12 @@ impl Evaluation {
     /// The expansion of a `domain-spec` with the values of the evaluation,
     /// where `domain` is `<domain>` as check_host() uses it and `validated`
     /// the name for `%{p}`, or `None` for `unknown` (RFC 7208 §7.3).
-    fn expand(&self, spec: &[u8], domain: &[u8], validated: Option<&str>) -> Option<Vec<u8>> {
+    pub(super) fn expand(
+        &self,
+        spec: &[u8],
+        domain: &[u8],
+        validated: Option<&str>,
+    ) -> Option<Vec<u8>> {
         let subject = &self.subject;
         // `%{o}` is the domain of <sender>, and `%{d}` the current <domain>.
         let sender = subject.domain_data();
@@ -683,9 +683,20 @@ fn push_nibble(name: &mut String, nibble: u8) {
     }
 }
 
+/// Whether the macro letters `letters` expand a value from the envelope:
+/// `s`, `l`, `o`, `d` and `h` do (TRC-013).
+pub(super) fn envelope(letters: &[u8]) -> bool {
+    for letter in letters {
+        if matches!(letter, b's' | b'l' | b'o' | b'd' | b'h') {
+            return true;
+        }
+    }
+    false
+}
+
 /// The letters of the macros in a `domain-spec`, in lowercase, without the
 /// escapes `%%`, `%_` and `%-` (RFC 7208 §7.1).
-fn macro_letters(spec: &[u8]) -> Vec<u8> {
+pub(super) fn macro_letters(spec: &[u8]) -> Vec<u8> {
     let mut letters = Vec::new();
     let mut index = 0;
     while let Some(&octet) = spec.get(index) {

@@ -94,6 +94,13 @@ impl Terms {
         }
     }
 
+    /// The `domain-spec` of `exp=` as written, and the number of terms in the
+    /// record, which places the explanation step (RFC 7208 §6.2).
+    pub(super) fn exp(&self) -> Option<(Vec<u8>, u64)> {
+        let value = self.record.exp.as_ref()?;
+        Some((range(&self.text, value).to_vec(), wide(self.order.len())))
+    }
+
     /// The place of `redirect=` among the terms, the range of the whole term
     /// in the record, and the range of its `domain-spec`.
     pub(super) fn redirect_term(&self) -> Option<(usize, Range<usize>, Range<usize>)> {
