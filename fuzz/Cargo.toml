@@ -38,3 +38,17 @@ path = "fuzz_targets/rsa_key_data.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "spf_record"
+path = "fuzz_targets/spf_record.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ipv6_address"
+path = "fuzz_targets/ipv6_address.rs"
+test = false
+doc = false
+bench = false
