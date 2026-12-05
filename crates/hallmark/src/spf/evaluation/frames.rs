@@ -16,9 +16,13 @@ use crate::{Data, Position, Value};
 
 /// One `check_host()`: the position of its step, and its `<domain>` as it
 /// uses it, with the parties of the value it came from.
+#[derive(Clone)]
 pub(super) struct Frame {
     pub(super) base: Vec<u64>,
     pub(super) domain: Data,
+    /// The `domain-spec` of the record's `exp=` and the number of its terms,
+    /// once the record parsed and when it has one (RFC 7208 §6.2).
+    pub(super) exp: Option<(Vec<u8>, u64)>,
 }
 
 impl Suspended {
@@ -94,6 +98,7 @@ impl Evaluation {
         let inner = Frame {
             base: [position, &[2]].concat(),
             domain,
+            exp: None,
         };
         let outer = core::mem::replace(&mut self.frame, inner);
         self.outer.push(Suspended {
