@@ -45,8 +45,8 @@ pub(crate) struct Evaluation {
 struct Subject {
     kind: SpfIdentity,
     client: IpAddr,
-    /// `<sender>`, for the identity step.
-    sender: Data,
+    /// The local part of `<sender>`, for the identity step.
+    local: Vec<u8>,
     domain: Domain,
 }
 
@@ -73,17 +73,10 @@ impl Evaluation {
             Ok(domain) => (domain, None),
             Err((domain, rule)) => (domain, Some(rule)),
         };
-        let mut sender = local;
-        sender.push(b'@');
-        sender.extend_from_slice(&domain.written.bytes);
-        let from = domain.written.from;
         let subject = Subject {
             kind,
             client,
-            sender: Data {
-                bytes: sender,
-                from,
-            },
+            local,
             domain,
         };
         let state = match (&subject.domain.lookup, broken) {
@@ -114,7 +107,8 @@ impl Evaluation {
 
 impl Subject {
     /// Ends with `none` for a `<domain>` that fails initial processing: the
-    /// rule it broke, or `single_label` (RFC 7208 §4.3, ADS-004).
+    /// rule it broke, or `single_label` (RFC 7208 §4.3, ADS-004), which cites
+    /// §2.3 on HELO: only the outermost `check_host()` gets here so far.
     fn invalid(&self, broken: Option<NoLookupForm>, recorder: &mut Recorder) -> SpfResult {
         if !recorder.records() {
             return self.finish(SpfOutcome::None, SpfReason::NoValidDomain, recorder);
@@ -149,7 +143,7 @@ impl Subject {
         let slot = self.slot();
         let keyword = outcome_keyword(outcome);
         if recorder.records() {
-            let params = [("domain", Value::Data(self.domain.written.clone()))];
+            let params = [("domain", Value::Data(self.domain_data()))];
             let position = [slot, 1];
             let cite = ["RFC 7208 §4"];
             let check_host = step(&position, &SpfCode::CheckHost, keyword, &params, &cite);
@@ -163,8 +157,8 @@ impl Subject {
             };
             let params = [
                 ("ip", Value::Address(self.client)),
-                ("sender", Value::Data(self.sender.clone())),
-                ("domain", Value::Data(self.domain.written.clone())),
+                ("sender", Value::Data(self.sender())),
+                ("domain", Value::Data(self.domain_data())),
             ];
             let position = [slot];
             recorder.record(&step(&position, code, keyword, &params, &[cite]));
@@ -177,6 +171,27 @@ impl Subject {
             explanation: None,
             position: Position { path: vec![slot] },
         }
+    }
+
+    /// `<domain>` as check_host() uses it: the lookup form, or the name as
+    /// written when it has none (ADS-002, ADS-023).
+    fn domain_data(&self) -> Data {
+        let bytes = match &self.domain.lookup {
+            Some(name) => name.as_bytes().to_vec(),
+            None => self.domain.written.bytes.clone(),
+        };
+        Data {
+            bytes,
+            from: self.domain.written.from,
+        }
+    }
+
+    /// `<sender>` (ADS-023), with the parties of `<domain>`: the trace has no
+    /// party for the `postmaster` that hallmark puts in (RFC 7208 §4.3).
+    fn sender(&self) -> Data {
+        let domain = self.domain_data();
+        let bytes = [self.local.as_slice(), b"@", &domain.bytes].concat();
+        Data { bytes, ..domain }
     }
 
     /// The identity's slot under the root (Trace codes, Slots under the root).
@@ -321,6 +336,8 @@ mod tests {
             outcome(&mail),
             (SpfOutcome::None, &SpfReason::NoValidDomain)
         );
+        assert!(mail.question().is_none());
+        assert!(event(&events, &[2, 1, 2]).is_none());
         let invalid = event(&events, &[2, 1, 1]).unwrap();
         assert!(invalid.contains(r#""rule":"single_label"},"cite":["RFC 7208 §4.3"]"#));
         let top = event(&events, &[2]).unwrap();
@@ -332,17 +349,12 @@ mod tests {
         let invalid = event(&events, &[2, 1, 1]).unwrap();
         let rule = r#""rule":"label_length","label":1},"cite":["RFC 7208 §4.3","RFC 1035 §2.3.4"]"#;
         assert!(invalid.contains(rule), "{invalid}");
-    }
-
-    /// RFC 7208 §4.4: a valid `<domain>` asks for its TXT records.
-    #[test]
-    fn step_080_a_valid_domain_asks_for_its_txt_records() {
-        let (evaluation, events) = run(identity(SpfIdentity::MailFrom, "user", "Void.Test"));
+        // A multi-label <domain> asks for its TXT records instead, in lookup form (§4.4).
+        let (valid, events) = run(identity(SpfIdentity::MailFrom, "user", "café.Test"));
         assert_eq!(
-            evaluation.question(),
-            Some((QuestionType::Txt, "Void.Test"))
+            valid.question(),
+            Some((QuestionType::Txt, "xn--caf-dma.Test"))
         );
-        assert!(evaluation.result().is_none());
-        assert!(events.len() == 1);
+        assert!(valid.result().is_none() && events.len() == 1);
     }
 }
