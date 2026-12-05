@@ -435,6 +435,13 @@ pub(super) fn ptr_names(records: &[Record]) -> Vec<Exchange> {
     names
 }
 
+/// Whether the answer for a name holds the client's address, which validates
+/// the name (RFC 7208 §5.5). An error validates nothing.
+pub(super) fn validates(stored: &Stored, client: IpAddr) -> bool {
+    let exact = Rule::Network { ip4: 32, ip6: 128 };
+    matches!(classify(stored, client, &exact, ""), Outcome::Match)
+}
+
 impl Stored {
     /// The answer as the trace records it.
     pub(super) fn lookup(&self) -> Lookup<'_> {

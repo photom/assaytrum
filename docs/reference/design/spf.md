@@ -105,8 +105,8 @@ Each frame holds its domain, its parsed record and the index of the next term, a
 
 | Counter | Limit | Effect of reaching it | Requirements |
 |---|---|---|---|
-| Terms that cause DNS lookups: `include`, `a`, `mx`, `ptr`, `exists`, `redirect` | 10 | `permerror`, and the trace names the term | SPF-006, RFC 7208 §4.6.4 |
-| Void lookups: answers with no name or no records. For `mx` and `ptr`, only the MX or PTR answer counts, never the address answers of the names in it | `spf_void_lookups`, 2 by default | `permerror` | SPF-006 |
+| Terms that cause DNS lookups: `include`, `a`, `mx`, `ptr`, `exists`, `redirect`. A term whose target holds `%{p}` still counts once | 10 | `permerror`, and the trace names the term | SPF-006, RFC 7208 §4.6.4 |
+| Void lookups: answers with no name or no records. For `mx` and `ptr`, only the MX or PTR answer counts, never the address answers of the names in it. The lookups of `%{p}` never count | `spf_void_lookups`, 2 by default | `permerror` | SPF-006 |
 | MX records for one `mx` | 10 | `permerror` | REC-017 |
 | PTR names validated | The first 10 | The rest are ignored | REC-017 |
 | Distinct questions in the check | `dns_questions` | `permerror` | SAF-002 |
@@ -120,7 +120,7 @@ A question asked twice is answered once and counts once for each term that asks 
 | `s`, `l`, `o` | The sender, its local part as written, its domain | ADS-023, [ADR 0015](../../adr/0015-spf-macros-expand-the-local-part-as-written.md) |
 | `d` | The current `<domain>` | RFC 7208 §7.3 |
 | `i` | The client address, IPv6 as dotted nibbles | RFC 7208 §7.3 |
-| `p` | A validated name for the client, or `unknown` | REC-014 |
+| `p` | A validated name for the client, or `unknown`. The first 10 names of the PTR answer are validated, as for `ptr`, and an address error skips a name. Every answer is in before the pick | REC-014 |
 | `v` | `in-addr` or `ip6` | RFC 7208 §7.3 |
 | `h` | The HELO name | RFC 7208 §7.3 |
 | `c`, `r`, `t` | In explanations only: the client address in text form, the receiving host, the verification time | REC-013, REC-014, [ADR 0021](../../adr/0021-spf-reads-v-spf1-without-regard-to-case-and-allows-c-r-and-t-only-in-explanations.md) |

@@ -1,0 +1,230 @@
+//! The lookups of `%{p}` (RFC 7208 §7.3): the PTR question at the client's
+//! reverse name, then the address questions of the first 10 names, which
+//! validate them as `ptr` does (§5.5, §4.6.4). An address error skips its
+//! name, and a PTR error leaves no name. Every answer is in before the pick,
+//! so the result doesn't depend on the order in which they arrive (TRC-012).
+//! The lookups add nothing to the counts of §4.6.4. Their steps sit under the
+//! term's `spf.target` step.
+
+use super::exchanges::{Exchange, keep, ptr_names, questions_of, validates, waits, within};
+use super::lookups::{FROM_DNS, FROM_SENDER, reverse_name};
+use super::terms::Terms;
+use super::{Evaluation, State};
+use crate::Data;
+use crate::dns::codes::{Lookup, record_lookup};
+use crate::dns::{Answer, QuestionType};
+use crate::trace::recorder::Recorder;
+
+/// A term whose target waits for the lookups of `%{p}`.
+pub(super) struct Validation {
+    /// The term that goes on once the name is known.
+    resume: Resume,
+    /// The term's position in the trace.
+    position: Vec<u64>,
+    /// The lookups under way.
+    phase: Phase,
+}
+
+/// The term whose target holds `%{p}`.
+#[derive(Clone, Copy)]
+pub(super) enum Resume {
+    /// The directive at this index.
+    Directive(usize),
+    /// The record's `redirect`.
+    Redirect,
+}
+
+/// The lookups under way.
+enum Phase {
+    /// The PTR question at the client's reverse name.
+    Reverse(String),
+    /// The address questions of the names, of this type.
+    Names(QuestionType, Vec<Exchange>),
+}
+
+impl Validation {
+    /// The questions the lookups still wait for.
+    pub(super) fn questions(&self) -> Vec<(QuestionType, &str)> {
+        match &self.phase {
+            Phase::Reverse(name) => vec![(QuestionType::Ptr, name.as_str())],
+            Phase::Names(record_type, names) => questions_of(*record_type, names),
+        }
+    }
+
+    /// Whether the lookups wait for this question.
+    pub(super) fn waits_for(&self, record_type: QuestionType, name: &str) -> bool {
+        match &self.phase {
+            Phase::Reverse(asked) => {
+                record_type == QuestionType::Ptr && asked.eq_ignore_ascii_case(name)
+            }
+            Phase::Names(asked, names) => record_type == *asked && waits(names, name),
+        }
+    }
+}
+
+impl Evaluation {
+    /// Starts the lookups of `%{p}` for the term at `position`, with the PTR
+    /// question at the client's reverse name (RFC 7208 §7.3).
+    pub(super) fn start_validation(&mut self, terms: Terms, resume: Resume, position: &[u64]) {
+        let phase = Phase::Reverse(reverse_name(self.subject.client));
+        let validation = Validation {
+            resume,
+            position: position.to_vec(),
+            phase,
+        };
+        self.state = State::Validating(terms, validation);
+    }
+
+    /// Takes an answer for the lookups of `%{p}`. Once every answer is in,
+    /// the term's target expands with the name they give.
+    pub(super) fn answer_validation(
+        &mut self,
+        terms: Terms,
+        mut validation: Validation,
+        name: &str,
+        lookup: &Lookup<'_>,
+        recorder: &mut Recorder,
+    ) {
+        let target = [validation.position.as_slice(), &[1]].concat();
+        let (record_type, mut names) = match validation.phase {
+            Phase::Reverse(reverse) => {
+                let asked = Data {
+                    bytes: reverse.into_bytes(),
+                    from: FROM_SENDER,
+                };
+                let child = [target.as_slice(), &[1]].concat();
+                record_lookup(recorder, &child, QuestionType::Ptr, &asked, lookup, false);
+                let names = match lookup {
+                    Lookup::Answer(Answer::Records(records)) => ptr_names(records),
+                    // A PTR error, or no name, gives `unknown` (§7.3). An answer
+                    // over a limit such as `answer_size` counts as an error,
+                    // as in `ptr`. `dns_questions` ends the check through
+                    // `spf.limit.check` instead (SAF-002).
+                    Lookup::Answer(_) | Lookup::Limited(_) => Vec::new(),
+                };
+                if names.is_empty() {
+                    let position = validation.position;
+                    return self.resume(terms, validation.resume, &position, None, recorder);
+                }
+                validation.phase = Phase::Names(self.address_type(), names);
+                self.state = State::Validating(terms, validation);
+                return;
+            }
+            Phase::Names(record_type, names) => (record_type, names),
+        };
+        keep(&mut names, name, lookup);
+        if waits_for_any(&names) {
+            validation.phase = Phase::Names(record_type, names);
+            self.state = State::Validating(terms, validation);
+            return;
+        }
+        record_names(&target, record_type, &names, recorder);
+        let picked = self.pick(&names);
+        let position = validation.position;
+        self.resume(
+            terms,
+            validation.resume,
+            &position,
+            picked.as_deref(),
+            recorder,
+        );
+    }
+
+    /// The name for `%{p}` among the validated ones: `<domain>`, then the
+    /// first below it, then the first, in the order of the PTR answer
+    /// (RFC 7208 §7.3, REC-014).
+    fn pick(&self, names: &[Exchange]) -> Option<String> {
+        let client = self.subject.client.to_canonical();
+        let written = self.frame.domain.bytes.as_slice();
+        let domain = match written.strip_suffix(b".") {
+            Some(relative) => relative,
+            None => written,
+        };
+        let mut below = None;
+        let mut first = None;
+        for exchange in names {
+            let Some(stored) = &exchange.answer else {
+                continue;
+            };
+            if !validates(stored, client) {
+                continue;
+            }
+            let name = exchange.name.as_bytes();
+            if name.eq_ignore_ascii_case(domain) {
+                return Some(exchange.name.clone());
+            }
+            if below.is_none() && within(name, domain) {
+                below = Some(&exchange.name);
+            }
+            if first.is_none() {
+                first = Some(&exchange.name);
+            }
+        }
+        match (below, first) {
+            (Some(name), _) | (None, Some(name)) => Some(name.clone()),
+            (None, None) => None,
+        }
+    }
+
+    /// Expands the target of the term that waited, with `validated` for
+    /// `%{p}`, or `unknown` without one, and goes on with the term.
+    fn resume(
+        &mut self,
+        terms: Terms,
+        resume: Resume,
+        position: &[u64],
+        validated: Option<&str>,
+        recorder: &mut Recorder,
+    ) {
+        match resume {
+            Resume::Redirect => self.expand_redirect(terms, validated, recorder),
+            Resume::Directive(index) => {
+                let start = self.expand_term(&terms, index, position, validated, recorder);
+                if let Some(terms) = self.follow(terms, start, position, recorder) {
+                    self.run_terms(terms, recorder);
+                }
+            }
+        }
+    }
+}
+
+/// Whether a name of `names` still waits for its answer.
+fn waits_for_any(names: &[Exchange]) -> bool {
+    for exchange in names {
+        if exchange.answer.is_none() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Records the address steps of the names under the `spf.target` step at
+/// `target`, in the order of the PTR answer, after its PTR step.
+fn record_names(
+    target: &[u64],
+    record_type: QuestionType,
+    names: &[Exchange],
+    recorder: &mut Recorder,
+) {
+    if !recorder.records() {
+        return;
+    }
+    for exchange in names {
+        let Some(stored) = &exchange.answer else {
+            continue;
+        };
+        let child = [target, &[2 + exchange.index]].concat();
+        let asked = Data {
+            bytes: exchange.name.as_bytes().to_vec(),
+            from: FROM_DNS,
+        };
+        record_lookup(
+            recorder,
+            &child,
+            record_type,
+            &asked,
+            &stored.lookup(),
+            false,
+        );
+    }
+}
