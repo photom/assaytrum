@@ -25,6 +25,10 @@ pub(crate) enum SpfCode {
     Term,
     /// `spf.default`: no mechanism matched and no `redirect` applies.
     Default,
+    /// `spf.target`: the target name of a term after expansion.
+    Target,
+    /// `spf.limit.lookups`: the eleventh term that causes a DNS lookup.
+    LimitLookups,
 }
 
 impl Code for SpfCode {
@@ -39,6 +43,8 @@ impl Code for SpfCode {
             SpfCode::Parse => "spf.parse",
             SpfCode::Term => "spf.term",
             SpfCode::Default => "spf.default",
+            SpfCode::Target => "spf.target",
+            SpfCode::LimitLookups => "spf.limit.lookups",
         }
     }
 }

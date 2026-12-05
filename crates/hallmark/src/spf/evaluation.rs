@@ -20,6 +20,7 @@ use crate::{Data, Domain, EventKind, ParseError, Position, Value};
 use std::net::IpAddr;
 use terms::{Counters, Terms};
 
+mod lookups;
 mod terms;
 
 /// One identity to check: `<ip>`, and `<sender>` as its local part and its
@@ -34,6 +35,12 @@ pub(crate) struct Identity {
     /// The `<domain>`, or the domain and the rule it broke when it has no
     /// lookup form, as [`Domain::new`] gives them.
     pub(crate) domain: Result<Domain, (Domain, NoLookupForm)>,
+    /// The HELO name as the client sent it, for `%{h}` (RFC 7208 §7.3).
+    pub(crate) helo: Vec<u8>,
+    /// The receiving host, for `%{r}`, when the caller gave one (REC-014).
+    pub(crate) receiver: Option<Vec<u8>>,
+    /// The verification time in seconds since 1970, for `%{t}` (TIM-001).
+    pub(crate) time: u64,
 }
 
 /// The `spf::Evaluation` of one identity.
@@ -48,9 +55,12 @@ pub(crate) struct Evaluation {
 struct Subject {
     kind: SpfIdentity,
     client: IpAddr,
-    /// The local part of `<sender>`, for the identity step.
+    /// The local part of `<sender>`, for the identity step and the macros.
     local: Vec<u8>,
     domain: Domain,
+    helo: Vec<u8>,
+    receiver: Option<Vec<u8>>,
+    time: u64,
 }
 
 /// Where the evaluation stands.
@@ -84,6 +94,9 @@ impl Evaluation {
             client,
             local,
             domain,
+            helo,
+            receiver,
+            time,
         } = identity;
         let (domain, broken) = match domain {
             Ok(domain) => (domain, None),
@@ -94,6 +107,9 @@ impl Evaluation {
             client,
             local,
             domain,
+            helo,
+            receiver,
+            time,
         };
         let state = match (&subject.domain.lookup, broken) {
             (Some(name), None) if name.trim_end_matches('.').contains('.') => {
@@ -143,6 +159,14 @@ impl Evaluation {
         if record_type != QuestionType::Txt || !asked.eq_ignore_ascii_case(name) {
             return;
         }
+        let asked = asked.clone();
+        self.answer_record(&asked, lookup, recorder);
+    }
+
+    /// Takes the answer to the TXT question at `asked`, the lookup form of
+    /// `<domain>` (RFC 7208 §4.4).
+    fn answer_record(&mut self, asked: &str, lookup: &Lookup<'_>, recorder: &mut Recorder) {
+        let record_type = QuestionType::Txt;
         let asked = Data {
             bytes: asked.as_bytes().to_vec(),
             from: self.subject.domain.written.from,
@@ -486,6 +510,9 @@ mod tests {
             client: "192.0.2.1".parse().unwrap(),
             local: local.as_bytes().to_vec(),
             domain: Domain::new(domain.as_bytes(), domain, SENDER),
+            helo: b"mail.void.test".to_vec(),
+            receiver: None,
+            time: 0,
         }
     }
 
@@ -920,5 +947,66 @@ mod tests {
             let (evaluation, _) = from_client(client, &[record]);
             assert_eq!(matched(&evaluation).0, expected, "{client} {record}");
         }
+    }
+
+    /// Runs a MAIL FROM evaluation of `local@void.test` from 192.0.2.3 with
+    /// the TXT records `records` at `void.test`.
+    fn walk(local: &str, records: &[&str]) -> (Evaluation, Vec<(Vec<u64>, String)>) {
+        let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
+        let mut mail = identity(SpfIdentity::MailFrom, local, "void.test");
+        mail.client = "192.0.2.3".parse().unwrap();
+        let mut evaluation = Evaluation::start(mail, &mut recorder);
+        let txt = txt(records);
+        evaluation.answer(
+            QuestionType::Txt,
+            "void.test",
+            &Lookup::Answer(&txt),
+            &mut recorder,
+        );
+        recorder.finish();
+        let mut buffer = vec![0_u8; 1 << 18];
+        let length = recorder.read(&mut buffer);
+        let mut events = Vec::new();
+        for (offset, record) in split_records(&buffer[..length]).unwrap() {
+            let position = event_position(record, offset, 16).unwrap().path;
+            events.push((position, String::from_utf8(record.to_vec()).unwrap()));
+        }
+        (evaluation, events)
+    }
+
+    /// RFC 7208 §4.6.4, §5.7 and §7.3, REC-015, ADR 0022: a target name that
+    /// expansion makes invalid matches nothing, asks nothing, and still
+    /// counts toward the 10 (SPR-070, SPR-071).
+    #[test]
+    fn spr_070_and_071_invalid_target_names() {
+        let (evaluation, events) = walk("\"a..b\"", &["v=spf1 exists:%{l}.void.test -all"]);
+        assert_eq!(outcome(&evaluation).0, SpfOutcome::Fail);
+        let target = event(&events, &[2, 1, 5, 1]).unwrap();
+        let expected = r#""outcome":"invalid","params":{"spec":{"text":"%{l}.void.test","from":["dns"]},"name":{"text":"\"a..b\".void.test","from":["dns","sender"]},"rule":"empty_label"},"cite":["RFC 7208 §7.3","RFC 7208 §4.3"]"#;
+        assert!(target.contains(expected), "{target}");
+        assert!(event(&events, &[2, 1, 5, 2]).is_none());
+        let long = "a".repeat(64);
+        let record =
+            "v=spf1 exists:%{l}.a.void.test exists:%{l}.b.void.test exists:%{l}.c.void.test -all";
+        let (evaluation, events) = walk(&long, &[record]);
+        assert_eq!(outcome(&evaluation).0, SpfOutcome::Fail);
+        let third = event(&events, &[2, 1, 7]).unwrap();
+        assert!(third.contains(r#""lookups":3,"void_lookups":0"#), "{third}");
+        assert!(
+            event(&events, &[2, 1, 7, 1])
+                .unwrap()
+                .contains(r#""rule":"label_length""#)
+        );
+    }
+
+    /// RFC 8616 §4, ADS-023: `%{l}` of a local part outside ASCII makes the
+    /// term match nothing, and the trace says why (PATH-043).
+    #[test]
+    fn path_043_a_local_part_outside_ascii() {
+        let (evaluation, events) = walk("用户", &["v=spf1 exists:%{l}.void.test -all"]);
+        assert_eq!(outcome(&evaluation).0, SpfOutcome::Fail);
+        let target = event(&events, &[2, 1, 5, 1]).unwrap();
+        let expected = r#""rule":"local_part_not_ascii"},"cite":["RFC 7208 §7.3","RFC 8616 §4"]"#;
+        assert!(target.contains(expected), "{target}");
     }
 }

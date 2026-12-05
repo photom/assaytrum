@@ -277,9 +277,9 @@ An answer that several steps read sits under each of them (TRC-008).
 |---|---|
 | Kind | `fact` |
 | Position | Child 1 of a term or of `spf.explanation` that names a target |
-| Parameters | `spec`: data, from DNS, the `domain-spec` as written, or the default domain of the term; `name`: data, the target name after macro expansion and the cut to 253 characters, from DNS, and from the sender too when a macro expanded a value from the envelope; `rule`: keyword, when the outcome is `invalid`: `empty_label` or `label_length` |
+| Parameters | `spec`: data, from DNS, the `domain-spec` as written, or the default domain of the term; `name`: data, the target name after macro expansion and the cut to 253 characters, from DNS, and from the sender too when a macro expanded a value from the envelope; `rule`: keyword, when the outcome is `invalid`: `empty_label` or `label_length`, or `local_part_not_ascii` when `%{s}` or `%{l}` expanded a local part outside ASCII (ADS-023) |
 | Outcomes | `valid`, `invalid` |
-| Cites | `RFC 7208 §7.3`, and `RFC 7208 §4.3` when the name is invalid |
+| Cites | `RFC 7208 §7.3`, then `RFC 7208 §4.3` for `empty_label` and `label_length`, or `RFC 8616 §4` for `local_part_not_ascii` |
 | English | "The target {spec} expands to {name}." When the name is invalid, the renderer adds "The name is invalid ({rule}), so no question goes out for it." |
 | Requirement | SPF-005, REC-014, REC-015, TRC-013, [ADR 0022](../adr/0022-an-spf-target-name-that-macro-expansion-makes-invalid-matches-nothing.md) |
 
