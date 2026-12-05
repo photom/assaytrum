@@ -1,7 +1,7 @@
 //! The terms of a parsed record, left to right (RFC 7208 §4.6.2, §5, §6):
 //! the mechanisms that need no DNS answer, the modifiers that hallmark
-//! ignores, and the default result (§4.7). `lookups` runs the mechanisms that
-//! ask DNS questions, and `redirect` comes in a later change.
+//! ignores, `redirect` after the mechanisms (§6.1), and the default result
+//! (§4.7). `lookups` runs the mechanisms that ask DNS questions.
 
 use super::lookups::Start;
 use super::{Evaluation, State, step, wide};
@@ -93,6 +93,18 @@ impl Terms {
         }
     }
 
+    /// The place of `redirect=` among the terms, the range of the whole term
+    /// in the record, and the range of its `domain-spec`.
+    pub(super) fn redirect_term(&self) -> Option<(usize, Range<usize>, Range<usize>)> {
+        let value = self.record.redirect.as_ref()?;
+        for (index, term) in self.order.iter().enumerate() {
+            if term.kind == TermKind::Redirect {
+                return Some((index, term.start..value.end, value.clone()));
+            }
+        }
+        None
+    }
+
     /// Whether the record holds `all`, which makes `redirect` ignored (RFC
     /// 7208 §6.1).
     fn has_all(&self) -> bool {
@@ -137,9 +149,10 @@ impl Evaluation {
                 Start::End(outcome, reason) => return self.end(outcome, reason, recorder),
             }
         }
+        // `redirect` applies after the mechanisms, in a record without `all`
+        // (RFC 7208 §6.1).
         if terms.record.redirect.is_some() && !terms.has_all() {
-            self.state = State::Terms(terms);
-            return;
+            return self.start_redirect(terms, recorder);
         }
         let position = self.frame.at(&[5 + wide(terms.order.len())]);
         let default = step(
@@ -168,8 +181,8 @@ enum Flow {
 }
 
 /// Runs one term (RFC 7208 §4.6.2): a directive, or a modifier that has no
-/// effect here. `redirect` without `all` applies after the mechanisms, in
-/// the next changes, and `exp=` gets no term step (§6.2).
+/// effect here. `redirect` without `all` applies after the mechanisms, and
+/// `exp=` gets no term step (§6.2).
 fn run_term(
     terms: &Terms,
     term: Term,
@@ -220,7 +233,7 @@ fn run_directive(
         Mechanism::All => true,
         Mechanism::Ip4(network, length) => in_ip4(client, *network, *length),
         Mechanism::Ip6(network, length) => in_ip6(client, *network, *length),
-        // The mechanisms that ask DNS questions come in the next changes.
+        // The mechanisms that ask DNS questions start in `lookups`.
         Mechanism::Include(_)
         | Mechanism::A { .. }
         | Mechanism::Mx { .. }
