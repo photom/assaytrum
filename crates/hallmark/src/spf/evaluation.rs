@@ -130,9 +130,6 @@ impl Evaluation {
         let State::Lookup(asked) = &self.state else {
             return;
         };
-        if !asked.is_empty() {
-            return;
-        }
         if record_type != QuestionType::Txt || !asked.eq_ignore_ascii_case(name) {
             return;
         }
