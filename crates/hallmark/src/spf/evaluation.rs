@@ -981,9 +981,19 @@ mod tests {
         records: &[&str],
         answers: &[(&str, Answer)],
     ) -> (Evaluation, Vec<(Vec<u64>, String)>) {
+        walk_from("192.0.2.3", local, records, answers)
+    }
+
+    /// [`walk`] from the client `client`.
+    fn walk_from(
+        client: &str,
+        local: &str,
+        records: &[&str],
+        answers: &[(&str, Answer)],
+    ) -> (Evaluation, Vec<(Vec<u64>, String)>) {
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
         let mut mail = identity(SpfIdentity::MailFrom, local, "void.test");
-        mail.client = "192.0.2.3".parse().unwrap();
+        mail.client = client.parse().unwrap();
         let mut evaluation = Evaluation::start(mail, &mut recorder);
         let txt = txt(records);
         evaluation.answer(
@@ -1159,5 +1169,109 @@ mod tests {
         let (evaluation, events) = walk("user", &[record], &failure);
         assert_eq!(outcome(&evaluation).0, SpfOutcome::Temperror);
         assert!(event(&events, &[2, 1, 6]).is_none());
+    }
+
+    /// RFC 7208 §4.6.4 and §5.3: three void lookups of `a` terms (STEP-086).
+    #[test]
+    fn step_086_void_lookups_of_a_terms() {
+        let record = "v=spf1 a:x1.void.test a:x2.void.test a:x3.void.test -all";
+        let none = [
+            ("x1.void.test", Answer::NameNotFound),
+            ("x2.void.test", Answer::NameNotFound),
+            ("x3.void.test", Answer::NameNotFound),
+        ];
+        let (evaluation, events) = walk("user", &[record], &none);
+        assert_eq!(outcome(&evaluation).0, SpfOutcome::Permerror);
+        for (term, count) in [(5_u64, 1), (6, 2), (7, 3)] {
+            let step = event(&events, &[2, 1, term]).unwrap();
+            assert!(
+                step.contains(&format!(
+                    r#""name":"a","qualifier":"pass","lookups":{count},"void_lookups":{count}"#
+                )),
+                "{step}"
+            );
+            let lookup = event(&events, &[2, 1, term, 2]).unwrap();
+            assert!(
+                lookup.contains(r#""code":"dns.a","outcome":"nxdomain""#),
+                "{lookup}"
+            );
+        }
+        let limit = event(&events, &[2, 1, 7, 3]).unwrap();
+        let expected = r#""code":"spf.limit.void_lookups","outcome":"permerror","params":{"term":[2,1,7],"count":3,"limit":2}"#;
+        assert!(limit.contains(expected), "{limit}");
+    }
+
+    /// RFC 7208 §4.6.4, REC-015: terms with invalid targets still count, so
+    /// the eleventh term goes over the limit (SPR-072).
+    #[test]
+    fn spr_072_invalid_targets_count_toward_the_limit() {
+        let long = "a".repeat(64);
+        let mut record = String::from("v=spf1");
+        for _ in 0..10 {
+            record.push_str(" exists:%{l}.void.test");
+        }
+        record.push_str(" a -all");
+        let (evaluation, events) = walk(&long, &[record.as_str()], &[]);
+        let term = Position {
+            path: vec![2, 1, 15],
+        };
+        assert_eq!(
+            outcome(&evaluation),
+            (SpfOutcome::Permerror, &SpfReason::LookupLimit { term })
+        );
+        let limit = event(&events, &[2, 1, 15, 1]).unwrap();
+        assert!(limit.contains(r#""code":"spf.limit.lookups","outcome":"permerror","params":{"term":[2,1,15],"count":11}"#), "{limit}");
+    }
+
+    /// RFC 7208 §5.3 and §5.6, REC-017: `a` asks for AAAA records for an IPv6
+    /// client, takes `<domain>` when it has no domain-spec, and applies the
+    /// IPv6 CIDR length (SPR-038).
+    #[test]
+    fn spr_038_a_with_an_ipv6_length() {
+        let aaaa = Answer::Records(vec![Record::Aaaa("2001:db8::ffff".parse().unwrap())]);
+        let answers = [("void.test", aaaa)];
+        let (evaluation, events) =
+            walk_from("2001:db8::1", "user", &["v=spf1 a//64 -all"], &answers);
+        assert_eq!(matched(&evaluation), (SpfOutcome::Pass, vec![2, 1, 5]));
+        let target = event(&events, &[2, 1, 5, 1]).unwrap();
+        assert!(target.contains(r#""spec":{"text":"void.test","from":["sender"]},"name":{"text":"void.test","from":["sender"]}"#), "{target}");
+        assert!(
+            event(&events, &[2, 1, 5, 2])
+                .unwrap()
+                .contains(r#""code":"dns.aaaa""#)
+        );
+        let outside = [(
+            "void.test",
+            Answer::Records(vec![Record::Aaaa("2001:db9::1".parse().unwrap())]),
+        )];
+        let (evaluation, events) =
+            walk_from("2001:db8::1", "user", &["v=spf1 a//64 -all"], &outside);
+        assert_eq!(matched(&evaluation), (SpfOutcome::Fail, vec![2, 1, 6]));
+        assert!(
+            event(&events, &[2, 1, 5])
+                .unwrap()
+                .contains(r#""outcome":"no_match""#)
+        );
+    }
+
+    /// RFC 7208 §5.3 and §7.1: the default `<domain>` of `a` is a name, so
+    /// a `%` in the sender's domain is no macro (SPR-095).
+    #[test]
+    fn spr_095_the_default_domain_holds_no_macro() {
+        let mut recorder = Recorder::new(Level::Off, None, 1 << 20);
+        let mut mail = identity(SpfIdentity::MailFrom, "user", "%{l}.void.test");
+        mail.client = "192.0.2.3".parse().unwrap();
+        let mut evaluation = Evaluation::start(mail, &mut recorder);
+        let txt = txt(&["v=spf1 a -all"]);
+        evaluation.answer(
+            QuestionType::Txt,
+            "%{l}.void.test",
+            &Lookup::Answer(&txt),
+            &mut recorder,
+        );
+        assert_eq!(
+            evaluation.question(),
+            Some((QuestionType::A, "%{l}.void.test"))
+        );
     }
 }

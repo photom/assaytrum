@@ -1,12 +1,11 @@
 //! The mechanisms that ask DNS questions (RFC 7208 §5): the target name of a
-//! term, its question and its answer, and the limits of §4.6.4. `exists`
-//! comes first. `a`, `mx`, `include`, `ptr` and `%{p}` come in the next
-//! changes.
+//! term, its question and its answer, and the limits of §4.6.4: `exists`
+//! and `a`. `mx`, `include`, `ptr` and `%{p}` come in the next changes.
 
-use super::terms::{Terms, outcome_of, range, record_term};
+use super::terms::{Terms, in_ip4, in_ip6, outcome_of, range, record_term};
 use super::{Evaluation, step};
-use crate::dns::codes::{Lookup, dns_data, record_lookup};
-use crate::dns::{Answer, QuestionType};
+use crate::dns::codes::{Lookup, record_lookup};
+use crate::dns::{Answer, QuestionType, Record};
 use crate::spf::codes::SpfCode;
 use crate::spf::macros::{self, NameProblem, Values};
 use crate::spf::record::Mechanism;
@@ -14,6 +13,7 @@ use crate::spf::{SpfOutcome, SpfReason};
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
 use crate::{Data, Limit, Parties, Position, Value};
+use std::net::IpAddr;
 
 /// The most terms that cause DNS lookups in one evaluation (RFC 7208 §4.6.4).
 const LOOKUP_LIMIT: u64 = 10;
@@ -33,6 +33,17 @@ pub(super) struct Pending {
     position: Vec<u64>,
     /// The term's directive in the record.
     directive: usize,
+    /// What makes the term match.
+    test: Test,
+}
+
+/// What makes a term match its answer (RFC 7208 §5.3, §5.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Test {
+    /// `exists`: any record.
+    Exists,
+    /// `a`: an address in the client's network, of these CIDR lengths.
+    Address { ip4: u8, ip6: u8 },
 }
 
 /// What the walk does after it starts a term that asks DNS questions.
@@ -70,11 +81,29 @@ impl Evaluation {
         let Some(found) = terms.record.directives.get(index) else {
             return Start::Next;
         };
-        let Mechanism::Exists(spec) = &found.mechanism else {
-            return Start::Later;
+        let (written, test) = match &found.mechanism {
+            Mechanism::Exists(spec) => (Some(spec), Test::Exists),
+            Mechanism::A { domain, ip4, ip6 } => {
+                let test = Test::Address {
+                    ip4: *ip4,
+                    ip6: *ip6,
+                };
+                (domain.as_ref(), test)
+            }
+            _ => return Start::Later,
         };
-        let spec = range(&terms.text, spec);
-        let letters = macro_letters(spec);
+        // A term without a domain-spec takes the current <domain> (§5.3).
+        let domain = self.subject.domain_data();
+        let spec = match written {
+            Some(spec) => range(&terms.text, spec),
+            None => domain.bytes.as_slice(),
+        };
+        // The default <domain> is a name, not a macro-string, so it holds no
+        // macro to expand.
+        let letters = match written {
+            Some(_) => macro_letters(spec),
+            None => Vec::new(),
+        };
         if letters.contains(&b'p') {
             return Start::Later;
         }
@@ -99,13 +128,19 @@ impl Evaluation {
             };
             return Start::End(SpfOutcome::Permerror, SpfReason::LookupLimit { term });
         }
-        match self.target(spec, &letters, &child, recorder) {
+        // `a` asks for the client's family, and `exists` always for A (§5).
+        let record_type = match (test, self.subject.client.to_canonical()) {
+            (Test::Address { .. }, IpAddr::V6(_)) => QuestionType::Aaaa,
+            _ => QuestionType::A,
+        };
+        match self.target(spec, written.is_none(), &letters, &child, recorder) {
             Target::Valid(name, asked) => Start::Ask(Pending {
-                record_type: QuestionType::A,
+                record_type,
                 name,
                 asked,
                 position: position.to_vec(),
                 directive: index,
+                test,
             }),
             Target::Invalid => {
                 let counters = self.counters;
@@ -158,35 +193,37 @@ impl Evaluation {
     fn target(
         &self,
         spec: &[u8],
+        default: bool,
         letters: &[u8],
         position: &[u64],
         recorder: &mut Recorder,
     ) -> Target {
         let subject = &self.subject;
         let domain = subject.domain_data();
-        let values = Values {
-            local: &subject.local,
-            sender_domain: &domain.bytes,
-            domain: &domain.bytes,
-            client: subject.client,
-            helo: &subject.helo,
-            validated: None,
-            receiver: subject.receiver.as_deref(),
-            time: subject.time,
-        };
-        // The parse accepted the domain-spec, so it expands.
-        let Some(expanded) = macros::expand(spec, &values) else {
-            return Target::Invalid;
+        // The parse accepted the domain-spec, so it expands. The default
+        // <domain> stays as it is.
+        let expanded = if default {
+            spec.to_vec()
+        } else {
+            let Some(expanded) = self.expand(spec, &domain.bytes) else {
+                return Target::Invalid;
+            };
+            expanded
         };
         // `s`, `l`, `o`, `d` and `h` expand values from the envelope (TRC-013).
         let mut envelope = false;
         for letter in letters {
             envelope |= matches!(letter, b's' | b'l' | b'o' | b'd' | b'h');
         }
-        let from = Parties {
-            caller: false,
-            dns: true,
-            sender: envelope,
+        // The default domain carries the parties of <domain>.
+        let from = if default {
+            domain.from
+        } else {
+            Parties {
+                caller: false,
+                dns: true,
+                sender: envelope,
+            }
         };
         let checked = if expanded.is_ascii() {
             match macros::target(&expanded) {
@@ -211,7 +248,13 @@ impl Evaluation {
         };
         if recorder.records() {
             let mut params = vec![
-                ("spec", dns_data(spec)),
+                (
+                    "spec",
+                    Value::Data(Data {
+                        bytes: spec.to_vec(),
+                        from: if default { domain.from } else { FROM_DNS },
+                    }),
+                ),
                 ("name", Value::Data(asked.clone())),
             ];
             let (outcome, cites) = match checked {
@@ -236,6 +279,23 @@ impl Evaluation {
         }
     }
 
+    /// The expansion of a `domain-spec` with the values of the evaluation,
+    /// where `domain` is `<domain>` as check_host() uses it (RFC 7208 §7.3).
+    fn expand(&self, spec: &[u8], domain: &[u8]) -> Option<Vec<u8>> {
+        let subject = &self.subject;
+        let values = Values {
+            local: &subject.local,
+            sender_domain: domain,
+            domain,
+            client: subject.client,
+            helo: &subject.helo,
+            validated: None,
+            receiver: subject.receiver.as_deref(),
+            time: subject.time,
+        };
+        macros::expand(spec, &values)
+    }
+
     /// Takes the answer to the question a term waits for, and goes on with the
     /// walk or ends the evaluation (RFC 7208 §5.7, §4.6.4).
     pub(super) fn answer_lookup(
@@ -253,13 +313,14 @@ impl Evaluation {
         let term = Position {
             path: position.to_vec(),
         };
-        let kind = Kind::of(lookup);
+        let client = self.subject.client.to_canonical();
+        let kind = Kind::of(lookup, pending.test, client);
         let void = matches!(kind, Kind::Void);
         let over = void && self.counters.void_lookups >= u64::from(self.subject.void_limit);
         if void {
             self.counters.void_lookups += 1;
         }
-        let decided = !void || over;
+        let decided = matches!(kind, Kind::Found | Kind::Failed(..)) || over;
         record_lookup(
             recorder,
             &child,
@@ -280,7 +341,7 @@ impl Evaluation {
                 "permerror",
                 Some((SpfOutcome::Permerror, SpfReason::VoidLookupLimit { term })),
             ),
-            Kind::Void => ("no_match", None),
+            Kind::Void | Kind::NoMatch => ("no_match", None),
             Kind::Failed(description, limit) => {
                 let reason = SpfReason::TemporaryFailure {
                     record_type: pending.record_type,
@@ -342,8 +403,10 @@ impl Evaluation {
 
 /// What an answer means for a term (RFC 7208 §4.6.4, §5).
 enum Kind {
-    /// Records found.
+    /// Records found that make the term match.
     Found,
+    /// Addresses found, none of them in the client's network.
+    NoMatch,
     /// No name or no records: a void lookup.
     Void,
     /// A temporary failure, with the resolver's description or the limit the
@@ -353,9 +416,13 @@ enum Kind {
 
 impl Kind {
     /// What `lookup` means for a term.
-    fn of(lookup: &Lookup<'_>) -> Kind {
+    fn of(lookup: &Lookup<'_>, test: Test, client: IpAddr) -> Kind {
         match lookup {
-            Lookup::Answer(Answer::Records(records)) if !records.is_empty() => Kind::Found,
+            Lookup::Answer(Answer::Records(records)) if !records.is_empty() => match test {
+                Test::Exists => Kind::Found,
+                Test::Address { ip4, ip6 } if in_network(records, client, ip4, ip6) => Kind::Found,
+                Test::Address { .. } => Kind::NoMatch,
+            },
             Lookup::Answer(Answer::Records(_) | Answer::NameNotFound | Answer::NoRecords) => {
                 Kind::Void
             }
@@ -366,6 +433,29 @@ impl Kind {
         }
     }
 }
+
+/// Whether an address in `records` is in the client's network, with the
+/// CIDR length of the record's family (RFC 7208 §5.3, §5.6).
+fn in_network(records: &[Record], client: IpAddr, ip4: u8, ip6: u8) -> bool {
+    for record in records {
+        let inside = match record {
+            Record::A(address) => in_ip4(client, *address, ip4),
+            Record::Aaaa(address) => in_ip6(client, *address, ip6),
+            Record::Txt(_) | Record::Mx { .. } | Record::Ptr(_) => false,
+        };
+        if inside {
+            return true;
+        }
+    }
+    false
+}
+
+/// The parties of a value that a DNS publisher controls (TRC-013).
+const FROM_DNS: Parties = Parties {
+    caller: false,
+    dns: true,
+    sender: false,
+};
 
 /// The letters of the macros in a `domain-spec`, in lowercase, without the
 /// escapes `%%`, `%_` and `%-` (RFC 7208 §7.1).
