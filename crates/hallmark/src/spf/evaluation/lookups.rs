@@ -1,6 +1,6 @@
 //! The mechanisms that ask DNS questions (RFC 7208 §5): the target name of a
 //! term, its question and its answer, and the limits of §4.6.4: `exists`,
-//! `a` and the MX answer of `mx`, which `exchanges` reads.
+//! `a` and the MX answer of `mx`, whose exchanges `exchanges` runs.
 //! `include`, `ptr` and `%{p}` come in the next changes.
 
 use super::terms::{Terms, in_ip4, in_ip6, outcome_of, range, record_term};
@@ -310,10 +310,11 @@ impl Evaluation {
         let term = Position {
             path: position.to_vec(),
         };
-        if let (Test::Mx { .. }, Lookup::Answer(Answer::Records(records))) = (pending.test, lookup)
+        if let (Test::Mx { ip4, ip6 }, Lookup::Answer(Answer::Records(records))) =
+            (pending.test, lookup)
             && !records.is_empty()
         {
-            return self.start_exchanges(terms, pending, lookup, records, recorder);
+            return self.start_exchanges(terms, pending, lookup, records, (ip4, ip6), recorder);
         }
         let client = self.subject.client.to_canonical();
         let kind = Kind::of(lookup, pending.test, client);
