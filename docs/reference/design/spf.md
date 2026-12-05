@@ -133,7 +133,7 @@ The `r` transformer reverses the parts, and a digit transformer then keeps that 
 |---|---|---|
 | `pass`, `fail`, `softfail`, `neutral` | The mechanism that matched and its position, or the default | GEN-004, SPF-003 |
 | `none` | No valid domain, or no SPF record | RFC 7208 §4.3, §4.4, §4.5 |
-| `temperror` | The question that failed and the resolver's description | GEN-005, DNS-009 |
+| `temperror` | The question that failed, and the resolver's description or the limit the answer went over | GEN-005, DNS-009, SAF-004 |
 | `permerror` | The syntax error and its offset, the limit and the term that reached it, or the include or redirect that gave it | REC-010, SPF-006 |
 
 DMARC takes the MAIL FROM result as its SPF identifier, by its position (DMC-005).

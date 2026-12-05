@@ -10,13 +10,13 @@
 use super::codes::SpfCode;
 use super::record::{self, Selection};
 use super::{SpfIdentity, SpfOutcome, SpfReason, SpfResult};
-use crate::dns::codes::{Lookup, record_lookup};
+use crate::dns::codes::{Lookup, dns_data, record_lookup};
 use crate::dns::{Answer, QuestionType, Record as DnsRecord};
 use crate::idna::facts::RuleFacts;
 use crate::idna::lookup::NoLookupForm;
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
-use crate::{Data, Domain, EventKind, Parties, Position, Value};
+use crate::{Data, Domain, EventKind, Position, Value};
 use std::net::IpAddr;
 
 /// One identity to check: `<ip>`, and `<sender>` as its local part and its
@@ -65,13 +65,6 @@ enum State {
     /// The result.
     Done(SpfResult),
 }
-
-/// The parties of a value that a DNS publisher controls (TRC-013).
-const FROM_DNS: Parties = Parties {
-    caller: false,
-    dns: true,
-    sender: false,
-};
 
 impl Evaluation {
     /// Starts `check_host()` for `identity` (RFC 7208 §4.3). A `<domain>`
@@ -150,15 +143,17 @@ impl Evaluation {
                     record_type,
                     name: asked.bytes,
                     description: description.clone(),
+                    limit: None,
                 };
                 return self.end(SpfOutcome::Temperror, reason, recorder);
             }
-            Lookup::Limited(_) => {
+            Lookup::Limited(limit) => {
                 record_lookup(recorder, &[slot, 1, 2], record_type, &asked, lookup, true);
                 let reason = SpfReason::TemporaryFailure {
                     record_type,
                     name: asked.bytes,
                     description: None,
+                    limit: Some(*limit),
                 };
                 return self.end(SpfOutcome::Temperror, reason, recorder);
             }
@@ -167,8 +162,8 @@ impl Evaluation {
         self.select(records, recorder);
     }
 
-    /// Selects the SPF record among the TXT records and parses it (RFC 7208
-    /// §4.5, §4.6). Each record's strings are joined (DNS-006).
+    /// Selects the SPF record among the TXT records (RFC 7208 §4.5), which the
+    /// parse reads next. Each record's strings are joined (DNS-006).
     fn select(&mut self, records: &[DnsRecord], recorder: &mut Recorder) {
         let mut joined = Vec::with_capacity(records.len());
         for found in records {
@@ -183,24 +178,27 @@ impl Evaluation {
             Selection::Many => "several",
         };
         let slot = self.subject.slot();
-        let mut selected = 0;
-        for text in &joined {
-            if record::is_spf(text) {
-                selected += 1;
-            }
-        }
         if recorder.records() {
-            let decided = !matches!(selection, Selection::One(_));
+            let mut selected = 0;
             for (index, text) in joined.iter().enumerate() {
                 let position = [slot, 1, 3, wide(index) + 1];
-                record_step(recorder, &position, text, decided);
+                let spf = record::is_spf(text);
+                selected += u64::from(spf);
+                // A record decided the selection when it left no SPF record, or
+                // when it is one of the several (RFC 7208 §4.5).
+                let decided = match selection {
+                    Selection::None => true,
+                    Selection::One(_) => false,
+                    Selection::Many => spf,
+                };
+                record_step(recorder, &position, text, spf, decided);
             }
             let params = [("selected", Value::Count(selected))];
             let position = [slot, 1, 3];
             let cite = ["RFC 7208 §4.5"];
             let records_step = step(&position, &SpfCode::Records, outcome, &params, &cite);
             recorder.record(&Step {
-                decided,
+                decided: !matches!(selection, Selection::One(_)),
                 ..records_step
             });
         }
@@ -338,7 +336,7 @@ fn step<'a>(
 
 /// The `spf.record` step of one TXT record: the record joined, and its version
 /// as published, up to the first space (RFC 7208 §4.5).
-fn record_step(recorder: &mut Recorder, position: &[u64], text: &[u8], decided: bool) {
+fn record_step(recorder: &mut Recorder, position: &[u64], text: &[u8], spf: bool, decided: bool) {
     let mut version = text;
     for (index, byte) in text.iter().enumerate() {
         if *byte == b' ' {
@@ -348,11 +346,7 @@ fn record_step(recorder: &mut Recorder, position: &[u64], text: &[u8], decided: 
             break;
         }
     }
-    let outcome = if record::is_spf(text) {
-        "selected"
-    } else {
-        "dropped"
-    };
+    let outcome = if spf { "selected" } else { "dropped" };
     let params = [("record", dns_data(text)), ("version", dns_data(version))];
     let cite = ["RFC 7208 §4.5"];
     let record = step(position, &SpfCode::Record, outcome, &params, &cite);
@@ -384,14 +378,6 @@ fn outcome_keyword(outcome: SpfOutcome) -> &'static str {
     }
 }
 
-/// Bytes that a DNS publisher controls, as a data value.
-fn dns_data(bytes: &[u8]) -> Value {
-    Value::Data(Data {
-        bytes: bytes.to_vec(),
-        from: FROM_DNS,
-    })
-}
-
 /// A count as the trace writes it.
 fn wide(count: usize) -> u64 {
     crate::trace::wide(count)
@@ -404,7 +390,7 @@ mod tests {
     use crate::dns::{Answer, QuestionType, Record};
     use crate::trace::recorder::Recorder;
     use crate::trace::{event_position, split_records};
-    use crate::{Domain, Level, Parties, SpfIdentity, SpfOutcome, SpfReason, SpfResult};
+    use crate::{Domain, Level, Limit, Parties, SpfIdentity, SpfOutcome, SpfReason, SpfResult};
 
     /// The sender as the party that controls envelope values.
     const SENDER: Parties = Parties {
@@ -549,6 +535,7 @@ mod tests {
             record_type: QuestionType::Txt,
             name: b"void.test".to_vec(),
             description: Some(b"timeout".to_vec()),
+            limit: None,
         };
         assert_eq!(outcome(&evaluation), (SpfOutcome::Temperror, &expected));
         assert!(
@@ -556,6 +543,21 @@ mod tests {
                 .unwrap()
                 .contains(r#""outcome":"temperror""#)
         );
+        let lookup = event(&events, &[2, 1, 2]).unwrap();
+        let description = r#""outcome":"tempfail","params":{"name":{"text":"void.test","from":["sender"]},"description":{"text":"timeout","from":["dns"]}}"#;
+        assert!(lookup.contains(description), "{lookup}");
+        // An answer over a limit is a temporary failure that names the limit (SAF-004).
+        let mut recorder = Recorder::new(Level::Off, None, 1 << 20);
+        let mut limited = Evaluation::start(
+            identity(SpfIdentity::MailFrom, "user", "void.test"),
+            &mut recorder,
+        );
+        let over = Lookup::Limited(Limit::AnswerSize);
+        limited.answer(QuestionType::Txt, "void.test", &over, &mut recorder);
+        let SpfReason::TemporaryFailure { limit, .. } = outcome(&limited).1 else {
+            panic!("{:?}", limited.result());
+        };
+        assert_eq!(*limit, Some(Limit::AnswerSize));
     }
 
     /// RFC 7208 §4.5, SPF-007, REC-001: the record selection (SPR-002 to
@@ -598,6 +600,26 @@ mod tests {
                 .unwrap()
                 .contains("v=spf1 +all")
         );
+        // At the summary level the several SPF records are on the path, and a
+        // dropped record isn't (TRC-004).
+        let mut recorder = Recorder::new(Level::Summary, None, 1 << 20);
+        let mut several = Evaluation::start(
+            identity(SpfIdentity::MailFrom, "user", "void.test"),
+            &mut recorder,
+        );
+        let answer = txt(&["hello", "v=spf1 -all", "v=spf1 +all"]);
+        several.answer(
+            QuestionType::Txt,
+            "void.test",
+            &Lookup::Answer(&answer),
+            &mut recorder,
+        );
+        recorder.finish();
+        let mut buffer = vec![0_u8; 1 << 16];
+        let length = recorder.read(&mut buffer);
+        let summary = String::from_utf8_lossy(&buffer[..length]);
+        assert!(!summary.contains(r#""pos":[2,1,3,1]"#), "{summary}");
+        assert!(summary.contains(r#""pos":[2,1,3,2]"#) && summary.contains(r#""pos":[2,1,3,3]"#));
         let answer = txt(&["hello", "v=spf1 -all"]);
         let (evaluation, events) = run(
             identity(SpfIdentity::MailFrom, "user", "void.test"),

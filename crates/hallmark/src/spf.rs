@@ -93,6 +93,10 @@ pub enum SpfReason {
         name: Vec<u8>,
         /// The resolver's description.
         description: Option<Vec<u8>>,
+        /// The limit the answer went over, such as `answer_size`, when a
+        /// limit made it a temporary failure rather than the resolver
+        /// (SAF-004).
+        limit: Option<Limit>,
     },
     /// The record doesn't parse, for `Permerror` (REC-010).
     Syntax(ParseError),

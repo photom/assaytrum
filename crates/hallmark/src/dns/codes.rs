@@ -133,7 +133,7 @@ fn records_params(
 }
 
 /// Bytes that a DNS publisher controls, as a data value.
-fn dns_data(bytes: &[u8]) -> Value {
+pub(crate) fn dns_data(bytes: &[u8]) -> Value {
     Value::Data(Data {
         bytes: bytes.to_vec(),
         from: FROM_DNS,
