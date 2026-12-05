@@ -1,0 +1,29 @@
+//! The codes of the `spf` area
+//! ([Trace codes](https://github.com/photom/hallmark/blob/main/docs/reference/trace-codes.md#spf),
+//! [ADR 0061](https://github.com/photom/hallmark/blob/main/docs/adr/0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md)).
+
+use crate::trace::recorder::Code;
+
+/// A code of the `spf` area. The terms, limits and explanations add theirs
+/// when they come.
+pub(crate) enum SpfCode {
+    /// `spf.helo`: the SPF check of the HELO identity.
+    Helo,
+    /// `spf.mail_from`: the SPF check of the MAIL FROM identity.
+    MailFrom,
+    /// `spf.check_host`: one `check_host()`.
+    CheckHost,
+    /// `spf.domain_invalid`: the `<domain>` failed initial processing.
+    DomainInvalid,
+}
+
+impl Code for SpfCode {
+    fn text(&self) -> &'static str {
+        match self {
+            SpfCode::Helo => "spf.helo",
+            SpfCode::MailFrom => "spf.mail_from",
+            SpfCode::CheckHost => "spf.check_host",
+            SpfCode::DomainInvalid => "spf.domain_invalid",
+        }
+    }
+}

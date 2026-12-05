@@ -1,18 +1,20 @@
 //! The result of SPF. The record parser, macro expansion and `check_host()`
 //! stay crate-private.
 
+mod codes;
+pub(crate) mod evaluation;
 pub(crate) mod macros;
 pub(crate) mod record;
 
-// The public items wait for the evaluation and stay in the docs until then.
+// The doc comments link to items of other modules.
 #[cfg(doc)]
-use crate::{CheckResults, Data, Domain, Limit, ParseError, Position, QuestionType};
+use crate::CheckResults;
+use crate::{Data, Domain, Limit, ParseError, Position, QuestionType};
 
 /// The result of SPF for one identity (SPF-001, SPF-002).
 ///
 /// [`CheckResults::spf_helo`] and [`CheckResults::spf_mail_from`] hold one.
 /// hallmark builds it, and the verifying caller reads its fields.
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SpfResult {
@@ -32,7 +34,6 @@ pub struct SpfResult {
 }
 
 /// The identity that SPF checked.
-#[cfg(doc)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SpfIdentity {
     /// The HELO identity (SPF-002, RFC 7208 §2.3).
@@ -42,7 +43,6 @@ pub enum SpfIdentity {
 }
 
 /// The result of SPF, RFC 7208 §2.6 (SPF-003).
-#[cfg(doc)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SpfOutcome {
     /// `none`.
@@ -65,7 +65,6 @@ pub enum SpfOutcome {
 ///
 /// A [`Position`] in a variant points at the trace step that the reason rests
 /// on.
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SpfReason {

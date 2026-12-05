@@ -50,7 +50,7 @@ flowchart TD
 
 | Step | Rule | Requirements |
 |---|---|---|
-| Initial processing | A domain that isn't a valid name gives `none` | RFC 7208 §4.3, ADS-004 |
+| Initial processing | A domain that isn't a valid multi-label domain name gives `none` | RFC 7208 §4.3, ADS-004, ADS-023 |
 | Record lookup | A temporary failure gives `temperror`. No name or no TXT records gives `none` | RFC 7208 §4.4, GEN-005 |
 | Record selection | `v=spf1` without regard to ASCII case, then a space or the end. More than one record gives `permerror` | SPF-007 |
 | Parse | The whole record, before the first term runs. A syntax error anywhere gives `permerror` | REC-010 to REC-013 |

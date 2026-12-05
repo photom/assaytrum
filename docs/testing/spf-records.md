@@ -26,6 +26,7 @@ Unless a row says otherwise, the record is the only TXT record at `void.test`, M
 | SPR-005 | unit | The TXT records `v=spf1 -all` and `v=spf1 +all` | SPF runs | `permerror`, and the trace holds both records | [SPF-007](../reference/requirements.md#spf-rfc-7208), [RFC 7208 §4.5](https://www.rfc-editor.org/rfc/rfc7208.html#section-4.5) |
 | SPR-006 | unit | The TXT record `v=spf1` | SPF runs | `neutral`, the default result of a record with no terms | [REC-010](../reference/requirements.md#dns-records), [RFC 7208 §4.7](https://www.rfc-editor.org/rfc/rfc7208.html#section-4.7) |
 | SPR-007 | unit | The TXT record `v=spf1 a:café.void.test -all`, with `é` in UTF-8 | SPF runs | `permerror`, and the error names the US-ASCII rule at the offset of `é`. hallmark selects the record before it parses it | [REC-001](../reference/requirements.md#dns-records), [REC-010](../reference/requirements.md#dns-records), [RFC 7208 §3.1](https://www.rfc-editor.org/rfc/rfc7208.html#section-3.1), [RFC 7208 §4.6](https://www.rfc-editor.org/rfc/rfc7208.html#section-4.6) |
+| SPR-008 | unit | MAIL FROM `<user@localhost>` | SPF runs | `none`, the event `[2,1,1]` `spf.domain_invalid` with the rule `single_label`, citing RFC 7208 §4.3 and not §2.3, and no `dns.txt` event: a `<domain>` that isn't a multi-label domain name gives `none` whatever the identity | [ADS-023](../reference/requirements.md#addresses-and-domain-names), [RFC 7208 §4.3](https://www.rfc-editor.org/rfc/rfc7208.html#section-4.3) |
 
 ## Terms
 
