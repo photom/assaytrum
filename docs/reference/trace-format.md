@@ -89,6 +89,8 @@ hallmark writes every event, snapshot and case in one fixed form, so the same co
 | summary | The root event, then, for each kind of check or signing that ran, the events on the path from its top step to the steps that decided its result, and every caution (TRC-004) | Once the check or the signing finishes, in position order |
 | full | Every event | Each event when its step finishes, and the root event last |
 
+A step is on the path when it is a top step, which sits in a slot under the root, or when it decided its parent's outcome and its parent is on the path. So the steps under an `include` that didn't match stay out, though one of them decided the inner result. A caution off the path goes out without its parent, and a hint goes out only on the path.
+
 At the full level, a step finishes after the steps it ran, so a parent's event usually goes out after its children's. The order of events can differ between runs with the same inputs, because DNS answers arrive in any order. Sorted by position, the events are the same, in the same bytes (TRC-012). The library offers the sort.
 
 ## The root event

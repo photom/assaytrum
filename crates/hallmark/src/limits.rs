@@ -72,7 +72,8 @@ pub struct Limits {
     pub recipe_depth: u32,
     /// The most void lookups in one SPF evaluation (SPF-006).
     pub spf_void_lookups: u32,
-    /// The most octets of trace events written, read or not (TRC-005).
+    /// The most octets of trace events written, read or not, or held back at
+    /// the summary level, the root event included (TRC-005).
     pub trace_size: u32,
     /// The most places listed for each kind of body change, and for bare CR and
     /// LF in the body and the header section (TRC-010).
@@ -278,7 +279,8 @@ pub enum Limit {
     RecipeDepth,
     /// `spf_void_lookups`: void lookups in one SPF evaluation.
     SpfVoidLookups,
-    /// `trace_size`: octets of trace events written, read or not.
+    /// `trace_size`: octets of trace events written, read or not, or held
+    /// back at the summary level.
     TraceSize,
     /// `trace_places`: places listed for each kind of body change, and for bare
     /// CR and LF in the body and the header section.
