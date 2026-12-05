@@ -339,10 +339,10 @@ impl Evaluation {
 
     /// Ends the evaluation with `outcome`.
     /// The outermost one gives the result, and an inner one goes back to the
-    /// `include` that started it.
+    /// `include` or `redirect` that started it.
     fn end(&mut self, outcome: SpfOutcome, reason: SpfReason, recorder: &mut Recorder) {
         if let Some(outer) = self.outer.pop() {
-            return self.return_include(outer, outcome, outcome_keyword(outcome), recorder);
+            return self.return_frame(outer, outcome, reason, recorder);
         }
         self.state = State::Done(self.subject.finish(outcome, reason, recorder));
     }
@@ -1606,5 +1606,57 @@ mod tests {
         ];
         let (evaluation, _) = walk("user", &["v=spf1 include:inner.void.test. -all"], &answers);
         assert_eq!(matched(&evaluation), (SpfOutcome::Pass, vec![2, 1, 5]));
+    }
+
+    /// RFC 7208 §6.1, SPF-004: a redirect applies after the mechanisms, and
+    /// its inner check_host() gives the result (STEP-090).
+    #[test]
+    fn step_090_redirect_applies() {
+        let answers = [("_spf.void.test", txt(&["v=spf1 -all"]))];
+        let (evaluation, events) = walk("user", &["v=spf1 redirect=_spf.void.test"], &answers);
+        assert_eq!(
+            matched(&evaluation),
+            (SpfOutcome::Fail, vec![2, 1, 5, 2, 5])
+        );
+        let redirect = event(&events, &[2, 1, 5]).unwrap();
+        assert!(redirect.contains(r#""outcome":"applied","params":{"text":{"text":"redirect=_spf.void.test","from":["dns"]},"name":"redirect","lookups":1"#), "{redirect}");
+        assert!(
+            event(&events, &[2, 1, 5, 1])
+                .unwrap()
+                .contains(r#""name":{"text":"_spf.void.test""#)
+        );
+        let inner = event(&events, &[2, 1, 5, 2]).unwrap();
+        assert!(inner.contains(r#""code":"spf.check_host","outcome":"fail","params":{"domain":{"text":"_spf.void.test","from":["dns"]}}"#), "{inner}");
+    }
+
+    /// RFC 7208 §4.6.4 and §6.1: the result of a redirect, and none, which
+    /// gives permerror (SPR-074, SPR-099).
+    #[test]
+    fn spr_074_and_099_redirect_results() {
+        let record = "v=spf1 redirect=_spf.void.test";
+        let term = Position {
+            path: vec![2, 1, 5],
+        };
+        let answers = [("_spf.void.test", txt(&["v=spf1 ip4:192.0.2.3 -all"]))];
+        let (evaluation, _) = walk("user", &[record], &answers);
+        assert_eq!(
+            matched(&evaluation),
+            (SpfOutcome::Pass, vec![2, 1, 5, 2, 5])
+        );
+        let cases = [
+            (Answer::NameNotFound, SpfOutcome::Permerror),
+            (Answer::TemporaryFailure(None), SpfOutcome::Temperror),
+        ];
+        for (answer, expected) in cases {
+            let (evaluation, _) = walk("user", &[record], &[("_spf.void.test", answer)]);
+            let nested = SpfReason::Nested { term: term.clone() };
+            assert_eq!(outcome(&evaluation), (expected, &nested));
+        }
+        let long = "a".repeat(64);
+        let (evaluation, _) = walk(&long, &["v=spf1 redirect=%{l}._spf.void.test"], &[]);
+        assert_eq!(
+            outcome(&evaluation),
+            (SpfOutcome::Permerror, &SpfReason::Nested { term })
+        );
     }
 }

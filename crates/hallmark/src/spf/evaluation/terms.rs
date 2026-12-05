@@ -93,6 +93,18 @@ impl Terms {
         }
     }
 
+    /// The place of `redirect=` among the terms, the range of the whole term
+    /// in the record, and the range of its `domain-spec`.
+    pub(super) fn redirect_term(&self) -> Option<(usize, Range<usize>, Range<usize>)> {
+        let value = self.record.redirect.as_ref()?;
+        for (index, term) in self.order.iter().enumerate() {
+            if term.kind == TermKind::Redirect {
+                return Some((index, term.start..value.end, value.clone()));
+            }
+        }
+        None
+    }
+
     /// Whether the record holds `all`, which makes `redirect` ignored (RFC
     /// 7208 §6.1).
     fn has_all(&self) -> bool {
@@ -137,6 +149,8 @@ impl Evaluation {
                 Start::End(outcome, reason) => return self.end(outcome, reason, recorder),
             }
         }
+        // `redirect` applies after the mechanisms, in a record without `all`
+        // (RFC 7208 §6.1).
         if terms.record.redirect.is_some() && !terms.has_all() {
             self.state = State::Terms(terms);
             return;

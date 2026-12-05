@@ -6,7 +6,8 @@
 //! lookups bounds how deep the frames that need no answer can go (§4.6.4).
 
 use super::terms::{Terms, outcome_of, range, record_term};
-use super::{Evaluation, State, step};
+use super::{Evaluation, State, outcome_keyword, step};
+use crate::dns::codes::dns_data;
 use crate::spf::codes::SpfCode;
 use crate::spf::{SpfOutcome, SpfReason};
 use crate::trace::recorder::Recorder;
@@ -28,13 +29,20 @@ impl Frame {
 }
 
 /// An outer `check_host()` that waits for the inner one that its `include`
-/// started.
+/// or `redirect` started.
 pub(super) struct Suspended {
     frame: Frame,
-    terms: Terms,
-    /// The `include` term's position and its directive in the record.
+    /// The term's position.
     position: Vec<u64>,
-    directive: usize,
+    waits: Waits,
+}
+
+/// The term that waits for an inner `check_host()`.
+pub(super) enum Waits {
+    /// An `include`, with the walk it goes on with and its directive.
+    Include { terms: Terms, directive: usize },
+    /// A `redirect`, with its text in the record.
+    Redirect { text: Vec<u8> },
 }
 
 impl Evaluation {
@@ -46,6 +54,22 @@ impl Evaluation {
         &mut self,
         terms: Terms,
         directive: usize,
+        position: &[u64],
+        target: Result<String, &'static str>,
+        domain: Data,
+        recorder: &mut Recorder,
+    ) {
+        let waits = Waits::Include { terms, directive };
+        self.push_frame(waits, position, target, domain, recorder);
+    }
+
+    /// Suspends the current `check_host()` for the term at `position`, and
+    /// starts the inner one for the target in lookup form, or for the rule
+    /// the target broke. The inner frame's step is the term's second child,
+    /// after `spf.target`.
+    pub(super) fn push_frame(
+        &mut self,
+        waits: Waits,
         position: &[u64],
         target: Result<String, &'static str>,
         domain: Data,
@@ -67,9 +91,8 @@ impl Evaluation {
         let outer = core::mem::replace(&mut self.frame, inner);
         self.outer.push(Suspended {
             frame: outer,
-            terms,
             position: position.to_vec(),
-            directive,
+            waits,
         });
         // An invalid <domain>, or one with a single label, gives none (§4.3).
         match target {
@@ -126,13 +149,39 @@ impl Evaluation {
     /// that waits for it, and maps the result into its `include` term (RFC
     /// 7208 §5.2): `pass` matches, `fail`, `softfail` and `neutral` don't,
     /// `temperror` stays, and `permerror` and `none` give `permerror`.
-    pub(super) fn return_include(
+    pub(super) fn return_frame(
         &mut self,
         outer: Suspended,
         outcome: SpfOutcome,
-        keyword: &'static str,
+        reason: SpfReason,
         recorder: &mut Recorder,
     ) {
+        let Suspended {
+            frame,
+            position,
+            waits,
+        } = outer;
+        match waits {
+            Waits::Include { terms, directive } => {
+                self.return_include(frame, terms, (position, directive), outcome, recorder);
+            }
+            Waits::Redirect { text } => {
+                self.return_redirect(frame, &position, &text, outcome, reason, recorder);
+            }
+        }
+    }
+
+    /// Goes back from the inner `check_host()` of an `include` and maps its
+    /// result into the term.
+    fn return_include(
+        &mut self,
+        frame: Frame,
+        terms: Terms,
+        (position, directive): (Vec<u64>, usize),
+        outcome: SpfOutcome,
+        recorder: &mut Recorder,
+    ) {
+        let keyword = outcome_keyword(outcome);
         let (term_outcome, mapped) = match outcome {
             SpfOutcome::Pass => ("match", None),
             SpfOutcome::Fail | SpfOutcome::Softfail | SpfOutcome::Neutral => ("no_match", None),
@@ -140,12 +189,6 @@ impl Evaluation {
             SpfOutcome::Permerror | SpfOutcome::None => ("permerror", Some(SpfOutcome::Permerror)),
         };
         self.record_check_host(keyword, term_outcome != "no_match", recorder);
-        let Suspended {
-            frame,
-            terms,
-            position,
-            directive,
-        } = outer;
         self.frame = frame;
         let Some(found) = terms.record.directives.get(directive) else {
             return self.run_terms(terms, recorder);
@@ -168,5 +211,68 @@ impl Evaluation {
             (_, Some(mapped)) => self.end(mapped, SpfReason::Nested { term }, recorder),
             _ => self.run_terms(terms, recorder),
         }
+    }
+
+    /// Goes back from the inner `check_host()` of a `redirect`, whose result
+    /// becomes the outer one (RFC 7208 §6.1): `none` gives `permerror`, and a
+    /// `temperror` or `permerror` names the term.
+    fn return_redirect(
+        &mut self,
+        frame: Frame,
+        position: &[u64],
+        text: &[u8],
+        outcome: SpfOutcome,
+        reason: SpfReason,
+        recorder: &mut Recorder,
+    ) {
+        self.record_check_host(outcome_keyword(outcome), true, recorder);
+        self.frame = frame;
+        let term = Position {
+            path: position.to_vec(),
+        };
+        let (mapped, reason, term_outcome) = match outcome {
+            SpfOutcome::None => (
+                SpfOutcome::Permerror,
+                SpfReason::Nested { term },
+                "permerror",
+            ),
+            SpfOutcome::Temperror | SpfOutcome::Permerror => {
+                (outcome, SpfReason::Nested { term }, "applied")
+            }
+            _ => (outcome, reason, "applied"),
+        };
+        self.record_redirect(position, text, term_outcome, recorder);
+        self.end(mapped, reason, recorder);
+    }
+
+    /// Records the `spf.term` step of a `redirect` with `outcome`, which
+    /// decides its `check_host()` (RFC 7208 §6.1).
+    pub(super) fn record_redirect(
+        &self,
+        position: &[u64],
+        text: &[u8],
+        outcome: &'static str,
+        recorder: &mut Recorder,
+    ) {
+        if !recorder.records() {
+            return;
+        }
+        let params = [
+            ("text", dns_data(text)),
+            ("name", Value::Keyword("redirect".to_owned())),
+            ("lookups", Value::Count(self.counters.lookups)),
+            ("void_lookups", Value::Count(self.counters.void_lookups)),
+        ];
+        let term = step(
+            position,
+            &SpfCode::Term,
+            outcome,
+            &params,
+            &["RFC 7208 §6.1"],
+        );
+        recorder.record(&Step {
+            decided: true,
+            ..term
+        });
     }
 }

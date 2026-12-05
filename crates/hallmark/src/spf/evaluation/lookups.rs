@@ -3,8 +3,9 @@
 //! `a` and the MX answer of `mx`, whose exchanges `exchanges` runs.
 //! `include`, `ptr` and `%{p}` come in the next changes.
 
+use super::frames::Waits;
 use super::terms::{Terms, in_ip4, in_ip6, outcome_of, range, record_term};
-use super::{Evaluation, step};
+use super::{Evaluation, State, step, wide};
 use crate::dns::codes::{Lookup, record_lookup};
 use crate::dns::{Answer, QuestionType, Record};
 use crate::spf::codes::SpfCode;
@@ -170,6 +171,53 @@ impl Evaluation {
                 Start::Next
             }
         }
+    }
+
+    /// Starts the `redirect` of a record whose mechanisms didn't match and
+    /// that holds no `all` (RFC 7208 §6.1): counts it toward the limit of 10
+    /// (§4.6.4), expands its target, and starts the inner `check_host()`.
+    pub(super) fn start_redirect(&mut self, terms: Terms, recorder: &mut Recorder) {
+        let Some((index, span, value)) = terms.redirect_term() else {
+            self.state = State::Terms(terms);
+            return;
+        };
+        let position = self.frame.at(&[5 + wide(index)]);
+        let text = range(&terms.text, &span).to_vec();
+        let spec = range(&terms.text, &value);
+        let letters = macro_letters(spec);
+        if letters.contains(&b'p') {
+            self.state = State::Terms(terms);
+            return;
+        }
+        self.counters.lookups += 1;
+        let child = [position.as_slice(), &[1]].concat();
+        let term = Position {
+            path: position.clone(),
+        };
+        if self.counters.lookups > LOOKUP_LIMIT {
+            self.record_limit(&child, &position, recorder);
+            self.record_redirect(&position, &text, "permerror", recorder);
+            return self.end(
+                SpfOutcome::Permerror,
+                SpfReason::LookupLimit { term },
+                recorder,
+            );
+        }
+        let (target, domain) = match self.target(spec, false, &letters, &child, recorder) {
+            Target::Valid(name, asked) => (Ok(name), asked),
+            Target::Invalid(rule, asked) => (Err(rule), asked),
+            Target::Broken => {
+                self.record_redirect(&position, &text, "permerror", recorder);
+                return self.end(SpfOutcome::Permerror, SpfReason::Nested { term }, recorder);
+            }
+        };
+        self.push_frame(
+            Waits::Redirect { text },
+            &position,
+            target,
+            domain,
+            recorder,
+        );
     }
 
     /// Records `spf.limit.lookups` for the term at `term`, as its first child.
