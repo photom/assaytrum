@@ -222,13 +222,8 @@ impl Evaluation {
             Lookup::Answer(Answer::Records(records)) => records,
             Lookup::Answer(Answer::NameNotFound | Answer::NoRecords) => {
                 record_lookup(recorder, &txt, record_type, &asked, lookup, true);
-                // The TXT query of an include is that term's DNS query, so a void
-                // answer is a void lookup (RFC 7208 §4.6.4). The include gives
-                // permerror for the none either way.
-                if !self.outer.is_empty() {
-                    self.counters.void_lookups += 1;
-                }
-                return self.end(SpfOutcome::None, SpfReason::NoRecord, recorder);
+                let reason = self.void_record(recorder);
+                return self.end(SpfOutcome::None, reason, recorder);
             }
             Lookup::Answer(Answer::TemporaryFailure(description)) => {
                 record_lookup(recorder, &txt, record_type, &asked, lookup, true);
@@ -334,6 +329,26 @@ impl Evaluation {
                 };
                 self.end(SpfOutcome::Permerror, SpfReason::Syntax(error), recorder);
             }
+        }
+    }
+
+    /// The reason of a `check_host()` whose TXT question found no record. The
+    /// TXT query of an include or a redirect is that term's DNS query, so a
+    /// void answer there is a void lookup, which the limit stops past
+    /// `spf_void_lookups` (RFC 7208 §4.6.4).
+    fn void_record(&mut self, recorder: &mut Recorder) -> SpfReason {
+        let Some(outer) = self.outer.last() else {
+            return SpfReason::NoRecord;
+        };
+        let term = outer.position().to_vec();
+        let over = self.counters.void_lookups >= u64::from(self.subject.void_limit);
+        self.counters.void_lookups += 1;
+        if !over {
+            return SpfReason::NoRecord;
+        }
+        self.record_void_limit(&term, recorder);
+        SpfReason::VoidLookupLimit {
+            term: Position { path: term },
         }
     }
 
@@ -1657,6 +1672,55 @@ mod tests {
         assert_eq!(
             outcome(&evaluation),
             (SpfOutcome::Permerror, &SpfReason::Nested { term })
+        );
+    }
+
+    /// RFC 7208 §4.6.4 and §6.1: a redirect counts toward the lookup limit,
+    /// and a void answer of its target toward the void lookups (SPR-099).
+    #[test]
+    fn spr_099_redirect_counts_toward_the_limits() {
+        let long = "a".repeat(64);
+        let mut record = String::from("v=spf1");
+        for _ in 0..10 {
+            record.push_str(" exists:%{l}.void.test");
+        }
+        record.push_str(" redirect=_spf.void.test");
+        let (evaluation, events) = walk(&long, &[record.as_str()], &[]);
+        let term = Position {
+            path: vec![2, 1, 15],
+        };
+        assert_eq!(
+            outcome(&evaluation),
+            (SpfOutcome::Permerror, &SpfReason::LookupLimit { term })
+        );
+        assert!(
+            event(&events, &[2, 1, 15, 1])
+                .unwrap()
+                .contains("spf.limit.lookups")
+        );
+        let record = "v=spf1 a:x1.void.test a:x2.void.test redirect=x3.void.test";
+        let none = [
+            ("x1.void.test", Answer::NameNotFound),
+            ("x2.void.test", Answer::NameNotFound),
+            ("x3.void.test", Answer::NameNotFound),
+        ];
+        let (evaluation, events) = walk("user", &[record], &none);
+        let term = Position {
+            path: vec![2, 1, 7],
+        };
+        assert_eq!(
+            outcome(&evaluation),
+            (SpfOutcome::Permerror, &SpfReason::VoidLookupLimit { term })
+        );
+        assert!(
+            event(&events, &[2, 1, 7, 3])
+                .unwrap()
+                .contains("spf.limit.void_lookups")
+        );
+        assert!(
+            event(&events, &[2, 1, 7])
+                .unwrap()
+                .contains(r#""outcome":"permerror""#)
         );
     }
 }

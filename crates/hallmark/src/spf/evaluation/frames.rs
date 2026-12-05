@@ -1,6 +1,6 @@
 //! The frames of `check_host()` (RFC 7208 §4): where each one records its
 //! steps, its `<domain>`, and the outer frames that wait while an `include`
-//! runs its inner `check_host()` (§5.2). The frames sit on an explicit
+//! (§5.2) or a `redirect` (§6.1) runs its inner `check_host()`. The frames sit on an explicit
 //! stack, so no frame stays on the call stack while the evaluation waits for
 //! an answer (PAR-005). Within one call, the limit of 10 terms that cause
 //! lookups bounds how deep the frames that need no answer can go (§4.6.4).
@@ -19,6 +19,13 @@ use crate::{Data, Position, Value};
 pub(super) struct Frame {
     pub(super) base: Vec<u64>,
     pub(super) domain: Data,
+}
+
+impl Suspended {
+    /// The position of the term that waits.
+    pub(super) fn position(&self) -> &[u64] {
+        &self.position
+    }
 }
 
 impl Frame {
@@ -146,9 +153,8 @@ impl Evaluation {
     }
 
     /// Ends an inner `check_host()` with `outcome`, goes back to the frame
-    /// that waits for it, and maps the result into its `include` term (RFC
-    /// 7208 §5.2): `pass` matches, `fail`, `softfail` and `neutral` don't,
-    /// `temperror` stays, and `permerror` and `none` give `permerror`.
+    /// that waits for it, and hands the result to its `include` or
+    /// `redirect` term.
     pub(super) fn return_frame(
         &mut self,
         outer: Suspended,
@@ -163,7 +169,13 @@ impl Evaluation {
         } = outer;
         match waits {
             Waits::Include { terms, directive } => {
-                self.return_include(frame, terms, (position, directive), outcome, recorder);
+                self.return_include(
+                    frame,
+                    terms,
+                    (position, directive),
+                    (outcome, reason),
+                    recorder,
+                );
             }
             Waits::Redirect { text } => {
                 self.return_redirect(frame, &position, &text, outcome, reason, recorder);
@@ -172,16 +184,20 @@ impl Evaluation {
     }
 
     /// Goes back from the inner `check_host()` of an `include` and maps its
-    /// result into the term.
+    /// result into the term (RFC 7208 §5.2): `pass` matches, `fail`,
+    /// `softfail` and `neutral` don't, `temperror` stays, and `permerror` and
+    /// `none` give `permerror`.
     fn return_include(
         &mut self,
         frame: Frame,
         terms: Terms,
         (position, directive): (Vec<u64>, usize),
-        outcome: SpfOutcome,
+        (outcome, reason): (SpfOutcome, SpfReason),
         recorder: &mut Recorder,
     ) {
         let keyword = outcome_keyword(outcome);
+        // A void lookup over the limit keeps its own reason.
+        let keep = matches!(reason, SpfReason::VoidLookupLimit { .. });
         let (term_outcome, mapped) = match outcome {
             SpfOutcome::Pass => ("match", None),
             SpfOutcome::Fail | SpfOutcome::Softfail | SpfOutcome::Neutral => ("no_match", None),
@@ -208,6 +224,7 @@ impl Evaluation {
         let term = Position { path: position };
         match (term_outcome, mapped) {
             ("match", _) => self.end(outcome_of(qualifier), SpfReason::Matched { term }, recorder),
+            (_, Some(mapped)) if keep => self.end(mapped, reason, recorder),
             (_, Some(mapped)) => self.end(mapped, SpfReason::Nested { term }, recorder),
             _ => self.run_terms(terms, recorder),
         }
@@ -231,14 +248,15 @@ impl Evaluation {
             path: position.to_vec(),
         };
         let (mapped, reason, term_outcome) = match outcome {
-            SpfOutcome::None => (
+            _ if matches!(reason, SpfReason::VoidLookupLimit { .. }) => {
+                (SpfOutcome::Permerror, reason, "permerror")
+            }
+            SpfOutcome::None | SpfOutcome::Permerror => (
                 SpfOutcome::Permerror,
                 SpfReason::Nested { term },
                 "permerror",
             ),
-            SpfOutcome::Temperror | SpfOutcome::Permerror => {
-                (outcome, SpfReason::Nested { term }, "applied")
-            }
+            SpfOutcome::Temperror => (outcome, SpfReason::Nested { term }, "temperror"),
             _ => (outcome, reason, "applied"),
         };
         self.record_redirect(position, text, term_outcome, recorder);

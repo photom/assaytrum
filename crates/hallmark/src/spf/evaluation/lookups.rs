@@ -1,7 +1,8 @@
 //! The mechanisms that ask DNS questions (RFC 7208 §5): the target name of a
 //! term, its question and its answer, and the limits of §4.6.4: `exists`,
-//! `a` and the MX answer of `mx`, whose exchanges `exchanges` runs.
-//! `include`, `ptr` and `%{p}` come in the next changes.
+//! `a`, the MX answer of `mx`, whose exchanges `exchanges` runs, and the
+//! targets of `include` and `redirect`, whose frames `frames` runs. `ptr` and
+//! `%{p}` come in the next changes.
 
 use super::frames::Waits;
 use super::terms::{Terms, in_ip4, in_ip6, outcome_of, range, record_term};
@@ -442,7 +443,7 @@ impl Evaluation {
 
     /// Records `spf.limit.void_lookups` as the last child of the term at
     /// `term`, after its lookup.
-    fn record_void_limit(&self, term: &[u64], recorder: &mut Recorder) {
+    pub(super) fn record_void_limit(&self, term: &[u64], recorder: &mut Recorder) {
         if !recorder.records() {
             return;
         }
