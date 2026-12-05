@@ -131,23 +131,14 @@ impl Evaluation {
                 Flow::Dns(directive) => self.start_lookup(&terms, directive, &position, recorder),
                 Flow::End(outcome, reason) => Start::End(outcome, reason),
             };
-            match start {
-                Start::Next => {}
-                Start::Later => {
-                    terms.next = index;
-                    self.state = State::Terms(terms);
-                    return;
-                }
-                Start::Include(directive, target, domain) => {
-                    return self
-                        .start_include(terms, directive, &position, target, domain, recorder);
-                }
-                Start::Ask(pending) => {
-                    self.state = State::Waiting(terms, pending);
-                    return;
-                }
-                Start::End(outcome, reason) => return self.end(outcome, reason, recorder),
+            // A term that stops the walk is the next one to run.
+            if matches!(start, Start::Later) {
+                terms.next = index;
             }
+            let Some(next) = self.follow(terms, start, &position, recorder) else {
+                return;
+            };
+            terms = next;
         }
         // `redirect` applies after the mechanisms, in a record without `all`
         // (RFC 7208 §6.1).
@@ -167,6 +158,30 @@ impl Evaluation {
             ..default
         });
         self.end(SpfOutcome::Neutral, SpfReason::Default, recorder);
+    }
+}
+
+impl Evaluation {
+    /// Goes on from a term at `position` that started as `start`, and gives
+    /// the walk back when it goes on with the next term.
+    pub(super) fn follow(
+        &mut self,
+        terms: Terms,
+        start: Start,
+        position: &[u64],
+        recorder: &mut Recorder,
+    ) -> Option<Terms> {
+        match start {
+            Start::Next => return Some(terms),
+            // The next change runs the lookups of `%{p}` (RFC 7208 §7.3).
+            Start::Later => self.state = State::Terms(terms),
+            Start::Include(directive, target, domain) => {
+                self.start_include(terms, directive, position, target, domain, recorder);
+            }
+            Start::Ask(pending) => self.state = State::Waiting(terms, pending),
+            Start::End(outcome, reason) => self.end(outcome, reason, recorder),
+        }
+        None
     }
 }
 

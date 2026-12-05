@@ -2,7 +2,8 @@
 //! term, its question and its answer, and the limits of §4.6.4: `exists`,
 //! `a`, the MX answer of `mx` and the PTR answer of `ptr`, whose names
 //! `exchanges` validates, and the targets of `include` and `redirect`, whose
-//! frames `frames` runs. `%{p}` comes in the next change.
+//! frames `frames` runs. A target that holds `%{p}` comes in the next
+//! change.
 
 use super::frames::Waits;
 use super::terms::{Terms, in_ip4, in_ip6, outcome_of, range, record_term};
@@ -64,7 +65,8 @@ enum Test {
 pub(super) enum Start {
     /// Go on with the next term.
     Next,
-    /// Stop at this term, which the next changes run.
+    /// Stop at this term, which a later change runs, such as one whose
+    /// target holds `%{p}` (RFC 7208 §7.3).
     Later,
     /// Wait for the answer to this question.
     Ask(Pending),
@@ -91,7 +93,8 @@ enum Target {
 impl Evaluation {
     /// Starts the directive at `index`, which asks DNS questions: counts it
     /// toward the limit of 10 (RFC 7208 §4.6.4), then expands its target and
-    /// asks its question.
+    /// asks its question. A target that holds `%{p}` stops the walk, which
+    /// the next change goes on with.
     pub(super) fn start_lookup(
         &mut self,
         terms: &Terms,
@@ -102,29 +105,21 @@ impl Evaluation {
         let Some(found) = terms.record.directives.get(index) else {
             return Start::Next;
         };
-        let Some((written, test)) = test_of(&found.mechanism) else {
+        let Some((written, _)) = test_of(&found.mechanism) else {
             return Start::Later;
         };
-        // A term without a domain-spec takes the current <domain> (§5.3).
-        let domain = &self.frame.domain;
-        let spec = match written {
-            Some(spec) => range(&terms.text, spec),
-            None => domain.bytes.as_slice(),
-        };
         // The default <domain> is a name, not a macro-string, so it holds no
-        // macro to expand.
-        let letters = match written {
-            Some(_) => macro_letters(spec),
-            None => Vec::new(),
-        };
-        if letters.contains(&b'p') {
+        // macro to expand. The next change runs the lookups of `%{p}`.
+        if let Some(spec) = written
+            && macro_letters(range(&terms.text, spec)).contains(&b'p')
+        {
             return Start::Later;
         }
         self.counters.lookups += 1;
-        let text = range(&terms.text, &found.term);
-        let child = [position, &[1]].concat();
         if self.counters.lookups > LOOKUP_LIMIT {
+            let child = [position, &[1]].concat();
             self.record_limit(&child, position, recorder);
+            let text = range(&terms.text, &found.term);
             let counters = self.counters;
             let outcome = "permerror";
             record_term(
@@ -141,9 +136,41 @@ impl Evaluation {
             };
             return Start::End(SpfOutcome::Permerror, SpfReason::LookupLimit { term });
         }
+        self.expand_term(terms, index, position, None, recorder)
+    }
+
+    /// Expands the target of the directive at `index`, with `validated` for
+    /// `%{p}`, and asks its question.
+    pub(super) fn expand_term(
+        &self,
+        terms: &Terms,
+        index: usize,
+        position: &[u64],
+        validated: Option<&str>,
+        recorder: &mut Recorder,
+    ) -> Start {
+        let Some(found) = terms.record.directives.get(index) else {
+            return Start::Next;
+        };
+        let Some((written, test)) = test_of(&found.mechanism) else {
+            return Start::Next;
+        };
+        // A term without a domain-spec takes the current <domain> (§5.3).
+        let domain = &self.frame.domain;
+        let spec = match written {
+            Some(spec) => range(&terms.text, spec),
+            None => domain.bytes.as_slice(),
+        };
+        let letters = match written {
+            Some(_) => macro_letters(spec),
+            None => Vec::new(),
+        };
+        let text = range(&terms.text, &found.term);
+        let child = [position, &[1]].concat();
         let record_type = question_type(test, self.subject.client);
+        let default = written.is_none();
         match (
-            self.target(spec, written.is_none(), &letters, &child, recorder),
+            self.target(spec, default, &letters, &child, validated, recorder),
             test,
         ) {
             (Target::Valid(name, asked), Test::Include) => Start::Include(index, Ok(name), asked),
@@ -195,8 +222,44 @@ impl Evaluation {
 
     /// Starts the `redirect` of a record whose mechanisms didn't match and
     /// that holds no `all` (RFC 7208 §6.1): counts it toward the limit of 10
-    /// (§4.6.4), expands its target, and starts the inner `check_host()`.
+    /// (§4.6.4), expands its target, and starts the inner `check_host()`. A
+    /// target that holds `%{p}` stops the walk, which the next change goes on
+    /// with.
     pub(super) fn start_redirect(&mut self, terms: Terms, recorder: &mut Recorder) {
+        let Some((index, span, value)) = terms.redirect_term() else {
+            self.state = State::Terms(terms);
+            return;
+        };
+        // The next change runs the lookups of `%{p}` (§7.3).
+        if macro_letters(range(&terms.text, &value)).contains(&b'p') {
+            self.state = State::Terms(terms);
+            return;
+        }
+        let position = self.frame.at(&[5 + wide(index)]);
+        self.counters.lookups += 1;
+        if self.counters.lookups > LOOKUP_LIMIT {
+            let text = range(&terms.text, &span);
+            let child = [position.as_slice(), &[1]].concat();
+            self.record_limit(&child, &position, recorder);
+            self.record_redirect(&position, text, "permerror", recorder);
+            let term = Position { path: position };
+            return self.end(
+                SpfOutcome::Permerror,
+                SpfReason::LookupLimit { term },
+                recorder,
+            );
+        }
+        self.expand_redirect(terms, None, recorder);
+    }
+
+    /// Expands the target of the record's `redirect`, with `validated` for
+    /// `%{p}`, and starts the inner `check_host()` (RFC 7208 §6.1).
+    pub(super) fn expand_redirect(
+        &mut self,
+        terms: Terms,
+        validated: Option<&str>,
+        recorder: &mut Recorder,
+    ) {
         let Some((index, span, value)) = terms.redirect_term() else {
             self.state = State::Terms(terms);
             return;
@@ -205,29 +268,14 @@ impl Evaluation {
         let text = range(&terms.text, &span).to_vec();
         let spec = range(&terms.text, &value);
         let letters = macro_letters(spec);
-        if letters.contains(&b'p') {
-            self.state = State::Terms(terms);
-            return;
-        }
-        self.counters.lookups += 1;
         let child = [position.as_slice(), &[1]].concat();
-        let term = Position {
-            path: position.clone(),
-        };
-        if self.counters.lookups > LOOKUP_LIMIT {
-            self.record_limit(&child, &position, recorder);
-            self.record_redirect(&position, &text, "permerror", recorder);
-            return self.end(
-                SpfOutcome::Permerror,
-                SpfReason::LookupLimit { term },
-                recorder,
-            );
-        }
-        let (target, domain) = match self.target(spec, false, &letters, &child, recorder) {
+        let target = self.target(spec, false, &letters, &child, validated, recorder);
+        let (target, domain) = match target {
             Target::Valid(name, asked) => (Ok(name), asked),
             Target::Invalid(rule, asked) => (Err(rule), asked),
             Target::Broken => {
                 self.record_redirect(&position, &text, "permerror", recorder);
+                let term = Position { path: position };
                 return self.end(SpfOutcome::Permerror, SpfReason::Nested { term }, recorder);
             }
         };
@@ -277,6 +325,7 @@ impl Evaluation {
         default: bool,
         letters: &[u8],
         position: &[u64],
+        validated: Option<&str>,
         recorder: &mut Recorder,
     ) -> Target {
         let subject = &self.subject;
@@ -286,7 +335,7 @@ impl Evaluation {
         let expanded = if default {
             spec.to_vec()
         } else {
-            let Some(expanded) = self.expand(spec, &domain.bytes) else {
+            let Some(expanded) = self.expand(spec, &domain.bytes, validated) else {
                 return Target::Broken;
             };
             expanded
@@ -363,8 +412,9 @@ impl Evaluation {
     }
 
     /// The expansion of a `domain-spec` with the values of the evaluation,
-    /// where `domain` is `<domain>` as check_host() uses it (RFC 7208 §7.3).
-    fn expand(&self, spec: &[u8], domain: &[u8]) -> Option<Vec<u8>> {
+    /// where `domain` is `<domain>` as check_host() uses it and `validated`
+    /// the name for `%{p}`, or `None` for `unknown` (RFC 7208 §7.3).
+    fn expand(&self, spec: &[u8], domain: &[u8], validated: Option<&str>) -> Option<Vec<u8>> {
         let subject = &self.subject;
         // `%{o}` is the domain of <sender>, and `%{d}` the current <domain>.
         let sender = subject.domain_data();
@@ -374,7 +424,7 @@ impl Evaluation {
             domain,
             client: subject.client,
             helo: &subject.helo,
-            validated: None,
+            validated,
             receiver: subject.receiver.as_deref(),
             time: subject.time,
         };
