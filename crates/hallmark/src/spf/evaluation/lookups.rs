@@ -1,8 +1,8 @@
 //! The mechanisms that ask DNS questions (RFC 7208 §5): the target name of a
 //! term, its question and its answer, and the limits of §4.6.4: `exists`,
-//! `a`, the MX answer of `mx`, whose exchanges `exchanges` runs, and the
-//! targets of `include` and `redirect`, whose frames `frames` runs. `ptr` and
-//! `%{p}` come in the next changes.
+//! `a`, the MX answer of `mx` and the PTR answer of `ptr`, whose names
+//! `exchanges` validates, and the targets of `include` and `redirect`, whose
+//! frames `frames` runs. `%{p}` comes in the next change.
 
 use super::frames::Waits;
 use super::terms::{Terms, in_ip4, in_ip6, outcome_of, range, record_term};
@@ -37,6 +37,10 @@ pub(super) struct Pending {
     pub(super) position: Vec<u64>,
     /// The term's directive in the record.
     pub(super) directive: usize,
+    /// The term's target in lookup form without a final dot: the name asked,
+    /// except for `ptr`, which asks at the client's reverse name and compares
+    /// its validated names with the target (RFC 7208 §5.5).
+    pub(super) target: String,
     /// What makes the term match.
     test: Test,
 }
@@ -52,6 +56,8 @@ enum Test {
     Mx { ip4: u8, ip6: u8 },
     /// `include`: the inner `check_host()` gives `pass` (§5.2).
     Include,
+    /// `ptr`: a validated name of the client is the target or below it (§5.5).
+    Ptr,
 }
 
 /// What the walk does after it starts a term that asks DNS questions.
@@ -135,12 +141,7 @@ impl Evaluation {
             };
             return Start::End(SpfOutcome::Permerror, SpfReason::LookupLimit { term });
         }
-        // `a` asks for the client's family, and `exists` always for A (§5).
-        let record_type = match (test, self.subject.client.to_canonical()) {
-            (Test::Mx { .. }, _) => QuestionType::Mx,
-            (Test::Address { .. }, IpAddr::V6(_)) => QuestionType::Aaaa,
-            _ => QuestionType::A,
-        };
+        let record_type = question_type(test, self.subject.client);
         match (
             self.target(spec, written.is_none(), &letters, &child, recorder),
             test,
@@ -149,14 +150,21 @@ impl Evaluation {
             (Target::Invalid(rule, asked), Test::Include) => {
                 Start::Include(index, Err(rule), asked)
             }
-            (Target::Valid(name, asked), _) => Start::Ask(Pending {
-                record_type,
-                name,
-                asked,
-                position: position.to_vec(),
-                directive: index,
-                test,
-            }),
+            (Target::Valid(target, asked), _) => {
+                let (name, asked) = match test {
+                    Test::Ptr => self.reverse(),
+                    _ => (target.clone(), asked),
+                };
+                Start::Ask(Pending {
+                    record_type,
+                    name,
+                    asked,
+                    position: position.to_vec(),
+                    directive: index,
+                    target,
+                    test,
+                })
+            }
             (Target::Invalid(..) | Target::Broken, _) => {
                 let counters = self.counters;
                 let outcome = "no_match";
@@ -172,6 +180,17 @@ impl Evaluation {
                 Start::Next
             }
         }
+    }
+
+    /// The client's reverse name, which `ptr` asks at, and the name as the
+    /// trace gives it, from the sender's address (DNS-008).
+    fn reverse(&self) -> (String, Data) {
+        let name = reverse_name(self.subject.client);
+        let asked = Data {
+            bytes: name.as_bytes().to_vec(),
+            from: FROM_SENDER,
+        };
+        (name, asked)
     }
 
     /// Starts the `redirect` of a record whose mechanisms didn't match and
@@ -385,6 +404,11 @@ impl Evaluation {
         {
             return self.start_exchanges(terms, pending, lookup, records, (ip4, ip6), recorder);
         }
+        if let (Test::Ptr, Lookup::Answer(Answer::Records(records))) = (pending.test, lookup)
+            && !records.is_empty()
+        {
+            return self.start_names(terms, pending, lookup, records, recorder);
+        }
         let client = self.subject.client.to_canonical();
         let kind = Kind::of(lookup, pending.test, client);
         let void = matches!(kind, Kind::Void);
@@ -492,13 +516,20 @@ impl Kind {
         match lookup {
             Lookup::Answer(Answer::Records(records)) if !records.is_empty() => match test {
                 Test::Exists => Kind::Found,
-                // The exchanges decide an `mx` term, never its MX answer alone.
-                Test::Mx { .. } | Test::Include => Kind::NoMatch,
+                // The names decide an `mx` or `ptr` term, never its answer alone.
+                Test::Mx { .. } | Test::Ptr | Test::Include => Kind::NoMatch,
                 Test::Address { ip4, ip6 } if in_network(records, client, ip4, ip6) => Kind::Found,
                 Test::Address { .. } => Kind::NoMatch,
             },
             Lookup::Answer(Answer::Records(_) | Answer::NameNotFound | Answer::NoRecords) => {
                 Kind::Void
+            }
+            // A DNS error on the PTR question makes `ptr` match nothing (§5.5),
+            // and an answer over a limit counts as one.
+            Lookup::Answer(Answer::TemporaryFailure(_)) | Lookup::Limited(_)
+                if test == Test::Ptr =>
+            {
+                Kind::NoMatch
             }
             Lookup::Answer(Answer::TemporaryFailure(description)) => {
                 Kind::Failed(description.clone(), None)
@@ -528,7 +559,19 @@ fn test_of(mechanism: &Mechanism) -> Option<(Option<&Range<usize>>, Test)> {
             };
             Some((domain.as_ref(), test))
         }
-        Mechanism::All | Mechanism::Ptr(_) | Mechanism::Ip4(..) | Mechanism::Ip6(..) => None,
+        Mechanism::Ptr(domain) => Some((domain.as_ref(), Test::Ptr)),
+        Mechanism::All | Mechanism::Ip4(..) | Mechanism::Ip6(..) => None,
+    }
+}
+
+/// The type of a term's question: `a` asks for the client's family, `exists`
+/// always for A, `mx` for MX and `ptr` for PTR (RFC 7208 §5).
+fn question_type(test: Test, client: IpAddr) -> QuestionType {
+    match (test, client.to_canonical()) {
+        (Test::Mx { .. }, _) => QuestionType::Mx,
+        (Test::Ptr, _) => QuestionType::Ptr,
+        (Test::Address { .. }, IpAddr::V6(_)) => QuestionType::Aaaa,
+        _ => QuestionType::A,
     }
 }
 
@@ -554,6 +597,43 @@ const FROM_DNS: Parties = Parties {
     dns: true,
     sender: false,
 };
+
+/// The parties of the client's reverse name, which the sender's address
+/// gives (DNS-008).
+const FROM_SENDER: Parties = Parties {
+    caller: false,
+    dns: false,
+    sender: true,
+};
+
+/// The reverse name of the client in lookup form: under `in-addr.arpa` for
+/// an IPv4 address, IPv4-mapped ones included, and under `ip6.arpa` for an
+/// IPv6 one (RFC 1035 §3.5, RFC 3596 §2.5).
+fn reverse_name(client: IpAddr) -> String {
+    match client.to_canonical() {
+        IpAddr::V4(address) => {
+            let [first, second, third, fourth] = address.octets();
+            format!("{fourth}.{third}.{second}.{first}.in-addr.arpa")
+        }
+        IpAddr::V6(address) => {
+            let mut name = String::with_capacity(72);
+            for octet in address.octets().iter().rev() {
+                push_nibble(&mut name, octet & 0x0f);
+                push_nibble(&mut name, octet >> 4);
+            }
+            name.push_str("ip6.arpa");
+            name
+        }
+    }
+}
+
+/// Appends the hexadecimal digit of `nibble` and a dot to `name`.
+fn push_nibble(name: &mut String, nibble: u8) {
+    if let Some(digit) = char::from_digit(u32::from(nibble), 16) {
+        name.push(digit);
+        name.push('.');
+    }
+}
 
 /// The letters of the macros in a `domain-spec`, in lowercase, without the
 /// escapes `%%`, `%_` and `%-` (RFC 7208 §7.1).

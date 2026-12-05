@@ -1,8 +1,9 @@
-//! The exchanges of an `mx` term (RFC 7208 §5.4): the MX answer, the limit
-//! of 10 MX records (§4.6.4), and the address question of each exchange.
-//! The questions go out together, and the term decides in the order of the
-//! MX answer. The answers wait until the term decides, so the result and the
-//! trace don't depend on the order in which they arrive (TRC-012).
+//! The names of an `mx` or `ptr` term: the exchanges of an MX answer, with
+//! the limit of 10 MX records (RFC 7208 §5.4, §4.6.4), and the first 10 names
+//! of a PTR answer (§5.5), each with its address question. The questions go
+//! out together, and the term decides in the order of the answer. The answers
+//! wait until the term decides, so the result and the trace don't depend on
+//! the order in which they arrive (TRC-012).
 
 use super::lookups::Pending;
 use super::terms::{Terms, in_ip4, in_ip6, outcome_of, range, record_term};
@@ -20,6 +21,9 @@ use std::net::IpAddr;
 /// The most MX records an `mx` term reads (RFC 7208 §4.6.4).
 const MX_LIMIT: usize = 10;
 
+/// The most names of a PTR answer that `ptr` validates (RFC 7208 §4.6.4).
+const PTR_LIMIT: usize = 10;
+
 /// The parties of an exchange name, which a DNS publisher controls (TRC-013).
 const FROM_DNS: Parties = Parties {
     caller: false,
@@ -27,24 +31,33 @@ const FROM_DNS: Parties = Parties {
     sender: false,
 };
 
-/// An `mx` term that waits for the addresses of its exchanges.
+/// An `mx` or `ptr` term that waits for the addresses of its names.
 pub(super) struct Exchanges {
     /// A for an IPv4 client, AAAA for an IPv6 one (RFC 7208 §5).
     pub(super) record_type: QuestionType,
-    /// The exchanges, by their place in the MX answer.
+    /// The names, by their place in the answer.
     names: Vec<Exchange>,
     /// The term's position in the trace, and its directive in the record.
     position: Vec<u64>,
     directive: usize,
-    /// The CIDR lengths of the term.
-    ip4: u8,
-    ip6: u8,
+    /// What makes a name's addresses match the term.
+    rule: Rule,
 }
 
-/// One exchange of the MX answer.
+/// What makes a name's addresses match the term.
+enum Rule {
+    /// `mx`: an address in the client's network, of these CIDR lengths
+    /// (RFC 7208 §5.4).
+    Network { ip4: u8, ip6: u8 },
+    /// `ptr`: the client's address, for a name that is this target or below
+    /// it (RFC 7208 §5.5).
+    Validated { target: String },
+}
+
+/// One name of the MX or PTR answer.
 struct Exchange {
-    /// The record's place in the MX answer, from 0, which gives the position
-    /// of its address step.
+    /// The record's place in the answer, from 0, which gives the position of
+    /// its address step.
     index: u64,
     /// The name to ask, in lookup form without a final dot.
     name: String,
@@ -60,32 +73,34 @@ enum Stored {
     Limited(Limit),
 }
 
-/// Where the exchanges stand, in the order of the MX answer.
+/// Where the names stand, in the order of the answer.
 enum Verdict {
-    /// An exchange before the first that decides has no answer yet.
+    /// A name before the first that decides has no answer yet.
     Wait,
-    /// Every exchange answered, and none decides: the term doesn't match.
+    /// Every name answered, and none decides: the term doesn't match.
     Miss,
-    /// The exchange at this place decides the term.
+    /// The name at this place decides the term.
     Decided(usize, Decision),
 }
 
-/// How an exchange decides the term.
+/// How a name decides the term.
 enum Decision {
-    /// It has an address in the client's network.
+    /// Its addresses match: for `mx`, one in the client's network, and for
+    /// `ptr`, the client's, with the name at or below the target.
     Match,
-    /// Its question failed: the name, and the resolver's description or the
-    /// limit.
+    /// The question of an `mx` exchange failed: the name, and the resolver's
+    /// description or the limit. A failed `ptr` name is skipped instead.
     Failed(String, Option<Vec<u8>>, Option<Limit>),
 }
 
-/// What an exchange's answer means for the term.
+/// What a name's answer means for the term.
 enum Outcome {
-    /// An address in the client's network.
+    /// The addresses match, as [`Decision::Match`] says.
     Match,
-    /// No address in the network, or none at all.
+    /// They don't match, there are none, or a `ptr` name's question failed.
     Miss,
-    /// A temporary failure, with the resolver's description or the limit.
+    /// The question of an `mx` exchange failed, with the resolver's
+    /// description or the limit.
     Failed(Option<Vec<u8>>, Option<Limit>),
 }
 
@@ -184,30 +199,86 @@ impl Evaluation {
                     ..limit
                 });
             }
-            self.record_mx_term(&terms, pending.directive, &position, "permerror", recorder);
+            self.record_host_term(&terms, pending.directive, &position, "permerror", recorder);
             return self.end(SpfOutcome::Permerror, SpfReason::MxLimit { term }, recorder);
         }
         if names.is_empty() {
-            self.record_mx_term(&terms, pending.directive, &position, "no_match", recorder);
+            self.record_host_term(&terms, pending.directive, &position, "no_match", recorder);
             return self.run_terms(terms, recorder);
         }
-        let record_type = match self.subject.client.to_canonical() {
-            IpAddr::V4(_) => QuestionType::A,
-            IpAddr::V6(_) => QuestionType::Aaaa,
-        };
         let exchanges = Exchanges {
-            record_type,
+            record_type: self.address_type(),
             names,
             position,
             directive: pending.directive,
-            ip4,
-            ip6,
+            rule: Rule::Network { ip4, ip6 },
         };
         self.state = State::Exchanges(terms, exchanges);
     }
 
-    /// Takes the answer for an exchange, and decides the term once the
-    /// exchanges before the first that decides it have their answers.
+    /// Takes the PTR answer of a `ptr` term that holds records: the first 10
+    /// names get an address question, and the rest are ignored (RFC 7208
+    /// §4.6.4, §5.5). A name with no lookup form can't be validated and asks
+    /// nothing.
+    pub(super) fn start_names(
+        &mut self,
+        terms: Terms,
+        pending: Pending,
+        lookup: &Lookup<'_>,
+        records: &[Record],
+        recorder: &mut Recorder,
+    ) {
+        let position = pending.position;
+        let child = [position.as_slice(), &[2]].concat();
+        let record_type = QuestionType::Ptr;
+        record_lookup(recorder, &child, record_type, &pending.asked, lookup, false);
+        let mut names = Vec::new();
+        let mut count = 0;
+        for record in records {
+            let Record::Ptr(name) = record else {
+                continue;
+            };
+            if count >= PTR_LIMIT {
+                break;
+            }
+            // The name's place among the PTR records gives its step.
+            let index = crate::trace::wide(count);
+            count += 1;
+            if let Some(name) = lookup_name(name) {
+                names.push(Exchange {
+                    index,
+                    name,
+                    answer: None,
+                });
+            }
+        }
+        if names.is_empty() {
+            self.record_host_term(&terms, pending.directive, &position, "no_match", recorder);
+            return self.run_terms(terms, recorder);
+        }
+        let exchanges = Exchanges {
+            record_type: self.address_type(),
+            names,
+            position,
+            directive: pending.directive,
+            rule: Rule::Validated {
+                target: pending.target,
+            },
+        };
+        self.state = State::Exchanges(terms, exchanges);
+    }
+
+    /// The address question for the client's family: A for IPv4, IPv4-mapped
+    /// addresses included, and AAAA for IPv6 (RFC 7208 §5).
+    fn address_type(&self) -> QuestionType {
+        match self.subject.client.to_canonical() {
+            IpAddr::V4(_) => QuestionType::A,
+            IpAddr::V6(_) => QuestionType::Aaaa,
+        }
+    }
+
+    /// Takes the answer for a name, and decides the term once the names
+    /// before the first that decides it have their answers.
     pub(super) fn answer_exchange(
         &mut self,
         terms: Terms,
@@ -242,15 +313,15 @@ impl Evaluation {
         let qualifier = found.qualifier;
         match decision {
             None => {
-                self.record_mx_term(&terms, directive, position, "no_match", recorder);
+                self.record_host_term(&terms, directive, position, "no_match", recorder);
                 self.run_terms(terms, recorder);
             }
             Some(Decision::Match) => {
-                self.record_mx_term(&terms, directive, position, "match", recorder);
+                self.record_host_term(&terms, directive, position, "match", recorder);
                 self.end(outcome_of(qualifier), SpfReason::Matched { term }, recorder);
             }
             Some(Decision::Failed(name, description, limit)) => {
-                self.record_mx_term(&terms, directive, position, "temperror", recorder);
+                self.record_host_term(&terms, directive, position, "temperror", recorder);
                 let reason = SpfReason::TemporaryFailure {
                     record_type: exchanges.record_type,
                     name: name.into_bytes(),
@@ -262,8 +333,8 @@ impl Evaluation {
         }
     }
 
-    /// Records the `spf.term` step of the `mx` term at `directive`.
-    fn record_mx_term(
+    /// Records the `spf.term` step of the `mx` or `ptr` term at `directive`.
+    fn record_host_term(
         &self,
         terms: &Terms,
         directive: usize,
@@ -288,15 +359,15 @@ impl Evaluation {
     }
 }
 
-/// Where the exchanges stand: the first exchange, in the order of the MX
-/// answer, whose answer matches or failed decides, once every exchange
-/// before it has its answer (RFC 7208 §5, §5.4).
+/// Where the names stand: the first name, in the order of the answer, whose
+/// answer matches or failed decides, once every name before it has its
+/// answer (RFC 7208 §5, §5.4, §5.5).
 fn decide(exchanges: &Exchanges, client: IpAddr) -> Verdict {
     for (place, exchange) in exchanges.names.iter().enumerate() {
         let Some(stored) = &exchange.answer else {
             return Verdict::Wait;
         };
-        match classify(stored, client, exchanges.ip4, exchanges.ip6) {
+        match classify(stored, client, &exchanges.rule, &exchange.name) {
             Outcome::Miss => {}
             Outcome::Match => return Verdict::Decided(place, Decision::Match),
             Outcome::Failed(description, limit) => {
@@ -308,9 +379,9 @@ fn decide(exchanges: &Exchanges, client: IpAddr) -> Verdict {
     Verdict::Miss
 }
 
-/// Records the address steps of the exchanges in the order of the MX answer,
-/// up to the one at `deciding`, which decided the term, or all of them when
-/// none did.
+/// Records the address steps of the names in the order of the answer, up to
+/// the one at `deciding`, which decided the term, or all of them when none
+/// did.
 fn record_exchanges(exchanges: &Exchanges, deciding: Option<usize>, recorder: &mut Recorder) {
     if !recorder.records() {
         return;
@@ -359,15 +430,24 @@ fn store(lookup: &Lookup<'_>) -> Stored {
     }
 }
 
-/// What an exchange's answer means for the term (RFC 7208 §5.4).
-fn classify(stored: &Stored, client: IpAddr, ip4: u8, ip6: u8) -> Outcome {
+/// What the answer for `name` means for the term (RFC 7208 §5.4, §5.5).
+fn classify(stored: &Stored, client: IpAddr, rule: &Rule, name: &str) -> Outcome {
     let records = match stored {
         Stored::Answer(Answer::Records(records)) => records,
         Stored::Answer(Answer::NameNotFound | Answer::NoRecords) => return Outcome::Miss,
+        // A DNS error skips a `ptr` name, and the search goes on (§5.5). An
+        // answer over a limit counts as one.
+        _ if matches!(rule, Rule::Validated { .. }) => return Outcome::Miss,
         Stored::Answer(Answer::TemporaryFailure(description)) => {
             return Outcome::Failed(description.clone(), None);
         }
         Stored::Limited(limit) => return Outcome::Failed(None, Some(*limit)),
+    };
+    let (ip4, ip6) = match rule {
+        Rule::Network { ip4, ip6 } => (*ip4, *ip6),
+        // A name is validated when its addresses hold the client's (§5.5).
+        Rule::Validated { target } if within(name, target) => (32, 128),
+        Rule::Validated { .. } => return Outcome::Miss,
     };
     for record in records {
         let inside = match record {
@@ -380,6 +460,25 @@ fn classify(stored: &Stored, client: IpAddr, ip4: u8, ip6: u8) -> Outcome {
         }
     }
     Outcome::Miss
+}
+
+/// Whether `name` is `target` or below it, without regard to ASCII case
+/// (RFC 7208 §5.5, RFC 4343 §3).
+fn within(name: &str, target: &str) -> bool {
+    let (name, target) = (name.as_bytes(), target.as_bytes());
+    if name.eq_ignore_ascii_case(target) {
+        return true;
+    }
+    let Some(start) = name.len().checked_sub(target.len() + 1) else {
+        return false;
+    };
+    let Some(tail) = name.get(start..) else {
+        return false;
+    };
+    let Some((dot, rest)) = tail.split_first() else {
+        return false;
+    };
+    *dot == b'.' && rest.eq_ignore_ascii_case(target)
 }
 
 /// The name of an exchange in lookup form without a final dot, or `None`

@@ -95,7 +95,7 @@ enum State {
     ),
     /// A term waits for the answer to its question.
     Waiting(Terms, Pending),
-    /// An `mx` term waits for the addresses of its exchanges.
+    /// An `mx` or `ptr` term waits for the addresses of its names.
     Exchanges(Terms, Exchanges),
     /// The evaluation is taking an answer. No caller sees this state.
     Running,
@@ -154,8 +154,8 @@ impl Evaluation {
         }
     }
 
-    /// The questions the evaluation waits for, by type and name. The
-    /// exchanges of an `mx` term wait together (RFC 7208 §5.4).
+    /// The questions the evaluation waits for, by type and name. The names
+    /// of an `mx` or `ptr` term wait together (RFC 7208 §5.4, §5.5).
     pub(crate) fn questions(&self) -> Vec<(QuestionType, &str)> {
         match &self.state {
             State::Lookup(name) => vec![(QuestionType::Txt, name.as_str())],
@@ -1722,5 +1722,235 @@ mod tests {
                 .unwrap()
                 .contains(r#""outcome":"permerror""#)
         );
+    }
+
+    /// The reverse name of 192.0.2.3 (RFC 1035 §3.5).
+    const REVERSE4: &str = "3.2.0.192.in-addr.arpa";
+
+    /// The reverse name of 2001:db8::1 (RFC 3596 §2.5).
+    const REVERSE6: &str =
+        "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa";
+
+    /// A PTR answer of `names`.
+    fn ptr(names: &[&str]) -> Answer {
+        let mut records = Vec::new();
+        for name in names {
+            records.push(Record::Ptr(name.as_bytes().to_vec()));
+        }
+        Answer::Records(records)
+    }
+
+    /// An A answer of `address`.
+    fn a_record(address: &str) -> Answer {
+        Answer::Records(vec![Record::A(address.parse().unwrap())])
+    }
+
+    /// RFC 1035 §3.5, RFC 3596 §2.5, DNS-008: `ptr` asks for PTR records at
+    /// the client's reverse name (RES-013, RES-014).
+    #[test]
+    fn res_013_and_014_the_reverse_names() {
+        let records = ["v=spf1 ptr -all"];
+        let (evaluation, _) = walk("user", &records, &[]);
+        assert_eq!(evaluation.questions(), [(QuestionType::Ptr, REVERSE4)]);
+        let (evaluation, events) = walk_from("2001:db8::1", "user", &records, &[], false);
+        assert_eq!(evaluation.questions(), [(QuestionType::Ptr, REVERSE6)]);
+        // The target is <domain>, and no limit has been reached.
+        assert!(
+            event(&events, &[2, 1, 5, 1])
+                .unwrap()
+                .contains(r#""name":{"text":"void.test""#)
+        );
+    }
+
+    /// RFC 7208 §5.5, REC-017: `ptr` validates the names of the PTR answer
+    /// in its order, and the trace holds their address lookups (STEP-089).
+    #[test]
+    fn step_089_ptr_validates_each_name() {
+        let answers = [
+            (REVERSE6, ptr(&["b.void.test", "a.void.test"])),
+            ("b.void.test", Answer::NoRecords),
+            (
+                "a.void.test",
+                Answer::Records(vec![Record::Aaaa("2001:db8::1".parse().unwrap())]),
+            ),
+        ];
+        let records = ["v=spf1 ptr -all"];
+        for reverse in [false, true] {
+            let (evaluation, events) =
+                walk_from("2001:db8::1", "user", &records, &answers, reverse);
+            assert_eq!(matched(&evaluation), (SpfOutcome::Pass, vec![2, 1, 5]));
+            let ptr_step = event(&events, &[2, 1, 5, 2]).unwrap();
+            assert!(ptr_step.contains(r#""code":"dns.ptr""#), "{ptr_step}");
+            assert!(ptr_step.contains(r#""records":[{"text":"b.void.test","from":["dns"]},{"text":"a.void.test","from":["dns"]}]"#), "{ptr_step}");
+            assert!(ptr_step.contains(r#""from":["sender"]"#), "{ptr_step}");
+            let first = event(&events, &[2, 1, 5, 3]).unwrap();
+            assert!(
+                first.contains(r#""code":"dns.aaaa","outcome":"nodata""#),
+                "{first}"
+            );
+            assert!(first.contains(r#""text":"b.void.test""#), "{first}");
+            let second = event(&events, &[2, 1, 5, 4]).unwrap();
+            assert!(second.contains(r#""records":["2001:db8::1"]"#), "{second}");
+        }
+    }
+
+    /// RFC 7208 §4.6.4 and §5.5, REC-017: `ptr` asks for the addresses of the
+    /// first 10 names only (SPR-093).
+    #[test]
+    fn spr_093_ptr_validates_the_first_ten_names() {
+        let mut names = Vec::new();
+        for index in 1..=12 {
+            names.push(format!("n{index}.void.test"));
+        }
+        let mut written = Vec::new();
+        for name in &names {
+            written.push(name.as_str());
+        }
+        let mut answers = vec![(REVERSE4, ptr(&written))];
+        for name in &written {
+            answers.push((name, Answer::NoRecords));
+        }
+        answers[11] = ("n11.void.test", a_record("192.0.2.3"));
+        let (evaluation, events) = walk("user", &["v=spf1 ptr -all"], &answers);
+        assert_eq!(matched(&evaluation), (SpfOutcome::Fail, vec![2, 1, 6]));
+        assert!(event(&events, &[2, 1, 5, 12]).is_some());
+        assert!(event(&events, &[2, 1, 5, 13]).is_none());
+        let (evaluation, _) = walk("user", &["v=spf1 ptr -all"], &answers[..1]);
+        assert_eq!(evaluation.questions().len(), 10);
+    }
+
+    /// RFC 7208 §5.5: a validated name matches when it is the target or
+    /// below it (SPR-100).
+    #[test]
+    fn spr_100_validated_names_at_or_below_the_target() {
+        let cases = [
+            (
+                "v=spf1 ptr -all",
+                "mail.void.test",
+                "192.0.2.3",
+                SpfOutcome::Pass,
+            ),
+            (
+                "v=spf1 ptr -all",
+                "void.test",
+                "192.0.2.3",
+                SpfOutcome::Pass,
+            ),
+            (
+                "v=spf1 ptr -all",
+                "mail.bad-void.test",
+                "192.0.2.3",
+                SpfOutcome::Fail,
+            ),
+            (
+                "v=spf1 ptr -all",
+                "mail.void.test",
+                "192.0.2.4",
+                SpfOutcome::Fail,
+            ),
+            (
+                "v=spf1 ptr:mail.void.test -all",
+                "void.test",
+                "192.0.2.3",
+                SpfOutcome::Fail,
+            ),
+        ];
+        for (record, name, address, expected) in cases {
+            let answers = [(REVERSE4, ptr(&[name])), (name, a_record(address))];
+            let (evaluation, _) = walk("user", &[record], &answers);
+            assert_eq!(
+                outcome(&evaluation).0,
+                expected,
+                "{record} {name} {address}"
+            );
+        }
+    }
+
+    /// RFC 7208 §5.5, TRC-012: a DNS error on the PTR question matches
+    /// nothing, and one on an address question skips that name, whatever
+    /// order the answers come in (SPR-101).
+    #[test]
+    fn spr_101_dns_errors_in_ptr() {
+        let records = ["v=spf1 ptr -all"];
+        let failed = [(REVERSE4, Answer::TemporaryFailure(None))];
+        let (evaluation, events) = walk("user", &records, &failed);
+        assert_eq!(matched(&evaluation), (SpfOutcome::Fail, vec![2, 1, 6]));
+        assert!(
+            event(&events, &[2, 1, 5])
+                .unwrap()
+                .contains(r#""outcome":"no_match""#)
+        );
+        let answers = [
+            (REVERSE4, ptr(&["a.void.test", "b.void.test"])),
+            ("a.void.test", Answer::TemporaryFailure(None)),
+            ("b.void.test", a_record("192.0.2.3")),
+        ];
+        for reverse in [false, true] {
+            let (evaluation, _) = walk_from("192.0.2.3", "user", &records, &answers, reverse);
+            assert_eq!(
+                matched(&evaluation),
+                (SpfOutcome::Pass, vec![2, 1, 5]),
+                "{reverse}"
+            );
+        }
+    }
+
+    /// RFC 7208 §4.6.4, SPF-006: a PTR answer with no name is a void lookup,
+    /// and the address answers of its names never are (SPR-102).
+    #[test]
+    fn spr_102_void_lookups_in_ptr() {
+        let records = ["v=spf1 ptr:a.void.test ptr:b.void.test ptr:c.void.test -all"];
+        let (evaluation, events) = walk("user", &records, &[(REVERSE4, Answer::NameNotFound)]);
+        let term = Position {
+            path: vec![2, 1, 7],
+        };
+        assert_eq!(
+            outcome(&evaluation),
+            (SpfOutcome::Permerror, &SpfReason::VoidLookupLimit { term })
+        );
+        assert!(
+            event(&events, &[2, 1, 7, 3])
+                .unwrap()
+                .contains(r#""code":"spf.limit.void_lookups""#)
+        );
+        let answers = [
+            (REVERSE4, ptr(&["mail.void.test"])),
+            ("mail.void.test", Answer::NoRecords),
+        ];
+        let (evaluation, events) = walk("user", &records, &answers);
+        assert_eq!(matched(&evaluation), (SpfOutcome::Fail, vec![2, 1, 8]));
+        for place in 5..8 {
+            let term = event(&events, &[2, 1, place]).unwrap();
+            assert!(term.contains(r#""void_lookups":0"#), "{term}");
+        }
+    }
+
+    /// RFC 7208 §5.5: an answer over a limit such as `answer_size` acts as a
+    /// DNS error, on the PTR question and on an address question (SPR-101).
+    #[test]
+    fn spr_101_limits_act_as_dns_errors() {
+        let over = Lookup::Limited(Limit::AnswerSize);
+        let reverse = "1.2.0.192.in-addr.arpa";
+        let txt = txt(&["v=spf1 ptr -all"]);
+        let names = ptr(&["a.void.test", "b.void.test"]);
+        let found = a_record("192.0.2.1");
+        for limited_ptr in [true, false] {
+            let mut recorder = Recorder::new(Level::Off, None, 1 << 20);
+            let mail = identity(SpfIdentity::MailFrom, "user", "void.test");
+            let mut evaluation = Evaluation::start(mail, &mut recorder);
+            let first = Lookup::Answer(&txt);
+            evaluation.answer(QuestionType::Txt, "void.test", &first, &mut recorder);
+            if limited_ptr {
+                evaluation.answer(QuestionType::Ptr, reverse, &over, &mut recorder);
+                assert_eq!(matched(&evaluation), (SpfOutcome::Fail, vec![2, 1, 6]));
+                continue;
+            }
+            let answer = Lookup::Answer(&names);
+            evaluation.answer(QuestionType::Ptr, reverse, &answer, &mut recorder);
+            evaluation.answer(QuestionType::A, "a.void.test", &over, &mut recorder);
+            let answer = Lookup::Answer(&found);
+            evaluation.answer(QuestionType::A, "b.void.test", &answer, &mut recorder);
+            assert_eq!(matched(&evaluation), (SpfOutcome::Pass, vec![2, 1, 5]));
+        }
     }
 }
