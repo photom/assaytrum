@@ -5,6 +5,8 @@
 use crate::{DocumentLimits, LimitsError, base64, json};
 use std::net::IpAddr;
 
+mod writer;
+
 // The doc comments link to items of other modules.
 #[cfg(doc)]
 use crate::{Check, CheckOptions, Signing, SigningOptions};

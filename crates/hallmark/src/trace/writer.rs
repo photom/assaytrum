@@ -1,0 +1,155 @@
+//! The writer of trace events: one record for each step, in the fixed form of
+//! [Trace format](https://github.com/photom/hallmark/blob/main/docs/reference/trace-format.md#bytes)
+//! (TRC-007).
+
+#![cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the recorder comes in the next change")
+)]
+
+use super::{EventKind, LF, Place, Position, RS, Value};
+use crate::json;
+
+/// One step as the deciding code gives it: everything an event holds but the
+/// format version and the message ID, which the recorder adds (TRC-002).
+pub(crate) struct Step<'a> {
+    /// The step's place in the tree (TRC-012).
+    pub(crate) position: &'a [u64],
+    /// Fact, caution or hint (TRC-003).
+    pub(crate) kind: EventKind,
+    /// The code, from [Trace codes](https://github.com/photom/hallmark/blob/main/docs/reference/trace-codes.md).
+    pub(crate) code: &'static str,
+    /// The outcome, for a code that has outcomes.
+    pub(crate) outcome: Option<&'static str>,
+    /// The parameters, in the order the code's entry lists them. Each count
+    /// is at most 2^53−1.
+    pub(crate) params: &'a [(&'static str, Value)],
+    /// The sections the step applies, such as `RFC 7208 §4.6.4`.
+    pub(crate) cite: &'a [&'static str],
+}
+
+/// Appends `step` to `out` as one record: RS, the event, LF (RFC 7464 §2.2).
+pub(crate) fn write_event(step: &Step<'_>, message_id: Option<&str>, out: &mut Vec<u8>) {
+    let _ = (step, message_id, out);
+}
+
+impl Value {
+    /// Appends the value to `out` in the JSON form of its type (Trace format,
+    /// Values).
+    pub(crate) fn write_json(&self, out: &mut Vec<u8>) {
+        let _ = (self, out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Step, write_event};
+    use crate::trace::{Data, EventKind, Parties, Place, Position, Value};
+    use std::net::IpAddr;
+
+    /// The record that `step` makes, as text.
+    fn written(step: &Step<'_>, message_id: Option<&str>) -> String {
+        let mut out = Vec::new();
+        write_event(step, message_id, &mut out);
+        String::from_utf8(out).unwrap()
+    }
+
+    /// The JSON form of `value`.
+    fn value(value: &Value) -> String {
+        let mut out = Vec::new();
+        value.write_json(&mut out);
+        String::from_utf8(out).unwrap()
+    }
+
+    /// TRC-007, TRC-014, RFC 4648 §4 and RFC 5952 §4: the members in their
+    /// order, and one parameter of each value type (STEP-055, STEP-160).
+    #[test]
+    fn step_055_and_160_an_event_with_every_member() {
+        let address: IpAddr = "2001:db8::1".parse().unwrap();
+        let place = Place {
+            offset: 1,
+            line: 1,
+            canonical: Some(0),
+        };
+        let sender = Parties {
+            caller: false,
+            dns: false,
+            sender: true,
+        };
+        let data = Data {
+            bytes: b"a.void.test".to_vec(),
+            from: sender,
+        };
+        let params = [
+            ("count", Value::Count(7)),
+            ("number", Value::Number("123456789012345678901234567890".into())),
+            ("keyword", Value::Keyword("pass".into())),
+            ("flag", Value::Boolean(true)),
+            ("step", Value::Position(Position { path: vec![3, 1] })),
+            ("hash", Value::Hash(b"foob".to_vec())),
+            ("client", Value::Address(address)),
+            ("place", Value::Place(place)),
+            ("domain", Value::Data(data)),
+            ("counts", Value::List(vec![Value::Count(1), Value::Count(2)])),
+        ];
+        let step = Step {
+            position: &[2, 1],
+            kind: EventKind::Caution,
+            code: "spf.term",
+            outcome: Some("match"),
+            params: &params,
+            cite: &["RFC 7208 §5", "RFC 7208 §4.6.2"],
+        };
+        let expected = concat!(
+            "\u{1e}{\"v\":[1,0],\"msg\":\"4XyZ12\",\"pos\":[2,1],\"kind\":\"caution\",",
+            "\"code\":\"spf.term\",\"outcome\":\"match\",\"params\":{\"count\":7,",
+            "\"number\":\"123456789012345678901234567890\",\"keyword\":\"pass\",",
+            "\"flag\":true,\"step\":[3,1],\"hash\":\"Zm9vYg==\",\"client\":\"2001:db8::1\",",
+            "\"place\":{\"offset\":1,\"line\":1,\"canonical\":0},",
+            "\"domain\":{\"text\":\"a.void.test\",\"from\":[\"sender\"]},\"counts\":[1,2]},",
+            "\"cite\":[\"RFC 7208 §5\",\"RFC 7208 §4.6.2\"]}\n",
+        );
+        assert_eq!(written(&step, Some("4XyZ12")), expected);
+    }
+
+    /// TRC-007: a member without a value is left out, and `null` never appears
+    /// (STEP-161).
+    #[test]
+    fn step_161_members_without_a_value_are_left_out() {
+        let step = Step {
+            position: &[],
+            kind: EventKind::Fact,
+            code: "trace",
+            outcome: None,
+            params: &[],
+            cite: &[],
+        };
+        let expected = "\u{1e}{\"v\":[1,0],\"pos\":[],\"kind\":\"fact\",\"code\":\"trace\"}\n";
+        assert_eq!(written(&step, None), expected);
+        let place = Place {
+            offset: 4,
+            line: 2,
+            canonical: None,
+        };
+        assert_eq!(value(&Value::Place(place)), r#"{"offset":4,"line":2}"#);
+    }
+
+    /// RFC 4648 §4 and §10: hashes in base64 with padding, the test vectors of
+    /// §10, and the symbols `+` and `/` (STEP-160).
+    #[test]
+    fn step_160_hashes_are_base64_with_padding() {
+        let vectors: [(&[u8], &str); 8] = [
+            (b"", r#""""#),
+            (b"f", r#""Zg==""#),
+            (b"fo", r#""Zm8=""#),
+            (b"foo", r#""Zm9v""#),
+            (b"foob", r#""Zm9vYg==""#),
+            (b"fooba", r#""Zm9vYmE=""#),
+            (b"foobar", r#""Zm9vYmFy""#),
+            (b"\xfb\xff", r#""+/8=""#),
+        ];
+        for (bytes, expected) in vectors {
+            assert_eq!(value(&Value::Hash(bytes.to_vec())), expected, "{bytes:?}");
+        }
+    }
+}
