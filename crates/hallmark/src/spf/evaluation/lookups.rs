@@ -39,16 +39,6 @@ pub(super) struct Pending {
     test: Test,
 }
 
-impl Pending {
-    /// The CIDR lengths of an `a` or `mx` term, 32 and 128 for `exists`.
-    pub(super) fn lengths(&self) -> (u8, u8) {
-        match self.test {
-            Test::Exists => (32, 128),
-            Test::Address { ip4, ip6 } | Test::Mx { ip4, ip6 } => (ip4, ip6),
-        }
-    }
-}
-
 /// What makes a term match its answer (RFC 7208 §5.3, §5.7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Test {
@@ -320,10 +310,11 @@ impl Evaluation {
         let term = Position {
             path: position.to_vec(),
         };
-        if let (Test::Mx { .. }, Lookup::Answer(Answer::Records(records))) = (pending.test, lookup)
+        if let (Test::Mx { ip4, ip6 }, Lookup::Answer(Answer::Records(records))) =
+            (pending.test, lookup)
             && !records.is_empty()
         {
-            return self.start_exchanges(terms, pending, lookup, records, recorder);
+            return self.start_exchanges(terms, pending, lookup, records, (ip4, ip6), recorder);
         }
         let client = self.subject.client.to_canonical();
         let kind = Kind::of(lookup, pending.test, client);

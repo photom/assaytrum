@@ -60,6 +60,25 @@ enum Stored {
     Limited(Limit),
 }
 
+/// Where the exchanges stand, in the order of the MX answer.
+enum Verdict {
+    /// An exchange before the first that decides has no answer yet.
+    Wait,
+    /// Every exchange answered, and none decides: the term doesn't match.
+    Miss,
+    /// The exchange at this place decides the term.
+    Decided(usize, Decision),
+}
+
+/// How an exchange decides the term.
+enum Decision {
+    /// It has an address in the client's network.
+    Match,
+    /// Its question failed: the name, and the resolver's description or the
+    /// limit.
+    Failed(String, Option<Vec<u8>>, Option<Limit>),
+}
+
 /// What an exchange's answer means for the term.
 enum Outcome {
     /// An address in the client's network.
@@ -75,8 +94,9 @@ impl Exchanges {
     pub(super) fn questions(&self) -> Vec<(QuestionType, &str)> {
         let mut questions = Vec::new();
         for exchange in &self.names {
-            if exchange.answer.is_none() {
-                questions.push((self.record_type, exchange.name.as_str()));
+            let name = exchange.name.as_str();
+            if exchange.answer.is_none() && !asks(&questions, name) {
+                questions.push((self.record_type, name));
             }
         }
         questions
@@ -96,6 +116,16 @@ impl Exchanges {
     }
 }
 
+/// Whether `questions` already holds `name`, without regard to ASCII case.
+fn asks(questions: &[(QuestionType, &str)], name: &str) -> bool {
+    for (_, asked) in questions {
+        if asked.eq_ignore_ascii_case(name) {
+            return true;
+        }
+    }
+    false
+}
+
 impl Evaluation {
     /// Takes the MX answer of an `mx` term that holds records: more than 10
     /// give `permerror` (RFC 7208 §4.6.4), and otherwise each exchange gets an
@@ -107,20 +137,22 @@ impl Evaluation {
         pending: Pending,
         lookup: &Lookup<'_>,
         records: &[Record],
+        lengths: (u8, u8),
         recorder: &mut Recorder,
     ) {
-        let (ip4, ip6) = pending.lengths();
+        let (ip4, ip6) = lengths;
         let position = pending.position;
         let child = [position.as_slice(), &[2]].concat();
         let mut count = 0;
         let mut names = Vec::new();
-        for (index, record) in records.iter().enumerate() {
+        for record in records {
             let Record::Mx { exchange, .. } = record else {
                 continue;
             };
+            // The exchange's place among the MX records gives its step.
+            let index = crate::trace::wide(count);
             count += 1;
             if let Some(name) = lookup_name(exchange) {
-                let index = crate::trace::wide(index);
                 names.push(Exchange {
                     index,
                     name,
@@ -190,22 +222,16 @@ impl Evaluation {
             }
         }
         let client = self.subject.client.to_canonical();
-        let mut decided = None;
-        let mut last = 0;
-        for (place, exchange) in exchanges.names.iter().enumerate() {
-            let Some(stored) = &exchange.answer else {
+        let (deciding, decision) = match decide(&exchanges, client) {
+            Verdict::Wait => {
                 self.state = State::Exchanges(terms, exchanges);
                 return;
-            };
-            last = place;
-            let outcome = classify(stored, client, exchanges.ip4, exchanges.ip6);
-            if !matches!(outcome, Outcome::Miss) {
-                decided = Some(outcome);
-                break;
             }
-        }
+            Verdict::Miss => (None, None),
+            Verdict::Decided(index, decision) => (Some(index), Some(decision)),
+        };
         let position = exchanges.position.as_slice();
-        record_exchanges(&exchanges, last, decided.is_some(), recorder);
+        record_exchanges(&exchanges, deciding, recorder);
         let term = Position {
             path: position.to_vec(),
         };
@@ -214,25 +240,20 @@ impl Evaluation {
             return self.run_terms(terms, recorder);
         };
         let qualifier = found.qualifier;
-        match decided {
+        match decision {
             None => {
                 self.record_mx_term(&terms, directive, position, "no_match", recorder);
                 self.run_terms(terms, recorder);
             }
-            Some(Outcome::Match) => {
+            Some(Decision::Match) => {
                 self.record_mx_term(&terms, directive, position, "match", recorder);
                 self.end(outcome_of(qualifier), SpfReason::Matched { term }, recorder);
             }
-            Some(Outcome::Miss) => self.run_terms(terms, recorder),
-            Some(Outcome::Failed(description, limit)) => {
+            Some(Decision::Failed(name, description, limit)) => {
                 self.record_mx_term(&terms, directive, position, "temperror", recorder);
-                let name = match exchanges.names.get(last) {
-                    Some(exchange) => exchange.name.clone().into_bytes(),
-                    None => Vec::new(),
-                };
                 let reason = SpfReason::TemporaryFailure {
                     record_type: exchanges.record_type,
-                    name,
+                    name: name.into_bytes(),
                     description,
                     limit,
                 };
@@ -267,15 +288,35 @@ impl Evaluation {
     }
 }
 
-/// Records the address steps of the exchanges up to the one at `last`, in
-/// the order of the MX answer. The one at `last` decided the term when
-/// `deciding` holds.
-fn record_exchanges(exchanges: &Exchanges, last: usize, deciding: bool, recorder: &mut Recorder) {
+/// Where the exchanges stand: the first exchange, in the order of the MX
+/// answer, whose answer matches or failed decides, once every exchange
+/// before it has its answer (RFC 7208 §5, §5.4).
+fn decide(exchanges: &Exchanges, client: IpAddr) -> Verdict {
+    for (place, exchange) in exchanges.names.iter().enumerate() {
+        let Some(stored) = &exchange.answer else {
+            return Verdict::Wait;
+        };
+        match classify(stored, client, exchanges.ip4, exchanges.ip6) {
+            Outcome::Miss => {}
+            Outcome::Match => return Verdict::Decided(place, Decision::Match),
+            Outcome::Failed(description, limit) => {
+                let name = exchange.name.clone();
+                return Verdict::Decided(place, Decision::Failed(name, description, limit));
+            }
+        }
+    }
+    Verdict::Miss
+}
+
+/// Records the address steps of the exchanges in the order of the MX answer,
+/// up to the one at `deciding`, which decided the term, or all of them when
+/// none did.
+fn record_exchanges(exchanges: &Exchanges, deciding: Option<usize>, recorder: &mut Recorder) {
     if !recorder.records() {
         return;
     }
     let position = exchanges.position.as_slice();
-    for (place, exchange) in exchanges.names.iter().enumerate().take(last + 1) {
+    for (place, exchange) in exchanges.names.iter().enumerate() {
         let Some(stored) = &exchange.answer else {
             continue;
         };
@@ -285,7 +326,7 @@ fn record_exchanges(exchanges: &Exchanges, last: usize, deciding: bool, recorder
             from: FROM_DNS,
         };
         let lookup = stored.lookup();
-        let decided = deciding && place == last;
+        let decided = deciding == Some(place);
         record_lookup(
             recorder,
             &child,
@@ -294,6 +335,9 @@ fn record_exchanges(exchanges: &Exchanges, last: usize, deciding: bool, recorder
             &lookup,
             decided,
         );
+        if decided {
+            return;
+        }
     }
 }
 

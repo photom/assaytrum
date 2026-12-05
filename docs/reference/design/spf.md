@@ -106,7 +106,7 @@ Each frame holds its domain, its parsed record and the index of the next term, a
 | Counter | Limit | Effect of reaching it | Requirements |
 |---|---|---|---|
 | Terms that cause DNS lookups: `include`, `a`, `mx`, `ptr`, `exists`, `redirect` | 10 | `permerror`, and the trace names the term | SPF-006, RFC 7208 §4.6.4 |
-| Void lookups: answers with no name or no records | `spf_void_lookups`, 2 by default | `permerror` | SPF-006 |
+| Void lookups: answers with no name or no records. For `mx`, only the MX answer counts, never the address answers of its exchanges | `spf_void_lookups`, 2 by default | `permerror` | SPF-006 |
 | MX records for one `mx` | 10 | `permerror` | REC-017 |
 | PTR names validated | The first 10 | The rest are ignored | REC-017 |
 | Distinct questions in the check | `dns_questions` | `permerror` | SAF-002 |

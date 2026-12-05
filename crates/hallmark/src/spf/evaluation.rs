@@ -1380,6 +1380,30 @@ mod tests {
                 Answer::Records(vec![Record::A("192.0.2.1".parse().unwrap())]),
             ),
         ];
+        // After the MX answer, both exchanges' questions wait together, in order.
+        let mut recorder = Recorder::new(Level::Off, None, 1 << 20);
+        let mut mail = identity(SpfIdentity::MailFrom, "user", "void.test");
+        mail.client = "192.0.2.1".parse().unwrap();
+        let mut evaluation = Evaluation::start(mail, &mut recorder);
+        let txt = txt(&["v=spf1 mx -all"]);
+        evaluation.answer(
+            QuestionType::Txt,
+            "void.test",
+            &Lookup::Answer(&txt),
+            &mut recorder,
+        );
+        let (_, mx_answer) = &answers[0];
+        evaluation.answer(
+            QuestionType::Mx,
+            "void.test",
+            &Lookup::Answer(mx_answer),
+            &mut recorder,
+        );
+        let expected = [
+            (QuestionType::A, "b.void.test"),
+            (QuestionType::A, "a.void.test"),
+        ];
+        assert_eq!(evaluation.questions(), expected);
         let (evaluation, events) =
             walk_from("192.0.2.1", "user", &["v=spf1 mx -all"], &answers, false);
         assert_eq!(matched(&evaluation), (SpfOutcome::Pass, vec![2, 1, 5]));
@@ -1440,6 +1464,39 @@ mod tests {
             );
             assert_eq!(matched(&evaluation).0, SpfOutcome::Pass, "{reverse}");
             assert!(event(&events, &[2, 1, 5, 4]).is_none(), "{reverse}");
+        }
+    }
+
+    /// RFC 7208 §4.6.4, SPF-006: the address answers of the exchanges are no
+    /// void lookups (SPR-097).
+    #[test]
+    fn spr_097_exchange_answers_are_no_void_lookups() {
+        let record = "v=spf1 mx:m1.void.test mx:m2.void.test mx:m3.void.test -all";
+        let answers = [
+            (
+                "m1.void.test",
+                Answer::Records(vec![mx(10, "x1.void.test")]),
+            ),
+            (
+                "m2.void.test",
+                Answer::Records(vec![mx(10, "x2.void.test")]),
+            ),
+            (
+                "m3.void.test",
+                Answer::Records(vec![mx(10, "x3.void.test")]),
+            ),
+            ("x1.void.test", Answer::NameNotFound),
+            ("x2.void.test", Answer::NameNotFound),
+            ("x3.void.test", Answer::NameNotFound),
+        ];
+        let (evaluation, events) = walk("user", &[record], &answers);
+        assert_eq!(matched(&evaluation), (SpfOutcome::Fail, vec![2, 1, 8]));
+        for term in [5_u64, 6, 7] {
+            assert!(
+                event(&events, &[2, 1, term])
+                    .unwrap()
+                    .contains(r#""void_lookups":0"#)
+            );
         }
     }
 }
