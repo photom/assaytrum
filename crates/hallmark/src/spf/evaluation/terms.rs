@@ -113,7 +113,7 @@ impl Evaluation {
         while let Some(term) = terms.order.get(terms.next).copied() {
             let index = terms.next;
             terms.next += 1;
-            let position = [self.subject.slot(), 1, 5 + wide(index)];
+            let position = self.frame.at(&[5 + wide(index)]);
             let start = match run_term(&terms, term, &position, client, self.counters, recorder) {
                 Flow::Next => Start::Next,
                 Flow::Dns(directive) => self.start_lookup(&terms, directive, &position, recorder),
@@ -126,6 +126,10 @@ impl Evaluation {
                     self.state = State::Terms(terms);
                     return;
                 }
+                Start::Include(directive, target, domain) => {
+                    return self
+                        .start_include(terms, directive, &position, target, domain, recorder);
+                }
                 Start::Ask(pending) => {
                     self.state = State::Waiting(terms, pending);
                     return;
@@ -137,7 +141,7 @@ impl Evaluation {
             self.state = State::Terms(terms);
             return;
         }
-        let position = [self.subject.slot(), 1, 5 + wide(terms.order.len())];
+        let position = self.frame.at(&[5 + wide(terms.order.len())]);
         let default = step(
             &position,
             &SpfCode::Default,

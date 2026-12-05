@@ -18,11 +18,13 @@ use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
 use crate::{Data, Domain, EventKind, ParseError, Position, Value};
 use exchanges::Exchanges;
+use frames::{Frame, Suspended};
 use lookups::Pending;
 use std::net::IpAddr;
 use terms::{Counters, Terms};
 
 mod exchanges;
+mod frames;
 mod lookups;
 mod terms;
 
@@ -51,6 +53,10 @@ pub(crate) struct Identity {
 /// The `spf::Evaluation` of one identity.
 pub(crate) struct Evaluation {
     subject: Subject,
+    /// The current `check_host()`.
+    frame: Frame,
+    /// The outer `check_host()`s that wait for an `include`, innermost last.
+    outer: Vec<Suspended>,
     /// The counts that every `check_host()` of the evaluation shares.
     counters: Counters,
     state: State,
@@ -135,8 +141,14 @@ impl Evaluation {
             lookups: 0,
             void_lookups: 0,
         };
+        let frame = Frame {
+            base: vec![subject.slot(), 1],
+            domain: subject.domain_data(),
+        };
         Evaluation {
             subject,
+            frame,
+            outer: Vec::new(),
             counters,
             state,
         }
@@ -203,17 +215,17 @@ impl Evaluation {
         let record_type = QuestionType::Txt;
         let asked = Data {
             bytes: asked.as_bytes().to_vec(),
-            from: self.subject.domain.written.from,
+            from: self.frame.domain.from,
         };
-        let slot = self.subject.slot();
+        let txt = self.frame.at(&[2]);
         let records = match lookup {
             Lookup::Answer(Answer::Records(records)) => records,
             Lookup::Answer(Answer::NameNotFound | Answer::NoRecords) => {
-                record_lookup(recorder, &[slot, 1, 2], record_type, &asked, lookup, true);
+                record_lookup(recorder, &txt, record_type, &asked, lookup, true);
                 return self.end(SpfOutcome::None, SpfReason::NoRecord, recorder);
             }
             Lookup::Answer(Answer::TemporaryFailure(description)) => {
-                record_lookup(recorder, &[slot, 1, 2], record_type, &asked, lookup, true);
+                record_lookup(recorder, &txt, record_type, &asked, lookup, true);
                 let reason = SpfReason::TemporaryFailure {
                     record_type,
                     name: asked.bytes,
@@ -223,7 +235,7 @@ impl Evaluation {
                 return self.end(SpfOutcome::Temperror, reason, recorder);
             }
             Lookup::Limited(limit) => {
-                record_lookup(recorder, &[slot, 1, 2], record_type, &asked, lookup, true);
+                record_lookup(recorder, &txt, record_type, &asked, lookup, true);
                 let reason = SpfReason::TemporaryFailure {
                     record_type,
                     name: asked.bytes,
@@ -233,7 +245,7 @@ impl Evaluation {
                 return self.end(SpfOutcome::Temperror, reason, recorder);
             }
         };
-        record_lookup(recorder, &[slot, 1, 2], record_type, &asked, lookup, false);
+        record_lookup(recorder, &txt, record_type, &asked, lookup, false);
         self.select(records, recorder);
     }
 
@@ -252,11 +264,10 @@ impl Evaluation {
             Selection::One(_) => "one",
             Selection::Many => "several",
         };
-        let slot = self.subject.slot();
         if recorder.records() {
             let mut selected = 0;
             for (index, text) in joined.iter().enumerate() {
-                let position = [slot, 1, 3, wide(index) + 1];
+                let position = self.frame.at(&[3, wide(index) + 1]);
                 let spf = record::is_spf(text);
                 selected += u64::from(spf);
                 // A record decided the selection when it left no SPF record, or
@@ -269,7 +280,7 @@ impl Evaluation {
                 record_step(recorder, &position, text, spf, decided);
             }
             let params = [("selected", Value::Count(selected))];
-            let position = [slot, 1, 3];
+            let position = self.frame.at(&[3]);
             let cite = ["RFC 7208 §4.5"];
             let records_step = step(&position, &SpfCode::Records, outcome, &params, &cite);
             recorder.record(&Step {
@@ -289,7 +300,7 @@ impl Evaluation {
     /// Parses the SPF record: a syntax error anywhere gives `permerror`
     /// (RFC 7208 §4.6, REC-010).
     fn parse(&mut self, text: &[u8], recorder: &mut Recorder) {
-        let position = [self.subject.slot(), 1, 4];
+        let position = self.frame.at(&[4]);
         match Record::parse(text) {
             Ok(parsed) => {
                 let cite = ["RFC 7208 §4.6"];
@@ -321,7 +332,12 @@ impl Evaluation {
     }
 
     /// Ends the evaluation with `outcome`.
+    /// The outermost one gives the result, and an inner one goes back to the
+    /// `include` that started it.
     fn end(&mut self, outcome: SpfOutcome, reason: SpfReason, recorder: &mut Recorder) {
+        if let Some(outer) = self.outer.pop() {
+            return self.return_include(outer, outcome, outcome_keyword(outcome), recorder);
+        }
         self.state = State::Done(self.subject.finish(outcome, reason, recorder));
     }
 }
@@ -1498,5 +1514,77 @@ mod tests {
                     .contains(r#""void_lookups":0"#)
             );
         }
+    }
+
+    /// RFC 7208 §5.2: the inner `check_host()` of an `include`, and how its
+    /// result maps into the term (SPR-098).
+    #[test]
+    fn spr_098_include_maps_the_inner_result() {
+        let record = "v=spf1 include:inner.void.test -all";
+        let term = Position {
+            path: vec![2, 1, 5],
+        };
+        let (evaluation, events) = walk(
+            "user",
+            &[record],
+            &[("inner.void.test", txt(&["v=spf1 +all"]))],
+        );
+        assert_eq!(matched(&evaluation), (SpfOutcome::Pass, vec![2, 1, 5]));
+        assert!(
+            event(&events, &[2, 1, 5, 1])
+                .unwrap()
+                .contains(r#""code":"spf.target""#)
+        );
+        let inner = event(&events, &[2, 1, 5, 2]).unwrap();
+        assert!(inner.contains(r#""code":"spf.check_host","outcome":"pass","params":{"domain":{"text":"inner.void.test","from":["dns"]}}"#), "{inner}");
+        assert!(
+            event(&events, &[2, 1, 5, 2, 5])
+                .unwrap()
+                .contains(r#""name":"all""#)
+        );
+        for inner in ["v=spf1 -all", "v=spf1 ?all"] {
+            let (evaluation, _) = walk("user", &[record], &[("inner.void.test", txt(&[inner]))]);
+            assert_eq!(
+                matched(&evaluation),
+                (SpfOutcome::Fail, vec![2, 1, 6]),
+                "{inner}"
+            );
+        }
+        let cases = [
+            (Answer::TemporaryFailure(None), SpfOutcome::Temperror),
+            (Answer::NameNotFound, SpfOutcome::Permerror),
+            (txt(&["v=spf1 foo"]), SpfOutcome::Permerror),
+        ];
+        for (answer, expected) in cases {
+            let (evaluation, _) = walk("user", &[record], &[("inner.void.test", answer)]);
+            let nested = SpfReason::Nested { term: term.clone() };
+            assert_eq!(outcome(&evaluation), (expected, &nested));
+        }
+    }
+
+    /// RFC 7208 §4.3, §4.6.4 and §5.2, REC-015: an invalid include target
+    /// gives none inside, hence permerror, and each include counts (SPR-073,
+    /// RUN-010).
+    #[test]
+    fn spr_073_and_run_010_include_targets() {
+        let long = "a".repeat(64);
+        let (evaluation, events) = walk(&long, &["v=spf1 include:%{l}._spf.void.test -all"], &[]);
+        assert_eq!(outcome(&evaluation).0, SpfOutcome::Permerror);
+        let inner = event(&events, &[2, 1, 5, 2, 1]).unwrap();
+        assert!(
+            inner.contains(
+                r#""code":"spf.domain_invalid","outcome":"none","params":{"rule":"label_length"}"#
+            ),
+            "{inner}"
+        );
+        let record = "v=spf1 include:a.void.test include:a.void.test -all";
+        let (evaluation, events) =
+            walk("user", &[record], &[("a.void.test", txt(&["v=spf1 -all"]))]);
+        assert_eq!(matched(&evaluation), (SpfOutcome::Fail, vec![2, 1, 7]));
+        assert!(
+            event(&events, &[2, 1, 6])
+                .unwrap()
+                .contains(r#""lookups":2"#)
+        );
     }
 }

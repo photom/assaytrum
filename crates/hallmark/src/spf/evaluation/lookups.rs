@@ -48,6 +48,8 @@ enum Test {
     Address { ip4: u8, ip6: u8 },
     /// `mx`: an address of an exchange in the client's network.
     Mx { ip4: u8, ip6: u8 },
+    /// `include`: the inner `check_host()` gives `pass` (§5.2).
+    Include,
 }
 
 /// What the walk does after it starts a term that asks DNS questions.
@@ -58,6 +60,10 @@ pub(super) enum Start {
     Later,
     /// Wait for the answer to this question.
     Ask(Pending),
+    /// Start the inner `check_host()` of the `include` at this directive, for
+    /// its target in lookup form or the rule the target broke, and the target
+    /// as the trace gives it (RFC 7208 §5.2).
+    Include(usize, Result<String, &'static str>, Data),
     /// End with this result.
     End(SpfOutcome, SpfReason),
 }
@@ -67,8 +73,11 @@ enum Target {
     /// The name to ask, in lookup form without a final dot, and as the trace
     /// gives it.
     Valid(String, Data),
-    /// The term matches nothing.
-    Invalid,
+    /// The name broke this rule, after the cut, and the term matches nothing.
+    Invalid(&'static str, Data),
+    /// The domain-spec doesn't expand. The parse accepted it, so this doesn't
+    /// happen.
+    Broken,
 }
 
 impl Evaluation {
@@ -89,7 +98,7 @@ impl Evaluation {
             return Start::Later;
         };
         // A term without a domain-spec takes the current <domain> (§5.3).
-        let domain = self.subject.domain_data();
+        let domain = self.frame.domain.clone();
         let spec = match written {
             Some(spec) => range(&terms.text, spec),
             None => domain.bytes.as_slice(),
@@ -130,8 +139,15 @@ impl Evaluation {
             (Test::Address { .. }, IpAddr::V6(_)) => QuestionType::Aaaa,
             _ => QuestionType::A,
         };
-        match self.target(spec, written.is_none(), &letters, &child, recorder) {
-            Target::Valid(name, asked) => Start::Ask(Pending {
+        match (
+            self.target(spec, written.is_none(), &letters, &child, recorder),
+            test,
+        ) {
+            (Target::Valid(name, asked), Test::Include) => Start::Include(index, Ok(name), asked),
+            (Target::Invalid(rule, asked), Test::Include) => {
+                Start::Include(index, Err(rule), asked)
+            }
+            (Target::Valid(name, asked), _) => Start::Ask(Pending {
                 record_type,
                 name,
                 asked,
@@ -139,7 +155,7 @@ impl Evaluation {
                 directive: index,
                 test,
             }),
-            Target::Invalid => {
+            (Target::Invalid(..) | Target::Broken, _) => {
                 let counters = self.counters;
                 let outcome = "no_match";
                 record_term(
@@ -196,14 +212,14 @@ impl Evaluation {
         recorder: &mut Recorder,
     ) -> Target {
         let subject = &self.subject;
-        let domain = subject.domain_data();
+        let domain = self.frame.domain.clone();
         // The parse accepted the domain-spec, so it expands. The default
         // <domain> stays as it is.
         let expanded = if default {
             spec.to_vec()
         } else {
             let Some(expanded) = self.expand(spec, &domain.bytes) else {
-                return Target::Invalid;
+                return Target::Broken;
             };
             expanded
         };
@@ -263,16 +279,18 @@ impl Evaluation {
             };
             recorder.record(&step(position, &SpfCode::Target, outcome, &params, &cites));
         }
-        let Ok(name) = checked else {
-            return Target::Invalid;
+        let name = match checked {
+            Ok(name) => name,
+            Err((rule, _)) => return Target::Invalid(rule, asked),
         };
         let lookup = match name.strip_suffix(b".") {
             Some(relative) => relative,
             None => name,
         };
+        // The name is ASCII, so it is UTF-8.
         match String::from_utf8(lookup.to_vec()) {
             Ok(text) => Target::Valid(text, asked),
-            Err(_) => Target::Invalid,
+            Err(_) => Target::Broken,
         }
     }
 
@@ -280,9 +298,11 @@ impl Evaluation {
     /// where `domain` is `<domain>` as check_host() uses it (RFC 7208 §7.3).
     fn expand(&self, spec: &[u8], domain: &[u8]) -> Option<Vec<u8>> {
         let subject = &self.subject;
+        // `%{o}` is the domain of <sender>, and `%{d}` the current <domain>.
+        let sender = subject.domain_data();
         let values = Values {
             local: &subject.local,
-            sender_domain: domain,
+            sender_domain: &sender.bytes,
             domain,
             client: subject.client,
             helo: &subject.helo,
@@ -424,7 +444,7 @@ impl Kind {
             Lookup::Answer(Answer::Records(records)) if !records.is_empty() => match test {
                 Test::Exists => Kind::Found,
                 // The exchanges decide an `mx` term, never its MX answer alone.
-                Test::Mx { .. } => Kind::NoMatch,
+                Test::Mx { .. } | Test::Include => Kind::NoMatch,
                 Test::Address { ip4, ip6 } if in_network(records, client, ip4, ip6) => Kind::Found,
                 Test::Address { .. } => Kind::NoMatch,
             },
@@ -444,6 +464,7 @@ impl Kind {
 fn test_of(mechanism: &Mechanism) -> Option<(Option<&Range<usize>>, Test)> {
     match mechanism {
         Mechanism::Exists(spec) => Some((Some(spec), Test::Exists)),
+        Mechanism::Include(_) => None,
         Mechanism::A { domain, ip4, ip6 } => {
             let test = Test::Address {
                 ip4: *ip4,
@@ -458,11 +479,7 @@ fn test_of(mechanism: &Mechanism) -> Option<(Option<&Range<usize>>, Test)> {
             };
             Some((domain.as_ref(), test))
         }
-        Mechanism::All
-        | Mechanism::Include(_)
-        | Mechanism::Ptr(_)
-        | Mechanism::Ip4(..)
-        | Mechanism::Ip6(..) => None,
+        Mechanism::All | Mechanism::Ptr(_) | Mechanism::Ip4(..) | Mechanism::Ip6(..) => None,
     }
 }
 
