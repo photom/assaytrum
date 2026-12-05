@@ -1,18 +1,19 @@
-//! The mechanisms that ask DNS questions (RFC 7208 §5): the limit of 10 terms
-//! and the target name of a term (§4.6.4, §7.3). `exists` comes first, and
-//! its question and answer come in the next change, with `a`, `mx`,
-//! `include`, `ptr` and `%{p}` after it.
+//! The mechanisms that ask DNS questions (RFC 7208 §5): the target name of a
+//! term, its question and its answer, and the limits of §4.6.4. `exists`
+//! comes first. `a`, `mx`, `include`, `ptr` and `%{p}` come in the next
+//! changes.
 
-use super::terms::{Terms, range, record_term};
+use super::terms::{Terms, outcome_of, range, record_term};
 use super::{Evaluation, step};
-use crate::dns::codes::dns_data;
+use crate::dns::codes::{Lookup, dns_data, record_lookup};
+use crate::dns::{Answer, QuestionType};
 use crate::spf::codes::SpfCode;
 use crate::spf::macros::{self, NameProblem, Values};
 use crate::spf::record::Mechanism;
 use crate::spf::{SpfOutcome, SpfReason};
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
-use crate::{Data, Parties, Position, Value};
+use crate::{Data, Limit, Parties, Position, Value};
 
 /// The most terms that cause DNS lookups in one evaluation (RFC 7208 §4.6.4).
 const LOOKUP_LIMIT: u64 = 10;
@@ -20,23 +21,37 @@ const LOOKUP_LIMIT: u64 = 10;
 /// The cite of the limits.
 const LIMITS: &str = "RFC 7208 §4.6.4";
 
+/// A term that waits for the answer to its question.
+pub(super) struct Pending {
+    /// The type of the question.
+    pub(super) record_type: QuestionType,
+    /// The name asked, in lookup form without a final dot.
+    pub(super) name: String,
+    /// The name as the trace gives it, after the cut, with its parties.
+    asked: Data,
+    /// The term's position in the trace.
+    position: Vec<u64>,
+    /// The term's directive in the record.
+    directive: usize,
+}
+
 /// What the walk does after it starts a term that asks DNS questions.
 pub(super) enum Start {
     /// Go on with the next term.
     Next,
     /// Stop at this term, which the next changes run.
     Later,
-    /// Stop after this term, which started: it counted toward the limit and
-    /// its target is valid, and its question comes in the next change.
-    Started,
+    /// Wait for the answer to this question.
+    Ask(Pending),
     /// End with this result.
     End(SpfOutcome, SpfReason),
 }
 
 /// How a target name came out of expansion (RFC 7208 §7.3, REC-015).
 enum Target {
-    /// The name is valid, and a question can go out for it.
-    Valid,
+    /// The name to ask, in lookup form without a final dot, and as the trace
+    /// gives it.
+    Valid(String, Data),
     /// The term matches nothing.
     Invalid,
 }
@@ -85,7 +100,13 @@ impl Evaluation {
             return Start::End(SpfOutcome::Permerror, SpfReason::LookupLimit { term });
         }
         match self.target(spec, &letters, &child, recorder) {
-            Target::Valid => Start::Started,
+            Target::Valid(name, asked) => Start::Ask(Pending {
+                record_type: QuestionType::A,
+                name,
+                asked,
+                position: position.to_vec(),
+                directive: index,
+            }),
             Target::Invalid => {
                 let counters = self.counters;
                 let outcome = "no_match";
@@ -184,12 +205,15 @@ impl Evaluation {
             Ok(name) => name,
             Err(_) => macros::cut(&expanded),
         };
+        let asked = Data {
+            bytes: name.to_vec(),
+            from,
+        };
         if recorder.records() {
-            let asked = Data {
-                bytes: name.to_vec(),
-                from,
-            };
-            let mut params = vec![("spec", dns_data(spec)), ("name", Value::Data(asked))];
+            let mut params = vec![
+                ("spec", dns_data(spec)),
+                ("name", Value::Data(asked.clone())),
+            ];
             let (outcome, cites) = match checked {
                 Ok(_) => ("valid", vec!["RFC 7208 §7.3"]),
                 Err((rule, cite)) => {
@@ -199,9 +223,146 @@ impl Evaluation {
             };
             recorder.record(&step(position, &SpfCode::Target, outcome, &params, &cites));
         }
-        match checked {
-            Ok(_) => Target::Valid,
+        let Ok(name) = checked else {
+            return Target::Invalid;
+        };
+        let lookup = match name.strip_suffix(b".") {
+            Some(relative) => relative,
+            None => name,
+        };
+        match String::from_utf8(lookup.to_vec()) {
+            Ok(text) => Target::Valid(text, asked),
             Err(_) => Target::Invalid,
+        }
+    }
+
+    /// Takes the answer to the question a term waits for, and goes on with the
+    /// walk or ends the evaluation (RFC 7208 §5.7, §4.6.4).
+    pub(super) fn answer_lookup(
+        &mut self,
+        terms: Terms,
+        pending: Pending,
+        lookup: &Lookup<'_>,
+        recorder: &mut Recorder,
+    ) {
+        let Some(found) = terms.record.directives.get(pending.directive) else {
+            return self.run_terms(terms, recorder);
+        };
+        let position = pending.position.as_slice();
+        let child = [position, &[2]].concat();
+        let term = Position {
+            path: position.to_vec(),
+        };
+        let kind = Kind::of(lookup);
+        let void = matches!(kind, Kind::Void);
+        let over = void && self.counters.void_lookups >= u64::from(self.subject.void_limit);
+        if void {
+            self.counters.void_lookups += 1;
+        }
+        let decided = !void || over;
+        record_lookup(
+            recorder,
+            &child,
+            pending.record_type,
+            &pending.asked,
+            lookup,
+            decided,
+        );
+        if over {
+            self.record_void_limit(position, recorder);
+        }
+        let (outcome, end) = match kind {
+            Kind::Found => (
+                "match",
+                Some((outcome_of(found.qualifier), SpfReason::Matched { term })),
+            ),
+            Kind::Void if over => (
+                "permerror",
+                Some((SpfOutcome::Permerror, SpfReason::VoidLookupLimit { term })),
+            ),
+            Kind::Void => ("no_match", None),
+            Kind::Failed(description, limit) => {
+                let reason = SpfReason::TemporaryFailure {
+                    record_type: pending.record_type,
+                    name: pending.name.into_bytes(),
+                    description,
+                    limit,
+                };
+                ("temperror", Some((SpfOutcome::Temperror, reason)))
+            }
+        };
+        let text = range(&terms.text, &found.term);
+        let counters = self.counters;
+        record_term(
+            recorder,
+            position,
+            text,
+            &found.mechanism,
+            found.qualifier,
+            outcome,
+            counters,
+        );
+        match end {
+            Some((outcome, reason)) => self.end(outcome, reason, recorder),
+            None => self.run_terms(terms, recorder),
+        }
+    }
+
+    /// Records `spf.limit.void_lookups` as the last child of the term at
+    /// `term`, after its lookup.
+    fn record_void_limit(&self, term: &[u64], recorder: &mut Recorder) {
+        if !recorder.records() {
+            return;
+        }
+        let limit = u64::from(self.subject.void_limit);
+        let params = [
+            (
+                "term",
+                Value::Position(Position {
+                    path: term.to_vec(),
+                }),
+            ),
+            ("count", Value::Count(self.counters.void_lookups)),
+            ("limit", Value::Count(limit)),
+        ];
+        let last = [term, &[3]].concat();
+        let limit = step(
+            &last,
+            &SpfCode::LimitVoidLookups,
+            "permerror",
+            &params,
+            &[LIMITS],
+        );
+        recorder.record(&Step {
+            decided: true,
+            ..limit
+        });
+    }
+}
+
+/// What an answer means for a term (RFC 7208 §4.6.4, §5).
+enum Kind {
+    /// Records found.
+    Found,
+    /// No name or no records: a void lookup.
+    Void,
+    /// A temporary failure, with the resolver's description or the limit the
+    /// answer went over.
+    Failed(Option<Vec<u8>>, Option<Limit>),
+}
+
+impl Kind {
+    /// What `lookup` means for a term.
+    fn of(lookup: &Lookup<'_>) -> Kind {
+        match lookup {
+            Lookup::Answer(Answer::Records(records)) if !records.is_empty() => Kind::Found,
+            Lookup::Answer(Answer::Records(_) | Answer::NameNotFound | Answer::NoRecords) => {
+                Kind::Void
+            }
+            Lookup::Answer(Answer::TemporaryFailure(description)) => {
+                Kind::Failed(description.clone(), None)
+            }
+            Lookup::Limited(limit) => Kind::Failed(None, Some(*limit)),
         }
     }
 }
