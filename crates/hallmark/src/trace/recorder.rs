@@ -9,7 +9,7 @@
 )]
 
 use super::writer::{Step, write_event};
-use super::{EventKind, Level, MAX_COUNT, Value, wide};
+use super::{EventKind, Level, Value, wide};
 
 /// A trace code. Each code owner implements it on its own crate-private enum,
 /// so a context records only its own codes and the kernel depends on no
@@ -40,14 +40,13 @@ impl Code for TraceCode {
 pub(crate) struct Recorder {
     level: Level,
     message_id: Option<String>,
-    /// The octets that events other than the root may take: `trace_size`
-    /// less the room for the largest root event.
+    /// `trace_size`: the octets that the events other than the root may take.
     room: usize,
     /// The octets of the events written or held so far.
     used: usize,
     /// The events written at the full level.
     events: u64,
-    /// An event didn't fit in `room`, so the recorder takes no more.
+    /// An event didn't fit in `room`.
     cut_short: bool,
     finished: bool,
     /// The events held back at the summary level.
@@ -70,13 +69,17 @@ struct Held {
 impl Recorder {
     /// A recorder at `level`. The message ID is the caller's, checked by
     /// VAL-214. At the off level the recorder allocates nothing (TRC-004).
-    /// `trace_size` covers the root event too: the recorder keeps room for the
-    /// largest root event, which always goes out.
+    /// `trace_size` counts the events other than the root event, which always
+    /// goes out and which the message ID limit bounds.
     pub(crate) fn new(level: Level, message_id: Option<&str>, trace_size: u32) -> Recorder {
+        let room = match usize::try_from(trace_size) {
+            Ok(size) => size,
+            Err(_) => usize::MAX,
+        };
         let mut recorder = Recorder {
             level,
             message_id: None,
-            room: 0,
+            room,
             used: 0,
             events: 0,
             cut_short: false,
@@ -85,58 +88,69 @@ impl Recorder {
             out: Vec::new(),
             read: 0,
         };
-        if level == Level::Off {
-            return recorder;
-        }
-        if let Some(id) = message_id {
+        if level != Level::Off
+            && let Some(id) = message_id
+        {
             recorder.message_id = Some(id.to_owned());
         }
-        let mut largest_root = Vec::new();
-        let id = recorder.message_id.as_deref();
-        write_root(Level::Summary, MAX_COUNT, false, id, &mut largest_root);
-        let size = match usize::try_from(trace_size) {
-            Ok(size) => size,
-            Err(_) => usize::MAX,
-        };
-        recorder.room = size.saturating_sub(largest_root.len());
         recorder
     }
 
     /// Whether the recorder takes steps. A caller checks this before it builds
-    /// a step, so the off level builds nothing (TRC-004).
+    /// a step, so the off level builds nothing (TRC-004). The full level
+    /// takes none once the trace is cut short.
     pub(crate) fn records(&self) -> bool {
-        self.level != Level::Off && !self.cut_short && !self.finished
+        match self.level {
+            Level::Off => false,
+            Level::Summary => !self.finished,
+            Level::Full => !self.finished && !self.cut_short,
+        }
     }
 
-    /// Takes one step. At the full level its event goes out now, and at the
-    /// summary level the recorder holds it until [`Recorder::finish`]. When
-    /// the event doesn't fit in `trace_size`, the trace stops there (TRC-005).
+    /// Takes one step. At the full level its event goes out now, and the trace
+    /// stops at the first event that doesn't fit in `trace_size` (TRC-005).
+    /// At the summary level the recorder holds it until [`Recorder::finish`].
     pub(crate) fn record(&mut self, step: &Step<'_>) {
         if !self.records() {
             return;
         }
-        let mut record = Vec::new();
-        let target = if self.level == Level::Full {
-            &mut self.out
-        } else {
-            &mut record
-        };
-        let start = target.len();
-        write_event(step, self.message_id.as_deref(), target);
-        let length = target.len() - start;
+        if self.level == Level::Summary {
+            self.hold(step);
+            return;
+        }
+        let start = self.out.len();
+        write_event(step, self.message_id.as_deref(), &mut self.out);
+        let length = self.out.len() - start;
         if length > self.room - self.used {
-            target.truncate(start);
+            self.out.truncate(start);
             self.cut_short = true;
             return;
         }
         self.used += length;
-        if self.level == Level::Full {
-            self.events += 1;
+        self.events += 1;
+    }
+
+    /// Holds a step at the summary level when the summary can send it: a top
+    /// step, a step that decided its parent's outcome, or a caution. An event
+    /// that doesn't fit in what is left of `trace_size` is dropped, and later
+    /// ones that fit are still held, so the parents and top steps that finish
+    /// last can still go out (TRC-005).
+    fn hold(&mut self, step: &Step<'_>) {
+        let caution = step.kind == EventKind::Caution;
+        let top = step.position.len() == 1;
+        if step.position.is_empty() || !(top || step.decided || caution) {
             return;
         }
+        let mut record = Vec::new();
+        write_event(step, self.message_id.as_deref(), &mut record);
+        if record.len() > self.room - self.used {
+            self.cut_short = true;
+            return;
+        }
+        self.used += record.len();
         self.held.push(Held {
             position: step.position.to_vec(),
-            caution: step.kind == EventKind::Caution,
+            caution,
             decided: step.decided,
             record,
         });
@@ -250,7 +264,7 @@ fn write_root(
 mod tests {
     use super::{Code, Recorder};
     use crate::trace::writer::{Step, write_event};
-    use crate::trace::{EventKind, Level, Position, event_position, split_records};
+    use crate::trace::{EventKind, Level, event_position, split_records};
 
     /// Codes for the tests, of two lengths.
     enum Test {
@@ -287,14 +301,15 @@ mod tests {
         buffer[..length].to_vec()
     }
 
-    /// The positions of the records in `trace`, and the text of each record.
-    fn records(trace: &[u8]) -> Vec<(Position, String)> {
-        let mut found = Vec::new();
+    /// The paths of the positions of the records in `trace`, and the text of
+    /// each record.
+    fn records(trace: &[u8]) -> (Vec<Vec<u64>>, Vec<String>) {
+        let (mut paths, mut texts) = (Vec::new(), Vec::new());
         for (offset, record) in split_records(trace).unwrap() {
-            let position = event_position(record, offset, 16).unwrap();
-            found.push((position, String::from_utf8(record.to_vec()).unwrap()));
+            paths.push(event_position(record, offset, 16).unwrap().path);
+            texts.push(String::from_utf8(record.to_vec()).unwrap());
         }
-        found
+        (paths, texts)
     }
 
     /// The parameters of a root event.
@@ -324,15 +339,11 @@ mod tests {
         }
         assert_eq!(read_all(&mut recorder), b"");
         recorder.finish();
-        let found = records(&read_all(&mut recorder));
+        let (paths, texts) = records(&read_all(&mut recorder));
         assert!(recorder.complete());
-        let mut positions = Vec::new();
-        for (position, _) in &found {
-            positions.push(position.path.as_slice());
-        }
         let expected: [&[u64]; 5] = [&[], &[3], &[3, 1], &[3, 1, 2], &[3, 2, 2]];
-        assert_eq!(positions, expected);
-        assert!(found[0].1.contains(&root("summary", 4, false)));
+        assert_eq!(paths, expected);
+        assert!(texts[0].contains(&root("summary", 4, false)));
     }
 
     /// TRC-004 and TRC-014: at the full level each event goes out when it is
@@ -346,9 +357,7 @@ mod tests {
         for position in [[1_u64, 2], [1, 1]] {
             recorder.record(&step(&position, EventKind::Fact, false, &code));
             let chunk = read_all(&mut recorder);
-            let found = records(&chunk);
-            assert_eq!(found.len(), 1);
-            assert_eq!(found[0].0.path, position);
+            assert_eq!(records(&chunk).0, [position]);
             whole.extend_from_slice(&chunk);
         }
         assert!(!recorder.complete());
@@ -360,58 +369,61 @@ mod tests {
             last.push(one[0]);
         }
         assert!(recorder.complete());
-        let found = records(&last);
-        assert_eq!(found.len(), 1);
-        assert!(found[0].0.path.is_empty());
-        assert!(found[0].1.contains(&root("full", 2, false)));
+        let (paths, texts) = records(&last);
+        assert_eq!(paths, [Vec::<u64>::new()]);
+        assert!(texts[0].contains(&root("full", 2, false)));
         whole.extend_from_slice(&last);
-        for (_, text) in records(&whole) {
+        for text in records(&whole).1 {
             assert!(text.contains(r#""msg":"4XyZ12""#), "{text}");
         }
         let mut off = Recorder::new(Level::Off, Some("4XyZ12"), 1 << 20);
         assert!(!off.records());
-        off.record(&step(&[1], EventKind::Fact, false, &code));
+        for position in [[1_u64, 2], [1, 1]] {
+            off.record(&step(&position, EventKind::Fact, false, &code));
+        }
         assert!(!off.complete());
         off.finish();
         assert_eq!(read_all(&mut off), b"");
         assert!(off.complete());
     }
 
-    /// TRC-005: once an event doesn't fit, the recorder takes no more, and the
-    /// root event says the trace was cut short. At the summary level the limit
-    /// counts the events held back (STEP-009).
+    /// TRC-005: at the full level the trace stops at the first event that
+    /// doesn't fit. At the summary level that event is dropped and later ones
+    /// that fit are held. The root event, outside the limit, says the trace
+    /// was cut short either way (STEP-009).
     #[test]
-    fn step_009_the_size_limit_stops_the_trace() {
+    fn step_009_the_size_limit_cuts_the_trace_short() {
         let long = Test::Long;
         let short = Test::Short;
-        let positions: [[u64; 2]; 3] = [[1, 1], [1, 2], [1, 3]];
         let mut first = Vec::new();
-        let first_step = step(&positions[0], EventKind::Fact, false, &long);
+        let first_step = step(&[1, 1], EventKind::Fact, true, &long);
         write_event(&first_step, None, &mut first);
-        let mut largest_root = Vec::new();
-        super::write_root(
-            Level::Summary,
-            super::MAX_COUNT,
-            false,
-            None,
-            &mut largest_root,
-        );
-        let size = u32::try_from(largest_root.len() + 2 * first.len()).unwrap();
-        for (level, keyword, events) in [(Level::Full, "full", 2), (Level::Summary, "summary", 0)] {
+        let mut top = Vec::new();
+        write_event(&step(&[1], EventKind::Fact, false, &short), None, &mut top);
+        let size = u32::try_from(2 * first.len() + top.len()).unwrap();
+        let given: [(&[u64], bool, &Test); 5] = [
+            (&[1, 1], true, &long),
+            (&[1, 2], true, &long),
+            (&[1, 3], true, &long),
+            (&[1, 4], false, &long),
+            (&[1], false, &short),
+        ];
+        let expected: [(Level, &str, &[&[u64]]); 2] = [
+            (Level::Full, "full", &[&[1, 1], &[1, 2], &[]]),
+            (Level::Summary, "summary", &[&[], &[1], &[1, 1], &[1, 2]]),
+        ];
+        for (level, keyword, positions) in expected {
             let mut recorder = Recorder::new(level, None, size);
-            for position in &positions {
-                recorder.record(&step(position, EventKind::Fact, false, &long));
+            for (position, decided, code) in given {
+                recorder.record(&step(position, EventKind::Fact, decided, code));
             }
-            assert!(!recorder.records());
-            recorder.record(&step(&[1, 4], EventKind::Fact, false, &short));
             recorder.finish();
-            let found = records(&read_all(&mut recorder));
-            assert_eq!(found.len(), events + 1, "{keyword}");
-            // The root goes out last at the full level and first at the summary level.
+            let (paths, texts) = records(&read_all(&mut recorder));
+            assert_eq!(paths, positions, "{keyword}");
+            // The root event goes out last at the full level, first at the summary level.
+            let events = positions.len() - 1;
             let root_at = if level == Level::Full { events } else { 0 };
-            let (position, text) = &found[root_at];
-            assert!(position.path.is_empty(), "{keyword}");
-            assert!(text.contains(&root(keyword, events as u64, true)), "{text}");
+            assert!(texts[root_at].contains(&root(keyword, events as u64, true)));
         }
     }
 }

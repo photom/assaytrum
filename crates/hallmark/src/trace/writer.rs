@@ -172,6 +172,7 @@ mod tests {
     use super::{Step, write_event};
     use crate::trace::recorder::{Code, TraceCode};
     use crate::trace::{Data, EventKind, Parties, Place, Position, Value};
+    use std::net::IpAddr;
 
     /// The code `spf.term`, for the tests.
     struct Term;
@@ -181,7 +182,6 @@ mod tests {
             "spf.term"
         }
     }
-    use std::net::IpAddr;
 
     /// The record that `step` makes, as text.
     fn written(step: &Step<'_>, message_id: Option<&str>) -> String {
