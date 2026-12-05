@@ -5,6 +5,7 @@
 
 use super::frames::Frame;
 use super::lookups::{Target, envelope, macro_letters};
+use super::validation::Resume;
 use super::{Evaluation, State, step};
 use crate::dns::codes::{Lookup, dns_data, record_lookup};
 use crate::dns::{Answer, QuestionType, Record};
@@ -47,20 +48,36 @@ impl Evaluation {
             exp: None,
         };
         let position = self.frame.at(&[6 + terms]);
-        let letters = macro_letters(&spec);
-        let child = [position.as_slice(), &[1]].concat();
-        match self.target(&spec, false, &letters, &child, None, recorder) {
+        if macro_letters(&spec).contains(&b'p') {
+            return self.start_validation(Resume::Explanation(reason, spec), &position);
+        }
+        self.explain_target(reason, &position, &spec, None, recorder);
+    }
+
+    /// Expands the `exp=` target `spec`, with `validated` for `%{p}`, and asks
+    /// for its TXT record. An invalid target leaves no explanation (REC-015).
+    pub(super) fn explain_target(
+        &mut self,
+        reason: SpfReason,
+        position: &[u64],
+        spec: &[u8],
+        validated: Option<&str>,
+        recorder: &mut Recorder,
+    ) {
+        let letters = macro_letters(spec);
+        let child = [position, &[1]].concat();
+        match self.target(spec, false, &letters, &child, validated, recorder) {
             Target::Valid(name, asked) => {
                 let explaining = Explaining {
                     reason,
-                    position,
+                    position: position.to_vec(),
                     name,
                     asked,
                 };
                 self.state = State::Explaining(explaining);
             }
             Target::Invalid(..) | Target::Broken => {
-                record_explanation(recorder, &position, None, &Err("invalid_target"));
+                record_explanation(recorder, position, None, &Err("invalid_target"));
                 self.explained(reason, None, recorder);
             }
         }
@@ -77,49 +94,52 @@ impl Evaluation {
         let child = [position, &[2]].concat();
         let asked = &explaining.asked;
         record_lookup(recorder, &child, QuestionType::Txt, asked, lookup, false);
-        let (text, explanation) = match lookup {
-            Lookup::Answer(Answer::Records(records)) => self.explain(records),
-            Lookup::Answer(Answer::NameNotFound | Answer::NoRecords) => (None, Err("no_record")),
+        let fetched = match lookup {
+            Lookup::Answer(Answer::Records(records)) => fetched(records),
+            Lookup::Answer(Answer::NameNotFound | Answer::NoRecords) => Err((None, "no_record")),
             Lookup::Answer(Answer::TemporaryFailure(_)) | Lookup::Limited(_) => {
-                (None, Err("dns_error"))
+                Err((None, "dns_error"))
             }
         };
-        record_explanation(recorder, position, text.as_deref(), &explanation);
-        self.explained(explaining.reason, explanation.ok(), recorder);
+        let reason = explaining.reason;
+        match fetched {
+            Err((text, why)) => {
+                record_explanation(recorder, position, text.as_deref(), &Err(why));
+                self.explained(reason, None, recorder);
+            }
+            // `%{p}` in the text needs its lookups first (§7.3).
+            Ok(text) if macro_letters(&text).contains(&b'p') => {
+                self.start_validation(Resume::Text(reason, text), position);
+            }
+            Ok(text) => self.explain_text(reason, position, &text, None, recorder),
+        }
     }
 
-    /// The text of the TXT answer as fetched, when it holds one record, and
-    /// its expansion, or why it gives none (RFC 7208 §6.2, §7.1).
-    fn explain(&self, records: &[Record]) -> (Option<Vec<u8>>, Result<Data, &'static str>) {
-        let strings = match records {
-            [Record::Txt(strings)] => strings,
-            [] => return (None, Err("no_record")),
-            _ => return (None, Err("several_records")),
+    /// Expands the fetched `text` of the explanation, with `validated` for
+    /// `%{p}`, and ends with the `fail`. The result must be US-ASCII, after
+    /// `%{l}` or `%{s}` expanded the local part (RFC 7208 §6.2).
+    pub(super) fn explain_text(
+        &mut self,
+        reason: SpfReason,
+        position: &[u64],
+        text: &[u8],
+        validated: Option<&str>,
+        recorder: &mut Recorder,
+    ) {
+        let explanation = match self.expand(text, &self.frame.domain.bytes, validated) {
+            None => Err("syntax"),
+            Some(expanded) if !expanded.is_ascii() => Err("not_ascii"),
+            Some(expanded) => Ok(Data {
+                bytes: expanded,
+                from: Parties {
+                    caller: false,
+                    dns: true,
+                    sender: envelope(&macro_letters(text)),
+                },
+            }),
         };
-        let text = strings.concat();
-        if !text.is_ascii() {
-            return (Some(text), Err("not_ascii"));
-        }
-        if explain_string(&text).is_err() {
-            return (Some(text), Err("syntax"));
-        }
-        let Some(expanded) = self.expand(&text, &self.frame.domain.bytes, None) else {
-            return (Some(text), Err("syntax"));
-        };
-        // The explanation string itself must be US-ASCII, after `%{l}` or
-        // `%{s}` expanded the local part (§6.2).
-        if !expanded.is_ascii() {
-            return (Some(text), Err("not_ascii"));
-        }
-        let explanation = Data {
-            bytes: expanded,
-            from: Parties {
-                caller: false,
-                dns: true,
-                sender: envelope(&macro_letters(&text)),
-            },
-        };
-        (Some(text), Ok(explanation))
+        record_explanation(recorder, position, Some(text), &explanation);
+        self.explained(reason, explanation.ok(), recorder);
     }
 
     /// Ends with the `fail` and its explanation, if it has one.
@@ -128,6 +148,25 @@ impl Evaluation {
         result.explanation = explanation;
         self.state = State::Done(result);
     }
+}
+
+/// The text of a TXT answer of one record, as fetched, or why it gives no
+/// explanation, with the text when there was one record (RFC 7208 §6.2,
+/// §7.1).
+fn fetched(records: &[Record]) -> Result<Vec<u8>, (Option<Vec<u8>>, &'static str)> {
+    let strings = match records {
+        [Record::Txt(strings)] => strings,
+        [] => return Err((None, "no_record")),
+        _ => return Err((None, "several_records")),
+    };
+    let text = strings.concat();
+    if !text.is_ascii() {
+        return Err((Some(text), "not_ascii"));
+    }
+    if explain_string(&text).is_err() {
+        return Err((Some(text), "syntax"));
+    }
+    Ok(text)
 }
 
 /// Records `spf.explanation` at `position`: the text as fetched, and the

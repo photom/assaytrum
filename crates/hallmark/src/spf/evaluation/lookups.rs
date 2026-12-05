@@ -245,7 +245,7 @@ impl Evaluation {
             );
         }
         if macro_letters(range(&terms.text, &value)).contains(&b'p') {
-            return self.start_validation(terms, Resume::Redirect, &position);
+            return self.start_validation(Resume::Redirect(terms), &position);
         }
         self.expand_redirect(terms, None, recorder);
     }

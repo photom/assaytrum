@@ -180,7 +180,8 @@ flowchart TD
 | `spf.check_host` | 4 + i | `spf.term` for the i-th term of the record, mechanism or modifier, counted from 1. A term that didn't run, such as one after the term that matched, has no step |
 | `spf.check_host` | 5 + n | `spf.default`, where the record has n terms |
 | `spf.check_host` | 6 + n | `spf.explanation`, under the `check_host()` whose `exp=` applies (RFC 7208 §6.2) |
-| `spf.term`, `spf.explanation` | 1, 2, … | In the order that RFC 7208 evaluates the term: a limit that stops it before any question, `spf.target`, the lookups in the order the term asks them, with the exchanges of an MX answer and the names of a PTR answer in answer order, an inner `spf.check_host`, and a limit that an answer reached |
+| `spf.term` | 1, 2, … | In the order that RFC 7208 evaluates the term: a limit that stops it before any question, `spf.target`, the lookups in the order the term asks them, with the exchanges of an MX answer and the names of a PTR answer in answer order, an inner `spf.check_host`, and a limit that an answer reached |
+| `spf.explanation` | 1, 2, … | `spf.target`, the TXT lookup, then the lookups that `%{p}` in the fetched text makes: the PTR lookup, and the address lookups of its names in answer order |
 | `spf.target` | 1, 2, … | The lookups that `%{p}` makes, in the order it asks them |
 
 An answer that several steps read sits under each of them (TRC-008).

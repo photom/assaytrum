@@ -178,7 +178,7 @@ impl Evaluation {
         match start {
             Start::Next => return Some(terms),
             Start::Validate(directive) => {
-                self.start_validation(terms, Resume::Directive(directive), position);
+                self.start_validation(Resume::Directive(terms, directive), position);
             }
             Start::Include(directive, target, domain) => {
                 self.start_include(terms, directive, position, target, domain, recorder);
