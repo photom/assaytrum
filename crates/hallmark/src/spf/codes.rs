@@ -31,6 +31,8 @@ pub(crate) enum SpfCode {
     LimitLookups,
     /// `spf.limit.void_lookups`: a void lookup over `spf_void_lookups`.
     LimitVoidLookups,
+    /// `spf.limit.mx`: an MX answer of more than 10 records.
+    LimitMx,
 }
 
 impl Code for SpfCode {
@@ -48,6 +50,7 @@ impl Code for SpfCode {
             SpfCode::Target => "spf.target",
             SpfCode::LimitLookups => "spf.limit.lookups",
             SpfCode::LimitVoidLookups => "spf.limit.void_lookups",
+            SpfCode::LimitMx => "spf.limit.mx",
         }
     }
 }

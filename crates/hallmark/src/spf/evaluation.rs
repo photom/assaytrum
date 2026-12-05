@@ -21,6 +21,7 @@ use lookups::Pending;
 use std::net::IpAddr;
 use terms::{Counters, Terms};
 
+mod exchanges;
 mod lookups;
 mod terms;
 
@@ -138,12 +139,13 @@ impl Evaluation {
         }
     }
 
-    /// The question the evaluation waits for, by type and name.
-    pub(crate) fn question(&self) -> Option<(QuestionType, &str)> {
+    /// The questions the evaluation waits for, by type and name. The
+    /// exchanges of an `mx` term will wait together (RFC 7208 §5.4).
+    pub(crate) fn questions(&self) -> Vec<(QuestionType, &str)> {
         match &self.state {
-            State::Lookup(name) => Some((QuestionType::Txt, name)),
-            State::Waiting(_, pending) => Some((pending.record_type, &pending.name)),
-            State::Terms(_) | State::Running | State::Done(_) => None,
+            State::Lookup(name) => vec![(QuestionType::Txt, name.as_str())],
+            State::Waiting(_, pending) => vec![(pending.record_type, pending.name.as_str())],
+            State::Terms(_) | State::Running | State::Done(_) => Vec::new(),
         }
     }
 
@@ -553,7 +555,9 @@ mod tests {
     fn run(identity: Identity, answer: Option<&Answer>) -> (Evaluation, Vec<(Vec<u64>, String)>) {
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
         let mut evaluation = Evaluation::start(identity, &mut recorder);
-        if let (Some(answer), Some((record_type, name))) = (answer, evaluation.question()) {
+        if let (Some(answer), Some((record_type, name))) =
+            (answer, evaluation.questions().first().copied())
+        {
             let name = name.to_owned();
             evaluation.answer(record_type, &name, &Lookup::Answer(answer), &mut recorder);
         }
@@ -596,7 +600,7 @@ mod tests {
             outcome(&helo),
             (SpfOutcome::None, &SpfReason::NoValidDomain)
         );
-        assert!(helo.question().is_none());
+        assert!(helo.questions().first().copied().is_none());
         let invalid = event(&events, &[1, 1, 1]).unwrap();
         let cites = r#""rule":"single_label"},"cite":["RFC 7208 §4.3","RFC 7208 §2.3"]"#;
         assert!(invalid.contains(cites), "{invalid}");
@@ -611,7 +615,7 @@ mod tests {
             outcome(&mail),
             (SpfOutcome::None, &SpfReason::NoValidDomain)
         );
-        assert!(mail.question().is_none());
+        assert!(mail.questions().first().copied().is_none());
         assert!(event(&events, &[2, 1, 2]).is_none());
         let invalid = event(&events, &[2, 1, 1]).unwrap();
         assert!(invalid.contains(r#""rule":"single_label"},"cite":["RFC 7208 §4.3"]"#));
@@ -627,7 +631,7 @@ mod tests {
         // A multi-label <domain> asks for its TXT records instead, in lookup form (§4.4).
         let (valid, events) = run(identity(SpfIdentity::MailFrom, "user", "café.Test"), None);
         assert_eq!(
-            valid.question(),
+            valid.questions().first().copied(),
             Some((QuestionType::Txt, "xn--caf-dma.Test"))
         );
         assert!(valid.result().is_none() && events.len() == 1);
@@ -929,7 +933,7 @@ mod tests {
         let (evaluation, events) =
             from_client("192.0.2.9", &["v=spf1 redirect=other.void.test -all"]);
         assert_eq!(matched(&evaluation).0, SpfOutcome::Fail);
-        assert!(evaluation.question().is_none());
+        assert!(evaluation.questions().first().copied().is_none());
         let redirect = event(&events, &[2, 1, 5]).unwrap();
         assert!(redirect.contains(r#""name":"redirect","lookups":0,"void_lookups":0},"cite":["RFC 7208 §6.1","RFC 7208 §5.1"]"#), "{redirect}");
     }
@@ -1002,7 +1006,7 @@ mod tests {
             &Lookup::Answer(&txt),
             &mut recorder,
         );
-        while let Some((record_type, name)) = evaluation.question() {
+        while let Some((record_type, name)) = evaluation.questions().first().copied() {
             let (record_type, name) = (record_type, name.to_owned());
             let found = answer_for(answers, &name);
             let Some(answer) = found else { break };
@@ -1127,7 +1131,10 @@ mod tests {
             &Lookup::Answer(&txt),
             &mut recorder,
         );
-        assert_eq!(evaluation.question(), Some((QuestionType::A, "void.test")));
+        assert_eq!(
+            evaluation.questions().first().copied(),
+            Some((QuestionType::A, "void.test"))
+        );
     }
 
     /// RFC 7208 §4.6.4 and §5.7, SPF-006: void lookups and their limit, a
@@ -1270,8 +1277,52 @@ mod tests {
             &mut recorder,
         );
         assert_eq!(
-            evaluation.question(),
+            evaluation.questions().first().copied(),
             Some((QuestionType::A, "%{l}.void.test"))
         );
+    }
+
+    /// An MX record.
+    fn mx(preference: u16, exchange: &str) -> Record {
+        Record::Mx {
+            preference,
+            exchange: exchange.as_bytes().to_vec(),
+        }
+    }
+
+    /// RFC 7208 §4.6.4 and §5.4, SPF-006: more than 10 MX records give
+    /// permerror before any address question, and no MX records give no
+    /// implicit MX (STEP-085, SPR-090, SPR-091).
+    #[test]
+    fn step_085_spr_090_and_091_the_mx_answer() {
+        let mut many = Vec::new();
+        for index in 0..11 {
+            many.push(mx(10, &format!("m{index}.void.test")));
+        }
+        let answers = [("void.test", Answer::Records(many))];
+        let (evaluation, events) = walk("user", &["v=spf1 mx -all"], &answers);
+        let term = Position {
+            path: vec![2, 1, 5],
+        };
+        assert_eq!(
+            outcome(&evaluation),
+            (SpfOutcome::Permerror, &SpfReason::MxLimit { term })
+        );
+        let limit = event(&events, &[2, 1, 5, 3]).unwrap();
+        assert!(limit.contains(r#""code":"spf.limit.mx","outcome":"permerror","params":{"term":[2,1,5],"count":11}"#), "{limit}");
+        assert!(event(&events, &[2, 1, 5, 4]).is_none());
+        let none = [("void.test", Answer::NoRecords)];
+        let (evaluation, events) = walk("user", &["v=spf1 mx -all"], &none);
+        assert_eq!(matched(&evaluation), (SpfOutcome::Fail, vec![2, 1, 6]));
+        assert!(
+            event(&events, &[2, 1, 5])
+                .unwrap()
+                .contains(r#""void_lookups":1"#)
+        );
+        assert!(event(&events, &[2, 1, 5, 3]).is_none());
+        // No implicit MX: no address question for void.test (RFC 7208 §5.4).
+        for (_, text) in &events {
+            assert!(!text.contains(r#""code":"dns.a""#), "{text}");
+        }
     }
 }
