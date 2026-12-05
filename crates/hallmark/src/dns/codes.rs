@@ -1,0 +1,249 @@
+//! The codes of the `dns` area, and the step that records one lookup: the
+//! question and the answer as the resolver gave it (TRC-008,
+//! [ADR 0061](https://github.com/photom/hallmark/blob/main/docs/adr/0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md)).
+
+#![cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the SPF evaluation comes in a later change")
+)]
+
+use super::{Answer, QuestionType, Record};
+use crate::trace::recorder::{Code, Recorder};
+use crate::trace::writer::Step;
+use crate::{Data, EventKind, Limit, Parties, Value};
+
+/// The codes of the `dns` area, one for each question type
+/// ([Trace codes](https://github.com/photom/hallmark/blob/main/docs/reference/trace-codes.md#dns)).
+pub(crate) struct DnsCode(QuestionType);
+
+impl Code for DnsCode {
+    fn text(&self) -> &'static str {
+        match self.0 {
+            QuestionType::Txt => "dns.txt",
+            QuestionType::A => "dns.a",
+            QuestionType::Aaaa => "dns.aaaa",
+            QuestionType::Mx => "dns.mx",
+            QuestionType::Ptr => "dns.ptr",
+        }
+    }
+}
+
+/// What the check took for one question: the resolver's answer, or a
+/// temporary failure because the answer went over a limit, such as
+/// `answer_size` (GEN-005, SAF-004).
+pub(crate) enum Lookup<'a> {
+    /// The answer as the resolver gave it.
+    Answer(&'a Answer),
+    /// The answer went over the limit.
+    Limited(Limit),
+}
+
+/// The parties of a value that a DNS publisher controls (TRC-013).
+const FROM_DNS: Parties = Parties {
+    caller: false,
+    dns: true,
+    sender: false,
+};
+
+/// Records the lookup of `name` for `record_type` at `position`, under the
+/// step that read the answer. `name` carries the parties of the value it was
+/// built from. The step never holds the question's identifier (DNS-007).
+pub(crate) fn record_lookup(
+    recorder: &mut Recorder,
+    position: &[u64],
+    record_type: QuestionType,
+    name: &Data,
+    lookup: &Lookup<'_>,
+    decided: bool,
+) {
+    if !recorder.records() || !decided || decided {
+        return;
+    }
+    let mut params = vec![("name", Value::Data(name.clone()))];
+    let outcome = match lookup {
+        Lookup::Answer(Answer::Records(records)) => {
+            records_params(record_type, records, &mut params);
+            "records"
+        }
+        Lookup::Answer(Answer::NameNotFound) => "nxdomain",
+        Lookup::Answer(Answer::NoRecords) => "nodata",
+        Lookup::Answer(Answer::TemporaryFailure(description)) => {
+            if let Some(bytes) = description {
+                params.push(("description", dns_data(bytes)));
+            }
+            "tempfail"
+        }
+        Lookup::Limited(limit) => {
+            params.push(("limit", Value::Keyword(limit.name().to_owned())));
+            "tempfail"
+        }
+    };
+    let step = Step {
+        position,
+        kind: EventKind::Fact,
+        code: &DnsCode(record_type),
+        outcome: Some(outcome),
+        params: &params,
+        cite: &[],
+        decided,
+    };
+    recorder.record(&step);
+}
+
+/// Adds the records of an answer: `preferences` and `exchanges` for MX, whose
+/// n-th items form the n-th record, and `records` for the other types, each
+/// TXT record as its strings, not joined (DNS-006).
+fn records_params(
+    record_type: QuestionType,
+    records: &[Record],
+    params: &mut Vec<(&'static str, Value)>,
+) {
+    let mut values = Vec::with_capacity(records.len());
+    let mut preferences = Vec::new();
+    for record in records {
+        match record {
+            Record::Txt(strings) => {
+                let mut parts = Vec::with_capacity(strings.len());
+                for string in strings {
+                    parts.push(dns_data(string));
+                }
+                values.push(Value::List(parts));
+            }
+            Record::A(address) => values.push(Value::Address((*address).into())),
+            Record::Aaaa(address) => values.push(Value::Address((*address).into())),
+            Record::Mx {
+                preference,
+                exchange,
+            } => {
+                preferences.push(Value::Count(u64::from(*preference)));
+                values.push(dns_data(exchange));
+            }
+            Record::Ptr(target) => values.push(dns_data(target)),
+        }
+    }
+    if record_type == QuestionType::Mx {
+        params.push(("preferences", Value::List(preferences)));
+        params.push(("exchanges", Value::List(values)));
+    } else {
+        params.push(("records", Value::List(values)));
+    }
+}
+
+/// Bytes that a DNS publisher controls, as a data value.
+fn dns_data(bytes: &[u8]) -> Value {
+    Value::Data(Data {
+        bytes: bytes.to_vec(),
+        from: FROM_DNS,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Lookup, record_lookup};
+    use crate::dns::{Answer, Question, QuestionId, QuestionType, Record};
+    use crate::trace::recorder::Recorder;
+    use crate::{Data, DocumentLimits, Level, Limit, Parties, Snapshot, SnapshotResolver};
+
+    /// A name asked, from the sender.
+    fn name(text: &str) -> Data {
+        let sender = Parties {
+            caller: false,
+            dns: false,
+            sender: true,
+        };
+        Data {
+            bytes: text.as_bytes().to_vec(),
+            from: sender,
+        }
+    }
+
+    /// An MX record.
+    fn mx(preference: u16, exchange: &str) -> Record {
+        Record::Mx {
+            preference,
+            exchange: exchange.as_bytes().to_vec(),
+        }
+    }
+
+    /// The whole trace of `recorder` once it finishes.
+    fn finished(mut recorder: Recorder) -> Vec<u8> {
+        recorder.finish();
+        let mut trace = Vec::new();
+        let mut buffer = [0_u8; 512];
+        loop {
+            let length = recorder.read(&mut buffer);
+            if length == 0 {
+                return trace;
+            }
+            trace.extend_from_slice(&buffer[..length]);
+        }
+    }
+
+    /// TRC-008, DNS-004, DNS-006 and DNS-009: each answer reads back from a
+    /// snapshot of the trace, and a limit shows in its step (RES-048).
+    #[test]
+    fn res_048_lookup_steps_give_back_each_answer() {
+        let answers = [
+            (
+                QuestionType::Txt,
+                "void.test",
+                Answer::Records(vec![Record::Txt(vec![b"v=spf1 ".to_vec(), b"-all".to_vec()])]),
+            ),
+            (
+                QuestionType::A,
+                "a.void.test",
+                Answer::Records(vec![Record::A("192.0.2.1".parse().unwrap())]),
+            ),
+            (
+                QuestionType::Aaaa,
+                "a.void.test",
+                Answer::Records(vec![Record::Aaaa("2001:db8::1".parse().unwrap())]),
+            ),
+            (
+                QuestionType::Mx,
+                "void.test",
+                Answer::Records(vec![mx(10, "mx1.void.test"), mx(20, "mx2.void.test")]),
+            ),
+            (
+                QuestionType::Ptr,
+                "1.2.0.192.in-addr.arpa",
+                Answer::Records(vec![Record::Ptr(b"a.void.test".to_vec())]),
+            ),
+            (QuestionType::Txt, "none.void.test", Answer::NameNotFound),
+            (QuestionType::A, "void.test", Answer::NoRecords),
+            (
+                QuestionType::Txt,
+                "fail.void.test",
+                Answer::TemporaryFailure(Some(b"SERVFAIL from 192.0.2.53".to_vec())),
+            ),
+        ];
+        let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
+        for (index, (record_type, asked, answer)) in answers.iter().enumerate() {
+            let position = [2, 1, index as u64 + 1];
+            let lookup = Lookup::Answer(answer);
+            record_lookup(&mut recorder, &position, *record_type, &name(asked), &lookup, true);
+        }
+        let trace = finished(recorder);
+        assert!(!String::from_utf8_lossy(&trace).contains("\"id\""));
+        let snapshot = Snapshot::from_trace(&trace, &DocumentLimits::default()).unwrap();
+        let resolver = SnapshotResolver::new(snapshot);
+        for (record_type, asked, answer) in answers {
+            let question = Question {
+                id: QuestionId::of(1),
+                record_type,
+                name: asked.as_bytes().to_vec(),
+            };
+            assert_eq!(resolver.answer(&question), answer, "{asked}");
+        }
+        let mut limited = Recorder::new(Level::Full, None, 1 << 20);
+        let lookup = Lookup::Limited(Limit::AnswerSize);
+        let big = name("big.void.test");
+        record_lookup(&mut limited, &[2, 1, 2], QuestionType::Txt, &big, &lookup, true);
+        let text = String::from_utf8(finished(limited)).unwrap();
+        let expected = concat!(
+            r#""code":"dns.txt","outcome":"tempfail","params":{"name":"#,
+            r#"{"text":"big.void.test","from":["sender"]},"limit":"answer_size"}}"#,
+        );
+        assert!(text.contains(expected), "{text}");
+    }
+}
