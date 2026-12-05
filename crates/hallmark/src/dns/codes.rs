@@ -56,7 +56,7 @@ pub(crate) fn record_lookup(
     lookup: &Lookup<'_>,
     decided: bool,
 ) {
-    if !recorder.records() || !decided || decided {
+    if !recorder.records() {
         return;
     }
     let mut params = vec![("name", Value::Data(name.clone()))];
@@ -187,7 +187,10 @@ mod tests {
             (
                 QuestionType::Txt,
                 "void.test",
-                Answer::Records(vec![Record::Txt(vec![b"v=spf1 ".to_vec(), b"-all".to_vec()])]),
+                Answer::Records(vec![Record::Txt(vec![
+                    b"v=spf1 ".to_vec(),
+                    b"-all".to_vec(),
+                ])]),
             ),
             (
                 QuestionType::A,
@@ -221,7 +224,14 @@ mod tests {
         for (index, (record_type, asked, answer)) in answers.iter().enumerate() {
             let position = [2, 1, index as u64 + 1];
             let lookup = Lookup::Answer(answer);
-            record_lookup(&mut recorder, &position, *record_type, &name(asked), &lookup, true);
+            record_lookup(
+                &mut recorder,
+                &position,
+                *record_type,
+                &name(asked),
+                &lookup,
+                true,
+            );
         }
         let trace = finished(recorder);
         assert!(!String::from_utf8_lossy(&trace).contains("\"id\""));
@@ -238,7 +248,14 @@ mod tests {
         let mut limited = Recorder::new(Level::Full, None, 1 << 20);
         let lookup = Lookup::Limited(Limit::AnswerSize);
         let big = name("big.void.test");
-        record_lookup(&mut limited, &[2, 1, 2], QuestionType::Txt, &big, &lookup, true);
+        record_lookup(
+            &mut limited,
+            &[2, 1, 2],
+            QuestionType::Txt,
+            &big,
+            &lookup,
+            true,
+        );
         let text = String::from_utf8(finished(limited)).unwrap();
         let expected = concat!(
             r#""code":"dns.txt","outcome":"tempfail","params":{"name":"#,
