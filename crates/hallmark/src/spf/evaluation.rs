@@ -1138,11 +1138,13 @@ mod tests {
             outcome(&evaluation),
             (SpfOutcome::Permerror, &SpfReason::VoidLookupLimit { term })
         );
-        assert!(
-            event(&events, &[2, 1, 6])
-                .unwrap()
-                .contains(r#""void_lookups":2"#)
-        );
+        for (term, count) in [(5_u64, 1), (6, 2), (7, 3)] {
+            let step = event(&events, &[2, 1, term]).unwrap();
+            assert!(
+                step.contains(&format!(r#""void_lookups":{count}"#)),
+                "{step}"
+            );
+        }
         let limit = event(&events, &[2, 1, 7, 3]).unwrap();
         assert!(
             limit

@@ -23,13 +23,15 @@ const LIMITS: &str = "RFC 7208 §4.6.4";
 
 /// A term that waits for the answer to its question.
 pub(super) struct Pending {
-    /// The question, by type and name in lookup form.
+    /// The type of the question.
     pub(super) record_type: QuestionType,
+    /// The name asked, in lookup form without a final dot.
     pub(super) name: String,
-    /// The name as the trace gives it, with its parties.
+    /// The name as the trace gives it, after the cut, with its parties.
     asked: Data,
-    /// The term's position, and its directive in the record.
+    /// The term's position in the trace.
     position: Vec<u64>,
+    /// The term's directive in the record.
     directive: usize,
 }
 
@@ -246,8 +248,6 @@ impl Evaluation {
         let Some(found) = terms.record.directives.get(pending.directive) else {
             return self.run_terms(terms, recorder);
         };
-        let (mechanism, qualifier) = (found.mechanism.clone(), found.qualifier);
-        let text = range(&terms.text, &found.term).to_vec();
         let position = pending.position.as_slice();
         let child = [position, &[2]].concat();
         let term = Position {
@@ -274,7 +274,7 @@ impl Evaluation {
         let (outcome, end) = match kind {
             Kind::Found => (
                 "match",
-                Some((outcome_of(qualifier), SpfReason::Matched { term })),
+                Some((outcome_of(found.qualifier), SpfReason::Matched { term })),
             ),
             Kind::Void if over => (
                 "permerror",
@@ -284,21 +284,23 @@ impl Evaluation {
             Kind::Failed(description, limit) => {
                 let reason = SpfReason::TemporaryFailure {
                     record_type: pending.record_type,
-                    name: pending.asked.bytes,
+                    name: pending.name.into_bytes(),
                     description,
                     limit,
                 };
                 ("temperror", Some((SpfOutcome::Temperror, reason)))
             }
         };
+        let text = range(&terms.text, &found.term);
+        let counters = self.counters;
         record_term(
             recorder,
             position,
-            &text,
-            &mechanism,
-            qualifier,
+            text,
+            &found.mechanism,
+            found.qualifier,
             outcome,
-            self.counters,
+            counters,
         );
         match end {
             Some((outcome, reason)) => self.end(outcome, reason, recorder),
