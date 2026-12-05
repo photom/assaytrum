@@ -390,19 +390,28 @@ fn record_step(recorder: &mut Recorder, position: &[u64], text: &[u8], spf: bool
 fn parse_cites(rule: Rule) -> &'static [&'static str] {
     match rule {
         Rule::UsAscii => &["RFC 7208 §4.6", "RFC 7208 §3.1"],
-        Rule::MacroExpand
-        | Rule::MacroLetter
-        | Rule::Transformers
-        | Rule::MacroLiteral
-        | Rule::DomainEnd
-        | Rule::Toplabel => &[
+        // The macro rules: §7.1 gives the grammar, §7.2 the letters allowed
+        // where, and §7.3 the transformers.
+        Rule::MacroExpand | Rule::MacroLetter | Rule::Transformers => &[
             "RFC 7208 §4.6",
             "RFC 7208 §7.1",
             "RFC 7208 §7.2",
             "RFC 7208 §7.3",
         ],
+        // The rest of the domain-spec grammar of §7.1.
+        Rule::MacroLiteral | Rule::DomainEnd | Rule::Toplabel => {
+            &["RFC 7208 §4.6", "RFC 7208 §7.1"]
+        }
         Rule::Redirect | Rule::Exp => &["RFC 7208 §4.6", "RFC 7208 §6"],
-        _ => &["RFC 7208 §4.6"],
+        Rule::Terms
+        | Rule::Mechanism
+        | Rule::Name
+        | Rule::Form(_)
+        | Rule::Qnum
+        | Rule::Ip4Network
+        | Rule::Ip6Network
+        | Rule::Ip4Cidr
+        | Rule::Ip6Cidr => &["RFC 7208 §4.6"],
     }
 }
 
@@ -731,7 +740,15 @@ mod tests {
             parse.contains(r#""params":{"rule":"mechanism","offset":12},"cite":["RFC 7208 §4.6"]"#)
         );
         assert!(event(&events, &[2, 1, 5]).is_none());
-        let events = run_txt(&["v=spf1 a:café.void.test -all"]);
+        let answer = txt(&["v=spf1 a:café.void.test -all"]);
+        let (evaluation, events) = run(
+            identity(SpfIdentity::MailFrom, "user", "void.test"),
+            Some(&answer),
+        );
+        let SpfReason::Syntax(error) = outcome(&evaluation).1 else {
+            panic!("{:?}", evaluation.result());
+        };
+        assert_eq!((error.rule.as_str(), error.offset), ("US-ASCII", 12));
         let parse = event(&events, &[2, 1, 4]).unwrap();
         let expected = r#""rule":"US-ASCII","offset":12},"cite":["RFC 7208 §4.6","RFC 7208 §3.1"]"#;
         assert!(parse.contains(expected), "{parse}");
