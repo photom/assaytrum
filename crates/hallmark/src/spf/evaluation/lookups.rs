@@ -1,6 +1,6 @@
 //! The mechanisms that ask DNS questions (RFC 7208 §5): the target name of a
 //! term, its question and its answer, and the limits of §4.6.4: `exists`,
-//! `a` and the MX answer of `mx`, which `exchanges` reads.
+//! `a` and the MX answer of `mx`, whose exchanges `exchanges` runs.
 //! `include`, `ptr` and `%{p}` come in the next changes.
 
 use super::terms::{Terms, in_ip4, in_ip6, outcome_of, range, record_term};
@@ -37,6 +37,16 @@ pub(super) struct Pending {
     pub(super) directive: usize,
     /// What makes the term match.
     test: Test,
+}
+
+impl Pending {
+    /// The CIDR lengths of an `a` or `mx` term, 32 and 128 for `exists`.
+    pub(super) fn lengths(&self) -> (u8, u8) {
+        match self.test {
+            Test::Exists => (32, 128),
+            Test::Address { ip4, ip6 } | Test::Mx { ip4, ip6 } => (ip4, ip6),
+        }
+    }
 }
 
 /// What makes a term match its answer (RFC 7208 §5.3, §5.7).

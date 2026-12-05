@@ -17,6 +17,7 @@ use crate::idna::lookup::NoLookupForm;
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
 use crate::{Data, Domain, EventKind, ParseError, Position, Value};
+use exchanges::Exchanges;
 use lookups::Pending;
 use std::net::IpAddr;
 use terms::{Counters, Terms};
@@ -88,6 +89,8 @@ enum State {
     ),
     /// A term waits for the answer to its question.
     Waiting(Terms, Pending),
+    /// An `mx` term waits for the addresses of its exchanges.
+    Exchanges(Terms, Exchanges),
     /// The evaluation is taking an answer. No caller sees this state.
     Running,
     /// The result.
@@ -140,11 +143,12 @@ impl Evaluation {
     }
 
     /// The questions the evaluation waits for, by type and name. The
-    /// exchanges of an `mx` term will wait together (RFC 7208 §5.4).
+    /// exchanges of an `mx` term wait together (RFC 7208 §5.4).
     pub(crate) fn questions(&self) -> Vec<(QuestionType, &str)> {
         match &self.state {
             State::Lookup(name) => vec![(QuestionType::Txt, name.as_str())],
             State::Waiting(_, pending) => vec![(pending.record_type, pending.name.as_str())],
+            State::Exchanges(_, exchanges) => exchanges.questions(),
             State::Terms(_) | State::Running | State::Done(_) => Vec::new(),
         }
     }
@@ -153,7 +157,11 @@ impl Evaluation {
     pub(crate) fn result(&self) -> Option<&SpfResult> {
         match &self.state {
             State::Done(result) => Some(result),
-            State::Lookup(_) | State::Terms(_) | State::Waiting(..) | State::Running => None,
+            State::Lookup(_)
+            | State::Terms(_)
+            | State::Waiting(..)
+            | State::Exchanges(..)
+            | State::Running => None,
         }
     }
 
@@ -173,6 +181,7 @@ impl Evaluation {
             State::Waiting(_, pending) => {
                 record_type == pending.record_type && pending.name.eq_ignore_ascii_case(name)
             }
+            State::Exchanges(_, exchanges) => exchanges.waits_for(record_type, name),
             State::Terms(_) | State::Running | State::Done(_) => false,
         };
         if !waits {
@@ -181,6 +190,9 @@ impl Evaluation {
         match core::mem::replace(&mut self.state, State::Running) {
             State::Lookup(asked) => self.answer_record(&asked, lookup, recorder),
             State::Waiting(terms, pending) => self.answer_lookup(terms, pending, lookup, recorder),
+            State::Exchanges(terms, exchanges) => {
+                self.answer_exchange(terms, exchanges, name, lookup, recorder);
+            }
             other => self.state = other,
         }
     }
@@ -985,7 +997,7 @@ mod tests {
         records: &[&str],
         answers: &[(&str, Answer)],
     ) -> (Evaluation, Vec<(Vec<u64>, String)>) {
-        walk_from("192.0.2.3", local, records, answers)
+        walk_from("192.0.2.3", local, records, answers, false)
     }
 
     /// [`walk`] from the client `client`.
@@ -994,6 +1006,7 @@ mod tests {
         local: &str,
         records: &[&str],
         answers: &[(&str, Answer)],
+        reverse: bool,
     ) -> (Evaluation, Vec<(Vec<u64>, String)>) {
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
         let mut mail = identity(SpfIdentity::MailFrom, local, "void.test");
@@ -1006,7 +1019,16 @@ mod tests {
             &Lookup::Answer(&txt),
             &mut recorder,
         );
-        while let Some((record_type, name)) = evaluation.questions().first().copied() {
+        loop {
+            let questions = evaluation.questions();
+            let next = if reverse {
+                questions.last()
+            } else {
+                questions.first()
+            };
+            let Some(&(record_type, name)) = next else {
+                break;
+            };
             let (record_type, name) = (record_type, name.to_owned());
             let found = answer_for(answers, &name);
             let Some(answer) = found else { break };
@@ -1237,8 +1259,13 @@ mod tests {
     fn spr_038_a_with_an_ipv6_length() {
         let aaaa = Answer::Records(vec![Record::Aaaa("2001:db8::ffff".parse().unwrap())]);
         let answers = [("void.test", aaaa)];
-        let (evaluation, events) =
-            walk_from("2001:db8::1", "user", &["v=spf1 a//64 -all"], &answers);
+        let (evaluation, events) = walk_from(
+            "2001:db8::1",
+            "user",
+            &["v=spf1 a//64 -all"],
+            &answers,
+            false,
+        );
         assert_eq!(matched(&evaluation), (SpfOutcome::Pass, vec![2, 1, 5]));
         let target = event(&events, &[2, 1, 5, 1]).unwrap();
         assert!(target.contains(r#""spec":{"text":"void.test","from":["sender"]},"name":{"text":"void.test","from":["sender"]}"#), "{target}");
@@ -1251,8 +1278,13 @@ mod tests {
             "void.test",
             Answer::Records(vec![Record::Aaaa("2001:db9::1".parse().unwrap())]),
         )];
-        let (evaluation, events) =
-            walk_from("2001:db8::1", "user", &["v=spf1 a//64 -all"], &outside);
+        let (evaluation, events) = walk_from(
+            "2001:db8::1",
+            "user",
+            &["v=spf1 a//64 -all"],
+            &outside,
+            false,
+        );
         assert_eq!(matched(&evaluation), (SpfOutcome::Fail, vec![2, 1, 6]));
         assert!(
             event(&events, &[2, 1, 5])
@@ -1323,6 +1355,91 @@ mod tests {
         // No implicit MX: no address question for void.test (RFC 7208 §5.4).
         for (_, text) in &events {
             assert!(!text.contains(r#""code":"dns.a""#), "{text}");
+        }
+    }
+
+    /// The events of `events` sorted by position.
+    fn sorted(mut events: Vec<(Vec<u64>, String)>) -> Vec<(Vec<u64>, String)> {
+        events.sort();
+        events
+    }
+
+    /// RFC 7208 §5.4, REC-017, TRC-012: `mx` asks for the addresses of each
+    /// exchange in the order of the MX answer, and gives the same result and
+    /// trace whatever order the answers come in (STEP-084).
+    #[test]
+    fn step_084_mx_asks_for_each_exchange() {
+        let answers = [
+            (
+                "void.test",
+                Answer::Records(vec![mx(20, "b.void.test"), mx(10, "a.void.test")]),
+            ),
+            ("b.void.test", Answer::NoRecords),
+            (
+                "a.void.test",
+                Answer::Records(vec![Record::A("192.0.2.1".parse().unwrap())]),
+            ),
+        ];
+        let (evaluation, events) =
+            walk_from("192.0.2.1", "user", &["v=spf1 mx -all"], &answers, false);
+        assert_eq!(matched(&evaluation), (SpfOutcome::Pass, vec![2, 1, 5]));
+        assert!(
+            event(&events, &[2, 1, 5, 1])
+                .unwrap()
+                .contains(r#""name":{"text":"void.test""#)
+        );
+        let mx_step = event(&events, &[2, 1, 5, 2]).unwrap();
+        assert!(mx_step.contains(r#""preferences":[20,10],"exchanges":[{"text":"b.void.test","from":["dns"]},{"text":"a.void.test","from":["dns"]}]"#), "{mx_step}");
+        assert!(
+            event(&events, &[2, 1, 5, 3])
+                .unwrap()
+                .contains(r#""name":{"text":"b.void.test""#)
+        );
+        assert!(
+            event(&events, &[2, 1, 5, 4])
+                .unwrap()
+                .contains(r#""name":{"text":"a.void.test""#)
+        );
+        let (reversed, other) = walk_from("192.0.2.1", "user", &["v=spf1 mx -all"], &answers, true);
+        assert_eq!(matched(&reversed), (SpfOutcome::Pass, vec![2, 1, 5]));
+        assert_eq!(sorted(other), sorted(events));
+    }
+
+    /// RFC 7208 §5 and §5.4, TRC-012: the exchanges decide in the order of
+    /// the MX answer, whatever order their answers come in (SPR-096).
+    #[test]
+    fn spr_096_exchanges_decide_in_order() {
+        let mx_answer = Answer::Records(vec![mx(10, "a.void.test"), mx(20, "b.void.test")]);
+        let found = Answer::Records(vec![Record::A("192.0.2.3".parse().unwrap())]);
+        let failure = Answer::TemporaryFailure(None);
+        let first_fails = [
+            ("void.test", mx_answer.clone()),
+            ("a.void.test", failure.clone()),
+            ("b.void.test", found.clone()),
+        ];
+        let first_matches = [
+            ("void.test", mx_answer),
+            ("a.void.test", found),
+            ("b.void.test", failure),
+        ];
+        for reverse in [false, true] {
+            let (evaluation, _) = walk_from(
+                "192.0.2.3",
+                "user",
+                &["v=spf1 mx -all"],
+                &first_fails,
+                reverse,
+            );
+            assert_eq!(outcome(&evaluation).0, SpfOutcome::Temperror, "{reverse}");
+            let (evaluation, events) = walk_from(
+                "192.0.2.3",
+                "user",
+                &["v=spf1 mx -all"],
+                &first_matches,
+                reverse,
+            );
+            assert_eq!(matched(&evaluation).0, SpfOutcome::Pass, "{reverse}");
+            assert!(event(&events, &[2, 1, 5, 4]).is_none(), "{reverse}");
         }
     }
 }

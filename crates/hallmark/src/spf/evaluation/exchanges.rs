@@ -1,21 +1,100 @@
 //! The exchanges of an `mx` term (RFC 7208 §5.4): the MX answer, the limit
-//! of 10 MX records (§4.6.4), and the names of the exchanges. Their address
-//! questions come in the next change.
+//! of 10 MX records (§4.6.4), and the address question of each exchange.
+//! The questions go out together, and the term decides in the order of the
+//! MX answer. The answers wait until the term decides, so the result and the
+//! trace don't depend on the order in which they arrive (TRC-012).
 
 use super::lookups::Pending;
-use super::terms::{Terms, range, record_term};
+use super::terms::{Terms, in_ip4, in_ip6, outcome_of, range, record_term};
 use super::{Evaluation, State, step};
 use crate::dns::codes::{Lookup, record_lookup};
-use crate::dns::{QuestionType, Record};
+use crate::dns::{Answer, QuestionType, Record};
 use crate::spf::codes::SpfCode;
 use crate::spf::macros;
 use crate::spf::{SpfOutcome, SpfReason};
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
-use crate::{Position, Value};
+use crate::{Data, Limit, Parties, Position, Value};
+use std::net::IpAddr;
 
 /// The most MX records an `mx` term reads (RFC 7208 §4.6.4).
 const MX_LIMIT: usize = 10;
+
+/// The parties of an exchange name, which a DNS publisher controls (TRC-013).
+const FROM_DNS: Parties = Parties {
+    caller: false,
+    dns: true,
+    sender: false,
+};
+
+/// An `mx` term that waits for the addresses of its exchanges.
+pub(super) struct Exchanges {
+    /// A for an IPv4 client, AAAA for an IPv6 one (RFC 7208 §5).
+    pub(super) record_type: QuestionType,
+    /// The exchanges, by their place in the MX answer.
+    names: Vec<Exchange>,
+    /// The term's position in the trace, and its directive in the record.
+    position: Vec<u64>,
+    directive: usize,
+    /// The CIDR lengths of the term.
+    ip4: u8,
+    ip6: u8,
+}
+
+/// One exchange of the MX answer.
+struct Exchange {
+    /// The record's place in the MX answer, from 0, which gives the position
+    /// of its address step.
+    index: u64,
+    /// The name to ask, in lookup form without a final dot.
+    name: String,
+    /// The answer, once it came.
+    answer: Option<Stored>,
+}
+
+/// An answer that an exchange holds until the term decides.
+enum Stored {
+    /// The resolver's answer.
+    Answer(Answer),
+    /// A temporary failure because the answer went over a limit.
+    Limited(Limit),
+}
+
+/// What an exchange's answer means for the term.
+enum Outcome {
+    /// An address in the client's network.
+    Match,
+    /// No address in the network, or none at all.
+    Miss,
+    /// A temporary failure, with the resolver's description or the limit.
+    Failed(Option<Vec<u8>>, Option<Limit>),
+}
+
+impl Exchanges {
+    /// The questions the term still waits for.
+    pub(super) fn questions(&self) -> Vec<(QuestionType, &str)> {
+        let mut questions = Vec::new();
+        for exchange in &self.names {
+            if exchange.answer.is_none() {
+                questions.push((self.record_type, exchange.name.as_str()));
+            }
+        }
+        questions
+    }
+
+    /// Whether the term waits for this question.
+    pub(super) fn waits_for(&self, record_type: QuestionType, name: &str) -> bool {
+        if record_type != self.record_type {
+            return false;
+        }
+        for exchange in &self.names {
+            if exchange.answer.is_none() && exchange.name.eq_ignore_ascii_case(name) {
+                return true;
+            }
+        }
+        false
+    }
+}
 
 impl Evaluation {
     /// Takes the MX answer of an `mx` term that holds records: more than 10
@@ -30,14 +109,23 @@ impl Evaluation {
         records: &[Record],
         recorder: &mut Recorder,
     ) {
+        let (ip4, ip6) = pending.lengths();
         let position = pending.position;
         let child = [position.as_slice(), &[2]].concat();
         let mut count = 0;
-        let mut names = 0;
-        for record in records {
-            if let Record::Mx { exchange, .. } = record {
-                count += 1;
-                names += usize::from(lookup_form(exchange).is_some());
+        let mut names = Vec::new();
+        for (index, record) in records.iter().enumerate() {
+            let Record::Mx { exchange, .. } = record else {
+                continue;
+            };
+            count += 1;
+            if let Some(name) = lookup_name(exchange) {
+                let index = crate::trace::wide(index);
+                names.push(Exchange {
+                    index,
+                    name,
+                    answer: None,
+                });
             }
         }
         let over = count > MX_LIMIT;
@@ -67,12 +155,91 @@ impl Evaluation {
             self.record_mx_term(&terms, pending.directive, &position, "permerror", recorder);
             return self.end(SpfOutcome::Permerror, SpfReason::MxLimit { term }, recorder);
         }
-        if names == 0 {
+        if names.is_empty() {
             self.record_mx_term(&terms, pending.directive, &position, "no_match", recorder);
             return self.run_terms(terms, recorder);
         }
-        // The address questions of the exchanges come in the next change.
+        let record_type = match self.subject.client.to_canonical() {
+            IpAddr::V4(_) => QuestionType::A,
+            IpAddr::V6(_) => QuestionType::Aaaa,
+        };
+        let exchanges = Exchanges {
+            record_type,
+            names,
+            position,
+            directive: pending.directive,
+            ip4,
+            ip6,
+        };
+        let _ = exchanges;
         self.state = State::Terms(terms);
+    }
+
+    /// Takes the answer for an exchange, and decides the term once the
+    /// exchanges before the first that decides it have their answers.
+    pub(super) fn answer_exchange(
+        &mut self,
+        terms: Terms,
+        mut exchanges: Exchanges,
+        name: &str,
+        lookup: &Lookup<'_>,
+        recorder: &mut Recorder,
+    ) {
+        for exchange in &mut exchanges.names {
+            if exchange.answer.is_none() && exchange.name.eq_ignore_ascii_case(name) {
+                exchange.answer = Some(store(lookup));
+            }
+        }
+        let client = self.subject.client.to_canonical();
+        let mut decided = None;
+        let mut last = 0;
+        for (place, exchange) in exchanges.names.iter().enumerate() {
+            let Some(stored) = &exchange.answer else {
+                self.state = State::Exchanges(terms, exchanges);
+                return;
+            };
+            last = place;
+            let outcome = classify(stored, client, exchanges.ip4, exchanges.ip6);
+            if !matches!(outcome, Outcome::Miss) {
+                decided = Some(outcome);
+                break;
+            }
+        }
+        let position = exchanges.position.as_slice();
+        record_exchanges(&exchanges, last, decided.is_some(), recorder);
+        let term = Position {
+            path: position.to_vec(),
+        };
+        let directive = exchanges.directive;
+        let Some(found) = terms.record.directives.get(directive) else {
+            return self.run_terms(terms, recorder);
+        };
+        let qualifier = found.qualifier;
+        match decided {
+            None => {
+                self.record_mx_term(&terms, directive, position, "no_match", recorder);
+                self.run_terms(terms, recorder);
+            }
+            Some(Outcome::Match) => {
+                self.record_mx_term(&terms, directive, position, "match", recorder);
+                self.end(outcome_of(qualifier), SpfReason::Matched { term }, recorder);
+            }
+            Some(Outcome::Miss) => self.run_terms(terms, recorder),
+            Some(Outcome::Failed(description, limit)) => {
+                self.record_mx_term(&terms, directive, position, "temperror", recorder);
+                let name = match exchanges.names.get(last) {
+                    Some(exchange) => exchange.name.clone().into_bytes(),
+                    None => Vec::new(),
+                };
+                let reason = SpfReason::TemporaryFailure {
+                    record_type: exchanges.record_type,
+                    name,
+                    description,
+                    limit,
+                };
+                self.end(SpfOutcome::Temperror, reason, recorder);
+            }
+        }
     }
 
     /// Records the `spf.term` step of the `mx` term at `directive`.
@@ -101,6 +268,77 @@ impl Evaluation {
     }
 }
 
+/// Records the address steps of the exchanges up to the one at `last`, in
+/// the order of the MX answer. The one at `last` decided the term when
+/// `deciding` holds.
+fn record_exchanges(exchanges: &Exchanges, last: usize, deciding: bool, recorder: &mut Recorder) {
+    if !recorder.records() {
+        return;
+    }
+    let position = exchanges.position.as_slice();
+    for (place, exchange) in exchanges.names.iter().enumerate().take(last + 1) {
+        let Some(stored) = &exchange.answer else {
+            continue;
+        };
+        let child = [position, &[3 + exchange.index]].concat();
+        let asked = Data {
+            bytes: exchange.name.as_bytes().to_vec(),
+            from: FROM_DNS,
+        };
+        let lookup = stored.lookup();
+        let decided = deciding && place == last;
+        record_lookup(
+            recorder,
+            &child,
+            exchanges.record_type,
+            &asked,
+            &lookup,
+            decided,
+        );
+    }
+}
+
+impl Stored {
+    /// The answer as the trace records it.
+    fn lookup(&self) -> Lookup<'_> {
+        match self {
+            Stored::Answer(answer) => Lookup::Answer(answer),
+            Stored::Limited(limit) => Lookup::Limited(*limit),
+        }
+    }
+}
+
+/// The answer to keep until the term decides.
+fn store(lookup: &Lookup<'_>) -> Stored {
+    match lookup {
+        Lookup::Answer(answer) => Stored::Answer((*answer).clone()),
+        Lookup::Limited(limit) => Stored::Limited(*limit),
+    }
+}
+
+/// What an exchange's answer means for the term (RFC 7208 §5.4).
+fn classify(stored: &Stored, client: IpAddr, ip4: u8, ip6: u8) -> Outcome {
+    let records = match stored {
+        Stored::Answer(Answer::Records(records)) => records,
+        Stored::Answer(Answer::NameNotFound | Answer::NoRecords) => return Outcome::Miss,
+        Stored::Answer(Answer::TemporaryFailure(description)) => {
+            return Outcome::Failed(description.clone(), None);
+        }
+        Stored::Limited(limit) => return Outcome::Failed(None, Some(*limit)),
+    };
+    for record in records {
+        let inside = match record {
+            Record::A(address) => in_ip4(client, *address, ip4),
+            Record::Aaaa(address) => in_ip6(client, *address, ip6),
+            Record::Txt(_) | Record::Mx { .. } | Record::Ptr(_) => false,
+        };
+        if inside {
+            return Outcome::Match;
+        }
+    }
+    Outcome::Miss
+}
+
 /// The name of an exchange in lookup form without a final dot, or `None`
 /// when it has none: not ASCII, empty, over 253 characters, or with an empty
 /// label or one over 63 octets (ADS-004). A name from DNS is never cut, as
@@ -117,4 +355,10 @@ fn lookup_form(exchange: &[u8]) -> Option<&[u8]> {
         return None;
     }
     macros::target(name).ok()
+}
+
+/// The name to ask for an exchange, or `None` when it has no lookup form.
+fn lookup_name(exchange: &[u8]) -> Option<String> {
+    let name = lookup_form(exchange)?;
+    String::from_utf8(name.to_vec()).ok()
 }
