@@ -1,6 +1,7 @@
 //! The mechanisms that ask DNS questions (RFC 7208 §5): the target name of a
-//! term, its question and its answer, and the limits of §4.6.4: `exists`
-//! and `a`. `mx`, `include`, `ptr` and `%{p}` come in the next changes.
+//! term, its question and its answer, and the limits of §4.6.4: `exists`,
+//! `a` and the MX answer of `mx`, which `exchanges` reads.
+//! `include`, `ptr` and `%{p}` come in the next changes.
 
 use super::terms::{Terms, in_ip4, in_ip6, outcome_of, range, record_term};
 use super::{Evaluation, step};
@@ -13,6 +14,7 @@ use crate::spf::{SpfOutcome, SpfReason};
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
 use crate::{Data, Limit, Parties, Position, Value};
+use core::ops::Range;
 use std::net::IpAddr;
 
 /// The most terms that cause DNS lookups in one evaluation (RFC 7208 §4.6.4).
@@ -28,11 +30,11 @@ pub(super) struct Pending {
     /// The name asked, in lookup form without a final dot.
     pub(super) name: String,
     /// The name as the trace gives it, after the cut, with its parties.
-    asked: Data,
+    pub(super) asked: Data,
     /// The term's position in the trace.
-    position: Vec<u64>,
+    pub(super) position: Vec<u64>,
     /// The term's directive in the record.
-    directive: usize,
+    pub(super) directive: usize,
     /// What makes the term match.
     test: Test,
 }
@@ -44,6 +46,8 @@ enum Test {
     Exists,
     /// `a`: an address in the client's network, of these CIDR lengths.
     Address { ip4: u8, ip6: u8 },
+    /// `mx`: an address of an exchange in the client's network.
+    Mx { ip4: u8, ip6: u8 },
 }
 
 /// What the walk does after it starts a term that asks DNS questions.
@@ -81,16 +85,8 @@ impl Evaluation {
         let Some(found) = terms.record.directives.get(index) else {
             return Start::Next;
         };
-        let (written, test) = match &found.mechanism {
-            Mechanism::Exists(spec) => (Some(spec), Test::Exists),
-            Mechanism::A { domain, ip4, ip6 } => {
-                let test = Test::Address {
-                    ip4: *ip4,
-                    ip6: *ip6,
-                };
-                (domain.as_ref(), test)
-            }
-            _ => return Start::Later,
+        let Some((written, test)) = test_of(&found.mechanism) else {
+            return Start::Later;
         };
         // A term without a domain-spec takes the current <domain> (§5.3).
         let domain = self.subject.domain_data();
@@ -130,6 +126,7 @@ impl Evaluation {
         }
         // `a` asks for the client's family, and `exists` always for A (§5).
         let record_type = match (test, self.subject.client.to_canonical()) {
+            (Test::Mx { .. }, _) => QuestionType::Mx,
             (Test::Address { .. }, IpAddr::V6(_)) => QuestionType::Aaaa,
             _ => QuestionType::A,
         };
@@ -313,6 +310,11 @@ impl Evaluation {
         let term = Position {
             path: position.to_vec(),
         };
+        if let (Test::Mx { .. }, Lookup::Answer(Answer::Records(records))) = (pending.test, lookup)
+            && !records.is_empty()
+        {
+            return self.start_exchanges(terms, pending, lookup, records, recorder);
+        }
         let client = self.subject.client.to_canonical();
         let kind = Kind::of(lookup, pending.test, client);
         let void = matches!(kind, Kind::Void);
@@ -419,7 +421,7 @@ impl Kind {
     fn of(lookup: &Lookup<'_>, test: Test, client: IpAddr) -> Kind {
         match lookup {
             Lookup::Answer(Answer::Records(records)) if !records.is_empty() => match test {
-                Test::Exists => Kind::Found,
+                Test::Exists | Test::Mx { .. } => Kind::Found,
                 Test::Address { ip4, ip6 } if in_network(records, client, ip4, ip6) => Kind::Found,
                 Test::Address { .. } => Kind::NoMatch,
             },
@@ -431,6 +433,35 @@ impl Kind {
             }
             Lookup::Limited(limit) => Kind::Failed(None, Some(*limit)),
         }
+    }
+}
+
+/// The domain-spec of a mechanism that asks DNS questions and what makes it
+/// match, or `None` for one that the next changes run.
+fn test_of(mechanism: &Mechanism) -> Option<(Option<&Range<usize>>, Test)> {
+    match mechanism {
+        Mechanism::Exists(spec) => Some((Some(spec), Test::Exists)),
+        Mechanism::A { domain, ip4, ip6 } => {
+            let test = Test::Address {
+                ip4: *ip4,
+                ip6: *ip6,
+            };
+            Some((domain.as_ref(), test))
+        }
+        Mechanism::Mx { .. } => None,
+        #[expect(unreachable_patterns, reason = "red stub")]
+        Mechanism::Mx { domain, ip4, ip6 } => {
+            let test = Test::Mx {
+                ip4: *ip4,
+                ip6: *ip6,
+            };
+            Some((domain.as_ref(), test))
+        }
+        Mechanism::All
+        | Mechanism::Include(_)
+        | Mechanism::Ptr(_)
+        | Mechanism::Ip4(..)
+        | Mechanism::Ip6(..) => None,
     }
 }
 
