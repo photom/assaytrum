@@ -186,7 +186,7 @@ pub(crate) struct Values<'a> {
     /// The HELO name.
     pub(crate) helo: &'a [u8],
     /// A validated name for the client, for `p`. Without one, `p` is `unknown`.
-    pub(crate) validated: Option<&'a [u8]>,
+    pub(crate) validated: Option<&'a str>,
     /// The receiving host, for `r`. Without one, `r` is `unknown` (§7.3).
     pub(crate) receiver: Option<&'a [u8]>,
     /// The verification time in seconds since 1970, for `t` (TIM-001).
@@ -283,7 +283,7 @@ fn value<'a>(letter: u8, values: &Values<'a>) -> Option<Cow<'a, [u8]>> {
         b'd' => Cow::Borrowed(values.domain),
         b'i' => Cow::Owned(dotted(client)),
         b'p' => match values.validated {
-            Some(name) => Cow::Borrowed(name),
+            Some(name) => Cow::Borrowed(name.as_bytes()),
             None => Cow::Borrowed(unknown),
         },
         b'v' => match client {
@@ -657,7 +657,7 @@ mod tests {
             "2001:db8::cb01 at 1794614400 via mx.void.test"
         );
         assert_eq!(expanded("%{p}", &values), "unknown");
-        values.validated = Some(b"mx.email.void.test");
+        values.validated = Some("mx.email.void.test");
         assert_eq!(expanded("%{p}", &values), "mx.email.void.test");
     }
 

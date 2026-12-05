@@ -55,18 +55,18 @@ enum Rule {
 }
 
 /// One name of the MX or PTR answer.
-struct Exchange {
+pub(super) struct Exchange {
     /// The record's place in the answer, from 0, which gives the position of
     /// its address step.
-    index: u64,
+    pub(super) index: u64,
     /// The name to ask, in lookup form without a final dot.
-    name: String,
+    pub(super) name: String,
     /// The answer, once it came.
-    answer: Option<Stored>,
+    pub(super) answer: Option<Stored>,
 }
 
-/// An answer that an exchange holds until the term decides.
-enum Stored {
+/// An answer that a name holds until the term decides.
+pub(super) enum Stored {
     /// The resolver's answer.
     Answer(Answer),
     /// A temporary failure because the answer went over a limit.
@@ -107,27 +107,47 @@ enum Outcome {
 impl Exchanges {
     /// The questions the term still waits for.
     pub(super) fn questions(&self) -> Vec<(QuestionType, &str)> {
-        let mut questions = Vec::new();
-        for exchange in &self.names {
-            let name = exchange.name.as_str();
-            if exchange.answer.is_none() && !asks(&questions, name) {
-                questions.push((self.record_type, name));
-            }
-        }
-        questions
+        questions_of(self.record_type, &self.names)
     }
 
     /// Whether the term waits for this question.
     pub(super) fn waits_for(&self, record_type: QuestionType, name: &str) -> bool {
-        if record_type != self.record_type {
-            return false;
+        record_type == self.record_type && waits(&self.names, name)
+    }
+}
+
+/// The questions of type `record_type` that `names` still wait for, each
+/// name once.
+pub(super) fn questions_of(
+    record_type: QuestionType,
+    names: &[Exchange],
+) -> Vec<(QuestionType, &str)> {
+    let mut questions = Vec::new();
+    for exchange in names {
+        let name = exchange.name.as_str();
+        if exchange.answer.is_none() && !asks(&questions, name) {
+            questions.push((record_type, name));
         }
-        for exchange in &self.names {
-            if exchange.answer.is_none() && exchange.name.eq_ignore_ascii_case(name) {
-                return true;
-            }
+    }
+    questions
+}
+
+/// Whether a name of `names` waits for the answer at `name`.
+pub(super) fn waits(names: &[Exchange], name: &str) -> bool {
+    for exchange in names {
+        if exchange.answer.is_none() && exchange.name.eq_ignore_ascii_case(name) {
+            return true;
         }
-        false
+    }
+    false
+}
+
+/// Keeps the answer at `name` for each name of `names` that waits for it.
+pub(super) fn keep(names: &mut [Exchange], name: &str, lookup: &Lookup<'_>) {
+    for exchange in names {
+        if exchange.answer.is_none() && exchange.name.eq_ignore_ascii_case(name) {
+            exchange.answer = Some(store(lookup));
+        }
     }
 }
 
@@ -232,26 +252,7 @@ impl Evaluation {
         let child = [position.as_slice(), &[2]].concat();
         let record_type = QuestionType::Ptr;
         record_lookup(recorder, &child, record_type, &pending.asked, lookup, false);
-        let mut names = Vec::new();
-        let mut count = 0;
-        for record in records {
-            let Record::Ptr(name) = record else {
-                continue;
-            };
-            if count >= PTR_LIMIT {
-                break;
-            }
-            // The name's place among the PTR records gives its step.
-            let index = crate::trace::wide(count);
-            count += 1;
-            if let Some(name) = lookup_name(name) {
-                names.push(Exchange {
-                    index,
-                    name,
-                    answer: None,
-                });
-            }
-        }
+        let names = ptr_names(records);
         if names.is_empty() {
             self.record_host_term(&terms, pending.directive, &position, "no_match", recorder);
             return self.run_terms(terms, recorder);
@@ -270,7 +271,7 @@ impl Evaluation {
 
     /// The address question for the client's family: A for IPv4, IPv4-mapped
     /// addresses included, and AAAA for IPv6 (RFC 7208 §5).
-    fn address_type(&self) -> QuestionType {
+    pub(super) fn address_type(&self) -> QuestionType {
         match self.subject.client.to_canonical() {
             IpAddr::V4(_) => QuestionType::A,
             IpAddr::V6(_) => QuestionType::Aaaa,
@@ -287,11 +288,7 @@ impl Evaluation {
         lookup: &Lookup<'_>,
         recorder: &mut Recorder,
     ) {
-        for exchange in &mut exchanges.names {
-            if exchange.answer.is_none() && exchange.name.eq_ignore_ascii_case(name) {
-                exchange.answer = Some(store(lookup));
-            }
-        }
+        keep(&mut exchanges.names, name, lookup);
         let client = self.subject.client.to_canonical();
         let (deciding, decision) = match decide(&exchanges, client) {
             Verdict::Wait => {
@@ -412,9 +409,35 @@ fn record_exchanges(exchanges: &Exchanges, deciding: Option<usize>, recorder: &m
     }
 }
 
+/// The first 10 names of a PTR answer that have a lookup form, each with its
+/// place among the PTR records. The rest are ignored (RFC 7208 §4.6.4).
+pub(super) fn ptr_names(records: &[Record]) -> Vec<Exchange> {
+    let mut names = Vec::new();
+    let mut count = 0;
+    for record in records {
+        let Record::Ptr(name) = record else {
+            continue;
+        };
+        if count >= PTR_LIMIT {
+            break;
+        }
+        // The name's place among the PTR records gives its step.
+        let index = crate::trace::wide(count);
+        count += 1;
+        if let Some(name) = lookup_name(name) {
+            names.push(Exchange {
+                index,
+                name,
+                answer: None,
+            });
+        }
+    }
+    names
+}
+
 impl Stored {
     /// The answer as the trace records it.
-    fn lookup(&self) -> Lookup<'_> {
+    pub(super) fn lookup(&self) -> Lookup<'_> {
         match self {
             Stored::Answer(answer) => Lookup::Answer(answer),
             Stored::Limited(limit) => Lookup::Limited(*limit),
@@ -446,7 +469,7 @@ fn classify(stored: &Stored, client: IpAddr, rule: &Rule, name: &str) -> Outcome
     let (ip4, ip6) = match rule {
         Rule::Network { ip4, ip6 } => (*ip4, *ip6),
         // A name is validated when its addresses hold the client's (§5.5).
-        Rule::Validated { target } if within(name, target) => (32, 128),
+        Rule::Validated { target } if within(name.as_bytes(), target.as_bytes()) => (32, 128),
         Rule::Validated { .. } => return Outcome::Miss,
     };
     for record in records {
@@ -464,8 +487,7 @@ fn classify(stored: &Stored, client: IpAddr, rule: &Rule, name: &str) -> Outcome
 
 /// Whether `name` is `target` or below it, without regard to ASCII case
 /// (RFC 7208 §5.5, RFC 4343 §3).
-fn within(name: &str, target: &str) -> bool {
-    let (name, target) = (name.as_bytes(), target.as_bytes());
+pub(super) fn within(name: &[u8], target: &[u8]) -> bool {
     if name.eq_ignore_ascii_case(target) {
         return true;
     }
