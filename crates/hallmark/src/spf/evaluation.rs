@@ -22,11 +22,13 @@ use frames::{Frame, Suspended};
 use lookups::Pending;
 use std::net::IpAddr;
 use terms::{Counters, Terms};
+use validation::Validation;
 
 mod exchanges;
 mod frames;
 mod lookups;
 mod terms;
+mod validation;
 
 /// One identity to check: `<ip>`, and `<sender>` as its local part and its
 /// `<domain>` (RFC 7208 §4.1, ADS-023).
@@ -97,6 +99,8 @@ enum State {
     Waiting(Terms, Pending),
     /// An `mx` or `ptr` term waits for the addresses of its names.
     Exchanges(Terms, Exchanges),
+    /// A term's target waits for the lookups of `%{p}` (RFC 7208 §7.3).
+    Validating(Terms, Validation),
     /// The evaluation is taking an answer. No caller sees this state.
     Running,
     /// The result.
@@ -161,6 +165,7 @@ impl Evaluation {
             State::Lookup(name) => vec![(QuestionType::Txt, name.as_str())],
             State::Waiting(_, pending) => vec![(pending.record_type, pending.name.as_str())],
             State::Exchanges(_, exchanges) => exchanges.questions(),
+            State::Validating(_, validation) => validation.questions(),
             State::Terms(_) | State::Running | State::Done(_) => Vec::new(),
         }
     }
@@ -173,6 +178,7 @@ impl Evaluation {
             | State::Terms(_)
             | State::Waiting(..)
             | State::Exchanges(..)
+            | State::Validating(..)
             | State::Running => None,
         }
     }
@@ -194,6 +200,7 @@ impl Evaluation {
                 record_type == pending.record_type && pending.name.eq_ignore_ascii_case(name)
             }
             State::Exchanges(_, exchanges) => exchanges.waits_for(record_type, name),
+            State::Validating(_, validation) => validation.waits_for(record_type, name),
             State::Terms(_) | State::Running | State::Done(_) => false,
         };
         if !waits {
@@ -204,6 +211,9 @@ impl Evaluation {
             State::Waiting(terms, pending) => self.answer_lookup(terms, pending, lookup, recorder),
             State::Exchanges(terms, exchanges) => {
                 self.answer_exchange(terms, exchanges, name, lookup, recorder);
+            }
+            State::Validating(terms, validation) => {
+                self.answer_validation(terms, validation, name, lookup, recorder);
             }
             other => self.state = other,
         }
@@ -1951,6 +1961,172 @@ mod tests {
             let answer = Lookup::Answer(&found);
             evaluation.answer(QuestionType::A, "b.void.test", &answer, &mut recorder);
             assert_eq!(matched(&evaluation), (SpfOutcome::Pass, vec![2, 1, 5]));
+        }
+    }
+
+    /// RFC 7208 §7.3, REC-014: the lookups of `%{p}` sit under the term's
+    /// `spf.target` step, which names the expansion (STEP-091).
+    #[test]
+    fn step_091_the_lookups_of_p() {
+        let answers = [
+            (REVERSE4, ptr(&["mail.void.test"])),
+            ("mail.void.test", a_record("192.0.2.3")),
+            ("mail.void.test.void.test", a_record("127.0.0.2")),
+        ];
+        let records = ["v=spf1 exists:%{p}.void.test -all"];
+        let (evaluation, events) = walk("user", &records, &answers);
+        assert_eq!(matched(&evaluation), (SpfOutcome::Pass, vec![2, 1, 5]));
+        let target = event(&events, &[2, 1, 5, 1]).unwrap();
+        assert!(target.contains(r#""code":"spf.target""#), "{target}");
+        assert!(
+            target.contains(r#""text":"mail.void.test.void.test""#),
+            "{target}"
+        );
+        let reverse = event(&events, &[2, 1, 5, 1, 1]).unwrap();
+        assert!(reverse.contains(r#""code":"dns.ptr""#), "{reverse}");
+        let address = event(&events, &[2, 1, 5, 1, 2]).unwrap();
+        assert!(address.contains(r#""code":"dns.a""#), "{address}");
+        assert!(address.contains(r#""text":"mail.void.test""#), "{address}");
+        let lookup = event(&events, &[2, 1, 5, 2]).unwrap();
+        assert!(
+            lookup.contains(r#""text":"mail.void.test.void.test""#),
+            "{lookup}"
+        );
+    }
+
+    /// The question the evaluation asks after `%{p}` in
+    /// `v=spf1 exists:%{p}.x.void.test -all`, with `answers`.
+    fn p_question(answers: &[(&str, Answer)], reverse: bool) -> String {
+        let records = ["v=spf1 exists:%{p}.x.void.test -all"];
+        let (evaluation, _) = walk_from("192.0.2.3", "user", &records, answers, reverse);
+        let questions = evaluation.questions();
+        assert_eq!(questions.len(), 1, "{questions:?}");
+        assert_eq!(questions[0].0, QuestionType::A);
+        questions[0].1.to_owned()
+    }
+
+    /// RFC 7208 §7.3, REC-014: with `<domain>` `email.void.test`, a
+    /// validated name below it comes before the first name, and no PTR
+    /// records give `unknown` (SPR-058, SPR-059).
+    #[test]
+    fn spr_058_and_059_the_validated_name() {
+        let found = a_record("192.0.2.3");
+        let answers = [
+            (
+                "email.void.test",
+                txt(&["v=spf1 exists:%{p}.x.void.test -all"]),
+            ),
+            (REVERSE4, ptr(&["a.other.test", "mx.email.void.test"])),
+            ("a.other.test", found.clone()),
+            ("mx.email.void.test", found),
+        ];
+        let records = ["v=spf1 include:email.void.test -all"];
+        let (evaluation, _) = walk("user", &records, &answers);
+        let expected = [(QuestionType::A, "mx.email.void.test.x.void.test")];
+        assert_eq!(evaluation.questions(), expected);
+        let none = [(REVERSE4, Answer::NoRecords)];
+        assert_eq!(p_question(&none, false), "unknown.x.void.test");
+    }
+
+    /// RFC 7208 §7.3, REC-014, TRC-012: `%{p}` takes `<domain>` if it
+    /// validated, then a validated name below it, then the first validated
+    /// name, whatever order the answers come in (SPR-105).
+    #[test]
+    fn spr_105_the_order_of_preference() {
+        let found = a_record("192.0.2.3");
+        let names = ptr(&["a.other.test", "mx.email.void.test", "void.test"]);
+        let mut answers = vec![
+            (REVERSE4, names),
+            ("a.other.test", found.clone()),
+            ("mx.email.void.test", found.clone()),
+            ("void.test", found),
+        ];
+        let below = "mx.email.void.test.x.void.test";
+        for reverse in [false, true] {
+            assert_eq!(p_question(&answers, reverse), "void.test.x.void.test");
+            answers[3] = ("void.test", Answer::NoRecords);
+            assert_eq!(p_question(&answers, reverse), below);
+            answers[2] = ("mx.email.void.test", a_record("192.0.2.4"));
+            assert_eq!(p_question(&answers, reverse), "a.other.test.x.void.test");
+            answers[2] = ("mx.email.void.test", a_record("192.0.2.3"));
+            answers[3] = ("void.test", a_record("192.0.2.3"));
+        }
+    }
+
+    /// RFC 7208 §4.6.4, §5.5 and §7.3, SPF-006: an address error skips a
+    /// name, a PTR error gives `unknown`, and the lookups of `%{p}` add
+    /// nothing to the counts (SPR-103).
+    #[test]
+    fn spr_103_errors_and_counts_in_p() {
+        let answers = [
+            (REVERSE4, ptr(&["a.void.test", "b.void.test"])),
+            ("a.void.test", Answer::TemporaryFailure(None)),
+            ("b.void.test", a_record("192.0.2.3")),
+        ];
+        for reverse in [false, true] {
+            assert_eq!(p_question(&answers, reverse), "b.void.test.x.void.test");
+        }
+        let failed = [(REVERSE4, Answer::TemporaryFailure(None))];
+        assert_eq!(p_question(&failed, false), "unknown.x.void.test");
+        let missing = [
+            (REVERSE4, Answer::NameNotFound),
+            ("unknown.x.void.test", Answer::NameNotFound),
+        ];
+        let records = ["v=spf1 exists:%{p}.x.void.test -all"];
+        let (evaluation, events) = walk("user", &records, &missing);
+        assert_eq!(matched(&evaluation), (SpfOutcome::Fail, vec![2, 1, 6]));
+        let term = event(&events, &[2, 1, 5]).unwrap();
+        assert!(term.contains(r#""lookups":1,"void_lookups":1"#), "{term}");
+    }
+
+    /// RFC 7208 §6.1 and §7.3: a `redirect` target expands `%{p}` before
+    /// its inner `check_host()` starts (SPR-104).
+    #[test]
+    fn spr_104_p_in_a_redirect_target() {
+        let answers = [
+            (REVERSE4, ptr(&["mail.void.test"])),
+            ("mail.void.test", a_record("192.0.2.3")),
+            ("_spf.mail.void.test", txt(&["v=spf1 +all"])),
+        ];
+        let (evaluation, events) = walk("user", &["v=spf1 redirect=_spf.%{p}"], &answers);
+        assert_eq!(outcome(&evaluation).0, SpfOutcome::Pass);
+        let inner = event(&events, &[2, 1, 5, 2]).unwrap();
+        assert!(inner.contains(r#""text":"_spf.mail.void.test""#), "{inner}");
+        assert!(event(&events, &[2, 1, 5, 1, 2]).is_some());
+    }
+
+    /// RFC 7208 §4.6.4 and §7.3: a term or a `redirect` whose target holds
+    /// `%{p}` counts toward the limit of 10 before any of its lookups
+    /// (SPR-103).
+    #[test]
+    fn spr_103_p_past_the_lookup_limit() {
+        let mut terms = String::from("v=spf1");
+        let mut answers = Vec::new();
+        let mut names = Vec::new();
+        for index in 1..=10 {
+            names.push(format!("a{index}.void.test"));
+        }
+        for name in &names {
+            terms.push_str(&format!(" a:{name}"));
+            answers.push((name.as_str(), a_record("192.0.2.99")));
+        }
+        for (tail, place) in [
+            (" exists:%{p}.void.test -all", 15),
+            (" redirect=%{p}.void.test", 15),
+        ] {
+            let record = format!("{terms}{tail}");
+            let (evaluation, events) = walk("user", &[record.as_str()], &answers);
+            let term = Position {
+                path: vec![2, 1, place],
+            };
+            assert_eq!(
+                outcome(&evaluation),
+                (SpfOutcome::Permerror, &SpfReason::LookupLimit { term }),
+                "{record}"
+            );
+            for (_, text) in &events {
+                assert!(!text.contains(r#""code":"dns.ptr""#), "{text}");
+            }
         }
     }
 }

@@ -4,6 +4,7 @@
 //! (§4.7). `lookups` runs the mechanisms that ask DNS questions.
 
 use super::lookups::Start;
+use super::validation::Resume;
 use super::{Evaluation, State, step, wide};
 use crate::dns::codes::dns_data;
 use crate::spf::codes::SpfCode;
@@ -131,10 +132,6 @@ impl Evaluation {
                 Flow::Dns(directive) => self.start_lookup(&terms, directive, &position, recorder),
                 Flow::End(outcome, reason) => Start::End(outcome, reason),
             };
-            // A term that stops the walk is the next one to run.
-            if matches!(start, Start::Later) {
-                terms.next = index;
-            }
             let Some(next) = self.follow(terms, start, &position, recorder) else {
                 return;
             };
@@ -173,8 +170,9 @@ impl Evaluation {
     ) -> Option<Terms> {
         match start {
             Start::Next => return Some(terms),
-            // The next change runs the lookups of `%{p}` (RFC 7208 §7.3).
-            Start::Later => self.state = State::Terms(terms),
+            Start::Validate(directive) => {
+                self.start_validation(terms, Resume::Directive(directive), position);
+            }
             Start::Include(directive, target, domain) => {
                 self.start_include(terms, directive, position, target, domain, recorder);
             }

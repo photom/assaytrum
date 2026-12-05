@@ -2,11 +2,12 @@
 //! term, its question and its answer, and the limits of §4.6.4: `exists`,
 //! `a`, the MX answer of `mx` and the PTR answer of `ptr`, whose names
 //! `exchanges` validates, and the targets of `include` and `redirect`, whose
-//! frames `frames` runs. A target that holds `%{p}` comes in the next
-//! change.
+//! frames `frames` runs. A target that holds `%{p}` waits for the lookups
+//! that `validation` runs before it expands.
 
 use super::frames::Waits;
 use super::terms::{Terms, in_ip4, in_ip6, outcome_of, range, record_term};
+use super::validation::Resume;
 use super::{Evaluation, State, step, wide};
 use crate::dns::codes::{Lookup, record_lookup};
 use crate::dns::{Answer, QuestionType, Record};
@@ -65,9 +66,9 @@ enum Test {
 pub(super) enum Start {
     /// Go on with the next term.
     Next,
-    /// Stop at this term, which a later change runs, such as one whose
-    /// target holds `%{p}` (RFC 7208 §7.3).
-    Later,
+    /// Run the lookups of `%{p}` for the directive at this index, whose
+    /// target holds it (RFC 7208 §7.3).
+    Validate(usize),
     /// Wait for the answer to this question.
     Ask(Pending),
     /// Start the inner `check_host()` of the `include` at this directive, for
@@ -93,8 +94,8 @@ enum Target {
 impl Evaluation {
     /// Starts the directive at `index`, which asks DNS questions: counts it
     /// toward the limit of 10 (RFC 7208 §4.6.4), then expands its target and
-    /// asks its question. A target that holds `%{p}` stops the walk, which
-    /// the next change goes on with.
+    /// asks its question. A target that holds `%{p}` waits for its lookups
+    /// first, and the term still counts once.
     pub(super) fn start_lookup(
         &mut self,
         terms: &Terms,
@@ -106,15 +107,8 @@ impl Evaluation {
             return Start::Next;
         };
         let Some((written, _)) = test_of(&found.mechanism) else {
-            return Start::Later;
+            return Start::Next;
         };
-        // The default <domain> is a name, not a macro-string, so it holds no
-        // macro to expand. The next change runs the lookups of `%{p}`.
-        if let Some(spec) = written
-            && macro_letters(range(&terms.text, spec)).contains(&b'p')
-        {
-            return Start::Later;
-        }
         self.counters.lookups += 1;
         if self.counters.lookups > LOOKUP_LIMIT {
             let child = [position, &[1]].concat();
@@ -135,6 +129,13 @@ impl Evaluation {
                 path: position.to_vec(),
             };
             return Start::End(SpfOutcome::Permerror, SpfReason::LookupLimit { term });
+        }
+        // The default <domain> is a name, not a macro-string, so it holds no
+        // macro to expand.
+        if let Some(spec) = written
+            && macro_letters(range(&terms.text, spec)).contains(&b'p')
+        {
+            return Start::Validate(index);
         }
         self.expand_term(terms, index, position, None, recorder)
     }
@@ -223,18 +224,12 @@ impl Evaluation {
     /// Starts the `redirect` of a record whose mechanisms didn't match and
     /// that holds no `all` (RFC 7208 §6.1): counts it toward the limit of 10
     /// (§4.6.4), expands its target, and starts the inner `check_host()`. A
-    /// target that holds `%{p}` stops the walk, which the next change goes on
-    /// with.
+    /// target that holds `%{p}` waits for its lookups first.
     pub(super) fn start_redirect(&mut self, terms: Terms, recorder: &mut Recorder) {
         let Some((index, span, value)) = terms.redirect_term() else {
             self.state = State::Terms(terms);
             return;
         };
-        // The next change runs the lookups of `%{p}` (§7.3).
-        if macro_letters(range(&terms.text, &value)).contains(&b'p') {
-            self.state = State::Terms(terms);
-            return;
-        }
         let position = self.frame.at(&[5 + wide(index)]);
         self.counters.lookups += 1;
         if self.counters.lookups > LOOKUP_LIMIT {
@@ -248,6 +243,9 @@ impl Evaluation {
                 SpfReason::LookupLimit { term },
                 recorder,
             );
+        }
+        if macro_letters(range(&terms.text, &value)).contains(&b'p') {
+            return self.start_validation(terms, Resume::Redirect, &position);
         }
         self.expand_redirect(terms, None, recorder);
     }
@@ -642,7 +640,7 @@ fn in_network(records: &[Record], client: IpAddr, ip4: u8, ip6: u8) -> bool {
 }
 
 /// The parties of a value that a DNS publisher controls (TRC-013).
-const FROM_DNS: Parties = Parties {
+pub(super) const FROM_DNS: Parties = Parties {
     caller: false,
     dns: true,
     sender: false,
@@ -650,7 +648,7 @@ const FROM_DNS: Parties = Parties {
 
 /// The parties of the client's reverse name, which the sender's address
 /// gives (DNS-008).
-const FROM_SENDER: Parties = Parties {
+pub(super) const FROM_SENDER: Parties = Parties {
     caller: false,
     dns: false,
     sender: true,
@@ -659,7 +657,7 @@ const FROM_SENDER: Parties = Parties {
 /// The reverse name of the client in lookup form: under `in-addr.arpa` for
 /// an IPv4 address, IPv4-mapped ones included, and under `ip6.arpa` for an
 /// IPv6 one (RFC 1035 §3.5, RFC 3596 §2.5).
-fn reverse_name(client: IpAddr) -> String {
+pub(super) fn reverse_name(client: IpAddr) -> String {
     match client.to_canonical() {
         IpAddr::V4(address) => {
             let [first, second, third, fourth] = address.octets();
