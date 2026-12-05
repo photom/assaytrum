@@ -24,6 +24,15 @@ pub(super) struct Terms {
     next: usize,
 }
 
+/// The counts of RFC 7208 §4.6.4 so far: the terms that caused DNS lookups,
+/// and the lookups that found no name or no records. The `spf.term` steps
+/// give them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Counters {
+    pub(super) lookups: u64,
+    pub(super) void_lookups: u64,
+}
+
 /// One term of the record, by where it starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Term {
@@ -104,7 +113,7 @@ impl Evaluation {
             let index = terms.next;
             terms.next += 1;
             let position = [self.subject.slot(), 1, 5 + wide(index)];
-            match run_term(&terms, term, &position, client, recorder) {
+            match run_term(&terms, term, &position, client, self.counters, recorder) {
                 Flow::Next => {}
                 Flow::Wait => {
                     terms.next = index;
@@ -152,16 +161,18 @@ fn run_term(
     term: Term,
     position: &[u64],
     client: IpAddr,
+    counters: Counters,
     recorder: &mut Recorder,
 ) -> Flow {
     match term.kind {
         TermKind::Directive(directive) => {
-            run_directive(terms, directive, position, client, recorder)
+            run_directive(terms, directive, position, client, counters, recorder)
         }
         TermKind::Unknown(unknown) => {
             if let Some(found) = terms.record.unknown.get(unknown) {
                 let text = range(&terms.text, &(found.name.start..found.value.end));
-                record_modifier(recorder, position, text, "unknown", &["RFC 7208 §6"]);
+                let cites = ["RFC 7208 §6"];
+                record_modifier(recorder, position, text, "unknown", &cites, counters);
             }
             Flow::Next
         }
@@ -169,7 +180,7 @@ fn run_term(
             if let Some(value) = &terms.record.redirect {
                 let text = range(&terms.text, &(term.start..value.end));
                 let cites = ["RFC 7208 §6.1", "RFC 7208 §5.1"];
-                record_modifier(recorder, position, text, "redirect", &cites);
+                record_modifier(recorder, position, text, "redirect", &cites, counters);
             }
             Flow::Next
         }
@@ -185,6 +196,7 @@ fn run_directive(
     index: usize,
     position: &[u64],
     client: IpAddr,
+    counters: Counters,
     recorder: &mut Recorder,
 ) -> Flow {
     let Some(found) = terms.record.directives.get(index) else {
@@ -209,6 +221,7 @@ fn run_directive(
         &found.mechanism,
         found.qualifier,
         matched,
+        counters,
     );
     if !matched {
         return Flow::Next;
@@ -228,6 +241,7 @@ fn record_term(
     mechanism: &Mechanism,
     qualifier: Qualifier,
     matched: bool,
+    counters: Counters,
 ) {
     if !recorder.records() {
         return;
@@ -240,8 +254,8 @@ fn record_term(
             "qualifier",
             Value::Keyword(qualifier_keyword(qualifier).to_owned()),
         ),
-        ("lookups", Value::Count(0)),
-        ("void_lookups", Value::Count(0)),
+        ("lookups", Value::Count(counters.lookups)),
+        ("void_lookups", Value::Count(counters.void_lookups)),
     ];
     let outcome = if matched { "match" } else { "no_match" };
     let cite = [cite];
@@ -260,6 +274,7 @@ fn record_modifier(
     text: &[u8],
     name: &'static str,
     cites: &[&'static str],
+    counters: Counters,
 ) {
     if !recorder.records() {
         return;
@@ -267,8 +282,8 @@ fn record_modifier(
     let params = [
         ("text", dns_data(text)),
         ("name", Value::Keyword(name.to_owned())),
-        ("lookups", Value::Count(0)),
-        ("void_lookups", Value::Count(0)),
+        ("lookups", Value::Count(counters.lookups)),
+        ("void_lookups", Value::Count(counters.void_lookups)),
     ];
     recorder.record(&step(position, &SpfCode::Term, "ignored", &params, cites));
 }

@@ -18,7 +18,7 @@ use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
 use crate::{Data, Domain, EventKind, ParseError, Position, Value};
 use std::net::IpAddr;
-use terms::Terms;
+use terms::{Counters, Terms};
 
 mod terms;
 
@@ -39,6 +39,8 @@ pub(crate) struct Identity {
 /// The `spf::Evaluation` of one identity.
 pub(crate) struct Evaluation {
     subject: Subject,
+    /// The counts that every `check_host()` of the evaluation shares.
+    counters: Counters,
     state: State,
 }
 
@@ -99,7 +101,15 @@ impl Evaluation {
             }
             (_, rule) => State::Done(subject.invalid(rule, recorder)),
         };
-        Evaluation { subject, state }
+        let counters = Counters {
+            lookups: 0,
+            void_lookups: 0,
+        };
+        Evaluation {
+            subject,
+            counters,
+            state,
+        }
     }
 
     /// The question the evaluation waits for, by type and name.
@@ -810,6 +820,9 @@ mod tests {
             Some(&split),
         );
         assert_eq!(matched(&evaluation).0, SpfOutcome::Pass);
+        let lookup = event(&events, &[2, 1, 2]).unwrap();
+        let strings = r#""records":[[{"text":"v=spf1 ip4:192.0.2.1","from":["dns"]},{"text":" -all","from":["dns"]}]]"#;
+        assert!(lookup.contains(strings), "{lookup}");
         assert!(
             event(&events, &[2, 1, 3, 1])
                 .unwrap()
@@ -872,9 +885,9 @@ mod tests {
     }
 
     /// RFC 7208 §5 and §5.6, RFC 4291 §2.2 and §2.5.5.2: IPv6 networks, and a
-    /// client on an IPv4-mapped address (SPR-029, SPR-033, SPR-034).
+    /// client on an IPv4-mapped address (SPR-028, SPR-029, SPR-033, SPR-034).
     #[test]
-    fn spr_029_033_and_034_ip_networks() {
+    fn spr_028_029_033_and_034_ip_networks() {
         let cases = [
             (
                 "2001:db8::1",
