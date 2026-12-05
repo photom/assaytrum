@@ -8,7 +8,7 @@
 )]
 
 use super::{EventKind, LF, Place, Position, RS, Value};
-use crate::json;
+use crate::{base64, json};
 
 /// One step as the deciding code gives it: everything an event holds but the
 /// format version and the message ID, which the recorder adds (TRC-002).
@@ -29,15 +29,122 @@ pub(crate) struct Step<'a> {
 }
 
 /// Appends `step` to `out` as one record: RS, the event, LF (RFC 7464 §2.2).
+/// The members come in the order of Trace format, Events, and a member
+/// without a value is left out.
 pub(crate) fn write_event(step: &Step<'_>, message_id: Option<&str>, out: &mut Vec<u8>) {
-    let _ = (step, message_id, out);
+    out.push(RS);
+    out.extend_from_slice(b"{\"v\":[1,0]");
+    if let Some(id) = message_id {
+        out.extend_from_slice(b",\"msg\":");
+        json::write_string(id, out);
+    }
+    out.extend_from_slice(b",\"pos\":");
+    write_path(step.position, out);
+    out.extend_from_slice(b",\"kind\":");
+    let kind = match step.kind {
+        EventKind::Fact => "fact",
+        EventKind::Caution => "caution",
+        EventKind::Hint => "hint",
+    };
+    json::write_string(kind, out);
+    out.extend_from_slice(b",\"code\":");
+    json::write_string(step.code, out);
+    if let Some(outcome) = step.outcome {
+        out.extend_from_slice(b",\"outcome\":");
+        json::write_string(outcome, out);
+    }
+    if !step.params.is_empty() {
+        out.extend_from_slice(b",\"params\":{");
+        for (index, (name, value)) in step.params.iter().enumerate() {
+            separate(index, out);
+            json::write_string(name, out);
+            out.push(b':');
+            value.write_json(out);
+        }
+        out.push(b'}');
+    }
+    if !step.cite.is_empty() {
+        out.extend_from_slice(b",\"cite\":[");
+        for (index, section) in step.cite.iter().enumerate() {
+            separate(index, out);
+            json::write_string(section, out);
+        }
+        out.push(b']');
+    }
+    out.push(b'}');
+    out.push(LF);
+}
+
+/// Appends a position as a list of counts (Trace format, Positions).
+fn write_path(path: &[u64], out: &mut Vec<u8>) {
+    out.push(b'[');
+    for (index, number) in path.iter().enumerate() {
+        separate(index, out);
+        write_count(*number, out);
+    }
+    out.push(b']');
+}
+
+/// Appends the comma before every item of a list or an object but the
+/// first.
+fn separate(index: usize, out: &mut Vec<u8>) {
+    if index > 0 {
+        out.push(b',');
+    }
+}
+
+/// Appends a count in decimal digits, with no sign or leading zero.
+fn write_count(count: u64, out: &mut Vec<u8>) {
+    out.extend_from_slice(count.to_string().as_bytes());
 }
 
 impl Value {
     /// Appends the value to `out` in the JSON form of its type (Trace format,
-    /// Values).
+    /// Values). [`Value::Unknown`] goes out as the JSON text it holds.
     pub(crate) fn write_json(&self, out: &mut Vec<u8>) {
-        let _ = (self, out);
+        match self {
+            Value::Count(count) => write_count(*count, out),
+            Value::Number(text) | Value::Keyword(text) => json::write_string(text, out),
+            Value::Boolean(true) => out.extend_from_slice(b"true"),
+            Value::Boolean(false) => out.extend_from_slice(b"false"),
+            Value::Position(Position { path }) => write_path(path, out),
+            Value::Hash(bytes) => {
+                out.push(b'"');
+                base64::encode(bytes, out);
+                out.push(b'"');
+            }
+            // Display writes an IPv4 address as a dotted quad and an IPv6
+            // address in the text form of RFC 5952 §4, or in the mixed
+            // notation of §5 for an IPv4-mapped address.
+            Value::Address(address) => json::write_string(&address.to_string(), out),
+            Value::Place(place) => place.write_json(out),
+            Value::Data(data) => data.write_json(out),
+            Value::List(values) => {
+                out.push(b'[');
+                for (index, value) in values.iter().enumerate() {
+                    separate(index, out);
+                    value.write_json(out);
+                }
+                out.push(b']');
+            }
+            Value::Unknown(text) => out.extend_from_slice(text),
+        }
+    }
+}
+
+impl Place {
+    /// Appends the place as an object: `offset`, `line`, and `canonical` when
+    /// the hash depends on the place (Trace format, The body).
+    fn write_json(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(b"{\"offset\":");
+        write_count(self.offset, out);
+        out.extend_from_slice(b",\"line\":");
+        write_count(self.line, out);
+        if let Some(canonical) = self.canonical {
+            out.extend_from_slice(b",\"canonical\":");
+            write_count(canonical, out);
+        }
+        out.push(b'}');
     }
 }
 
@@ -82,7 +189,10 @@ mod tests {
         };
         let params = [
             ("count", Value::Count(7)),
-            ("number", Value::Number("123456789012345678901234567890".into())),
+            (
+                "number",
+                Value::Number("123456789012345678901234567890".into()),
+            ),
             ("keyword", Value::Keyword("pass".into())),
             ("flag", Value::Boolean(true)),
             ("step", Value::Position(Position { path: vec![3, 1] })),
@@ -90,7 +200,10 @@ mod tests {
             ("client", Value::Address(address)),
             ("place", Value::Place(place)),
             ("domain", Value::Data(data)),
-            ("counts", Value::List(vec![Value::Count(1), Value::Count(2)])),
+            (
+                "counts",
+                Value::List(vec![Value::Count(1), Value::Count(2)]),
+            ),
         ];
         let step = Step {
             position: &[2, 1],
