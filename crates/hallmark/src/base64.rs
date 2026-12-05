@@ -1,6 +1,6 @@
 //! base64 and base64url (RFC 4648): the decoder of DKIM and DKIM2 values,
-//! with their folding white space rules (HDR-007), and the base64url encoder
-//! of the trace format.
+//! with their folding white space rules (HDR-007), and the base64 and
+//! base64url encoders of the trace format.
 
 /// Why a base64string didn't decode (ADR 0066), with the offset of the first
 /// octet that broke the rule (PAR-001). Offsets count from the start of the
@@ -145,27 +145,57 @@ fn wsp(input: &[u8], mut at: usize) -> usize {
     at
 }
 
+/// The alphabets of base64 (RFC 4648 §4) and base64url (§5), which differ in
+/// the symbols for 62 and 63.
+#[derive(Clone, Copy)]
+enum Alphabet {
+    Standard,
+    Url,
+}
+
+/// Appends `bytes` to `out` in base64 with padding (RFC 4648 §4), as the
+/// trace format writes hashes (TRC-007).
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the recorder comes in the next change")
+)]
+pub(crate) fn encode(bytes: &[u8], out: &mut Vec<u8>) {
+    encode_symbols(bytes, Alphabet::Standard, out);
+    // RFC 4648 §4: a final group of one octet gets two `=`, and one of two
+    // octets gets one.
+    match bytes.len() % 3 {
+        1 => out.extend_from_slice(b"=="),
+        2 => out.push(b'='),
+        _ => {}
+    }
+}
+
 /// Appends `bytes` to `out` in base64url without padding (RFC 4648 §5,
 /// §3.2), as the trace format writes data that isn't text (TRC-007).
 pub(crate) fn encode_url_unpadded(bytes: &[u8], out: &mut Vec<u8>) {
+    encode_symbols(bytes, Alphabet::Url, out);
+}
+
+/// Appends the symbols of `bytes` in `alphabet` to `out`, without padding.
+fn encode_symbols(bytes: &[u8], alphabet: Alphabet, out: &mut Vec<u8>) {
     let (groups, remainder) = bytes.as_chunks::<3>();
     for &[first, second, third] in groups {
-        out.push(url_symbol(first >> 2));
-        out.push(url_symbol(((first & 0x03) << 4) | (second >> 4)));
-        out.push(url_symbol(((second & 0x0F) << 2) | (third >> 6)));
-        out.push(url_symbol(third & 0x3F));
+        out.push(symbol(first >> 2, alphabet));
+        out.push(symbol(((first & 0x03) << 4) | (second >> 4), alphabet));
+        out.push(symbol(((second & 0x0F) << 2) | (third >> 6), alphabet));
+        out.push(symbol(third & 0x3F, alphabet));
     }
     // RFC 4648 §4: a final group of one or two octets gives two or three
     // symbols, and the padding that would follow them is left out (§3.2).
     match *remainder {
         [first] => {
-            out.push(url_symbol(first >> 2));
-            out.push(url_symbol((first & 0x03) << 4));
+            out.push(symbol(first >> 2, alphabet));
+            out.push(symbol((first & 0x03) << 4, alphabet));
         }
         [first, second] => {
-            out.push(url_symbol(first >> 2));
-            out.push(url_symbol(((first & 0x03) << 4) | (second >> 4)));
-            out.push(url_symbol((second & 0x0F) << 2));
+            out.push(symbol(first >> 2, alphabet));
+            out.push(symbol(((first & 0x03) << 4) | (second >> 4), alphabet));
+            out.push(symbol((second & 0x0F) << 2, alphabet));
         }
         // as_chunks leaves fewer than three octets, so the remainder here is
         // empty.
@@ -221,16 +251,18 @@ fn url_value(symbol: u8) -> Option<u8> {
     }
 }
 
-/// The symbol of a six-bit value in the base64url alphabet (RFC 4648 §5,
-/// Table 2).
-fn url_symbol(value: u8) -> u8 {
-    match value {
-        0..=25 => b'A' + value,
-        26..=51 => b'a' + (value - 26),
-        52..=61 => b'0' + (value - 52),
-        62 => b'-',
-        // The callers mask the value to six bits, so this arm is 63.
-        _ => b'_',
+/// The symbol of a six-bit value in `alphabet` (RFC 4648 §4, Table 1, and
+/// §5, Table 2).
+fn symbol(value: u8, alphabet: Alphabet) -> u8 {
+    match (value, alphabet) {
+        (0..=25, _) => b'A' + value,
+        (26..=51, _) => b'a' + (value - 26),
+        (52..=61, _) => b'0' + (value - 52),
+        (62, Alphabet::Standard) => b'+',
+        (62, Alphabet::Url) => b'-',
+        // The callers mask the value to six bits, so these arms are 63.
+        (_, Alphabet::Standard) => b'/',
+        (_, Alphabet::Url) => b'_',
     }
 }
 

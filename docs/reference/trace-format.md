@@ -55,7 +55,7 @@ To sort events, compare their positions element by element as integers. The firs
 | boolean | `true` or `false` | Flags |
 | position | list of counts | A step in the same trace, or the step in the same slot of another call's trace, such as the SPF or DKIM result that a DMARC alignment step used (DMC-005) |
 | hash | string in base64 (RFC 4648 §4) | Hashes that hallmark computed |
-| address | string | An IPv4 address as a dotted quad, or an IPv6 address in the text form of RFC 5952 §4 |
+| address | string | An IPv4 address as a dotted quad, or an IPv6 address in the text form of RFC 5952 §4, or in the mixed notation of RFC 5952 §5 for an IPv4-mapped address |
 | place | object | A place in the body or the header section ([The body](#the-body)) |
 | data | object | Bytes from the message, the envelope, DNS or the caller, and values made from them |
 | list | list of values of one type | Several values |
