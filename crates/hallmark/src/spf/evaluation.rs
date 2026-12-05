@@ -33,6 +33,10 @@ pub(crate) struct Identity {
 
 /// The `spf::Evaluation` of one identity.
 pub(crate) struct Evaluation {
+    #[cfg_attr(
+        test,
+        expect(dead_code, reason = "the record lookup reads it in the next change")
+    )]
     subject: Subject,
     state: State,
 }
@@ -82,8 +86,12 @@ impl Evaluation {
             },
             domain,
         };
-        let _ = (broken, &mut *recorder);
-        let state = State::Lookup(String::new());
+        let state = match (&subject.domain.lookup, broken) {
+            (Some(name), None) if name.trim_end_matches('.').contains('.') => {
+                State::Lookup(name.clone())
+            }
+            (_, rule) => State::Done(subject.invalid(rule, recorder)),
+        };
         Evaluation { subject, state }
     }
 
