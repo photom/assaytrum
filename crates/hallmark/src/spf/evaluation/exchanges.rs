@@ -171,8 +171,7 @@ impl Evaluation {
             ip4,
             ip6,
         };
-        let _ = exchanges;
-        self.state = State::Terms(terms);
+        self.state = State::Exchanges(terms, exchanges);
     }
 
     /// Takes the answer for an exchange, and decides the term once the
