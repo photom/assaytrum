@@ -213,9 +213,6 @@ impl Evaluation {
     /// Parses the SPF record: a syntax error anywhere gives `permerror`
     /// (RFC 7208 §4.6, REC-010).
     fn parse(&mut self, text: &[u8], recorder: &mut Recorder) {
-        if !text.is_empty() {
-            return;
-        }
         let position = [self.subject.slot(), 1, 4];
         match Record::parse(text) {
             Ok(parsed) => {
