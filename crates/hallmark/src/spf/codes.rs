@@ -15,6 +15,10 @@ pub(crate) enum SpfCode {
     CheckHost,
     /// `spf.domain_invalid`: the `<domain>` failed initial processing.
     DomainInvalid,
+    /// `spf.records`: the record selection.
+    Records,
+    /// `spf.record`: one TXT record in the selection.
+    Record,
 }
 
 impl Code for SpfCode {
@@ -24,6 +28,8 @@ impl Code for SpfCode {
             SpfCode::MailFrom => "spf.mail_from",
             SpfCode::CheckHost => "spf.check_host",
             SpfCode::DomainInvalid => "spf.domain_invalid",
+            SpfCode::Records => "spf.records",
+            SpfCode::Record => "spf.record",
         }
     }
 }
