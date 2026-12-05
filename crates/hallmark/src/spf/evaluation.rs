@@ -2389,4 +2389,36 @@ mod tests {
         let expected = ("unknown is not allowed".to_owned(), false);
         assert_eq!(explained(&evaluation), Some(expected));
     }
+
+    /// RFC 7208 §6.2, REC-015, REC-016: an `exp=` target that expansion makes
+    /// invalid leaves the `fail` without an explanation, and asks nothing
+    /// (SPR-075).
+    #[test]
+    fn spr_075_an_invalid_explanation_target() {
+        let long = "a".repeat(64);
+        let records = ["v=spf1 -all exp=%{l}._spf.void.test"];
+        let (evaluation, events) = walk(&long, &records, &[]);
+        assert_eq!(matched(&evaluation), (SpfOutcome::Fail, vec![2, 1, 5]));
+        assert_eq!(explained(&evaluation), None);
+        let step = event(&events, &[2, 1, 8]).unwrap();
+        assert!(step.contains(r#""reason":"invalid_target""#), "{step}");
+        let target = event(&events, &[2, 1, 8, 1]).unwrap();
+        let name = format!(r#""name":{{"text":"{long}._spf.void.test""#);
+        assert!(target.contains(&name), "{target}");
+        assert!(target.contains(r#""rule":"label_length""#), "{target}");
+        assert!(event(&events, &[2, 1, 8, 2]).is_none());
+        assert!(evaluation.questions().is_empty());
+    }
+
+    /// RFC 7208 §7.2, TRC-013: a target that `%{l}` expanded is marked as
+    /// from DNS and from the sender (STEP-022).
+    #[test]
+    fn step_022_the_parties_of_an_expansion() {
+        let (_, events) = walk("user", &["v=spf1 a:%{l}.void.test -all"], &[]);
+        let target = event(&events, &[2, 1, 5, 1]).unwrap();
+        let spec = r#""spec":{"text":"%{l}.void.test","from":["dns"]}"#;
+        assert!(target.contains(spec), "{target}");
+        let expected = r#""name":{"text":"user.void.test","from":["dns","sender"]}"#;
+        assert!(target.contains(expected), "{target}");
+    }
 }

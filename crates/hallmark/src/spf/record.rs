@@ -873,10 +873,10 @@ mod tests {
         assert_eq!(parse(prs), broke(prs, Rule::Ip4Cidr, "/33"));
     }
 
-    /// RFC 7208 §3.1, §6 and §7.1, REC-001, REC-013, ADR 0021: `Record::parse` checks every
-    /// byte, `domain-spec` and modifier value.
+    /// RFC 7208 §3.1, §6, §7.1 and §7.3, REC-001, REC-013, ADR 0021: `Record::parse` checks
+    /// every byte, `domain-spec` and modifier value.
     #[test]
-    fn spr_007_and_040_to_047_the_macro_grammar_in_a_record() {
+    fn spr_007_and_040_to_048_the_macro_grammar_in_a_record() {
         let accent = "v=spf1 a:café.void.test -all";
         assert_eq!(parse(accent), broke(accent, Rule::UsAscii, "é"));
         let local = "v=spf1 a:localhost -all";
