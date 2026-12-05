@@ -464,7 +464,7 @@ impl Kind {
 fn test_of(mechanism: &Mechanism) -> Option<(Option<&Range<usize>>, Test)> {
     match mechanism {
         Mechanism::Exists(spec) => Some((Some(spec), Test::Exists)),
-        Mechanism::Include(_) => None,
+        Mechanism::Include(spec) => Some((Some(spec), Test::Include)),
         Mechanism::A { domain, ip4, ip6 } => {
             let test = Test::Address {
                 ip4: *ip4,
