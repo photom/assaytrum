@@ -59,7 +59,16 @@ enum State {
     /// The record parsed, and its terms run (RFC 7208 §4.6.2). The
     /// evaluation waits here at a term that asks a DNS question, which the
     /// next changes run.
-    Terms(Terms),
+    Terms(
+        #[cfg_attr(
+            test,
+            expect(
+                dead_code,
+                reason = "the DNS mechanisms resume the walk in the next change"
+            )
+        )]
+        Terms,
+    ),
     /// The result.
     Done(SpfResult),
 }

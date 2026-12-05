@@ -99,72 +99,19 @@ impl Evaluation {
     /// Runs the terms from the next one, until one ends the evaluation or
     /// needs a DNS answer.
     pub(super) fn run_terms(&mut self, mut terms: Terms, recorder: &mut Recorder) {
-        if terms.next == 0 {
-            self.state = State::Terms(terms);
-            return;
-        }
         let client = self.subject.client.to_canonical();
         while let Some(term) = terms.order.get(terms.next).copied() {
             let index = terms.next;
             terms.next += 1;
             let position = [self.subject.slot(), 1, 5 + wide(index)];
-            match term.kind {
-                TermKind::Directive(directive) => {
-                    let Some(found) = terms.record.directives.get(directive) else {
-                        continue;
-                    };
-                    let matched = match &found.mechanism {
-                        Mechanism::All => true,
-                        Mechanism::Ip4(network, length) => in_ip4(client, *network, *length),
-                        Mechanism::Ip6(network, length) => in_ip6(client, *network, *length),
-                        // The mechanisms that ask DNS questions come next.
-                        Mechanism::Include(_)
-                        | Mechanism::A { .. }
-                        | Mechanism::Mx { .. }
-                        | Mechanism::Ptr(_)
-                        | Mechanism::Exists(_) => {
-                            terms.next = index;
-                            self.state = State::Terms(terms);
-                            return;
-                        }
-                    };
-                    let qualifier = found.qualifier;
-                    let text = range(&terms.text, &found.term);
-                    record_term(
-                        recorder,
-                        &position,
-                        text,
-                        &found.mechanism,
-                        qualifier,
-                        matched,
-                    );
-                    if matched {
-                        let reason = SpfReason::Matched {
-                            term: Position {
-                                path: position.to_vec(),
-                            },
-                        };
-                        return self.end(outcome_of(qualifier), reason, recorder);
-                    }
+            match run_term(&terms, term, &position, client, recorder) {
+                Flow::Next => {}
+                Flow::Wait => {
+                    terms.next = index;
+                    self.state = State::Terms(terms);
+                    return;
                 }
-                TermKind::Unknown(unknown) => {
-                    let Some(found) = terms.record.unknown.get(unknown) else {
-                        continue;
-                    };
-                    let text = range(&terms.text, &(found.name.start..found.value.end));
-                    record_modifier(recorder, &position, text, "unknown", &["RFC 7208 §6"]);
-                }
-                TermKind::Redirect if terms.has_all() => {
-                    let Some(value) = &terms.record.redirect else {
-                        continue;
-                    };
-                    let text = range(&terms.text, &(term.start..value.end));
-                    let cites = ["RFC 7208 §6.1", "RFC 7208 §5.1"];
-                    record_modifier(recorder, &position, text, "redirect", &cites);
-                }
-                // `redirect` without `all` applies after the mechanisms, in the
-                // next changes, and `exp=` gets no term step (§6.2).
-                TermKind::Redirect | TermKind::Exp => {}
+                Flow::End(outcome, reason) => return self.end(outcome, reason, recorder),
             }
         }
         if terms.record.redirect.is_some() && !terms.has_all() {
@@ -185,6 +132,91 @@ impl Evaluation {
         });
         self.end(SpfOutcome::Neutral, SpfReason::Default, recorder);
     }
+}
+
+/// What a directive leaves the walk to do.
+enum Flow {
+    /// Go on with the next term.
+    Next,
+    /// Wait at this term for a DNS answer.
+    Wait,
+    /// End with this result.
+    End(SpfOutcome, SpfReason),
+}
+
+/// Runs one term (RFC 7208 §4.6.2): a directive, or a modifier that has no
+/// effect here. `redirect` without `all` applies after the mechanisms, in
+/// the next changes, and `exp=` gets no term step (§6.2).
+fn run_term(
+    terms: &Terms,
+    term: Term,
+    position: &[u64],
+    client: IpAddr,
+    recorder: &mut Recorder,
+) -> Flow {
+    match term.kind {
+        TermKind::Directive(directive) => {
+            run_directive(terms, directive, position, client, recorder)
+        }
+        TermKind::Unknown(unknown) => {
+            if let Some(found) = terms.record.unknown.get(unknown) {
+                let text = range(&terms.text, &(found.name.start..found.value.end));
+                record_modifier(recorder, position, text, "unknown", &["RFC 7208 §6"]);
+            }
+            Flow::Next
+        }
+        TermKind::Redirect if terms.has_all() => {
+            if let Some(value) = &terms.record.redirect {
+                let text = range(&terms.text, &(term.start..value.end));
+                let cites = ["RFC 7208 §6.1", "RFC 7208 §5.1"];
+                record_modifier(recorder, position, text, "redirect", &cites);
+            }
+            Flow::Next
+        }
+        TermKind::Redirect | TermKind::Exp => Flow::Next,
+    }
+}
+
+/// Runs the directive at `index`: a mechanism that needs no DNS answer gives
+/// its result if it matches (RFC 7208 §4.6.2), and one that asks DNS
+/// questions makes the walk wait.
+fn run_directive(
+    terms: &Terms,
+    index: usize,
+    position: &[u64],
+    client: IpAddr,
+    recorder: &mut Recorder,
+) -> Flow {
+    let Some(found) = terms.record.directives.get(index) else {
+        return Flow::Next;
+    };
+    let matched = match &found.mechanism {
+        Mechanism::All => true,
+        Mechanism::Ip4(network, length) => in_ip4(client, *network, *length),
+        Mechanism::Ip6(network, length) => in_ip6(client, *network, *length),
+        // The mechanisms that ask DNS questions come in the next changes.
+        Mechanism::Include(_)
+        | Mechanism::A { .. }
+        | Mechanism::Mx { .. }
+        | Mechanism::Ptr(_)
+        | Mechanism::Exists(_) => return Flow::Wait,
+    };
+    let text = range(&terms.text, &found.term);
+    record_term(
+        recorder,
+        position,
+        text,
+        &found.mechanism,
+        found.qualifier,
+        matched,
+    );
+    if !matched {
+        return Flow::Next;
+    }
+    let term = Position {
+        path: position.to_vec(),
+    };
+    Flow::End(outcome_of(found.qualifier), SpfReason::Matched { term })
 }
 
 /// Records the `spf.term` step of a mechanism: `match` or `no_match`, which
@@ -247,9 +279,11 @@ fn in_ip4(client: IpAddr, network: Ipv4Addr, length: u8) -> bool {
     let IpAddr::V4(address) = client else {
         return false;
     };
-    let mask = match u32::MAX.checked_shl(32 - u32::from(length.min(32))) {
-        Some(mask) => mask,
-        None => 0,
+    // A length of 0 matches every address, and 1 to 32 keep that many bits.
+    let mask = if length == 0 {
+        0
+    } else {
+        u32::MAX << (32 - u32::from(length.min(32)))
     };
     u32::from(address) & mask == u32::from(network) & mask
 }
@@ -260,9 +294,10 @@ fn in_ip6(client: IpAddr, network: Ipv6Addr, length: u8) -> bool {
     let IpAddr::V6(address) = client else {
         return false;
     };
-    let mask = match u128::MAX.checked_shl(128 - u32::from(length.min(128))) {
-        Some(mask) => mask,
-        None => 0,
+    let mask = if length == 0 {
+        0
+    } else {
+        u128::MAX << (128 - u32::from(length.min(128)))
     };
     u128::from(address) & mask == u128::from(network) & mask
 }
