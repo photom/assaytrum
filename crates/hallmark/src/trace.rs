@@ -34,7 +34,7 @@ pub(crate) const LF: u8 = 0x0A;
 
 /// The largest count of the trace format, 2^53−1, the largest integer that
 /// I-JSON keeps exact (RFC 7493 §2.2).
-const MAX_COUNT: u64 = (1 << 53) - 1;
+pub(crate) const MAX_COUNT: u64 = (1 << 53) - 1;
 
 /// Sorts one trace into its canonical form: the same events, ordered by
 /// position, each in the same bytes (TRC-012).
@@ -375,7 +375,8 @@ pub enum Value {
     /// A hash, decoded from its base64 JSON string.
     Hash(Vec<u8>),
     /// An IP address, from a JSON string: a dotted quad, or an IPv6 address in
-    /// the text form of RFC 5952 §4.
+    /// the text form of RFC 5952 §4, or in the mixed notation of RFC 5952 §5
+    /// for an IPv4-mapped address.
     Address(IpAddr),
     /// A place in the body or the header section, a JSON object.
     Place(Place),

@@ -7,7 +7,7 @@
     expect(dead_code, reason = "the recorder comes in the next change")
 )]
 
-use super::{EventKind, LF, Place, Position, RS, Value};
+use super::{EventKind, LF, MAX_COUNT, Place, Position, RS, Value};
 use crate::{base64, json};
 
 /// One step as the deciding code gives it: everything an event holds but the
@@ -93,14 +93,33 @@ fn separate(index: usize, out: &mut Vec<u8>) {
     }
 }
 
-/// Appends a count in decimal digits, with no sign or leading zero.
+/// Appends a count in decimal digits, with no sign or leading zero. A count
+/// over 2^53−1, the largest that I-JSON keeps exact (RFC 7493 §2.2), goes out
+/// as 2^53−1, so the trace stays readable. No limit lets a check or a signing
+/// count that far.
 fn write_count(count: u64, out: &mut Vec<u8>) {
-    out.extend_from_slice(count.to_string().as_bytes());
+    // u64::MAX has 20 digits.
+    let mut digits = [0_u8; 20];
+    let mut rest = count.min(MAX_COUNT);
+    let mut length = 0;
+    for slot in digits.iter_mut().rev() {
+        *slot = b'0' + (rest % 10) as u8;
+        rest /= 10;
+        length += 1;
+        if rest == 0 {
+            break;
+        }
+    }
+    if let Some(text) = digits.get(digits.len() - length..) {
+        out.extend_from_slice(text);
+    }
 }
 
 impl Value {
     /// Appends the value to `out` in the JSON form of its type (Trace format,
-    /// Values). [`Value::Unknown`] goes out as the JSON text it holds.
+    /// Values). [`Value::Unknown`] goes out as the JSON text it holds. Only
+    /// `Event::parse` makes one, and the recorder never writes
+    /// a parsed event, so its text never reaches a trace that hallmark writes.
     pub(crate) fn write_json(&self, out: &mut Vec<u8>) {
         match self {
             Value::Count(count) => write_count(*count, out),
@@ -225,8 +244,8 @@ mod tests {
         assert_eq!(written(&step, Some("4XyZ12")), expected);
     }
 
-    /// TRC-007: a member without a value is left out, and `null` never appears
-    /// (STEP-161).
+    /// TRC-007 and RFC 7493 §2.2: a member without a value is left out, `null`
+    /// never appears, and a count stays within 2^53−1 (STEP-161).
     #[test]
     fn step_161_members_without_a_value_are_left_out() {
         let step = Step {
@@ -245,6 +264,8 @@ mod tests {
             canonical: None,
         };
         assert_eq!(value(&Value::Place(place)), r#"{"offset":4,"line":2}"#);
+        assert_eq!(value(&Value::Count(0)), "0");
+        assert_eq!(value(&Value::Count(u64::MAX)), "9007199254740991");
     }
 
     /// RFC 4648 §4 and §10: hashes in base64 with padding, the test vectors of
