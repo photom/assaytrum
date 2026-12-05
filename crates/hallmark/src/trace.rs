@@ -5,6 +5,7 @@
 use crate::{DocumentLimits, LimitsError, base64, json};
 use std::net::IpAddr;
 
+mod recorder;
 mod writer;
 
 // The doc comments link to items of other modules.

@@ -157,7 +157,7 @@ enum Alphabet {
 /// trace format writes hashes (TRC-007).
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "the recorder comes in the next change")
+    expect(dead_code, reason = "the SPF evaluation comes in a later change")
 )]
 pub(crate) fn encode(bytes: &[u8], out: &mut Vec<u8>) {
     encode_symbols(bytes, Alphabet::Standard, out);
