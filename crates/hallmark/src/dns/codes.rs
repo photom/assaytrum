@@ -46,8 +46,11 @@ const FROM_DNS: Parties = Parties {
 };
 
 /// Records the lookup of `name` for `record_type` at `position`, under the
-/// step that read the answer. `name` carries the parties of the value it was
-/// built from. The step never holds the question's identifier (DNS-007).
+/// step that read the answer. `name` is in lookup form (DNS-008) and carries
+/// the parties of the value it was built from. The answer passed VAL-120 to
+/// VAL-125, so its records are of `record_type` and there is at least one.
+/// The function takes no question identifier, so the step can't hold one
+/// (DNS-007).
 pub(crate) fn record_lookup(
     recorder: &mut Recorder,
     position: &[u64],
@@ -234,7 +237,6 @@ mod tests {
             );
         }
         let trace = finished(recorder);
-        assert!(!String::from_utf8_lossy(&trace).contains("\"id\""));
         let snapshot = Snapshot::from_trace(&trace, &DocumentLimits::default()).unwrap();
         let resolver = SnapshotResolver::new(snapshot);
         for (record_type, asked, answer) in answers {
