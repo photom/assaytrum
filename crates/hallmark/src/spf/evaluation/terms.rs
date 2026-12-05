@@ -301,7 +301,7 @@ fn record_modifier(
 
 /// Whether `client` is in the IPv4 network of `length` bits (RFC 7208
 /// §5.6). An IPv6 client never is.
-fn in_ip4(client: IpAddr, network: Ipv4Addr, length: u8) -> bool {
+pub(super) fn in_ip4(client: IpAddr, network: Ipv4Addr, length: u8) -> bool {
     let IpAddr::V4(address) = client else {
         return false;
     };
@@ -316,7 +316,7 @@ fn in_ip4(client: IpAddr, network: Ipv4Addr, length: u8) -> bool {
 
 /// Whether `client` is in the IPv6 network of `length` bits (RFC 7208
 /// §5.6). An IPv4 client, or an IPv4-mapped one (§5), never is.
-fn in_ip6(client: IpAddr, network: Ipv6Addr, length: u8) -> bool {
+pub(super) fn in_ip6(client: IpAddr, network: Ipv6Addr, length: u8) -> bool {
     let IpAddr::V6(address) = client else {
         return false;
     };
