@@ -448,8 +448,6 @@ fn test_of(mechanism: &Mechanism) -> Option<(Option<&Range<usize>>, Test)> {
             };
             Some((domain.as_ref(), test))
         }
-        Mechanism::Mx { .. } => None,
-        #[expect(unreachable_patterns, reason = "red stub")]
         Mechanism::Mx { domain, ip4, ip6 } => {
             let test = Test::Mx {
                 ip4: *ip4,
