@@ -385,26 +385,7 @@ fn escape(text: &[u8], out: &mut Vec<u8>) {
 /// 253 characters, not counting a final dot for the root (§7.3), then checked against ADS-004
 /// (REC-015). A cut stops before it would leave only the root.
 pub(crate) fn target(expanded: &[u8]) -> Result<&[u8], NameProblem> {
-    let mut name = expanded;
-    while written_length(name) > 253 {
-        let mut dot = None;
-        for (index, octet) in name.iter().enumerate() {
-            if *octet == b'.' {
-                dot = Some(index);
-                break;
-            }
-        }
-        let Some(dot) = dot else {
-            break;
-        };
-        let Some(rest) = name.get(dot + 1..) else {
-            break;
-        };
-        if rest.is_empty() {
-            break;
-        }
-        name = rest;
-    }
+    let name = cut(expanded);
     let mut label = 1;
     let mut length = 0;
     for (index, octet) in name.iter().enumerate() {
@@ -431,6 +412,33 @@ pub(crate) fn target(expanded: &[u8]) -> Result<&[u8], NameProblem> {
         return Err(NameProblem::EmptyLabel(label));
     }
     Ok(name)
+}
+
+/// `expanded` cut from the left, by whole labels, to 253 characters, not
+/// counting a final dot for the root (RFC 7208 §7.3, RES-015). The cut stops
+/// before it would leave only the root.
+pub(crate) fn cut(expanded: &[u8]) -> &[u8] {
+    let mut name = expanded;
+    while written_length(name) > 253 {
+        let mut dot = None;
+        for (index, octet) in name.iter().enumerate() {
+            if *octet == b'.' {
+                dot = Some(index);
+                break;
+            }
+        }
+        let Some(dot) = dot else {
+            break;
+        };
+        let Some(rest) = name.get(dot + 1..) else {
+            break;
+        };
+        if rest.is_empty() {
+            break;
+        }
+        name = rest;
+    }
+    name
 }
 
 /// The length of `name` without a final dot for the root, as §7.3 counts it.

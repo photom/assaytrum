@@ -26,13 +26,16 @@ pub(super) enum Start {
     Next,
     /// Stop at this term, which the next changes run.
     Later,
+    /// Stop after this term, which started: it counted toward the limit and
+    /// its target is valid, and its question comes in the next change.
+    Started,
     /// End with this result.
     End(SpfOutcome, SpfReason),
 }
 
 /// How a target name came out of expansion (RFC 7208 §7.3, REC-015).
 enum Target {
-    /// The name to ask, in lookup form without a final dot.
+    /// The name is valid, and a question can go out for it.
     Valid,
     /// The term matches nothing.
     Invalid,
@@ -56,7 +59,8 @@ impl Evaluation {
             return Start::Later;
         };
         let spec = range(&terms.text, spec);
-        if contains_p(spec) {
+        let letters = macro_letters(spec);
+        if letters.contains(&b'p') {
             return Start::Later;
         }
         self.counters.lookups += 1;
@@ -80,9 +84,8 @@ impl Evaluation {
             };
             return Start::End(SpfOutcome::Permerror, SpfReason::LookupLimit { term });
         }
-        match self.target(spec, &child, recorder) {
-            // The question and its answer come in the next change.
-            Target::Valid => Start::Later,
+        match self.target(spec, &letters, &child, recorder) {
+            Target::Valid => Start::Started,
             Target::Invalid => {
                 let counters = self.counters;
                 let outcome = "no_match";
@@ -129,8 +132,15 @@ impl Evaluation {
 
     /// Expands the target of a term, cuts it to 253 characters and checks it
     /// (RFC 7208 §7.3, REC-015, ADS-023), and records `spf.target` at
-    /// `position`. Only the local part can bring a byte outside ASCII.
-    fn target(&self, spec: &[u8], position: &[u64], recorder: &mut Recorder) -> Target {
+    /// `position` with the name after the cut. Only the local part and the
+    /// HELO name can bring a byte outside ASCII.
+    fn target(
+        &self,
+        spec: &[u8],
+        letters: &[u8],
+        position: &[u64],
+        recorder: &mut Recorder,
+    ) -> Target {
         let subject = &self.subject;
         let domain = subject.domain_data();
         let values = Values {
@@ -147,10 +157,15 @@ impl Evaluation {
         let Some(expanded) = macros::expand(spec, &values) else {
             return Target::Invalid;
         };
+        // `s`, `l`, `o`, `d` and `h` expand values from the envelope (TRC-013).
+        let mut envelope = false;
+        for letter in letters {
+            envelope |= matches!(letter, b's' | b'l' | b'o' | b'd' | b'h');
+        }
         let from = Parties {
             caller: false,
             dns: true,
-            sender: spec.contains(&b'%'),
+            sender: envelope,
         };
         let checked = if expanded.is_ascii() {
             match macros::target(&expanded) {
@@ -158,12 +173,16 @@ impl Evaluation {
                 Err(NameProblem::EmptyLabel(_)) => Err(("empty_label", "RFC 7208 §4.3")),
                 Err(NameProblem::LongLabel(_)) => Err(("label_length", "RFC 7208 §4.3")),
             }
-        } else {
+        } else if !subject.local.is_ascii() && (letters.contains(&b's') || letters.contains(&b'l'))
+        {
             Err(("local_part_not_ascii", "RFC 8616 §4"))
+        } else {
+            // The other values are ASCII, so `%{h}` brought the byte.
+            Err(("helo_not_ascii", "RFC 8616 §4"))
         };
         let name = match checked {
             Ok(name) => name,
-            Err(_) => expanded.as_slice(),
+            Err(_) => macros::cut(&expanded),
         };
         if recorder.records() {
             let asked = Data {
@@ -187,13 +206,23 @@ impl Evaluation {
     }
 }
 
-/// Whether a `domain-spec` holds `%{p}`, whose validation lookups come in a
-/// later change (REC-014).
-fn contains_p(spec: &[u8]) -> bool {
-    for window in spec.windows(3) {
-        if window.eq_ignore_ascii_case(b"%{p") {
-            return true;
+/// The letters of the macros in a `domain-spec`, in lowercase, without the
+/// escapes `%%`, `%_` and `%-` (RFC 7208 §7.1).
+fn macro_letters(spec: &[u8]) -> Vec<u8> {
+    let mut letters = Vec::new();
+    let mut index = 0;
+    while let Some(&octet) = spec.get(index) {
+        index += 1;
+        if octet != b'%' {
+            continue;
         }
+        if spec.get(index) == Some(&b'{')
+            && let Some(letter) = spec.get(index + 1)
+        {
+            letters.push(letter.to_ascii_lowercase());
+        }
+        // An escape or a macro: the next octet is no `%` that starts another.
+        index += 1;
     }
-    false
+    letters
 }

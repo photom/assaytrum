@@ -126,6 +126,10 @@ impl Evaluation {
                     self.state = State::Terms(terms);
                     return;
                 }
+                Start::Started => {
+                    self.state = State::Terms(terms);
+                    return;
+                }
                 Start::End(outcome, reason) => return self.end(outcome, reason, recorder),
             }
         }

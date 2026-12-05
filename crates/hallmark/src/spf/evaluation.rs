@@ -1009,4 +1009,52 @@ mod tests {
         let expected = r#""rule":"local_part_not_ascii"},"cite":["RFC 7208 §7.3","RFC 8616 §4"]"#;
         assert!(target.contains(expected), "{target}");
     }
+
+    /// RFC 8616 §4, ADS-022: `%{h}` of a HELO name outside ASCII makes the
+    /// term match nothing (SPR-076).
+    #[test]
+    fn spr_076_a_helo_name_outside_ascii() {
+        let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
+        let mut mail = identity(SpfIdentity::MailFrom, "user", "void.test");
+        mail.helo = "mäil.void.test".as_bytes().to_vec();
+        let mut evaluation = Evaluation::start(mail, &mut recorder);
+        let txt = txt(&["v=spf1 exists:%{h}.void.test -all"]);
+        evaluation.answer(
+            QuestionType::Txt,
+            "void.test",
+            &Lookup::Answer(&txt),
+            &mut recorder,
+        );
+        assert_eq!(outcome(&evaluation).0, SpfOutcome::Fail);
+        recorder.finish();
+        let mut buffer = vec![0_u8; 1 << 16];
+        let length = recorder.read(&mut buffer);
+        let trace = String::from_utf8(buffer[..length].to_vec()).unwrap();
+        assert!(
+            trace.contains(r#""rule":"helo_not_ascii"},"cite":["RFC 7208 §7.3","RFC 8616 §4"]"#),
+            "{trace}"
+        );
+    }
+
+    /// RFC 7208 §7.1 and §7.3, TRC-013: a target name is from the sender only
+    /// when a macro expanded an envelope value, and `%%` is an escape
+    /// (SPR-077).
+    #[test]
+    fn spr_077_the_parties_of_a_target_name() {
+        let cases = [
+            (
+                "v=spf1 exists:%{i}._spf.void.test -all",
+                "192.0.2.3._spf.void.test",
+            ),
+            ("v=spf1 exists:a%%b.void.test -all", "a%b.void.test"),
+            ("v=spf1 exists:%%{p}.void.test -all", "%{p}.void.test"),
+        ];
+        for (record, name) in cases {
+            let (_, events) = walk("user", &[record]);
+            let target = event(&events, &[2, 1, 5, 1]).unwrap();
+            assert!(target.contains(r#""outcome":"valid""#), "{target}");
+            let from_dns = format!(r#""name":{{"text":"{name}","from":["dns"]}}"#);
+            assert!(target.contains(&from_dns), "{target}");
+        }
+    }
 }
