@@ -985,7 +985,7 @@ mod tests {
         records: &[&str],
         answers: &[(&str, Answer)],
     ) -> (Evaluation, Vec<(Vec<u64>, String)>) {
-        walk_from("192.0.2.3", local, records, answers, false)
+        walk_from("192.0.2.3", local, records, answers)
     }
 
     /// [`walk`] from the client `client`.
@@ -994,7 +994,6 @@ mod tests {
         local: &str,
         records: &[&str],
         answers: &[(&str, Answer)],
-        reverse: bool,
     ) -> (Evaluation, Vec<(Vec<u64>, String)>) {
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
         let mut mail = identity(SpfIdentity::MailFrom, local, "void.test");
@@ -1007,16 +1006,7 @@ mod tests {
             &Lookup::Answer(&txt),
             &mut recorder,
         );
-        loop {
-            let questions = evaluation.questions();
-            let next = if reverse {
-                questions.last()
-            } else {
-                questions.first()
-            };
-            let Some(&(record_type, name)) = next else {
-                break;
-            };
+        while let Some((record_type, name)) = evaluation.questions().first().copied() {
             let (record_type, name) = (record_type, name.to_owned());
             let found = answer_for(answers, &name);
             let Some(answer) = found else { break };
@@ -1247,13 +1237,8 @@ mod tests {
     fn spr_038_a_with_an_ipv6_length() {
         let aaaa = Answer::Records(vec![Record::Aaaa("2001:db8::ffff".parse().unwrap())]);
         let answers = [("void.test", aaaa)];
-        let (evaluation, events) = walk_from(
-            "2001:db8::1",
-            "user",
-            &["v=spf1 a//64 -all"],
-            &answers,
-            false,
-        );
+        let (evaluation, events) =
+            walk_from("2001:db8::1", "user", &["v=spf1 a//64 -all"], &answers);
         assert_eq!(matched(&evaluation), (SpfOutcome::Pass, vec![2, 1, 5]));
         let target = event(&events, &[2, 1, 5, 1]).unwrap();
         assert!(target.contains(r#""spec":{"text":"void.test","from":["sender"]},"name":{"text":"void.test","from":["sender"]}"#), "{target}");
@@ -1266,13 +1251,8 @@ mod tests {
             "void.test",
             Answer::Records(vec![Record::Aaaa("2001:db9::1".parse().unwrap())]),
         )];
-        let (evaluation, events) = walk_from(
-            "2001:db8::1",
-            "user",
-            &["v=spf1 a//64 -all"],
-            &outside,
-            false,
-        );
+        let (evaluation, events) =
+            walk_from("2001:db8::1", "user", &["v=spf1 a//64 -all"], &outside);
         assert_eq!(matched(&evaluation), (SpfOutcome::Fail, vec![2, 1, 6]));
         assert!(
             event(&events, &[2, 1, 5])
@@ -1340,5 +1320,9 @@ mod tests {
                 .contains(r#""void_lookups":1"#)
         );
         assert!(event(&events, &[2, 1, 5, 3]).is_none());
+        // No implicit MX: no address question for void.test (RFC 7208 §5.4).
+        for (_, text) in &events {
+            assert!(!text.contains(r#""code":"dns.a""#), "{text}");
+        }
     }
 }

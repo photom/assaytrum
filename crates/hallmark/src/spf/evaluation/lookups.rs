@@ -421,7 +421,9 @@ impl Kind {
     fn of(lookup: &Lookup<'_>, test: Test, client: IpAddr) -> Kind {
         match lookup {
             Lookup::Answer(Answer::Records(records)) if !records.is_empty() => match test {
-                Test::Exists | Test::Mx { .. } => Kind::Found,
+                Test::Exists => Kind::Found,
+                // The exchanges decide an `mx` term, never its MX answer alone.
+                Test::Mx { .. } => Kind::NoMatch,
                 Test::Address { ip4, ip6 } if in_network(records, client, ip4, ip6) => Kind::Found,
                 Test::Address { .. } => Kind::NoMatch,
             },

@@ -32,7 +32,15 @@ impl Evaluation {
     ) {
         let position = pending.position;
         let child = [position.as_slice(), &[2]].concat();
-        let over = records.len() > MX_LIMIT;
+        let mut count = 0;
+        let mut names = 0;
+        for record in records {
+            if let Record::Mx { exchange, .. } = record {
+                count += 1;
+                names += usize::from(lookup_form(exchange).is_some());
+            }
+        }
+        let over = count > MX_LIMIT;
         record_lookup(
             recorder,
             &child,
@@ -46,7 +54,7 @@ impl Evaluation {
         };
         if over {
             if recorder.records() {
-                let count = Value::Count(crate::trace::wide(records.len()));
+                let count = Value::Count(crate::trace::wide(count));
                 let params = [("term", Value::Position(term.clone())), ("count", count)];
                 let after = [position.as_slice(), &[3]].concat();
                 let cite = ["RFC 7208 §4.6.4"];
@@ -58,14 +66,6 @@ impl Evaluation {
             }
             self.record_mx_term(&terms, pending.directive, &position, "permerror", recorder);
             return self.end(SpfOutcome::Permerror, SpfReason::MxLimit { term }, recorder);
-        }
-        let mut names = 0;
-        for record in records {
-            if let Record::Mx { exchange, .. } = record
-                && lookup_name(exchange).is_some()
-            {
-                names += 1;
-            }
         }
         if names == 0 {
             self.record_mx_term(&terms, pending.directive, &position, "no_match", recorder);
@@ -101,19 +101,20 @@ impl Evaluation {
     }
 }
 
-/// The name to ask for an exchange, in lookup form without a final dot, or
-/// `None` when it has none.
-fn lookup_name(exchange: &[u8]) -> Option<String> {
+/// The name of an exchange in lookup form without a final dot, or `None`
+/// when it has none: not ASCII, empty, over 253 characters, or with an empty
+/// label or one over 63 octets (ADS-004). A name from DNS is never cut, as
+/// a macro expansion is (RFC 7208 §7.3).
+fn lookup_form(exchange: &[u8]) -> Option<&[u8]> {
     if !exchange.is_ascii() {
         return None;
     }
-    let name = macros::target(exchange).ok()?;
-    let name = match name.strip_suffix(b".") {
+    let name = match exchange.strip_suffix(b".") {
         Some(relative) => relative,
-        None => name,
+        None => exchange,
     };
-    if name.is_empty() {
+    if name.is_empty() || name.len() > 253 {
         return None;
     }
-    String::from_utf8(name.to_vec()).ok()
+    macros::target(name).ok()
 }
