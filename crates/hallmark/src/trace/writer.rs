@@ -2,11 +2,7 @@
 //! [Trace format](https://github.com/photom/hallmark/blob/main/docs/reference/trace-format.md#bytes)
 //! (TRC-007).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the recorder comes in the next change")
-)]
-
+use super::recorder::Code;
 use super::{EventKind, LF, MAX_COUNT, Place, Position, RS, Value};
 use crate::{base64, json};
 
@@ -18,7 +14,7 @@ pub(crate) struct Step<'a> {
     /// Fact, caution or hint (TRC-003).
     pub(crate) kind: EventKind,
     /// The code, from [Trace codes](https://github.com/photom/hallmark/blob/main/docs/reference/trace-codes.md).
-    pub(crate) code: &'static str,
+    pub(crate) code: &'a dyn Code,
     /// The outcome, for a code that has outcomes.
     pub(crate) outcome: Option<&'static str>,
     /// The parameters, in the order the code's entry lists them. Each count
@@ -26,6 +22,10 @@ pub(crate) struct Step<'a> {
     pub(crate) params: &'a [(&'static str, Value)],
     /// The sections the step applies, such as `RFC 7208 §4.6.4`.
     pub(crate) cite: &'a [&'static str],
+    /// Whether the step decided its parent's outcome. The summary level sends
+    /// the steps on the decided path from each top step (TRC-004), and the
+    /// event doesn't hold this.
+    pub(crate) decided: bool,
 }
 
 /// Appends `step` to `out` as one record: RS, the event, LF (RFC 7464 §2.2).
@@ -48,7 +48,7 @@ pub(crate) fn write_event(step: &Step<'_>, message_id: Option<&str>, out: &mut V
     };
     json::write_string(kind, out);
     out.extend_from_slice(b",\"code\":");
-    json::write_string(step.code, out);
+    json::write_string(step.code.text(), out);
     if let Some(outcome) = step.outcome {
         out.extend_from_slice(b",\"outcome\":");
         json::write_string(outcome, out);
@@ -170,8 +170,18 @@ impl Place {
 #[cfg(test)]
 mod tests {
     use super::{Step, write_event};
+    use crate::trace::recorder::{Code, TraceCode};
     use crate::trace::{Data, EventKind, Parties, Place, Position, Value};
     use std::net::IpAddr;
+
+    /// The code `spf.term`, for the tests.
+    struct Term;
+
+    impl Code for Term {
+        fn text(&self) -> &'static str {
+            "spf.term"
+        }
+    }
 
     /// The record that `step` makes, as text.
     fn written(step: &Step<'_>, message_id: Option<&str>) -> String {
@@ -227,10 +237,11 @@ mod tests {
         let step = Step {
             position: &[2, 1],
             kind: EventKind::Caution,
-            code: "spf.term",
+            code: &Term,
             outcome: Some("match"),
             params: &params,
             cite: &["RFC 7208 §5", "RFC 7208 §4.6.2"],
+            decided: false,
         };
         let expected = concat!(
             "\u{1e}{\"v\":[1,0],\"msg\":\"4XyZ12\",\"pos\":[2,1],\"kind\":\"caution\",",
@@ -251,10 +262,11 @@ mod tests {
         let step = Step {
             position: &[],
             kind: EventKind::Fact,
-            code: "trace",
+            code: &TraceCode::Root,
             outcome: None,
             params: &[],
             cite: &[],
+            decided: false,
         };
         let expected = "\u{1e}{\"v\":[1,0],\"pos\":[],\"kind\":\"fact\",\"code\":\"trace\"}\n";
         assert_eq!(written(&step, None), expected);
