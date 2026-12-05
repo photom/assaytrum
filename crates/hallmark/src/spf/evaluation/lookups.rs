@@ -98,14 +98,13 @@ impl Evaluation {
             return Start::End(SpfOutcome::Permerror, SpfReason::LookupLimit { term });
         }
         match self.target(spec, &letters, &child, recorder) {
-            Target::Valid(name, asked) if name.is_empty() => Start::Ask(Pending {
+            Target::Valid(name, asked) => Start::Ask(Pending {
                 record_type: QuestionType::A,
                 name,
                 asked,
                 position: position.to_vec(),
                 directive: index,
             }),
-            Target::Valid(..) => Start::Later,
             Target::Invalid => {
                 let counters = self.counters;
                 let outcome = "no_match";
