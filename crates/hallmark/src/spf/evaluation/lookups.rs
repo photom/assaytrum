@@ -49,9 +49,6 @@ impl Evaluation {
         position: &[u64],
         recorder: &mut Recorder,
     ) -> Start {
-        if index < usize::MAX {
-            return Start::Later;
-        }
         let Some(found) = terms.record.directives.get(index) else {
             return Start::Next;
         };
