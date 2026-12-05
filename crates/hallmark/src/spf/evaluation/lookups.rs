@@ -83,8 +83,6 @@ impl Evaluation {
         };
         let (written, test) = match &found.mechanism {
             Mechanism::Exists(spec) => (Some(spec), Test::Exists),
-            Mechanism::A { .. } => return Start::Later,
-            #[expect(unreachable_patterns, reason = "red stub")]
             Mechanism::A { domain, ip4, ip6 } => {
                 let test = Test::Address {
                     ip4: *ip4,
