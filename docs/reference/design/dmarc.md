@@ -68,15 +68,20 @@ sequenceDiagram
     Check->>Caller: TXT _dmarc.b.mail.void.test
     Caller-->>Check: no record
     Check->>Caller: TXT _dmarc.mail.void.test
-    Caller-->>Check: one record with v=DMARC1
-    Note over Check: the record applies, and its sp or np decides the policy for a subdomain
+    Caller-->>Check: one record with v=DMARC1, no psd
+    Check->>Caller: TXT _dmarc.void.test
+    Caller-->>Check: one record with v=DMARC1, no psd
+    Check->>Caller: TXT _dmarc.test
+    Caller-->>Check: no record
+    Note over Check: the record of the organizational domain void.test applies, the one with the fewest labels, and its sp or np decides the policy for a subdomain
 ```
 
 | Rule | Requirements |
 |---|---|
 | A record counts only if its first tag is `v=DMARC1` | REC-030 |
 | In RFC 9989 mode, the walk asks at most eight names: an author domain of more than eight labels jumps to its last seven after the first question | RFC 9989 §4.10 |
-| A record with `psd=y` or `psd=n` stops the walk | RFC 9989 §4.10 |
+| In RFC 9989 mode, a record at the author domain applies. Otherwise the walk goes on past any record up to the top-level name, and stops early only at a record with `psd=y` or `psd=n` | RFC 9989 §4.10, §4.10.1 |
+| The record of the organizational domain applies: a record with `psd=n`, else the record of the domain one label below a record with `psd=y`, or that `psd=y` record itself when that domain has none, else the record with the fewest labels | RFC 9989 §4.10.1, §4.10.2, Appendix B.4 |
 | In RFC 7489 mode, the check asks a public suffix question for the author domain, and asks no second name when the domain is its own organizational domain | DMC-010, DMC-011 |
 | A temporary failure, or an unavailable public suffix that the result depends on, gives `temperror` | GEN-005, DMC-011 |
 | The record parses by REC-031, and an invalid tag takes its default or the rule of §4.10.1 | REC-031, REC-032, [ADR 0023](../../adr/0023-dmarc-follows-rfc-9989-section-4-10-1-for-invalid-policy-tags-and-section-4-7-for-nonexistent-subdomains.md) |
