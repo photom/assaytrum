@@ -12,6 +12,7 @@ Unless a row says otherwise, DMARC runs in RFC 9989 mode, the author domain is `
 - [Reporting URIs](#reporting-uris)
 - [RFC 7489 mode](#rfc-7489-mode)
 - [Organizational domains](#organizational-domains)
+- [Alignment](#alignment)
 - [Properties](#properties)
 
 ## Record selection
@@ -107,6 +108,21 @@ These rows find the organizational domain of a domain that relaxed alignment com
 | DMR-089 | unit | The domain `mail.void.test`, and the answer 1 to its public suffix question, from a list named `test-1` | the organizational domain is found in RFC 7489 mode | `void.test`, the last two labels. The step holds the suffix question and no TXT question | [DMC-003](../reference/requirements.md#dmarc), [DMC-010](../reference/requirements.md#dmarc), [DMC-011](../reference/requirements.md#dmarc), [RFC 7489 §3.2](https://www.rfc-editor.org/rfc/rfc7489.html#section-3.2) |
 | DMR-090 | unit | The domain `void.test`, and the answer 2 to its public suffix question | the organizational domain is found in RFC 7489 mode | `void.test`: the suffix is the whole domain, so the domain is its own organizational domain | [DMC-003](../reference/requirements.md#dmarc), [DMC-010](../reference/requirements.md#dmarc), [DMC-011](../reference/requirements.md#dmarc), [RFC 7489 §3.2](https://www.rfc-editor.org/rfc/rfc7489.html#section-3.2) |
 | DMR-091 | unit | The domain `mail.void.test`, and the answer that no suffix is available, with the description `no list` | the organizational domain is found in RFC 7489 mode | unknown, because no suffix is available, and the trace records the description | [DMC-003](../reference/requirements.md#dmarc), [DMC-010](../reference/requirements.md#dmarc), [DMC-011](../reference/requirements.md#dmarc), [RFC 7489 §3.2](https://www.rfc-editor.org/rfc/rfc7489.html#section-3.2) |
+
+## Alignment
+
+These rows align the authenticated identifiers with the author domain `mail.void.test`, in RFC 9989 mode unless a row says otherwise. Each identifier passed: an SPF identifier is the domain SPF authenticated, and a DKIM identifier is the `d=` of a signature that validated. The record `v=DMARC1; p=reject` is the only TXT record at `_dmarc.void.test`, and other names have none.
+
+| ID | Level | Given | When | Then | Spec |
+|----|-------|-------|------|------|------|
+| DMR-092 | unit | A DKIM identifier `void.test`, and relaxed DKIM alignment | the identifiers are aligned | an aligned pass: the walks from `mail.void.test` and from `void.test` both give the organizational domain `void.test` | [DMC-005](../reference/requirements.md#dmarc), [RFC 9989 §4.4.1](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.4.1), [RFC 9989 §4.10.2](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.10.2) |
+| DMR-093 | unit | The DKIM identifier of DMR-092, and strict DKIM alignment | the identifiers are aligned | no aligned pass, and no TXT question goes out: strict alignment compares the domains themselves | [DMC-005](../reference/requirements.md#dmarc), [RFC 9989 §4.4.1](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.4.1) |
+| DMR-094 | unit | A DKIM identifier `MAIL.void.test`, and relaxed DKIM alignment | the identifiers are aligned | an aligned pass, and no TXT question goes out: the domains are the same without regard to case | [DMC-005](../reference/requirements.md#dmarc), [ADS-003](../reference/requirements.md#addresses-and-domain-names), [RFC 9989 §4.10.2](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.10.2) |
+| DMR-095 | unit | An SPF identifier `other.test` and a DKIM identifier `void.test`, with relaxed alignment for both | the identifiers are aligned | an aligned pass from the DKIM identifier, the first that aligned: the SPF identifier's organizational domain is `other.test` | [DMC-005](../reference/requirements.md#dmarc), [RFC 9989 §4.4.1](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.4.1), [RFC 9989 §4.4.2](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.4.2) |
+| DMR-096 | unit | A DKIM identifier `void.test`, relaxed alignment, and a temporary failure for the TXT question at `_dmarc.void.test` | the identifiers are aligned | unknown: an organizational domain that the result depends on is unknown, and no identifier aligned | [DMC-005](../reference/requirements.md#dmarc), [GEN-005](../reference/requirements.md#general), [RFC 9989 §4.10.2](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.10.2) |
+| DMR-097 | unit | The case of DMR-096, with an SPF identifier `mail.void.test` too | the identifiers are aligned | an aligned pass from the SPF identifier, whose domain is the author domain: the unknown organizational domain doesn't matter | [DMC-005](../reference/requirements.md#dmarc), [RFC 9989 §4.4.2](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.4.2) |
+| DMR-098 | unit | A DKIM identifier `void.test`, relaxed alignment, and the answer that no public suffix is available for `void.test` | the identifiers are aligned in RFC 7489 mode | unknown, and the check asks for the public suffixes of `mail.void.test` and `void.test` and no TXT question | [DMC-005](../reference/requirements.md#dmarc), [DMC-010](../reference/requirements.md#dmarc), [DMC-011](../reference/requirements.md#dmarc), [RFC 7489 §3.1](https://www.rfc-editor.org/rfc/rfc7489.html#section-3.1) |
+| DMR-099 | unit | The author domain `Mail.Void.Test`, a DKIM identifier `void.test`, relaxed DKIM alignment, and each answer given under its name in lower case | the identifiers are aligned | an aligned pass. No round asks two names that differ only in case, and each answer reaches the walk that asked in mixed case | [DMC-005](../reference/requirements.md#dmarc), [DNS-007](../reference/requirements.md#dns), [ADS-003](../reference/requirements.md#addresses-and-domain-names), [RFC 9989 §4.10.2](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.10.2) |
 
 ## Properties
 
