@@ -24,6 +24,10 @@ pub(crate) mod record;
 #[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
 pub(crate) mod codes;
 
+// The evaluation reads the author domain in a later change.
+#[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
+pub(crate) mod author;
+
 // The evaluation runs policy discovery in a later change.
 #[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
 pub(crate) mod discovery;
