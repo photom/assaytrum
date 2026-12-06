@@ -47,6 +47,16 @@ pub(crate) enum Psd {
     Unknown,
 }
 
+/// The tag that asks for test mode (DMC-007).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TestMode {
+    /// `t=y`, in RFC 9989 mode.
+    #[expect(clippy::min_ident_chars, reason = "the tag's name")]
+    T,
+    /// `pct=0`, in RFC 7489 mode.
+    Pct,
+}
+
 /// What hallmark made of a tag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Outcome {
@@ -89,8 +99,9 @@ pub(crate) struct Record {
     pub(crate) adkim_strict: bool,
     /// `aspf=s`; relaxed by default.
     pub(crate) aspf_strict: bool,
-    /// `t=y` in RFC 9989 mode, or `pct=0` in RFC 7489 mode (DMC-007).
-    pub(crate) test: bool,
+    /// The tag that asks for test mode: `t=y` in RFC 9989 mode, or `pct=0` in
+    /// RFC 7489 mode (DMC-007).
+    pub(crate) test_mode: Option<TestMode>,
     pub(crate) psd: Psd,
     /// The entries of `rua`, with their ranges in the record, when at least
     /// one is valid (REC-033).
@@ -115,7 +126,7 @@ pub(crate) fn parse(text: &[u8], mode: Mode) -> Result<Record, NotDmarc> {
         nonexistent_policy: Policy::Absent,
         adkim_strict: false,
         aspf_strict: false,
-        test: false,
+        test_mode: None,
         psd: Psd::Unknown,
         rua: Vec::new(),
     };
@@ -231,8 +242,9 @@ fn apply(name: &[u8], value: &[u8], start: usize, mode: Mode, record: &mut Recor
             strict || keyword(value, b"r")
         }
         b"t" => {
-            record.test = keyword(value, b"y");
-            record.test || keyword(value, b"n")
+            let yes = keyword(value, b"y");
+            record.test_mode = if yes { Some(TestMode::T) } else { None };
+            yes || keyword(value, b"n")
         }
         b"psd" => {
             record.psd = if keyword(value, b"y") {
@@ -267,7 +279,11 @@ fn apply(name: &[u8], value: &[u8], start: usize, mode: Mode, record: &mut Recor
             let Some(percent) = number(value, 3) else {
                 return false;
             };
-            record.test = percent == 0;
+            record.test_mode = if percent == 0 {
+                Some(TestMode::Pct)
+            } else {
+                None
+            };
             percent <= 100
         }
         b"ri" => fits_in_32_bits(value),
@@ -533,7 +549,9 @@ fn tag_of(text: &[u8], range: Range<usize>) -> Option<(Range<usize>, Range<usize
 
 #[cfg(test)]
 mod tests {
-    use super::{Form, Mode, NotDmarc, Outcome, Policy, Psd, Read, Record, Request, parse, pieces};
+    use super::{
+        Form, Mode, NotDmarc, Outcome, Policy, Psd, Read, Record, Request, TestMode, parse, pieces,
+    };
 
     /// Each piece of `text` as its name, or `-` for one that is no tag, and
     /// its value.
@@ -671,7 +689,7 @@ mod tests {
             (REJECT, Outcome::Ignored)
         );
         let unknown = bis("v=DMARC1; p=reject; foo=bar; pct=50; rf=afrf; ri=3600");
-        assert!(!unknown.test);
+        assert_eq!(unknown.test_mode, None);
         assert_eq!(outcomes(&unknown)[1..], [Outcome::Unknown; 4]);
     }
 
@@ -694,12 +712,13 @@ mod tests {
             (alignment.adkim_strict, alignment.aspf_strict),
             (false, true)
         );
-        assert!(!bis("v=DMARC1; p=quarantine; t=maybe").test);
+        assert_eq!(bis("v=DMARC1; p=quarantine; t=maybe").test_mode, None);
         assert_eq!(bis("v=DMARC1; p=reject; psd=x").psd, Psd::Unknown);
         assert_eq!(bis("v=DMARC1; p=reject; psd=y").psd, Psd::Yes);
         let kept = bis("v=DMARC1; p=bogus; adkim=s; t=y; rua=mailto:dmarc@void.test");
         assert_eq!(kept.policy, Policy::Invalid);
-        assert!(kept.adkim_strict && kept.test);
+        assert!(kept.adkim_strict);
+        assert_eq!(kept.test_mode, Some(TestMode::T));
         let no_uri = bis("v=DMARC1; p=bogus; rua=not a uri");
         assert!(no_uri.rua.is_empty());
         assert_eq!(outcomes(&no_uri)[1], Outcome::Invalid);
@@ -712,7 +731,7 @@ mod tests {
         let late = old("v=DMARC1; rua=mailto:dmarc@void.test; p=reject");
         assert_eq!(late.policy, REJECT);
         let test = old("v=DMARC1; p=reject; t=y; np=none");
-        assert!(!test.test);
+        assert_eq!(test.test_mode, None);
         assert_eq!(test.nonexistent_policy, Policy::Absent);
         assert_eq!(outcomes(&test)[1..], [Outcome::Unknown; 2]);
     }
@@ -751,8 +770,11 @@ mod tests {
         for (tag, mode, expected) in cases {
             assert_eq!(second(tag, mode), expected, "{tag} {mode:?}");
         }
-        assert!(old("v=DMARC1; p=none; pct=0").test);
-        assert!(!old("v=DMARC1; p=none; pct=50").test);
+        assert_eq!(
+            old("v=DMARC1; p=none; pct=0").test_mode,
+            Some(TestMode::Pct)
+        );
+        assert_eq!(old("v=DMARC1; p=none; pct=50").test_mode, None);
         let both = old("v=DMARC1; p=reject; rf=afrf; ri=3600");
         assert_eq!(both.policy, REJECT);
         assert_eq!(outcomes(&both), [Outcome::Valid; 3]);
