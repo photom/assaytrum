@@ -28,6 +28,10 @@ pub(crate) mod codes;
 #[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
 pub(crate) mod discovery;
 
+// The evaluation decides the policy in a later change.
+#[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
+pub(crate) mod policy;
+
 /// The result of DMARC for one author domain (DMC-002, DMC-006).
 ///
 /// [`CheckResults::dmarc`] holds one, or one for each author domain when
