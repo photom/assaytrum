@@ -10,6 +10,8 @@
 
 use super::label::Broken;
 use super::lookup::{LabelRule, NoLookupForm};
+use crate::Value;
+use crate::trace::wide;
 
 /// The facts of one broken rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +26,20 @@ pub(crate) struct RuleFacts {
     pub(crate) code_point: Option<u32>,
     /// The sections the rule applies.
     pub(crate) cites: &'static [&'static str],
+}
+
+impl RuleFacts {
+    /// Appends the parameters `rule`, `label` and `code_point` that a step
+    /// gives for these facts.
+    pub(crate) fn push_params(&self, params: &mut Vec<(&'static str, Value)>) {
+        params.push(("rule", Value::Keyword(self.keyword.to_owned())));
+        if let Some(label) = self.label {
+            params.push(("label", Value::Count(wide(label))));
+        }
+        if let Some(code_point) = self.code_point {
+            params.push(("code_point", Value::Count(u64::from(code_point))));
+        }
+    }
 }
 
 impl NoLookupForm {

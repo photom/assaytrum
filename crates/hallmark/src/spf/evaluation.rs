@@ -12,7 +12,6 @@ use super::record::{self, Record, RecordError, Rule, Selection};
 use super::{SpfIdentity, SpfOutcome, SpfReason, SpfResult};
 use crate::dns::codes::{Lookup, dns_data, record_lookup};
 use crate::dns::{Answer, QuestionType, Record as DnsRecord};
-use crate::idna::facts::RuleFacts;
 use crate::idna::lookup::NoLookupForm;
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
@@ -420,7 +419,7 @@ impl Subject {
         match broken {
             Some(rule) => {
                 let facts = rule.facts();
-                rule_params(&facts, &mut params);
+                facts.push_params(&mut params);
                 cites.extend_from_slice(facts.cites);
             }
             None => {
@@ -569,18 +568,6 @@ fn parse_cites(rule: Rule) -> &'static [&'static str] {
         | Rule::Ip6Network
         | Rule::Ip4Cidr
         | Rule::Ip6Cidr => &["RFC 7208 §4.6"],
-    }
-}
-
-/// The parameters of a broken domain name rule: `rule`, and `label` and
-/// `code_point` when the rule names them (Trace codes, Domain name rules).
-fn rule_params(facts: &RuleFacts, params: &mut Vec<(&'static str, Value)>) {
-    params.push(("rule", Value::Keyword(facts.keyword.to_owned())));
-    if let Some(label) = facts.label {
-        params.push(("label", Value::Count(wide(label))));
-    }
-    if let Some(code_point) = facts.code_point {
-        params.push(("code_point", Value::Count(u64::from(code_point))));
     }
 }
 

@@ -235,6 +235,18 @@ pub enum HeaderLimit {
     HeaderSectionSize,
 }
 
+impl HeaderLimit {
+    /// The name that [Limits](https://github.com/photom/hallmark/blob/main/docs/reference/design/limits.md) writes, such as `header_fields`.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            HeaderLimit::HeaderFields => Limit::HeaderFields.name(),
+            HeaderLimit::HeaderFieldSize => Limit::HeaderFieldSize.name(),
+            HeaderLimit::HeaderSectionSize => Limit::HeaderSectionSize.name(),
+        }
+    }
+}
+
 /// One limit, as errors and results name it (SAF-002).
 ///
 /// It has one variant for each limit of [`Limits`] and [`DocumentLimits`], and
