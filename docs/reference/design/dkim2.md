@@ -47,7 +47,7 @@ The key questions go out when the header section ends, and the body hashes and r
 | Keys | Each selector's key record follows dns-03 §4 | The text of REC-053: TEMPERROR or PERMERROR | DK2-011, REC-053 |
 | Signatures | Each signature verifies over the signing input. Groups combine by `sig-all` and `sig-any`. An algorithm hallmark doesn't implement, or a key it treats as too short, gives a PERMERROR intermediate result | FAIL or PERMERROR | DK2-009, DK2-010, HCN-007, draft-09 §14.6 |
 | Hashes | The body and header hashes of each Message-Instance match the message, or the earlier version its recipes rebuild. Hash sets combine by `hash-all` and `hash-any` | FAIL | DK2-006, DK2-010, HCN-005, draft-09 §14.7 |
-| Authentic From | Each From field present since the first signature matches a signing domain by the relaxed domain match, in both directions. A subdomain match fetches the Domain Policy Record, and its `strict` flag cancels the match | FAIL, or PERMERROR for a malformed policy record | DK2-012, REC-054, draft-09 §14.8 |
+| Authentic From | Each From field present since the first signature matches a signing domain by the relaxed domain match, in both directions, with domains in lookup form. A From field with more than one address, a domain literal, a field that doesn't parse or a domain with no lookup form never matches. A subdomain match fetches the Domain Policy Record, and its `strict` flag cancels the match | FAIL, or PERMERROR for a malformed policy record | DK2-012, REC-054, ADS-003, draft-09 §14.8 |
 
 ## Recipe rebuilds
 

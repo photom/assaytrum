@@ -234,8 +234,8 @@ pub use dkim::{
 };
 #[cfg(doc)]
 pub use dmarc::{
-    Alignment, AlignmentMode, DmarcOutcome, DmarcReason, DmarcResult, NotApplied, PolicyTag,
-    PolicyTagName, PublishedPolicy, TestModeTag,
+    Alignment, AlignmentMode, DmarcOutcome, DmarcReason, DmarcResult, FromThreat, NotApplied,
+    PolicyTag, PolicyTagName, PublishedPolicy, TestModeTag,
 };
 pub use dns::{Answer, Question, QuestionId, QuestionType, Record};
 #[cfg(doc)]
@@ -247,6 +247,8 @@ pub use header::{FieldForm, LeadingSpace, LineBreak};
 pub use header::{HeaderFieldError, HeaderFieldOut};
 #[cfg(doc)]
 pub use keys::{KeyError, MemorySigner, RandomFailure, RandomSource, RsaPrimeWidth};
+#[cfg(doc)]
+pub use limits::HeaderLimit;
 pub use limits::{DocumentLimits, Limit, Limits, LimitsError};
 pub use parse::ParseError;
 #[cfg(doc)]

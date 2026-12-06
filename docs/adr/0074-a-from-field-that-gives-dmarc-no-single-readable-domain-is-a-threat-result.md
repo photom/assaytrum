@@ -1,6 +1,6 @@
 # ADR 0074: A From field that gives DMARC no single readable domain is a threat result
 
-- Status: Accepted
+- Status: Superseded by ADR 0075
 - Date: 2026-12-06
 - Affects: DMARC evaluation (DMC-002, ADS-005, ADS-012), the public DMARC types, the check options and results, the `author_domains` limit, Authentication-Results, and the trace
 - Supersedes: [ADR 0013](0013-a-from-domain-literal-gives-dmarc-no-author-domain.md)

@@ -19,6 +19,7 @@ flowchart TD
     kind -->|"in a parser"| parse["Parse error that names the limit"]
     parse --> rule["The check or the signing applies its rule for input that doesn't parse"]
     kind -->|"on the work of a check or a signing"| result["The protocol's error result, or a stopped signing, and a trace step that names the limit"]
+    kind -->|"a header limit, or a parser limit in a From field"| threat["DMARC gives the outcome threat (DMC-002)"]
     kind -->|"on the trace"| cut["The trace is cut short. Results stay the same"]
 ```
 
@@ -30,12 +31,12 @@ The caller sets these in `Limits`, part of the options of each check and each si
 
 | Limit | Default | Range | Counts | Checked by | When input reaches it | Why this default | Requirements |
 |---|---|---|---|---|---|---|---|
-| `header_fields` | 1,000 | 1 to 100,000 | Header fields and malformed lines | Header section splitter | DKIM gives `permerror`, DKIM2 PERMERROR and DMARC `permerror`. Signing stops with an error | Room for long chains of trace fields and signatures | SAF-002, PRS-004 |
+| `header_fields` | 1,000 | 1 to 100,000 | Header fields and malformed lines | Header section splitter | DKIM gives `permerror` and DKIM2 PERMERROR. DMARC gives the outcome `threat` with the case `header_limit`, since a From field may lie past the cut (DMC-002). Signing stops with an error | Room for long chains of trace fields and signatures | SAF-002, PRS-004 |
 | `header_field_size` | 65,536 | 1 to 16,777,216 | Octets of one field, name and folding included | Header section splitter | As `header_fields` | Holds an ML-DSA-44 DKIM2-Signature, whose signature alone is 3,228 base64 characters, and is above the 60,000 octets that a Postfix with milters keeps of an incoming field | SAF-002, STR-002 |
 | `header_section_size` | 1,048,576 | 1 to 16,777,216 | Octets of the raw header section | Header section splitter | As `header_fields` | Sixteen fields of the largest size | SAF-002 |
 | `comment_depth` | 16 | 1 to 256 | Levels of nested comments | Header address parser, Authentication-Results parser | Parse error. A From field that doesn't parse gives the DMARC outcome `threat` (DMC-002) | RFC 5322 sets no depth | HDR-011 |
-| `mailboxes` | 64 | 1 to 10,000 | Mailboxes in one address list | Header address parser | Parse error | A From field usually holds one | SAF-002 |
-| `address_size` | 1,024 | 1 to 65,536 | Octets of one address or path | Both address parsers | Parse error. The check applies its rule for a malformed address | Four times the path size that RFC 5321 §4.5.3.1.3 sets as a minimum | ADS-007 |
+| `mailboxes` | 64 | 1 to 10,000 | Mailboxes in one address list | Header address parser | Parse error. A From field that doesn't parse gives the DMARC outcome `threat` (DMC-002) | A From field usually holds one | SAF-002 |
+| `address_size` | 1,024 | 1 to 65,536 | Octets of one address or path | Both address parsers | Parse error. The check applies its rule for a malformed address, and a From field that doesn't parse gives the DMARC outcome `threat` (DMC-002) | Four times the path size that RFC 5321 §4.5.3.1.3 sets as a minimum | ADS-007 |
 | `helo_size` | 1,024 | 1 to 65,536 | Octets of the HELO or EHLO name | Envelope address parser | Parse error. The check applies its rule for a malformed HELO name | About four times the 255 octets that RFC 5321 §4.5.3.1.2 gives a domain name or number, as `address_size` | ADS-022, SAF-002 |
 | `rcpt_to` | 1,000 | 1 to 100,000 | RCPT TO paths in the envelope | Envelope input | Error to the verifying caller | RFC 5321 §4.5.3.1.8 requires a server to buffer at least 100 | SAF-004 |
 | `rt_entries` | 1,000 | 1 to 100,000 | Entries in one DKIM2 `rt=` tag | DKIM2 | PERMERROR | As `rcpt_to` | SAF-002 |
