@@ -19,8 +19,9 @@ use crate::tags::number::{self, Digits, Number, NumberError};
 use crate::tags::qp::{self, QpError};
 use crate::tags::recipe::{self, RecipeError};
 use crate::tags::{Grammar, TagList, TagListError};
+use crate::trace::recorder::Recorder;
 use crate::trace::wide;
-use crate::{DocumentError, DocumentLimits, Limits, PastedRecords, Snapshot};
+use crate::{DocumentError, DocumentLimits, Level, Limits, PastedRecords, Snapshot};
 
 /// The grammars of a tag list (HDR-006).
 const GRAMMARS: [Grammar; 3] = [Grammar::Dkim, Grammar::DkimUtf8, Grammar::Dkim2];
@@ -93,19 +94,20 @@ pub fn spf_record(input: &[u8]) -> bool {
 /// The start of a DMARC record that hands the rest to the parser of its pieces.
 const DMARC_START: &[u8] = b"v=DMARC1;";
 
-/// Runs the DMARC record parser on `v=DMARC1;` followed by `input`, for its pieces and for the
-/// tags of each mode (DMR-080, DMR-081). Returns whether each piece lies within the record in
-/// record order, after the start, with a name of letters before its value, a piece that is no
-/// tag not empty, and no white space at either end of a name or a value, and whether each name
-/// and value that each mode reads lies after the start and within the record.
+/// Runs the DMARC record parser on `v=DMARC1;` followed by `input`, for its pieces and for the tags
+/// of each mode, whose trace steps it records (DMR-080, DMR-081). Returns whether the value of the
+/// leading `v` lies within the start, each piece lies within the record in record order, after the
+/// start, with a name of letters before its value, a piece that is no tag not empty, and no white
+/// space at either end of a name or a value, and whether each name and value that each mode reads
+/// lies after the start and within the record.
 pub fn dmarc_record(input: &[u8]) -> bool {
     let record = [DMARC_START, input].concat();
     let Ok(pieces) = record::pieces(&record) else {
         return false;
     };
-    let mut kept = true;
+    let mut kept = pieces.version.end < DMARC_START.len();
     let mut end = DMARC_START.len();
-    for piece in pieces {
+    for piece in pieces.rest {
         let start = match &piece.form {
             Form::Tag { name } => {
                 kept &= match record.get(name.clone()) {
@@ -134,6 +136,10 @@ pub fn dmarc_record(input: &[u8]) -> bool {
         let Ok(parsed) = record::parse(&record, mode) else {
             return false;
         };
+        // The steps of the record go to a recorder with room for 1 MiB, so the
+        // tag steps of a long record still run after its record step.
+        let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
+        record::record_steps(&mut recorder, &[5, 2, 2], (&record, &parsed), mode);
         for read in parsed.pieces {
             let range = match read {
                 Read::Tag { name, value, .. } => {

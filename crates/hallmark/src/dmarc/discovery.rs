@@ -7,13 +7,12 @@
 
 pub(crate) mod rfc7489;
 
-use super::codes::DmarcCode;
+use super::codes::{DmarcCode, step};
 use super::record::{self, Mode, NotDmarc, Psd, Record};
 use crate::dns::codes::{Lookup, dns_data, record_lookup};
 use crate::dns::{Answer, QuestionType, Record as DnsRecord};
 use crate::trace::recorder::Recorder;
-use crate::trace::writer::Step;
-use crate::{Data, EventKind, Limit, Parties, Value};
+use crate::{Data, Limit, Parties, Value};
 
 /// The parties of the author domain and the names built from it (TRC-013).
 pub(super) const FROM_SENDER: Parties = Parties {
@@ -374,26 +373,6 @@ pub(super) fn record_discovery(
         &cite,
         true,
     ));
-}
-
-/// A fact step of the `dmarc` area.
-pub(super) fn step<'a>(
-    position: &'a [u64],
-    code: &'static DmarcCode,
-    outcome: &'static str,
-    params: &'a [(&'static str, Value)],
-    cite: &'a [&'static str],
-    decided: bool,
-) -> Step<'a> {
-    Step {
-        position,
-        kind: EventKind::Fact,
-        code,
-        outcome: Some(outcome),
-        params,
-        cite,
-        decided,
-    }
 }
 
 /// The record of the organizational domain among the records `found` above

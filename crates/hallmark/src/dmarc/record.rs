@@ -6,7 +6,12 @@
 //! their values, with the defaults of REC-032, and every copy of a repeated
 //! tag invalid (ADR 0024).
 
+use super::codes::{DmarcCode, step};
 use super::uri::{self, Entry};
+use crate::dns::codes::dns_data;
+use crate::trace::recorder::Recorder;
+use crate::trace::writer::Step;
+use crate::{EventKind, Value};
 use core::ops::Range;
 
 /// The DMARC specification that the record is read under, as the verifying
@@ -87,6 +92,8 @@ pub(crate) enum Read {
 /// defaults of REC-032.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Record {
+    /// The value of the leading `v`, `DMARC1`.
+    pub(crate) version: Range<usize>,
     /// The pieces after `v` that hold text, in record order.
     pub(crate) pieces: Vec<Read>,
     /// `p`.
@@ -118,8 +125,12 @@ const RFC_7489_TAGS: [&[u8]; 11] = [
 
 /// Parses `text`, a TXT record with its strings joined, in `mode`.
 pub(crate) fn parse(text: &[u8], mode: Mode) -> Result<Record, NotDmarc> {
-    let found = pieces(text)?;
+    let Pieces {
+        version,
+        rest: found,
+    } = pieces(text)?;
     let mut record = Record {
+        version,
         pieces: Vec::new(),
         policy: Policy::Absent,
         subdomain_policy: Policy::Absent,
@@ -442,6 +453,15 @@ pub(crate) struct Piece {
     pub(crate) value: Range<usize>,
 }
 
+/// The pieces of a record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Pieces {
+    /// The value of the leading `v`, `DMARC1`.
+    pub(crate) version: Range<usize>,
+    /// The pieces after `v` that hold text, in record order.
+    pub(crate) rest: Vec<Piece>,
+}
+
 /// The form of a piece.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Form {
@@ -451,23 +471,24 @@ pub(crate) enum Form {
     Malformed,
 }
 
-/// The pieces of `text`, a TXT record with its strings joined, after its
-/// first tag `v=DMARC1`, in record order and without empty ones (RFC 9989
-/// §4.7, §4.8).
-pub(crate) fn pieces(text: &[u8]) -> Result<Vec<Piece>, NotDmarc> {
+/// The value of the first tag `v=DMARC1` of `text`, a TXT record with its
+/// strings joined, and the pieces after it, in record order and without empty
+/// ones (RFC 9989 §4.7, §4.8).
+pub(crate) fn pieces(text: &[u8]) -> Result<Pieces, NotDmarc> {
     let mut ranges = split(text).into_iter();
     // The first piece must be `v=DMARC1`, after any white space (ADR 0073).
     let Some(first) = ranges.next() else {
         return Err(NotDmarc::VNotFirst);
     };
-    match tag_of(text, first) {
+    let version = match tag_of(text, first) {
         Some((name, value)) if text.get(name.clone()) == Some(b"v".as_slice()) => {
-            if text.get(value) != Some(b"DMARC1".as_slice()) {
+            if text.get(value.clone()) != Some(b"DMARC1".as_slice()) {
                 return Err(NotDmarc::Version);
             }
+            value
         }
         _ => return Err(NotDmarc::VNotFirst),
-    }
+    };
     let mut found = Vec::new();
     for range in ranges {
         let trimmed = trim(text, range);
@@ -486,7 +507,10 @@ pub(crate) fn pieces(text: &[u8]) -> Result<Vec<Piece>, NotDmarc> {
         };
         found.push(piece);
     }
-    Ok(found)
+    Ok(Pieces {
+        version,
+        rest: found,
+    })
 }
 
 /// The ranges of the pieces of `text` between semicolons.
@@ -547,17 +571,141 @@ fn tag_of(text: &[u8], range: Range<usize>) -> Option<(Range<usize>, Range<usize
     Some((name, value))
 }
 
+/// Records the `dmarc.record` step of `record`, read from `text` in `mode`,
+/// at `position`, and a `dmarc.tag` step for the leading `v` and for each
+/// piece after it that holds text (REC-031 to REC-033, PAR-002).
+pub(crate) fn record_steps(
+    recorder: &mut Recorder,
+    position: &[u64],
+    (text, record): (&[u8], &Record),
+    mode: Mode,
+) {
+    if !recorder.records() {
+        return;
+    }
+    let (record_cites, tag_cite) = match mode {
+        Mode::Rfc9989 => (["RFC 9989 §4.7", "RFC 9989 §4.8"], "RFC 9989 §4.8"),
+        Mode::Rfc7489 => (["RFC 7489 §6.3", "RFC 7489 §6.4"], "RFC 7489 §6.4"),
+    };
+    let params = [("record", dns_data(text))];
+    recorder.record(&Step {
+        position,
+        kind: EventKind::Fact,
+        code: &DmarcCode::Record,
+        outcome: None,
+        params: &params,
+        cite: &record_cites,
+        decided: true,
+    });
+    let cite = [tag_cite];
+    // The leading `v` is child 1, and the pieces after it follow.
+    let version = (Some(b"v".as_slice()), &record.version, "valid");
+    if let Some(params) = tag_params(text, version, mode) {
+        let child = [position, &[1]].concat();
+        let tag = step(&child, &DmarcCode::Tag, "valid", &params, &cite, false);
+        recorder.record(&tag);
+    }
+    for (index, read) in record.pieces.iter().enumerate() {
+        let (name, value, outcome) = match read {
+            Read::Tag {
+                name,
+                value,
+                outcome,
+            } => (text.get(name.clone()), value, outcome_text(*outcome)),
+            Read::Malformed(value) => (None, value, "malformed"),
+        };
+        if let Some(params) = tag_params(text, (name, value, outcome), mode) {
+            let child = [position, &[2 + crate::trace::wide(index)]].concat();
+            let tag = step(&child, &DmarcCode::Tag, outcome, &params, &cite, false);
+            recorder.record(&tag);
+        }
+    }
+}
+
+/// The parameters of the `dmarc.tag` step of a piece of `text` with the name
+/// `name`, absent for a piece that is no tag, the value at `value` and the
+/// outcome `outcome`: its byte range, the default an invalid or repeated tag
+/// takes in `mode`, and the entries of `rua` or `ruf` that aren't valid URIs.
+fn tag_params(
+    text: &[u8],
+    (name, value, outcome): (Option<&[u8]>, &Range<usize>, &str),
+    mode: Mode,
+) -> Option<Vec<(&'static str, Value)>> {
+    let written = text.get(value.clone())?;
+    let mut params = Vec::new();
+    if let Some(name) = name {
+        params.push(("name", dns_data(name)));
+    }
+    params.push(("value", dns_data(written)));
+    params.push(("start", Value::Count(crate::trace::wide(value.start))));
+    params.push(("end", Value::Count(crate::trace::wide(value.end))));
+    if let (Some(name), "invalid" | "repeated") = (name, outcome)
+        && let Some(default) = default_of(name, mode)
+    {
+        params.push(("default", Value::Keyword(default.to_owned())));
+    }
+    if matches!(name, Some(b"rua" | b"ruf")) {
+        let invalid = invalid_uris(written);
+        if !invalid.is_empty() {
+            params.push(("invalid_uris", Value::List(invalid)));
+        }
+    }
+    Some(params)
+}
+
+/// An outcome as the trace records it.
+fn outcome_text(outcome: Outcome) -> &'static str {
+    match outcome {
+        Outcome::Valid => "valid",
+        Outcome::Invalid => "invalid",
+        Outcome::Unknown => "unknown",
+        Outcome::Repeated => "repeated",
+        Outcome::Ignored => "ignored",
+    }
+}
+
+/// The default of the tag `name` in `mode`, which an invalid or repeated
+/// copy takes (REC-032, RFC 9989 §4.7, RFC 7489 §6.3).
+fn default_of(name: &[u8], mode: Mode) -> Option<&'static str> {
+    match (name, mode) {
+        (b"adkim" | b"aspf", _) => Some("r"),
+        (b"fo", _) => Some("0"),
+        (b"t", Mode::Rfc9989) => Some("n"),
+        (b"psd", Mode::Rfc9989) => Some("u"),
+        (b"pct", Mode::Rfc7489) => Some("100"),
+        (b"rf", Mode::Rfc7489) => Some("afrf"),
+        (b"ri", Mode::Rfc7489) => Some("86400"),
+        _ => None,
+    }
+}
+
+/// The places of the entries of `value` that aren't valid URIs, from 1
+/// (REC-033).
+fn invalid_uris(value: &[u8]) -> Vec<Value> {
+    let mut found = Vec::new();
+    for (index, entry) in uri::entries(value).iter().enumerate() {
+        if !entry.valid {
+            found.push(Value::Count(crate::trace::wide(index + 1)));
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         Form, Mode, NotDmarc, Outcome, Policy, Psd, Read, Record, Request, TestMode, parse, pieces,
+        record_steps,
     };
+    use crate::Level;
+    use crate::trace::recorder::Recorder;
+    use crate::trace::{event_position, split_records};
 
     /// Each piece of `text` as its name, or `-` for one that is no tag, and
     /// its value.
     fn found(text: &str) -> Vec<(String, String)> {
         let mut found = Vec::new();
-        for piece in pieces(text.as_bytes()).unwrap() {
+        for piece in pieces(text.as_bytes()).unwrap().rest {
             let name = match &piece.form {
                 Form::Tag { name } => text.get(name.clone()).unwrap().to_owned(),
                 Form::Malformed => "-".to_owned(),
@@ -778,5 +926,81 @@ mod tests {
         let both = old("v=DMARC1; p=reject; rf=afrf; ri=3600");
         assert_eq!(both.policy, REJECT);
         assert_eq!(outcomes(&both), [Outcome::Valid; 3]);
+    }
+
+    /// The events of the steps of `text` parsed in `mode`, below `[5,2,2]`.
+    fn steps(text: &str, mode: Mode) -> Vec<(Vec<u64>, String)> {
+        let record = parse(text.as_bytes(), mode).unwrap();
+        let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
+        record_steps(&mut recorder, &[5, 2, 2], (text.as_bytes(), &record), mode);
+        recorder.finish();
+        let mut buffer = vec![0_u8; 1 << 16];
+        let length = recorder.read(&mut buffer);
+        let mut events = Vec::new();
+        for (offset, event) in split_records(&buffer[..length]).unwrap() {
+            let position = event_position(event, offset, 16).unwrap().path;
+            events.push((position, String::from_utf8(event.to_vec()).unwrap()));
+        }
+        events
+    }
+
+    /// The event at `[5,2,2]` and `tail`.
+    fn at<'a>(events: &'a [(Vec<u64>, String)], tail: &[u64]) -> &'a str {
+        let position = [&[5, 2, 2], tail].concat();
+        for (found, text) in events {
+            if *found == position {
+                return text;
+            }
+        }
+        panic!("no event at {position:?}");
+    }
+
+    /// REC-031 to REC-033, PAR-002, ADR 0024, ADR 0073: the record step, the
+    /// leading `v` at child 1 and a tag step for each piece after it, with its
+    /// range, its default and its invalid URIs (DMR-011, DMR-015, DMR-016,
+    /// DMR-020, DMR-052).
+    #[test]
+    fn dmr_011_015_016_020_and_052_the_record_steps() {
+        let bis = Mode::Rfc9989;
+        let events = steps("v=DMARC1; P=reject; rua=mailto:dmarc@void.test", bis);
+        let record = at(&events, &[]);
+        let expected = r#""code":"dmarc.record","params":{"record":{"text":"v=DMARC1; P=reject; rua=mailto:dmarc@void.test","from":["dns"]}}"#;
+        assert!(record.contains(expected), "{record}");
+        let version = at(&events, &[1]);
+        let expected = r#""outcome":"valid","params":{"name":{"text":"v","from":["dns"]},"value":{"text":"DMARC1","from":["dns"]},"start":2,"end":8}"#;
+        assert!(version.contains(expected), "{version}");
+        let upper = at(&events, &[2]);
+        let expected = r#""outcome":"unknown","params":{"name":{"text":"P","from":["dns"]},"value":{"text":"reject","from":["dns"]},"start":12,"end":18}"#;
+        assert!(upper.contains(expected), "{upper}");
+        assert!(at(&events, &[3]).contains(r#""outcome":"valid""#));
+        let events = steps(
+            "v=DMARC1; p=reject; p=none; rua=mailto:dmarc@void.test",
+            bis,
+        );
+        assert!(at(&events, &[2]).contains(r#""outcome":"repeated""#));
+        assert!(at(&events, &[3]).contains(r#""outcome":"repeated""#));
+        assert!(!at(&events, &[3]).contains("default"));
+        let events = steps("v=DMARC1; p=reject; adkim=s; adkim=r", bis);
+        assert!(at(&events, &[3]).contains(r#""end":27,"default":"r"}"#));
+        assert!(at(&events, &[4]).contains(r#""end":36,"default":"r"}"#));
+        let events = steps("v=DMARC1; p=reject; junk; 1x=y;; adkim=s", bis);
+        let junk = at(&events, &[3]);
+        let expected = r#""outcome":"malformed","params":{"value":{"text":"junk","from":["dns"]},"start":20,"end":24}"#;
+        assert!(junk.contains(expected), "{junk}");
+        let other = at(&events, &[4]);
+        let expected = r#""outcome":"malformed","params":{"value":{"text":"1x=y","from":["dns"]},"start":26,"end":30}"#;
+        assert!(other.contains(expected), "{other}");
+        // The empty piece between `;;` gets no step, so `adkim` is child 5.
+        assert!(at(&events, &[5]).contains(r#""text":"adkim""#));
+        let mut below = 0;
+        for (position, _) in &events {
+            below += usize::from(position.starts_with(&[5, 2, 2]));
+        }
+        assert_eq!(below, 6, "{events:?}");
+        let events = steps(
+            "v=DMARC1; p=bogus; rua=not a uri, mailto:dmarc@void.test",
+            bis,
+        );
+        assert!(at(&events, &[3]).contains(r#""invalid_uris":[1]}"#));
     }
 }
