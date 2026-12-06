@@ -8,7 +8,7 @@ use core::ops::Range;
 
 use crate::base64::{self, Base64Error};
 use crate::crypto::rsa::{KeyData, KeyForm, PublicKey};
-use crate::dmarc::record::{self, Form};
+use crate::dmarc::record::{self, Form, Mode, Read};
 use crate::dmarc::uri;
 use crate::ip::{self, Grammar as IpGrammar};
 use crate::spf::record::{Mechanism, Record};
@@ -93,10 +93,11 @@ pub fn spf_record(input: &[u8]) -> bool {
 /// The start of a DMARC record that hands the rest to the parser of its pieces.
 const DMARC_START: &[u8] = b"v=DMARC1;";
 
-/// Runs the DMARC record parser on `v=DMARC1;` followed by `input` (DMR-080, DMR-081). Returns
-/// whether each piece lies within the record in record order, after the start, with a name of
-/// letters before its value, a piece that is no tag not empty, and no white space at either end
-/// of a name or a value.
+/// Runs the DMARC record parser on `v=DMARC1;` followed by `input`, for its pieces and for the
+/// tags of each mode (DMR-080, DMR-081). Returns whether each piece lies within the record in
+/// record order, after the start, with a name of letters before its value, a piece that is no
+/// tag not empty, and no white space at either end of a name or a value, and whether each name
+/// and value that each mode reads lies after the start and within the record.
 pub fn dmarc_record(input: &[u8]) -> bool {
     let record = [DMARC_START, input].concat();
     let Ok(pieces) = record::pieces(&record) else {
@@ -128,6 +129,21 @@ pub fn dmarc_record(input: &[u8]) -> bool {
         };
         kept &= end <= start;
         end = piece.value.end;
+    }
+    for mode in [Mode::Rfc9989, Mode::Rfc7489] {
+        let Ok(parsed) = record::parse(&record, mode) else {
+            return false;
+        };
+        for read in parsed.pieces {
+            let range = match read {
+                Read::Tag { name, value, .. } => {
+                    kept &= DMARC_START.len() <= name.start && name.end <= value.start;
+                    value
+                }
+                Read::Malformed(value) => value,
+            };
+            kept &= DMARC_START.len() <= range.start && range.end <= record.len();
+        }
     }
     kept
 }
