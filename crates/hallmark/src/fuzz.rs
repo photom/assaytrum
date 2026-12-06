@@ -8,6 +8,7 @@ use core::ops::Range;
 
 use crate::base64::{self, Base64Error};
 use crate::crypto::rsa::{KeyData, KeyForm, PublicKey};
+use crate::dmarc::uri;
 use crate::ip::{self, Grammar as IpGrammar};
 use crate::spf::record::{Mechanism, Record};
 use crate::tags::canon::{self, Algorithm, CanonError, Canonicalization};
@@ -86,6 +87,42 @@ pub fn spf_record(input: &[u8]) -> bool {
         Ok(parsed) => record_ranges(&parsed, &record),
         Err(error) => SPF_START.len() <= error.at && error.at <= record.len(),
     }
+}
+
+/// Runs the parser of DMARC reporting URIs on `input` (DMR-082). Returns whether the entries lie
+/// within `input` in order, each without white space at either end, with one comma and white
+/// space alone between two of them.
+pub fn dmarc_uris(input: &[u8]) -> bool {
+    let mut kept = true;
+    let mut previous = None;
+    for entry in uri::entries(input) {
+        let Some(text) = input.get(entry.range.clone()) else {
+            return false;
+        };
+        kept &= !matches!(text.first(), Some(b' ' | b'\t'));
+        kept &= !matches!(text.last(), Some(b' ' | b'\t'));
+        if let Some(end) = previous {
+            kept &= match input.get(end..entry.range.start) {
+                Some(between) => separator(between),
+                None => false,
+            };
+        }
+        previous = Some(entry.range.end);
+    }
+    kept
+}
+
+/// Whether `between` is one comma with space and tab around it.
+fn separator(between: &[u8]) -> bool {
+    let mut commas = 0;
+    for octet in between {
+        match octet {
+            b',' => commas += 1,
+            b' ' | b'\t' => {}
+            _ => return false,
+        }
+    }
+    commas == 1
 }
 
 /// Runs the IPv6 address parser on `input` under both grammars (SPR-102). Returns whether each
@@ -428,7 +465,9 @@ fn recipes(input: &[u8], limits: &Limits) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{ipv6_address, offset_in_line, pasted_records, rsa_key_data, spf_record, tags};
+    use super::{
+        dmarc_uris, ipv6_address, offset_in_line, pasted_records, rsa_key_data, spf_record, tags,
+    };
     use crate::base64;
     use crate::crypto::rsa::KeyData;
     use crate::crypto::rsa::tests::{RFC_6376, RFC_8463, SPKI_HEAD};
@@ -578,6 +617,23 @@ mod tests {
         }
         input.truncate(length);
         input
+    }
+
+    /// SAF-003 and REC-033: the entries of a list of reporting URIs lie within it, in order and
+    /// trimmed (DMR-082).
+    #[test]
+    fn dmr_082_reporting_uris_stay_within_their_input() {
+        let cases: [&[u8]; 6] = [
+            b"",
+            b",",
+            b" , ,mailto:a@void.test ,",
+            b"mailto:a@void.test!10m, http://[::1]:8/x",
+            b"\t\t",
+            b"\xff,%,!",
+        ];
+        for input in cases {
+            assert!(dmarc_uris(input));
+        }
     }
 
     /// SAF-003, REC-012 and RFC 5952 §4: each IPv6 address the parser accepts reads back from

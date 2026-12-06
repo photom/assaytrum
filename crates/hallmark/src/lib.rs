@@ -187,7 +187,6 @@ mod crypto;
 mod dkim;
 #[cfg(feature = "unstable-dkim2")]
 mod dkim2;
-#[cfg(doc)]
 mod dmarc;
 mod dns;
 #[cfg(doc)]
