@@ -6,7 +6,14 @@
 //! from an A question, which the check asks only when `np` can change the
 //! policy (ADR 0050). hallmark computes no policy beyond naming the tag.
 
-use super::record::{Mode, Policy, Record, Request, TestMode};
+use super::codes::{DmarcCode, step};
+use super::discovery::FROM_SENDER;
+use super::record::{self, Mode, Policy, Record, Request, TestMode};
+use crate::dns::QuestionType;
+use crate::dns::codes::{Lookup, dns_data, record_lookup};
+use crate::trace::recorder::Recorder;
+use crate::trace::writer::Step;
+use crate::{Data, EventKind, Value};
 
 /// The name of a policy tag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,10 +167,149 @@ impl Pending {
     }
 }
 
+/// Records the `dmarc.policy` step of `decision` at `position`, for
+/// `record`, read from `text` in `mode`, then the `dns.a` of the question
+/// whether `author`, in lookup form, exists, when the check asked it, and a
+/// `dmarc.pct_ignored` for a `pct` that reads as 100 (REC-032, DMC-007,
+/// ADR 0023, ADR 0050).
+pub(crate) fn policy_steps(
+    recorder: &mut Recorder,
+    position: &[u64],
+    (text, record, mode): (&[u8], &Record, Mode),
+    decision: Decision,
+    (author, asked): (&str, Option<&Lookup<'_>>),
+) {
+    if !recorder.records() {
+        return;
+    }
+    let mut params = Vec::new();
+    let mut cite = vec![match mode {
+        Mode::Rfc9989 => "RFC 9989 §4.10.1",
+        Mode::Rfc7489 => "RFC 7489 §6.6.3",
+    }];
+    // A policy step that leaves DMARC unapplied, or gives `temperror`,
+    // decides the result.
+    let (outcome, deciding) = match decision {
+        Decision::Applied {
+            tag, policy, rule, ..
+        } => {
+            if let Some(tag) = tag {
+                let name = tag_text(tag);
+                params.push(("tag", Value::Keyword(name.to_owned())));
+                if let Some(value) = record::valid_value(text, record, name.as_bytes()) {
+                    params.push(("value", dns_data(value)));
+                }
+            }
+            params.push(("policy", keyword(request_text(policy))));
+            params.push(("rule", keyword(rule_text(rule))));
+            match rule {
+                Rule::Nonexistent => cite.push("RFC 9989 §3.2.13"),
+                Rule::InvalidTag => invalid_tag_cite(mode, &mut cite),
+                Rule::AuthorDomain | Rule::Subdomain => {}
+            }
+            ("applied", false)
+        }
+        Decision::Undetermined { .. } => {
+            cite.push("RFC 9989 §5.3.6");
+            ("undetermined", false)
+        }
+        Decision::Temperror => {
+            cite.push("RFC 9989 §5.3.6");
+            ("temperror", true)
+        }
+        Decision::NotApplied => {
+            params.push(("rule", keyword(rule_text(Rule::InvalidTag))));
+            invalid_tag_cite(mode, &mut cite);
+            ("not_applied", true)
+        }
+    };
+    if let Some(test_mode) = record.test_mode {
+        let name = match test_mode {
+            TestMode::T => "t",
+            TestMode::Pct => "pct",
+        };
+        params.push(("test_mode", keyword(name)));
+        cite.push("RFC 9989 §4.7");
+    }
+    let code = &DmarcCode::Policy;
+    recorder.record(&step(position, code, outcome, &params, &cite, deciding));
+    // The answer to the existence question decided the policy, unless the
+    // result didn't need it (ADR 0050).
+    let needed = !matches!(decision, Decision::Undetermined { .. });
+    if let Some(lookup) = asked {
+        let name = Data {
+            bytes: author.as_bytes().to_vec(),
+            from: FROM_SENDER,
+        };
+        let child = [position, &[1]].concat();
+        record_lookup(recorder, &child, QuestionType::A, &name, lookup, needed);
+    }
+    if let Some(pct) = record::ignored_pct(text, record) {
+        let params = [("pct", dns_data(pct))];
+        let child = [position, &[2]].concat();
+        recorder.record(&Step {
+            position: &child,
+            kind: EventKind::Fact,
+            code: &DmarcCode::PctIgnored,
+            outcome: None,
+            params: &params,
+            cite: &["RFC 9989 Appendix A.6"],
+            decided: false,
+        });
+    }
+}
+
+/// Adds the cite of the rule of RFC 9989 §4.10.1 for an invalid policy tag,
+/// which RFC 7489 mode follows too (ADR 0023).
+fn invalid_tag_cite(mode: Mode, cite: &mut Vec<&'static str>) {
+    if mode == Mode::Rfc7489 {
+        cite.push("RFC 9989 §4.10.1");
+    }
+}
+
+/// A keyword parameter.
+fn keyword(text: &str) -> Value {
+    Value::Keyword(text.to_owned())
+}
+
+/// The name of a policy tag as the trace records it.
+fn tag_text(tag: TagName) -> &'static str {
+    match tag {
+        TagName::P => "p",
+        TagName::Sp => "sp",
+        TagName::Np => "np",
+    }
+}
+
+/// A policy as the trace records it.
+fn request_text(policy: Request) -> &'static str {
+    match policy {
+        Request::None => "none",
+        Request::Quarantine => "quarantine",
+        Request::Reject => "reject",
+    }
+}
+
+/// A rule as the trace records it.
+fn rule_text(rule: Rule) -> &'static str {
+    match rule {
+        Rule::AuthorDomain => "author_domain",
+        Rule::Subdomain => "subdomain",
+        Rule::Nonexistent => "nonexistent",
+        Rule::InvalidTag => "invalid_tag",
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::policy_steps;
     use super::{Decision, Existence, Pending, Prepared, Rule, TagName, prepare};
+    use crate::Level;
     use crate::dmarc::record::{Mode, Record, Request, TestMode, parse};
+    use crate::dns::Answer;
+    use crate::dns::codes::Lookup;
+    use crate::trace::recorder::Recorder;
+    use crate::trace::{event_position, split_records};
 
     /// The record `text` in `mode`.
     fn record(text: &str, mode: Mode) -> Record {
@@ -308,5 +454,108 @@ mod tests {
             };
             assert_eq!(test_mode, expected, "{text} {mode:?}");
         }
+    }
+
+    /// The events of the policy steps of `text` in `mode`, with `decision`
+    /// and, when the check asked, the author domain and the answer to the A
+    /// question at it, below `[5,2,4]`.
+    fn steps(text: &str, mode: Mode, decision: Decision, asked: Option<(&str, &Answer)>) -> Events {
+        let record = record(text, mode);
+        let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
+        let (author, lookup) = match asked {
+            Some((author, answer)) => (author, Some(Lookup::Answer(answer))),
+            None => ("void.test", None),
+        };
+        let parts = (text.as_bytes(), &record, mode);
+        let question = (author, lookup.as_ref());
+        policy_steps(&mut recorder, &POLICY, parts, decision, question);
+        recorder.finish();
+        let mut buffer = vec![0_u8; 1 << 16];
+        let length = recorder.read(&mut buffer);
+        let mut events = Vec::new();
+        for (offset, event) in split_records(&buffer[..length]).unwrap() {
+            let position = event_position(event, offset, 16).unwrap().path;
+            if position.starts_with(&POLICY) {
+                events.push((position, String::from_utf8(event.to_vec()).unwrap()));
+            }
+        }
+        events
+    }
+
+    /// The position of `dmarc.policy` for the first author domain.
+    const POLICY: [u64; 3] = [5, 2, 4];
+
+    /// The events of a trace, by position.
+    type Events = Vec<(Vec<u64>, String)>;
+
+    /// The event at `[5,2,4]` and `tail`.
+    fn at<'a>(events: &'a Events, tail: &[u64]) -> &'a str {
+        let position = [POLICY.as_slice(), tail].concat();
+        for (found, text) in events {
+            if *found == position {
+                return text;
+            }
+        }
+        panic!("no event at {position:?} in {events:?}");
+    }
+
+    /// The `dmarc.policy` subtree of STEP-131, STEP-140 to STEP-144 and
+    /// STEP-162: the step with its tag, value, policy, rule and test mode, the
+    /// `dns.a` of the existence question at child 1, and `dmarc.pct_ignored`
+    /// at child 2 (REC-032, DMC-007, ADR 0023, ADR 0050, POL-006). The rest of
+    /// those scenarios, the result and the other steps, needs the evaluation.
+    #[test]
+    fn step_131_and_140_to_144_and_162_the_policy_subtree() {
+        let bis = Mode::Rfc9989;
+        let older = Mode::Rfc7489;
+        let text = "v=DMARC1; p=reject";
+        let decision = decided(text, false, bis);
+        let events = steps(text, bis, decision, None);
+        let expected = r#""code":"dmarc.policy","outcome":"applied","params":{"tag":"p","value":{"text":"reject","from":["dns"]},"policy":"reject","rule":"subdomain"},"cite":["RFC 9989 §4.10.1"]"#;
+        assert!(at(&events, &[]).contains(expected), "{events:?}");
+        assert_eq!(events.len(), 1);
+        let text = "v=DMARC1; p=reject; p=none; rua=mailto:dmarc@void.test";
+        let events = steps(text, bis, decided(text, true, bis), None);
+        let expected = r#""outcome":"applied","params":{"policy":"none","rule":"invalid_tag"}"#;
+        assert!(at(&events, &[]).contains(expected), "{events:?}");
+        let text = "v=DMARC1";
+        let events = steps(text, bis, decided(text, true, bis), None);
+        let expected = r#""outcome":"not_applied","params":{"rule":"invalid_tag"}"#;
+        assert!(at(&events, &[]).contains(expected), "{events:?}");
+        let text = "v=DMARC1; p=reject; sp=quarantine; np=none";
+        let gone = Answer::NameNotFound;
+        let decision = pending(text).decide(Existence::Absent, false);
+        let events = steps(text, bis, decision, Some(("gone.void.test", &gone)));
+        let expected = r#""outcome":"applied","params":{"tag":"np","value":{"text":"none","from":["dns"]},"policy":"none","rule":"nonexistent"},"cite":["RFC 9989 §4.10.1","RFC 9989 §3.2.13"]"#;
+        assert!(at(&events, &[]).contains(expected), "{events:?}");
+        let expected = r#""code":"dns.a","outcome":"nxdomain","params":{"name":{"text":"gone.void.test","from":["sender"]}}"#;
+        assert!(at(&events, &[1]).contains(expected), "{events:?}");
+        let failure = Answer::TemporaryFailure(None);
+        let decision = pending(text).decide(Existence::Failed, true);
+        let events = steps(text, bis, decision, Some(("sub.void.test", &failure)));
+        let expected = r#""outcome":"undetermined","cite":["RFC 9989 §4.10.1","RFC 9989 §5.3.6"]"#;
+        assert!(at(&events, &[]).contains(expected), "{events:?}");
+        assert!(at(&events, &[1]).contains(r#""outcome":"tempfail""#));
+        let decision = pending(text).decide(Existence::Failed, false);
+        let events = steps(text, bis, decision, Some(("sub.void.test", &failure)));
+        let expected = r#""outcome":"temperror","cite":["RFC 9989 §4.10.1","RFC 9989 §5.3.6"]"#;
+        assert!(at(&events, &[]).contains(expected), "{events:?}");
+        assert!(at(&events, &[1]).contains(r#""outcome":"tempfail""#));
+        let text = "v=DMARC1; p=reject; pct=50";
+        let events = steps(text, older, decided(text, true, older), None);
+        let expected = r#""rule":"author_domain"},"cite":["RFC 7489 §6.6.3"]"#;
+        assert!(at(&events, &[]).contains(expected), "{events:?}");
+        let expected = r#""code":"dmarc.pct_ignored","params":{"pct":{"text":"50","from":["dns"]}},"cite":["RFC 9989 Appendix A.6"]"#;
+        assert!(at(&events, &[2]).contains(expected), "{events:?}");
+        let text = "v=DMARC1; p=reject; pct=0";
+        let events = steps(text, older, decided(text, true, older), None);
+        let expected = r#""rule":"author_domain","test_mode":"pct"},"cite":["RFC 7489 §6.6.3","RFC 9989 §4.7"]"#;
+        assert!(at(&events, &[]).contains(expected), "{events:?}");
+        assert_eq!(events.len(), 1);
+        // RFC 7489 mode follows the rule of RFC 9989 §4.10.1 too (ADR 0023).
+        let text = "v=DMARC1; p=bogus; rua=mailto:dmarc@void.test";
+        let events = steps(text, older, decided(text, true, older), None);
+        let expected = r#""rule":"invalid_tag"},"cite":["RFC 7489 §6.6.3","RFC 9989 §4.10.1"]"#;
+        assert!(at(&events, &[]).contains(expected), "{events:?}");
     }
 }

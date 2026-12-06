@@ -653,6 +653,34 @@ fn tag_params(
     Some(params)
 }
 
+/// The value of the valid tag `name` of `record`, read from `text`. A
+/// repeated tag has no valid copy (ADR 0024).
+pub(super) fn valid_value<'a>(text: &'a [u8], record: &Record, name: &[u8]) -> Option<&'a [u8]> {
+    for read in &record.pieces {
+        if let Read::Tag {
+            name: range,
+            value,
+            outcome: Outcome::Valid,
+        } = read
+            && text.get(range.clone()) == Some(name)
+        {
+            return text.get(value.clone());
+        }
+    }
+    None
+}
+
+/// The value of a valid `pct` other than 0 and 100, which reads as if `pct`
+/// were absent, since hallmark supports only 0 and 100 (DMC-007). Only RFC
+/// 7489 mode reads `pct`, so in RFC 9989 mode it's never valid.
+pub(super) fn ignored_pct<'a>(text: &'a [u8], record: &Record) -> Option<&'a [u8]> {
+    let value = valid_value(text, record, b"pct")?;
+    match number(value, 3) {
+        Some(0 | 100) | None => None,
+        Some(_) => Some(value),
+    }
+}
+
 /// An outcome as the trace records it.
 fn outcome_text(outcome: Outcome) -> &'static str {
     match outcome {

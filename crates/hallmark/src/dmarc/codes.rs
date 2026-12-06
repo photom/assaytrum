@@ -21,6 +21,10 @@ pub(crate) enum DmarcCode {
     Record,
     /// `dmarc.tag`: one piece of that record.
     Tag,
+    /// `dmarc.policy`: the policy tag that applies, or why none does.
+    Policy,
+    /// `dmarc.pct_ignored`: a `pct` that reads as 100.
+    PctIgnored,
 }
 
 impl Code for DmarcCode {
@@ -32,6 +36,8 @@ impl Code for DmarcCode {
             DmarcCode::TxtRecord => "dmarc.txt_record",
             DmarcCode::Record => "dmarc.record",
             DmarcCode::Tag => "dmarc.tag",
+            DmarcCode::Policy => "dmarc.policy",
+            DmarcCode::PctIgnored => "dmarc.pct_ignored",
         }
     }
 }
