@@ -11,7 +11,7 @@ Use this guide when your program acts on hallmark's DMARC result, for example a 
 
 ## Why these messages are threats
 
-An attacker who wants to spoof a domain with `p=reject` can put a second address, a second From field, or an address you can't parse next to the spoofed one. The attacker can also pad the header section until it reaches a header limit, so that hallmark stops reading before it can rule out a second From field. RFC 9989 §5.3.1 then lets DMARC stop, and the domain owner's policy never applies. The reader's mail program can still show the spoofed domain.
+An attacker who wants to spoof a domain with `p=reject` can put a second address, a second From field, or an address you can't parse next to the spoofed one. RFC 9989 §5.3.1 then lets DMARC stop, and the domain owner's policy never applies. The attacker can also pad the header section until it reaches one of hallmark's header limits, so that hallmark stops reading before it can rule out a second From field. Either way, the reader's mail program can still show the spoofed domain.
 
 ## What the result tells you
 

@@ -221,6 +221,21 @@ impl DocumentLimits {
     }
 }
 
+/// A limit of the header section splitter, which a DMARC threat names when the
+/// splitter stopped at it (SAF-002, DMC-002). Each variant is the [`Limit`] of the
+/// same name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[cfg(doc)]
+pub enum HeaderLimit {
+    /// `header_fields`: header fields and malformed lines in the header section.
+    HeaderFields,
+    /// `header_field_size`: octets of one header field, its name and folding included.
+    HeaderFieldSize,
+    /// `header_section_size`: octets of the raw header section.
+    HeaderSectionSize,
+}
+
 /// One limit, as errors and results name it (SAF-002).
 ///
 /// It has one variant for each limit of [`Limits`] and [`DocumentLimits`], and

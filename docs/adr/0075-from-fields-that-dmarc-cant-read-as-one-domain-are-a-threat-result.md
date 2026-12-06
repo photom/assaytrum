@@ -1,6 +1,6 @@
 # ADR 0075: From fields that DMARC can't read as one domain are a threat result
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-06
 - Affects: DMARC evaluation (DMC-002, ADS-005, ADS-012), the public DMARC types, the check results, the header limits (SAF-002), Authentication-Results, and the trace
 - Supersedes: [ADR 0074](0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md)

@@ -3,7 +3,7 @@
 
 // The public items wait for the evaluation and stay in the docs until then.
 #[cfg(doc)]
-use crate::{CheckResults, Data, Domain, Limit, Position, QuestionType};
+use crate::{CheckResults, Data, Domain, HeaderLimit, Limit, Position, QuestionType};
 
 // The record parser reads the URIs, and the evaluation the record, in later
 // changes, so only the tests and the fuzz entry points use them for now.
@@ -81,8 +81,9 @@ pub enum DmarcOutcome {
     Temperror,
     /// `permerror`.
     Permerror,
-    /// The From fields give no single readable domain, a denial of DMARC
-    /// processing attack (RFC 9989 §11.5). hallmark evaluates no policy, and
+    /// The From fields give no single readable domain, or the header section
+    /// reached a header limit, a denial of DMARC processing attack (RFC 9989
+    /// §11.5). hallmark evaluates no policy, and
     /// [`DmarcReason::Threat`] lists the cases
     /// ([ADR 0075](https://github.com/photom/hallmark/blob/main/docs/adr/0075-from-fields-that-dmarc-cant-read-as-one-domain-are-a-threat-result.md)).
     Threat,
@@ -157,7 +158,7 @@ pub struct FromThreat {
     pub from_unparsable: bool,
     /// The header section reached this header limit, so a From field may lie
     /// past it (SAF-002).
-    pub header_limit: Option<Limit>,
+    pub header_limit: Option<HeaderLimit>,
 }
 
 /// Why DMARC wasn't applied (DMC-002).

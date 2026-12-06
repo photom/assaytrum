@@ -19,6 +19,7 @@ flowchart TD
     kind -->|"in a parser"| parse["Parse error that names the limit"]
     parse --> rule["The check or the signing applies its rule for input that doesn't parse"]
     kind -->|"on the work of a check or a signing"| result["The protocol's error result, or a stopped signing, and a trace step that names the limit"]
+    kind -->|"a header limit, or a parser limit in a From field"| threat["DMARC gives the outcome threat (DMC-002)"]
     kind -->|"on the trace"| cut["The trace is cut short. Results stay the same"]
 ```
 

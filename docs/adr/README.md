@@ -77,8 +77,8 @@ Decisions that shape hallmark's design and specification, with their context and
 | [0071](0071-signing-goes-through-a-signer-the-caller-supplies-the-caller-can-have-each-signature-verified-and-the-memory-signer-takes-random-values-from-the-caller.md) | Signing goes through a signer the caller supplies, the caller can have each signature verified, and the memory signer takes random values from the caller | Accepted |
 | [0072](0072-the-signing-caller-chooses-how-wide-the-memory-signer-holds-the-primes-of-an-rsa-key.md) | The signing caller chooses how wide the memory signer holds the primes of an RSA key | Accepted |
 | [0073](0073-a-dmarc-record-may-start-with-white-space-and-a-piece-that-is-no-tag-is-skipped.md) | A DMARC record may start with white space, and a piece that is no tag is skipped | Accepted |
-| [0074](0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) | A From field that gives DMARC no single readable domain is a threat result | Accepted |
-| [0075](0075-from-fields-that-dmarc-cant-read-as-one-domain-are-a-threat-result.md) | From fields that DMARC can't read as one domain are a threat result | Proposed |
+| [0074](0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) | A From field that gives DMARC no single readable domain is a threat result | Superseded by ADR 0075 |
+| [0075](0075-from-fields-that-dmarc-cant-read-as-one-domain-are-a-threat-result.md) | From fields that DMARC can't read as one domain are a threat result | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.
