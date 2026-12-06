@@ -9,6 +9,8 @@
 //! gives every step the same answer (DNS-007), and the names compare without
 //! regard to case.
 
+mod steps;
+
 use super::discovery::organizational::{OrgDomain, OrgWalk, SuffixOrg};
 use super::discovery::rfc7489::SuffixLookup;
 use super::record::{Mode, Record};
@@ -94,6 +96,9 @@ impl Compared {
 pub(crate) struct Alignment {
     /// The author domain, in lookup form without a final dot.
     author: String,
+    mode: Mode,
+    /// `aspf=s` and `adkim=s`.
+    record_strict: (bool, bool),
     identifiers: Vec<Identifier>,
     /// Whether each identifier compares in strict mode.
     strict: Vec<bool>,
@@ -141,6 +146,8 @@ impl Alignment {
         }
         Alignment {
             author: author.to_owned(),
+            mode,
+            record_strict: (record.aspf_strict, record.adkim_strict),
             identifiers,
             strict,
             compared,
@@ -405,7 +412,7 @@ mod tests {
 
     /// The answer at `name`: a failure at `failing`, the record at
     /// `_dmarc.void.test`, and no records elsewhere.
-    fn answer_at(name: &str, failing: Option<&str>) -> Answer {
+    pub(super) fn answer_at(name: &str, failing: Option<&str>) -> Answer {
         if failing == Some(name) {
             Answer::TemporaryFailure(None)
         } else if name == "_dmarc.void.test" {

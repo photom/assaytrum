@@ -1,0 +1,382 @@
+//! The steps of alignment (DMC-005, DMC-009): `dmarc.alignment`, the
+//! `dmarc.org_domain` of the author domain at child 1, a `dmarc.identifier`
+//! for each identifier from child 2 with the `dmarc.org_domain` of its domain
+//! at its child 1, and `dmarc.hint.forwarded` after them.
+
+use super::{Alignment, Compared, Finding, Kind, OrgDomain, Outcome, Status, without_dot};
+use crate::dmarc::codes::{DmarcCode, step};
+use crate::dmarc::discovery::organizational::sender_data;
+use crate::dmarc::record::Mode;
+use crate::trace::recorder::Recorder;
+use crate::trace::writer::Step;
+use crate::{EventKind, Position, Value};
+
+impl Compared {
+    /// Records the `dmarc.org_domain` step of this domain at `position`, once
+    /// its organizational domain is known or known to be unknown.
+    fn record(&self, recorder: &mut Recorder, position: &[u64], decided: bool) {
+        match &self.finding {
+            Finding::Walk {
+                walk,
+                ended: Some(ended),
+            } => walk.record(recorder, position, ended, decided),
+            Finding::Suffix(Some(org)) => org.record(recorder, position, decided),
+            Finding::Walk { ended: None, .. } | Finding::Suffix(None) => {}
+        }
+    }
+}
+
+impl Alignment {
+    /// Records the steps of alignment at `position` once `outcome` gives one,
+    /// and nothing before. `spf_failure` is the SPF result for MAIL FROM when
+    /// it gave `fail` or `softfail`, for the hint of DMC-009.
+    pub(crate) fn record(
+        &self,
+        recorder: &mut Recorder,
+        position: &[u64],
+        spf_failure: Option<&Position>,
+    ) {
+        if !recorder.records() {
+            return;
+        }
+        let (Some(statuses), Some(outcome)) = (self.statuses(), self.outcome()) else {
+            return;
+        };
+        let (mut author_compared, mut author_decided) = (false, false);
+        let unknown = matches!(outcome, Outcome::Unknown(_));
+        for (place, (identifier, status)) in self.identifiers.iter().zip(&statuses).enumerate() {
+            let decided = match &outcome {
+                Outcome::AlignedPass { first, .. } => place == *first,
+                Outcome::NoAlignedPass => true,
+                Outcome::Unknown(_) => *status == Status::Unknown,
+            };
+            let child = [position, &[2 + crate::trace::wide(place)]].concat();
+            if self.compares(place) {
+                author_compared = true;
+                author_decided |= decided;
+                let domain = without_dot(&identifier.domain);
+                let org = [child.as_slice(), &[1]].concat();
+                self.record_org_domain(recorder, &org, domain, (decided, unknown));
+            }
+            self.record_identifier(recorder, &child, place, *status, decided);
+        }
+        if author_compared {
+            let child = [position, &[1]].concat();
+            let decided = (author_decided, unknown);
+            self.record_org_domain(recorder, &child, &self.author, decided);
+        }
+        self.record_alignment(recorder, position, &outcome);
+        if let (Some(spf), Outcome::AlignedPass { .. }) = (spf_failure, &outcome) {
+            self.record_hint(recorder, position, (spf, &statuses));
+        }
+    }
+
+    /// Whether relaxed alignment compares the identifier at `place` with a
+    /// different author domain, through their organizational domains.
+    fn compares(&self, place: usize) -> bool {
+        let (Some(identifier), Some(strict)) =
+            (self.identifiers.get(place), self.strict.get(place))
+        else {
+            return false;
+        };
+        !*strict && !without_dot(&identifier.domain).eq_ignore_ascii_case(&self.author)
+    }
+
+    /// Records the `dmarc.org_domain` step of `domain` at `position`, deciding
+    /// with its identifier, but for `unknown` only when it is unknown itself.
+    fn record_org_domain(
+        &self,
+        recorder: &mut Recorder,
+        position: &[u64],
+        domain: &str,
+        (decided, unknown): (bool, bool),
+    ) {
+        for compared in &self.compared {
+            if compared.domain.eq_ignore_ascii_case(domain) {
+                let found = matches!(compared.org_domain(), Some(OrgDomain::Found(_)));
+                compared.record(recorder, position, decided && !(unknown && found));
+                return;
+            }
+        }
+    }
+
+    /// Records the `dmarc.identifier` step of the identifier at `place`.
+    fn record_identifier(
+        &self,
+        recorder: &mut Recorder,
+        position: &[u64],
+        place: usize,
+        status: Status,
+        decided: bool,
+    ) {
+        let (Some(identifier), Some(strict)) =
+            (self.identifiers.get(place), self.strict.get(place))
+        else {
+            return;
+        };
+        let mut params = vec![
+            ("result", Value::Position(identifier.result.clone())),
+            ("domain", sender_data(without_dot(&identifier.domain))),
+            ("mode", Value::Keyword(mode_text(*strict).to_owned())),
+        ];
+        let cite = match (identifier.kind, self.mode) {
+            (Kind::Spf, Mode::Rfc9989) => "RFC 9989 §4.4.2",
+            (Kind::Spf, Mode::Rfc7489) => "RFC 7489 §3.1.2",
+            (Kind::Dkim { testing }, mode) => {
+                params.push(("testing", Value::Boolean(testing)));
+                match mode {
+                    Mode::Rfc9989 => "RFC 9989 §4.4.1",
+                    Mode::Rfc7489 => "RFC 7489 §3.1.1",
+                }
+            }
+        };
+        let outcome = match status {
+            Status::Aligned => "aligned",
+            Status::NotAligned => "not_aligned",
+            Status::Unknown => "unknown",
+        };
+        let cite = [cite];
+        let code = &DmarcCode::Identifier;
+        recorder.record(&step(position, code, outcome, &params, &cite, decided));
+    }
+
+    /// Records the `dmarc.alignment` step at `position`, which decides the
+    /// result.
+    fn record_alignment(&self, recorder: &mut Recorder, position: &[u64], outcome: &Outcome) {
+        let params = [
+            (
+                "aspf",
+                Value::Keyword(mode_text(self.record_strict.0).to_owned()),
+            ),
+            (
+                "adkim",
+                Value::Keyword(mode_text(self.record_strict.1).to_owned()),
+            ),
+            (
+                "identifiers",
+                Value::Count(crate::trace::wide(self.identifiers.len())),
+            ),
+        ];
+        let outcome = match outcome {
+            Outcome::AlignedPass { .. } => "aligned_pass",
+            Outcome::NoAlignedPass => "no_aligned_pass",
+            Outcome::Unknown(_) => "unknown",
+        };
+        let cite: &[&str] = match self.mode {
+            Mode::Rfc9989 => &["RFC 9989 §4.4", "RFC 9989 §5.3.4"],
+            Mode::Rfc7489 => &["RFC 7489 §3.1"],
+        };
+        let code = &DmarcCode::Alignment;
+        recorder.record(&step(position, code, outcome, &params, cite, true));
+    }
+
+    /// Records `dmarc.hint.forwarded` after the identifiers, naming the SPF
+    /// failure `spf` and the first aligned DKIM pass, when there is one
+    /// (DMC-009, RFC 7960 §2.2, §3.2.1).
+    fn record_hint(
+        &self,
+        recorder: &mut Recorder,
+        position: &[u64],
+        found: (&Position, &[Status]),
+    ) {
+        let (spf, statuses) = found;
+        let mut dkim = None;
+        for (identifier, status) in self.identifiers.iter().zip(statuses) {
+            if matches!(identifier.kind, Kind::Dkim { .. }) && *status == Status::Aligned {
+                dkim = Some(&identifier.result);
+                break;
+            }
+        }
+        let Some(dkim) = dkim else {
+            return;
+        };
+        let params = [
+            ("spf", Value::Position(spf.clone())),
+            ("dkim", Value::Position(dkim.clone())),
+        ];
+        let place = 2 + crate::trace::wide(self.identifiers.len());
+        let child = [position, &[place]].concat();
+        // A hint goes out on the decided path, under the alignment step.
+        recorder.record(&Step {
+            position: &child,
+            kind: EventKind::Hint,
+            code: &DmarcCode::HintForwarded,
+            outcome: None,
+            params: &params,
+            cite: &["RFC 7960 §2.2", "RFC 7960 §3.2.1"],
+            decided: true,
+        });
+    }
+}
+
+/// The keyword of an alignment mode.
+fn mode_text(strict: bool) -> &'static str {
+    if strict { "strict" } else { "relaxed" }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::dmarc::alignment::tests::answer_at;
+    use crate::dmarc::alignment::{Alignment, Identifier, Kind};
+    use crate::dmarc::discovery::rfc7489::SuffixLookup;
+    use crate::dmarc::record::{Mode, parse};
+    use crate::dns::codes::Lookup;
+    use crate::trace::recorder::Recorder;
+    use crate::trace::{event_position, split_records};
+    use crate::{Level, Position, SuffixAnswer};
+
+    /// The position of `dmarc.alignment` for the first author domain.
+    const ALIGNMENT: [u64; 3] = [5, 2, 3];
+
+    /// The events of a trace, by position.
+    type Events = Vec<(Vec<u64>, String)>;
+
+    /// A DKIM identifier `void.test` at `[3,1]`.
+    fn dkim() -> Identifier {
+        Identifier {
+            kind: Kind::Dkim { testing: false },
+            domain: "void.test".to_owned(),
+            result: Position { path: vec![3, 1] },
+        }
+    }
+
+    /// Aligns `identifiers` with `author` in `mode`, with the record
+    /// `v=DMARC1; p=reject` at `_dmarc.void.test` only and the public suffix
+    /// answer 1, and records the steps with the SPF failure `spf_failure`.
+    fn steps(
+        author: &str,
+        identifiers: Vec<Identifier>,
+        mode: Mode,
+        spf_failure: Option<&Position>,
+    ) -> Events {
+        let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
+        let record = parse(b"v=DMARC1; p=reject", mode).unwrap();
+        let mut alignment = Alignment::start(author, identifiers, &record, mode);
+        let suffix = SuffixAnswer::Suffix {
+            labels: 1,
+            list: None,
+        };
+        loop {
+            let names = alignment.questions();
+            let mut domains = Vec::new();
+            for domain in alignment.suffix_questions() {
+                domains.push(domain.to_owned());
+            }
+            if names.is_empty() && domains.is_empty() {
+                break;
+            }
+            for name in names {
+                let answer = answer_at(&name, None);
+                alignment.answer(&name, &Lookup::Answer(&answer), &recorder);
+            }
+            for domain in domains {
+                alignment.answer_suffix(&domain, &SuffixLookup::Answer(&suffix));
+            }
+        }
+        alignment.record(&mut recorder, &ALIGNMENT, spf_failure);
+        recorder.finish();
+        let mut buffer = vec![0_u8; 1 << 16];
+        let length = recorder.read(&mut buffer);
+        let mut events = Vec::new();
+        for (offset, event) in split_records(&buffer[..length]).unwrap() {
+            let position = event_position(event, offset, 16).unwrap().path;
+            if position.starts_with(&ALIGNMENT) {
+                events.push((position, String::from_utf8(event.to_vec()).unwrap()));
+            }
+        }
+        events
+    }
+
+    /// The event at `[5,2,3]` and `tail`, if there is one.
+    fn at<'a>(events: &'a Events, tail: &[u64]) -> Option<&'a str> {
+        let position = [ALIGNMENT.as_slice(), tail].concat();
+        for (found, text) in events {
+            if *found == position {
+                return Some(text);
+            }
+        }
+        None
+    }
+
+    /// Whether the event at `tail` holds `expected`.
+    fn holds(events: &Events, tail: &[u64], expected: &str) -> bool {
+        match at(events, tail) {
+            Some(text) => text.contains(expected),
+            None => false,
+        }
+    }
+
+    /// RFC 9989 §4.4, §4.4.1: the alignment subtree of STEP-130 and STEP-044,
+    /// the step and the identifier that names its result's position, with no
+    /// organizational domain for the same domain and no hint (DMC-005).
+    #[test]
+    fn step_130_and_044_the_alignment_steps() {
+        let events = steps("void.test", vec![dkim()], Mode::Rfc9989, None);
+        let expected = r#""code":"dmarc.alignment","outcome":"aligned_pass","params":{"aspf":"relaxed","adkim":"relaxed","identifiers":1},"cite":["RFC 9989 §4.4","RFC 9989 §5.3.4"]"#;
+        assert!(holds(&events, &[], expected), "{events:?}");
+        let expected = r#""code":"dmarc.identifier","outcome":"aligned","params":{"result":[3,1],"domain":{"text":"void.test","from":["sender"]},"mode":"relaxed","testing":false},"cite":["RFC 9989 §4.4.1"]"#;
+        assert!(holds(&events, &[2], expected), "{events:?}");
+        for tail in [[1], [3]] {
+            assert_eq!(at(&events, &tail), None, "{events:?}");
+        }
+        assert_eq!(events.len(), 2);
+    }
+
+    /// RFC 7489 §3.1, RFC 9989 §4.10.2: the organizational domains of the
+    /// alignment subtree of STEP-137 and STEP-138, the author domain's at
+    /// child 1 and the identifier's at the identifier's child 1, with the
+    /// suffix in RFC 7489 mode and the walks' queries in RFC 9989 mode
+    /// (DMC-003, TRC-008). Where the record was found is discovery's part.
+    #[test]
+    fn step_137_and_138_the_organizational_domains() {
+        let events = steps("mail.void.test", vec![dkim()], Mode::Rfc7489, None);
+        assert!(holds(
+            &events,
+            &[1],
+            r#""organizational":{"text":"void.test""#
+        ));
+        assert!(holds(&events, &[1, 1], r#""code":"dmarc.suffix""#));
+        assert!(holds(&events, &[2], r#""outcome":"aligned""#));
+        assert!(holds(&events, &[2, 1], r#""domain":{"text":"void.test""#));
+        assert!(holds(&events, &[2, 1, 1], r#""code":"dmarc.suffix""#));
+        let events = steps("mail.void.test", vec![dkim()], Mode::Rfc9989, None);
+        assert!(holds(
+            &events,
+            &[1],
+            r#""organizational":{"text":"void.test""#
+        ));
+        let queries = [
+            ([1, 2], "_dmarc.mail.void.test"),
+            ([1, 3], "_dmarc.void.test"),
+            ([1, 4], "_dmarc.test"),
+        ];
+        for (tail, name) in queries {
+            assert!(holds(&events, &tail, name), "{tail:?} {events:?}");
+        }
+        assert!(holds(&events, &[2, 1, 2], "_dmarc.void.test"));
+        assert!(holds(&events, &[2, 1, 3], "_dmarc.test"));
+    }
+
+    /// RFC 7960 §2.2, §3.2.1: the hint of STEP-074 to STEP-077 after the
+    /// identifiers, for an SPF failure next to an aligned DKIM pass, and none
+    /// with no aligned DKIM pass or with an SPF pass (DMC-009).
+    #[test]
+    fn step_074_to_077_the_forwarded_hint() {
+        let failure = Position { path: vec![2] };
+        let events = steps("void.test", vec![dkim()], Mode::Rfc9989, Some(&failure));
+        let expected = r#""kind":"hint","code":"dmarc.hint.forwarded","params":{"spf":[2],"dkim":[3,1]},"cite":["RFC 7960 §2.2","RFC 7960 §3.2.1"]"#;
+        assert!(holds(&events, &[3], expected), "{events:?}");
+        let events = steps("void.test", Vec::new(), Mode::Rfc9989, Some(&failure));
+        assert!(holds(&events, &[], r#""outcome":"no_aligned_pass""#));
+        assert_eq!(events.len(), 1);
+        let spf = Identifier {
+            kind: Kind::Spf,
+            domain: "void.test".to_owned(),
+            result: failure,
+        };
+        let both = vec![spf, dkim()];
+        let events = steps("void.test", both, Mode::Rfc9989, None);
+        assert_eq!(at(&events, &[4]), None, "{events:?}");
+        assert!(holds(&events, &[2], r#""cite":["RFC 9989 §4.4.2"]"#));
+    }
+}

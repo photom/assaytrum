@@ -21,6 +21,12 @@ pub(crate) enum DmarcCode {
     Record,
     /// `dmarc.tag`: one piece of that record.
     Tag,
+    /// `dmarc.alignment`: the alignment of the identifiers.
+    Alignment,
+    /// `dmarc.identifier`: one authenticated identifier.
+    Identifier,
+    /// `dmarc.hint.forwarded`: an SPF failure next to an aligned DKIM pass.
+    HintForwarded,
     /// `dmarc.org_domain`: the organizational domain of a domain that
     /// relaxed alignment compares.
     OrgDomain,
@@ -39,6 +45,9 @@ impl Code for DmarcCode {
             DmarcCode::TxtRecord => "dmarc.txt_record",
             DmarcCode::Record => "dmarc.record",
             DmarcCode::Tag => "dmarc.tag",
+            DmarcCode::Alignment => "dmarc.alignment",
+            DmarcCode::Identifier => "dmarc.identifier",
+            DmarcCode::HintForwarded => "dmarc.hint.forwarded",
             DmarcCode::OrgDomain => "dmarc.org_domain",
             DmarcCode::Policy => "dmarc.policy",
             DmarcCode::PctIgnored => "dmarc.pct_ignored",
