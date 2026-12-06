@@ -9,6 +9,10 @@ use crate::trace::writer::Step;
 
 /// A code of the `dmarc` area.
 pub(crate) enum DmarcCode {
+    /// `dmarc`: the slot of DMARC, with its mode.
+    Slot,
+    /// `dmarc.result`: the result and its reason.
+    Result,
     /// `dmarc.author`: what the From fields give.
     Author,
     /// `dmarc.mailbox`: one mailbox of the From fields.
@@ -43,6 +47,8 @@ pub(crate) enum DmarcCode {
 impl Code for DmarcCode {
     fn text(&self) -> &'static str {
         match self {
+            DmarcCode::Slot => "dmarc",
+            DmarcCode::Result => "dmarc.result",
             DmarcCode::Author => "dmarc.author",
             DmarcCode::Mailbox => "dmarc.mailbox",
             DmarcCode::Discovery => "dmarc.discovery",
