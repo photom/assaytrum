@@ -77,7 +77,8 @@ pub(super) enum Suffix {
 }
 
 /// How the verifying caller said it had no suffix.
-pub(super) enum Unavailable {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Unavailable {
     /// With no description.
     Silent,
     /// With this description.
@@ -208,7 +209,9 @@ impl Discovery {
                 return None;
             }
             Organizational::Answered(Suffix::Known { .. }) => Discovered::NoRecord,
-            Organizational::Answered(Suffix::Unavailable(_)) => Discovered::SuffixUnavailable,
+            Organizational::Answered(Suffix::Unavailable(unavailable)) => {
+                Discovered::SuffixUnavailable(unavailable.clone())
+            }
         };
         Some(self.end(ended, recorder))
     }
@@ -346,7 +349,7 @@ fn organizational(domain: &str, labels: u8) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Discovery, SuffixLookup};
+    use super::{Discovery, SuffixLookup, Unavailable};
     use crate::dmarc::discovery::{Discovered, Failure};
     use crate::dns::codes::Lookup;
     use crate::dns::{Answer, Record};
@@ -518,13 +521,15 @@ mod tests {
         let unavailable = SuffixAnswer::Unavailable(Some(b"no list".to_vec()));
         let lookup = SuffixLookup::Answer(&unavailable);
         let (_, ended, events) = run("a.void.test", &lookup, &[], true);
-        assert_eq!(ended, Discovered::SuffixUnavailable);
+        let described = Unavailable::Described(b"no list".to_vec());
+        assert_eq!(ended, Discovered::SuffixUnavailable(described));
         let step = event(&events, &[1]).unwrap();
         let expected = r#""outcome":"unavailable","params":{"domain":{"text":"a.void.test","from":["sender"]},"description":{"text":"no list","from":["caller"]}}"#;
         assert!(step.contains(expected), "{step}");
         let over = SuffixLookup::Limited(Limit::AnswerSize);
         let (_, ended, events) = run("a.void.test", &over, &[], false);
-        assert_eq!(ended, Discovered::SuffixUnavailable);
+        let limited = Unavailable::Limited(Limit::AnswerSize);
+        assert_eq!(ended, Discovered::SuffixUnavailable(limited));
         let step = event(&events, &[1]).unwrap();
         assert!(step.contains(r#""limit":"answer_size""#), "{step}");
     }

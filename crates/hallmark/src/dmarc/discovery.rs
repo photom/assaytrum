@@ -110,8 +110,8 @@ pub(crate) enum Discovered {
     /// no DMARC (RFC 7489 §6.6.3 step 5).
     SeveralRecords,
     /// No public suffix for the author domain, whose organizational domain
-    /// discovery needed (DMC-011).
-    SuffixUnavailable,
+    /// discovery needed (DMC-011), and how the verifying caller said so.
+    SuffixUnavailable(rfc7489::Unavailable),
     /// The TXT question at this name failed.
     Tempfail { name: String, cause: Failure },
 }
@@ -375,7 +375,7 @@ pub(super) fn record_discovery(
         Discovered::Tempfail { .. } => "tempfail",
         // RFC 7489 mode alone gives these two.
         Discovered::SeveralRecords => "several_records",
-        Discovered::SuffixUnavailable => "suffix_unavailable",
+        Discovered::SuffixUnavailable(_) => "suffix_unavailable",
     };
     let cite = [cite];
     recorder.record(&step(

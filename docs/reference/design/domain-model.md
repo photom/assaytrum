@@ -390,12 +390,13 @@ classDiagram
         +PublishedPolicy published
         +Option~TestModeTag~ test_mode
         +bool rests_on_testing_keys
+        +Vec~Alignment~ alignments
     }
     class Alignment {
         +Position identifier
         +Domain domain
         +AlignmentMode mode
-        +bool aligned
+        +AlignmentStatus status
     }
     CheckResults "1" *-- "0..2" SpfResult
     CheckResults "1" *-- "0..1" DkimResults
@@ -412,7 +413,8 @@ classDiagram
 | `DkimOutcome` | `success`, `permfail`, `tempfail` for each signature, and `permerror` for the whole check when a header limit stops it | RFC 6376 §3.9, DKV-004, SAF-002 |
 | `Dkim2State` | `NONE`, `PASS`, `FAIL`, `PERMERROR`, `TEMPERROR`, with the text of draft-09 §14 | DK2-013 |
 | `DmarcOutcome` | `pass`, `fail`, `none`, `temperror`, `permerror`, `threat` with its cases, or not applied with the reason | DMC-002, DMC-006 |
-| `PolicyTag` | `p`, `sp` or `np` with its published value, undetermined, or no policy | DMC-006, REC-032 |
+| `PolicyTag` | `p`, `sp` or `np` with its published value, undetermined, `none` for a missing or invalid tag with a valid `rua`, or no policy | DMC-006, REC-032, ADR 0023 |
+| `AlignmentStatus` | aligned, not aligned, or unknown when the identifier's organizational domain is unknown | DMC-005, DMC-011 |
 
 Each result carries a typed reason (GEN-004) and its position in the trace, so another check can point at it (DMC-005).
 
@@ -498,7 +500,7 @@ This table gives each term's type, role and context. [Glossary](../glossary.md) 
 | Signing request | `SigningRequest` | Entity inside a signing | Exchange | SGN-002 |
 | Signature | `Signature` | Value | Exchange | SGN-004 |
 | Memory signer | `MemorySigner` | Entity that holds keys | Exchange | SGN-005 |
-| Authenticated identifier | `AuthenticatedIdentifier` | Value: a domain and the position of the SPF or DKIM result it came from | DMARC | DMC-005 |
+| Authenticated identifier | `Alignment` | Value: a domain, the position of the SPF or DKIM result it came from, its alignment mode and whether it aligned | DMARC | DMC-005 |
 | Policy tag | `PolicyTag` | Value | DMARC | DMC-006 |
 | Event | `Event` | Value | Trace | TRC-002 |
 | Position | `Position` | Value | Trace | TRC-012 |

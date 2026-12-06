@@ -130,8 +130,8 @@ flowchart TD
 
 | Rule | Requirements |
 |---|---|
-| The result names the policy tag that applied with its published value, and lists every policy tag as published | DMC-006, REC-032 |
-| A missing or invalid policy tag follows RFC 9989 §4.10.1: `none` if `rua` holds a valid URI, otherwise not applied | REC-032, REC-033, ADR 0023 |
+| The result names the policy tag that applied with its published value, and lists every policy tag as published. Each identifier checked shows whether it aligned, or that its organizational domain is unknown | DMC-005, DMC-006, REC-032 |
+| A missing or invalid policy tag follows RFC 9989 §4.10.1: `none` if `rua` holds a valid URI, with the policy tag `InvalidTag`, otherwise not applied | REC-032, REC-033, ADR 0023 |
 | The A question goes out only when `np` can change the policy, as soon as the record is found | REC-032, [ADR 0050](../../adr/0050-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-for-a-message-that-fails.md) |
 | Test mode comes from `t=y`, or from `pct=0` in RFC 7489 mode. hallmark samples nothing | DMC-007, [ADR 0020](../../adr/0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md) |
 | hallmark computes no other policy. The verifying caller decides what to do with the message | DMC-006, GEN-006 |
