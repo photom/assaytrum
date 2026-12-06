@@ -759,12 +759,12 @@ A snapshot takes its suffix answers from these steps ([Trace format](trace-forma
 | Field | Value |
 |---|---|
 | Kind | `fact` |
-| Position | Child i of `dmarc.record`, for the i-th tag |
-| Parameters | `name`: data, from DNS; `value`: data, from DNS, as published, without the white space at either end; `start` and `end`: counts, the byte range of the value in the record, `end` not included (PAR-002); `default`: keyword, the default value the tag took, when the outcome is `invalid` or `repeated` and the tag has one (REC-032); `invalid_uris`: list of counts, for `rua` and `ruf`, the entries that aren't valid URIs, from 1 (REC-033) |
-| Outcomes | `valid`; `invalid`; `unknown`, for a tag that the mode doesn't read; `repeated`, for each copy of a tag that appears more than once; `ignored`, for a `v` tag after the first |
+| Position | Child i of `dmarc.record`, for the i-th piece after `v` that holds text |
+| Parameters | `name`: data, from DNS, absent when the outcome is `malformed`; `value`: data, from DNS, as published, without the white space at either end; `start` and `end`: counts, the byte range of the value in the record, `end` not included (PAR-002); `default`: keyword, the default value the tag took, when the outcome is `invalid` or `repeated` and the tag has one (REC-032); `invalid_uris`: list of counts, for `rua` and `ruf`, the entries that aren't valid URIs, from 1 (REC-033) |
+| Outcomes | `valid`; `invalid`; `unknown`, for a tag that the mode doesn't read; `repeated`, for each copy of a tag that appears more than once; `ignored`, for a `v` tag after the first; `malformed`, for a piece between semicolons that is no tag, which has no `name` ([ADR 0073](../adr/0073-a-dmarc-record-may-start-with-white-space-and-a-piece-that-is-no-tag-is-skipped.md)) |
 | Cites | `RFC 9989 §4.8`, `RFC 7489 §6.4` |
-| English | "{name}={value}: {outcome}." |
-| Requirement | REC-031, REC-032, REC-033, PAR-002, [ADR 0024](../adr/0024-dmarc-tag-names-keep-their-case-white-space-around-a-value-is-not-part-of-it-and-a-repeated-tag-is-invalid.md) |
+| English | "{name}={value}: {outcome}.", or "{value}: malformed." for a piece that is no tag |
+| Requirement | REC-031, REC-032, REC-033, PAR-002, [ADR 0024](../adr/0024-dmarc-tag-names-keep-their-case-white-space-around-a-value-is-not-part-of-it-and-a-repeated-tag-is-invalid.md), [ADR 0073](../adr/0073-a-dmarc-record-may-start-with-white-space-and-a-piece-that-is-no-tag-is-skipped.md) |
 
 ### `dmarc.alignment`
 
