@@ -5,6 +5,8 @@
 //! a `dmarc.query` for each name asked, with its `dns.txt` and a
 //! `dmarc.txt_record` for each TXT record.
 
+pub(crate) mod rfc7489;
+
 use super::codes::DmarcCode;
 use super::record::{self, Mode, NotDmarc, Psd, Record};
 use crate::dns::codes::{Lookup, dns_data, record_lookup};
@@ -101,6 +103,12 @@ pub(crate) enum Discovered {
     },
     /// No DMARC record applies (RFC 9989 §4.10.1).
     NoRecord,
+    /// More than one DMARC record at a name in RFC 7489 mode, which applies
+    /// no DMARC (RFC 7489 §6.6.3 step 5).
+    SeveralRecords,
+    /// No public suffix for the author domain, whose organizational domain
+    /// discovery needed (DMC-011).
+    SuffixUnavailable,
     /// The TXT question at this name failed.
     Tempfail { name: String, cause: Failure },
 }
@@ -178,13 +186,10 @@ impl TreeWalk {
         let at_author = self.next == 0;
         self.next += 1;
         let (count, only) = match &stored {
-            Stored::Answer(Answer::Records(records)) => dmarc_records(records),
+            Stored::Answer(Answer::Records(records)) => dmarc_records(records, Mode::Rfc9989),
             Stored::Answer(_) | Stored::Limited(_) => (0, None),
         };
-        // The record parses: it passed the version check.
-        if let Some(text) = only
-            && let Ok(record) = record::parse(&text, Mode::Rfc9989)
-        {
+        if let Some((text, record)) = only {
             // `psd` shows where it can stop the walk, above the author domain.
             let psd = match (at_author, record.psd) {
                 (false, Psd::Yes) => Some("y"),
@@ -262,6 +267,9 @@ impl TreeWalk {
             Discovered::Found { at, .. } => ("found", Some(at)),
             Discovered::NoRecord => ("no_record", None),
             Discovered::Tempfail { .. } => ("tempfail", None),
+            // RFC 7489 mode alone gives these two.
+            Discovered::SeveralRecords => ("several_records", None),
+            Discovered::SuffixUnavailable => ("suffix_unavailable", None),
         };
         for (place, asked) in self.queries.iter().enumerate() {
             let Some(domain) = self.names.get(place) else {
@@ -396,10 +404,14 @@ fn labels(name: &str) -> usize {
 }
 
 /// The number of TXT records of `records` that start with `v=DMARC1`, and
-/// that record with its strings joined when there is one (RFC 9989 §4.10
-/// step 2). The strings are joined first, since a tag may run across two of
-/// them (DNS-006).
-fn dmarc_records(records: &[DnsRecord]) -> (usize, Option<Vec<u8>>) {
+/// that record with its strings joined and as it parsed in `mode`, when there
+/// is one (RFC 9989 §4.10 step 2, RFC 7489 §6.6.3 steps 2 and 4). The
+/// strings are joined first, since a tag may run across two of them
+/// (DNS-006).
+pub(super) fn dmarc_records(
+    records: &[DnsRecord],
+    mode: Mode,
+) -> (usize, Option<(Vec<u8>, Record)>) {
     let mut only = None;
     let mut count = 0;
     for record in records {
@@ -407,9 +419,10 @@ fn dmarc_records(records: &[DnsRecord]) -> (usize, Option<Vec<u8>>) {
             continue;
         };
         let text = strings.concat();
-        if record::pieces(&text).is_ok() {
+        // A record that passes the version check parses.
+        if let Ok(parsed) = record::parse(&text, mode) {
             count += 1;
-            only = Some(text);
+            only = Some((text, parsed));
         }
     }
     if count == 1 {
