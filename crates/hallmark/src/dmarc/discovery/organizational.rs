@@ -236,7 +236,7 @@ fn record_org_domain(
 }
 
 /// `text` as data from the sender.
-fn sender_data(text: &str) -> Value {
+pub(crate) fn sender_data(text: &str) -> Value {
     Value::Data(Data {
         bytes: text.as_bytes().to_vec(),
         from: FROM_SENDER,
