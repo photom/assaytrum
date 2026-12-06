@@ -11,6 +11,9 @@
 
 mod tables;
 
+/// The Unicode version of the tables, which the trace names (ADR 0055).
+pub(crate) use tables::UNICODE_VERSION;
+
 use tables::{
     BIDI_STARTS, BIDI_VALUES, CLASS_STARTS, CLASSES, COMPOSITES, COMPOSITION_PAIRS, JOINING_STARTS,
     JOINING_VALUES, MARKS, PAIR_CODES, PAIRS, RUNS, SCRIPT_STARTS, SCRIPT_VALUES, SINGLE_CODES,

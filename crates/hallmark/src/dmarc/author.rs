@@ -4,11 +4,17 @@
 //! §11.5, ADR 0075), and From fields that show no domain a domain owner could protect leave
 //! DMARC not applied.
 
+use super::codes::{DmarcCode, step};
 use super::discovery::FROM_SENDER;
-use crate::HeaderLimit;
+use super::discovery::organizational::sender_data;
 use crate::address::Domain;
 use crate::address::header::{ListLimits, address_list};
 use crate::address::parts::Host;
+use crate::idna::lookup::{NoLookupForm, lookup_form};
+use crate::idna::unicode::UNICODE_VERSION;
+use crate::trace::recorder::Recorder;
+use crate::trace::wide;
+use crate::{Data, HeaderLimit, Value};
 use std::collections::HashSet;
 
 /// What the From fields give DMARC (DMC-002, ADR 0075).
@@ -51,64 +57,159 @@ pub(crate) enum Missing {
 }
 
 /// The domain of one mailbox.
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Read {
-    /// A domain with a lookup form, and its name as the set of distinct domains keys it.
-    Lookup(Domain, String),
-    /// A domain literal.
-    Literal,
-    /// A domain with no lookup form.
-    Invalid,
+    /// A domain with a lookup form.
+    Lookup {
+        /// The domain, with its lookup form.
+        domain: Domain,
+        /// The lookup form, in ASCII with A-labels (ADS-002).
+        lookup: String,
+    },
+    /// A domain literal, as written.
+    Literal(Vec<u8>),
+    /// A domain with no lookup form, and the rule it broke.
+    Invalid(Domain, NoLookupForm),
 }
 
-/// What `values`, the From field values that the splitter gave in header order, give DMARC,
-/// with `header_limit`, the header limit that stopped the splitter, if one did.
-pub(crate) fn author_domain(
-    values: &[&[u8]],
-    header_limit: Option<HeaderLimit>,
-    limits: &ListLimits,
-) -> Found {
-    let mut from_unparsable = false;
-    let mut reads = Vec::new();
-    for value in values {
-        match reads_of(value, limits) {
-            Some(read) => reads.extend(read),
-            None => from_unparsable = true,
-        }
-    }
-    let no_mailbox = reads.is_empty();
-    let mut domains = Vec::new();
-    let mut names = HashSet::new();
-    let (mut literal, mut named, mut invalid) = (false, false, false);
-    for read in reads {
-        match read {
-            Read::Lookup(domain, name) => {
-                named = true;
-                if names.insert(name) {
-                    domains.push(domain);
-                }
+/// One mailbox of a From field that parses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Seen {
+    /// The From field that holds it, from 1 in the order of the header section.
+    field: usize,
+    /// The display name, raw, if the mailbox has one (ADS-011).
+    display_name: Option<Vec<u8>>,
+    /// The local part as written.
+    local_part: Vec<u8>,
+    /// Its domain.
+    read: Read,
+    /// The domain holds a non-ASCII label.
+    unicode: bool,
+}
+
+/// The From fields as DMARC reads them, and what they give.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Author {
+    /// The From fields read.
+    from_fields: usize,
+    /// The From fields that don't parse, from 1.
+    unparsable: Vec<usize>,
+    /// The mailboxes of the From fields that parse, in order.
+    mailboxes: Vec<Seen>,
+    /// The mailbox that writes each distinct domain with a lookup form first, by index.
+    distinct: Vec<usize>,
+    /// What the From fields give.
+    found: Found,
+}
+
+impl Author {
+    /// Reads `values`, the From field values that the splitter gave in header order, with
+    /// `header_limit`, the header limit that stopped the splitter, if one did.
+    pub(crate) fn read(
+        values: &[&[u8]],
+        header_limit: Option<HeaderLimit>,
+        limits: &ListLimits,
+    ) -> Author {
+        let mut unparsable = Vec::new();
+        let mut mailboxes = Vec::new();
+        for (index, value) in values.iter().enumerate() {
+            match mailboxes_of(value, index + 1, limits) {
+                Some(seen) => mailboxes.extend(seen),
+                None => unparsable.push(index + 1),
             }
-            Read::Literal => literal = true,
-            Read::Invalid => (named, invalid) = (true, true),
+        }
+        let distinct = distinct_domains(&mailboxes);
+        let (mut literal, mut named, mut invalid) = (false, false, false);
+        for seen in &mailboxes {
+            match &seen.read {
+                Read::Lookup { .. } => named = true,
+                Read::Literal(_) => literal = true,
+                Read::Invalid(..) => (named, invalid) = (true, true),
+            }
+        }
+        let threats = Threats {
+            several_domains: distinct.len() > 1,
+            several_from_fields: values.len() > 1,
+            domain_literal: literal && named,
+            no_lookup_form: invalid,
+            from_unparsable: !unparsable.is_empty(),
+            header_limit,
+        };
+        let found = if threats.any() {
+            Found::Threat(threats)
+        } else if let Some(Read::Lookup { domain, .. }) = first_read(&mailboxes, &distinct) {
+            Found::One(domain.clone())
+        } else if values.is_empty() {
+            Found::NotApplied(Missing::NoFrom)
+        } else if mailboxes.is_empty() {
+            Found::NotApplied(Missing::NoMailbox)
+        } else {
+            Found::NotApplied(Missing::DomainLiteral)
+        };
+        Author {
+            from_fields: values.len(),
+            unparsable,
+            mailboxes,
+            distinct,
+            found,
         }
     }
-    let threats = Threats {
-        several_domains: domains.len() > 1,
-        several_from_fields: values.len() > 1,
-        domain_literal: literal && named,
-        no_lookup_form: invalid,
-        from_unparsable,
-        header_limit,
-    };
-    if threats.any() {
-        Found::Threat(threats)
-    } else if let Some(domain) = domains.into_iter().next() {
-        Found::One(domain)
-    } else if values.is_empty() {
-        Found::NotApplied(Missing::NoFrom)
-    } else if no_mailbox {
-        Found::NotApplied(Missing::NoMailbox)
-    } else {
-        Found::NotApplied(Missing::DomainLiteral)
+
+    /// What the From fields give.
+    pub(crate) fn found(&self) -> &Found {
+        &self.found
+    }
+
+    /// Records `dmarc.author` at `position`, with one `dmarc.mailbox` for each mailbox at
+    /// child k. Each is on the decided path, as the evidence of the author domain.
+    pub(crate) fn record(&self, recorder: &mut Recorder, position: &[u64]) {
+        if !recorder.records() {
+            return;
+        }
+        let mut params = vec![("from_fields", Value::Count(wide(self.from_fields)))];
+        if !self.unparsable.is_empty() {
+            let mut fields = Vec::new();
+            for field in &self.unparsable {
+                fields.push(Value::Count(wide(*field)));
+            }
+            params.push(("unparsable", Value::List(fields)));
+        }
+        let mut names = Vec::new();
+        for index in &self.distinct {
+            if let Some(Seen {
+                read: Read::Lookup { lookup, .. },
+                ..
+            }) = self.mailboxes.get(*index)
+            {
+                names.push(sender_data(lookup));
+            }
+        }
+        params.push(("domains", Value::List(names)));
+        let mut cites = vec!["RFC 9989 §5.3.1", "RFC 7489 §6.6.1"];
+        let outcome = match &self.found {
+            Found::One(_) => "one",
+            Found::NotApplied(missing) => {
+                params.push(("case", keyword(missing.keyword())));
+                "none"
+            }
+            Found::Threat(threats) => {
+                threats.push_params(&mut params);
+                cites.push("RFC 9989 §11.5");
+                "threat"
+            }
+        };
+        recorder.record(&step(
+            position,
+            &DmarcCode::Author,
+            outcome,
+            &params,
+            &cites,
+            true,
+        ));
+        for (index, seen) in self.mailboxes.iter().enumerate() {
+            let place = [position, &[wide(index) + 1]].concat();
+            seen.record(recorder, &place);
+        }
     }
 }
 
@@ -122,49 +223,193 @@ impl Threats {
             || self.from_unparsable
             || self.header_limit.is_some()
     }
+
+    /// Appends `threats`, the keyword of each case that holds, and `limit` after a header limit.
+    fn push_params(&self, params: &mut Vec<(&'static str, Value)>) {
+        let cases = [
+            (self.several_domains, "several_domains"),
+            (self.several_from_fields, "several_from_fields"),
+            (self.domain_literal, "domain_literal"),
+            (self.no_lookup_form, "no_lookup_form"),
+            (self.from_unparsable, "from_unparsable"),
+            (self.header_limit.is_some(), "header_limit"),
+        ];
+        let mut threats = Vec::new();
+        for (holds, name) in cases {
+            if holds {
+                threats.push(keyword(name));
+            }
+        }
+        params.push(("threats", Value::List(threats)));
+        if let Some(limit) = self.header_limit {
+            params.push(("limit", keyword(limit.name())));
+        }
+    }
 }
 
-/// The name of `domain` as the set of distinct domains keys it: its lookup form in lowercase,
+impl Missing {
+    /// The keyword of the case.
+    fn keyword(self) -> &'static str {
+        match self {
+            Missing::NoFrom => "no_from",
+            Missing::NoMailbox => "no_mailbox",
+            Missing::DomainLiteral => "domain_literal",
+        }
+    }
+}
+
+impl Seen {
+    /// Records `dmarc.mailbox` at `position` (ADS-002, ADS-005, ADS-030).
+    fn record(&self, recorder: &mut Recorder, position: &[u64]) {
+        let mut params = vec![("field", Value::Count(wide(self.field)))];
+        if let Some(name) = &self.display_name {
+            params.push(("display_name", sender_bytes(name)));
+        }
+        params.push(("local_part", sender_bytes(&self.local_part)));
+        let mut cites = vec!["RFC 5322 §3.4"];
+        if self.unicode {
+            cites.push("RFC 5891 §5");
+        }
+        let outcome = match &self.read {
+            Read::Lookup { domain, lookup } => {
+                params.push(("domain", Value::Data(domain.written.clone())));
+                params.push(("lookup", sender_data(lookup)));
+                self.push_unicode(&mut params);
+                "lookup_form"
+            }
+            Read::Literal(written) => {
+                params.push(("domain", sender_bytes(written)));
+                "domain_literal"
+            }
+            Read::Invalid(domain, broken) => {
+                params.push(("domain", Value::Data(domain.written.clone())));
+                self.push_unicode(&mut params);
+                let facts = broken.facts();
+                facts.push_params(&mut params);
+                cites.extend_from_slice(facts.cites);
+                "invalid"
+            }
+        };
+        recorder.record(&step(
+            position,
+            &DmarcCode::Mailbox,
+            outcome,
+            &params,
+            &cites,
+            true,
+        ));
+    }
+
+    /// Appends `unicode`, the version of the conversion tables, when the domain holds a
+    /// non-ASCII label (ADR 0055).
+    fn push_unicode(&self, params: &mut Vec<(&'static str, Value)>) {
+        if self.unicode {
+            params.push(("unicode", keyword(UNICODE_VERSION)));
+        }
+    }
+}
+
+/// The name that `lookup`, a lookup form, gives the set of distinct domains: in lowercase and
 /// without the final dot, since domains compare in lookup form without regard to ASCII case and
-/// to a final dot (ADS-003), as `Domain::same_name` does. A set keeps many mailboxes linear.
-fn name_key(domain: &Domain) -> Option<String> {
-    let lookup = domain.lookup.as_deref()?;
+/// to a final dot (ADS-003), as `Domain::same_name` does.
+fn name_key(lookup: &str) -> String {
     let name = match lookup.strip_suffix('.') {
         Some(relative) => relative,
         None => lookup,
     };
-    Some(name.to_ascii_lowercase())
+    name.to_ascii_lowercase()
 }
 
-/// The domains of the mailboxes of the From field `value`, or `None` when it doesn't parse.
-fn reads_of(value: &[u8], limits: &ListLimits) -> Option<Vec<Read>> {
+/// The mailboxes of the From field `value`, the `field`-th, or `None` when it doesn't parse.
+fn mailboxes_of(value: &[u8], field: usize, limits: &ListLimits) -> Option<Vec<Seen>> {
     let list = address_list(value, limits).ok()?;
-    let mut reads = Vec::new();
+    let mut seen = Vec::new();
     for mailbox in list.mailboxes {
-        let read = match mailbox.addr_spec.host {
-            Host::Literal(..) => Read::Literal,
+        let display_name = match mailbox.display_name {
+            Some(range) => Some(value.get(range)?.to_vec()),
+            None => None,
+        };
+        let local_part = value.get(mailbox.addr_spec.local_part.written)?.to_vec();
+        let (read, unicode) = match mailbox.addr_spec.host {
+            Host::Literal(range, _) => (Read::Literal(value.get(range)?.to_vec()), false),
             Host::Domain(name) => {
                 // The parser read the whole value as UTF-8, and a domain's labels end at ASCII.
                 let text = std::str::from_utf8(&name.value).ok()?;
-                match Domain::new(value.get(name.written)?, text, FROM_SENDER) {
-                    Ok(domain) => match name_key(&domain) {
-                        Some(name) => Read::Lookup(domain, name),
-                        None => Read::Invalid,
+                let written = Data {
+                    bytes: value.get(name.written)?.to_vec(),
+                    from: FROM_SENDER,
+                };
+                let read = match lookup_form(text) {
+                    Ok(lookup) => Read::Lookup {
+                        domain: Domain {
+                            written,
+                            lookup: Some(lookup.clone()),
+                        },
+                        lookup,
                     },
-                    Err(_) => Read::Invalid,
-                }
+                    Err(broken) => Read::Invalid(
+                        Domain {
+                            written,
+                            lookup: None,
+                        },
+                        broken,
+                    ),
+                };
+                (read, !text.is_ascii())
             }
         };
-        reads.push(read);
+        seen.push(Seen {
+            field,
+            display_name,
+            local_part,
+            read,
+            unicode,
+        });
     }
-    Some(reads)
+    Some(seen)
+}
+
+/// The index of the mailbox that writes each distinct domain with a lookup form first, through a
+/// set keyed on their names, so that many mailboxes cost linear time.
+fn distinct_domains(mailboxes: &[Seen]) -> Vec<usize> {
+    let mut distinct = Vec::new();
+    let mut names = HashSet::new();
+    for (index, seen) in mailboxes.iter().enumerate() {
+        if let Read::Lookup { lookup, .. } = &seen.read
+            && names.insert(name_key(lookup))
+        {
+            distinct.push(index);
+        }
+    }
+    distinct
+}
+
+/// The domain of the mailbox that writes the first distinct domain.
+fn first_read<'a>(mailboxes: &'a [Seen], distinct: &[usize]) -> Option<&'a Read> {
+    let seen = mailboxes.get(*distinct.first()?)?;
+    Some(&seen.read)
+}
+
+/// The keyword `name`.
+fn keyword(name: &str) -> Value {
+    Value::Keyword(name.to_owned())
+}
+
+/// `bytes`, as the sender wrote them.
+fn sender_bytes(bytes: &[u8]) -> Value {
+    Value::Data(Data {
+        bytes: bytes.to_vec(),
+        from: FROM_SENDER,
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Found, Missing, Threats, author_domain};
-    use crate::HeaderLimit;
+    use super::{Author, Found, Missing, Threats};
     use crate::address::header::ListLimits;
+    use crate::trace::recorder::Recorder;
+    use crate::trace::{event_position, split_records};
+    use crate::{HeaderLimit, Level};
 
     /// The defaults of `comment_depth`, `mailboxes` and `address_size`.
     const LIMITS: ListLimits = ListLimits {
@@ -173,13 +418,49 @@ mod tests {
         address_size: 1024,
     };
 
-    /// What the From field values `values` give, with `header_limit`.
-    fn read(values: &[&str], header_limit: Option<HeaderLimit>) -> Found {
+    /// The position of `dmarc.author`.
+    const AUTHOR: [u64; 2] = [5, 1];
+
+    /// The From field values `values` as DMARC reads them, with `header_limit`.
+    fn author(values: &[&str], header_limit: Option<HeaderLimit>) -> Author {
         let mut bytes = Vec::new();
         for value in values {
             bytes.push(value.as_bytes());
         }
-        author_domain(&bytes, header_limit, &LIMITS)
+        Author::read(&bytes, header_limit, &LIMITS)
+    }
+
+    /// What the From field values `values` give, with `header_limit`.
+    fn read(values: &[&str], header_limit: Option<HeaderLimit>) -> Found {
+        author(values, header_limit).found
+    }
+
+    /// The events of `dmarc.author` and its mailboxes for `values`, by position.
+    fn events(values: &[&str], header_limit: Option<HeaderLimit>) -> Vec<(Vec<u64>, String)> {
+        let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
+        author(values, header_limit).record(&mut recorder, &AUTHOR);
+        recorder.finish();
+        let mut buffer = vec![0_u8; 1 << 16];
+        let length = recorder.read(&mut buffer);
+        let mut events = Vec::new();
+        for (offset, event) in split_records(&buffer[..length]).unwrap() {
+            let position = event_position(event, offset, 16).unwrap().path;
+            if position.starts_with(&AUTHOR) {
+                events.push((position, String::from_utf8(event.to_vec()).unwrap()));
+            }
+        }
+        events
+    }
+
+    /// The event at `[5,1]` and `tail`.
+    fn at<'a>(events: &'a [(Vec<u64>, String)], tail: &[u64]) -> &'a str {
+        let position = [AUTHOR.as_slice(), tail].concat();
+        for (found, text) in events {
+            if *found == position {
+                return text;
+            }
+        }
+        panic!("no event at {position:?} in {events:?}");
     }
 
     /// The threat with `cases`, one letter for each case that holds, in the order of `Threats`:
@@ -250,7 +531,10 @@ mod tests {
         let mut limits = LIMITS;
         limits.mailboxes = 2;
         let values: [&[u8]; 1] = [b" a@void.test, b@void.test, c@void.test"];
-        assert_eq!(author_domain(&values, None, &limits), threat("u", None));
+        assert_eq!(
+            *Author::read(&values, None, &limits).found(),
+            threat("u", None)
+        );
         for limit in [
             HeaderLimit::HeaderFields,
             HeaderLimit::HeaderFieldSize,
@@ -280,5 +564,56 @@ mod tests {
         for (values, missing) in cases {
             assert_eq!(read(values, None), Found::NotApplied(missing), "{values:?}");
         }
+    }
+
+    /// The `dmarc.author` step and its mailboxes for one domain, a domain literal, a U-label and
+    /// no From field (STEP-130, STEP-147, STEP-148, ADDR-096).
+    #[test]
+    fn step_130_147_148_author_and_mailboxes() {
+        let trace = events(&[" a@void.test"], None);
+        let expected = r#""code":"dmarc.author","outcome":"one","params":{"from_fields":1,"domains":[{"text":"void.test","from":["sender"]}]},"cite":["RFC 9989 §5.3.1","RFC 7489 §6.6.1"]"#;
+        assert!(at(&trace, &[]).contains(expected), "{trace:?}");
+        let expected = r#""code":"dmarc.mailbox","outcome":"lookup_form","params":{"field":1,"local_part":{"text":"a","from":["sender"]},"domain":{"text":"void.test","from":["sender"]},"lookup":{"text":"void.test","from":["sender"]}},"cite":["RFC 5322 §3.4"]"#;
+        assert!(at(&trace, &[1]).contains(expected), "{trace:?}");
+        assert_eq!(trace.len(), 2);
+        let trace = events(&[" a@[192.0.2.1]"], None);
+        let expected =
+            r#""outcome":"none","params":{"from_fields":1,"domains":[],"case":"domain_literal"}"#;
+        assert!(at(&trace, &[]).contains(expected), "{trace:?}");
+        let expected = r#""outcome":"domain_literal","params":{"field":1,"local_part":{"text":"a","from":["sender"]},"domain":{"text":"[192.0.2.1]","from":["sender"]}}"#;
+        assert!(at(&trace, &[1]).contains(expected), "{trace:?}");
+        let trace = events(&[" Joe <user@例え.test>"], None);
+        let expected = r#""outcome":"lookup_form","params":{"field":1,"display_name":{"text":"Joe","from":["sender"]},"local_part":{"text":"user","from":["sender"]},"domain":{"text":"例え.test","from":["sender"]},"lookup":{"text":"xn--r8jz45g.test","from":["sender"]},"unicode":"12.0.0"},"cite":["RFC 5322 §3.4","RFC 5891 §5"]"#;
+        assert!(at(&trace, &[1]).contains(expected), "{trace:?}");
+        let trace = events(&[], None);
+        let expected =
+            r#""outcome":"none","params":{"from_fields":0,"domains":[],"case":"no_from"}"#;
+        assert!(at(&trace, &[]).contains(expected), "{trace:?}");
+        assert_eq!(trace.len(), 1);
+    }
+
+    /// The `dmarc.author` step of a threat: its cases, the From fields that don't parse, a
+    /// mailbox with no lookup form, and a header limit (STEP-146, STEP-163, STEP-164, ADDR-091,
+    /// ADDR-100).
+    #[test]
+    fn step_146_163_164_threats() {
+        let trace = events(&[" a@one.test, b@two.test"], None);
+        let expected = r#""outcome":"threat","params":{"from_fields":1,"domains":[{"text":"one.test","from":["sender"]},{"text":"two.test","from":["sender"]}],"threats":["several_domains"]},"cite":["RFC 9989 §5.3.1","RFC 7489 §6.6.1","RFC 9989 §11.5"]"#;
+        assert!(at(&trace, &[]).contains(expected), "{trace:?}");
+        let trace = events(&[" a@void.test", " <b@void.test"], None);
+        let expected = r#""params":{"from_fields":2,"unparsable":[2],"domains":[{"text":"void.test","from":["sender"]}],"threats":["several_from_fields","from_unparsable"]}"#;
+        assert!(at(&trace, &[]).contains(expected), "{trace:?}");
+        assert!(at(&trace, &[1]).contains(r#""local_part":{"text":"a""#));
+        assert_eq!(trace.len(), 2);
+        let trace = events(&[" a@void.test"], Some(HeaderLimit::HeaderFields));
+        let expected = r#""params":{"from_fields":1,"domains":[{"text":"void.test","from":["sender"]}],"threats":["header_limit"],"limit":"header_fields"}"#;
+        assert!(at(&trace, &[]).contains(expected), "{trace:?}");
+        let trace = events(&[" a@xn--a.test"], None);
+        assert!(at(&trace, &[]).contains(r#""domains":[],"threats":["no_lookup_form"]"#));
+        let expected = r#""outcome":"invalid","params":{"field":1,"local_part":{"text":"a","from":["sender"]},"domain":{"text":"xn--a.test","from":["sender"]},"rule":"disallowed","label":1,"code_point":128},"cite":["RFC 5322 §3.4","RFC 5891 §5.4","RFC 5892 §3"]"#;
+        assert!(at(&trace, &[1]).contains(expected), "{trace:?}");
+        let trace = events(&[" a@Bücher.test"], None);
+        let expected = r#""domain":{"text":"Bücher.test","from":["sender"]},"unicode":"12.0.0","rule":"disallowed","label":1,"code_point":66},"cite":["RFC 5322 §3.4","RFC 5891 §5","RFC 5891 §5.4","RFC 5892 §3"]"#;
+        assert!(at(&trace, &[1]).contains(expected), "{trace:?}");
     }
 }

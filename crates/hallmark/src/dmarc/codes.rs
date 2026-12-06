@@ -9,6 +9,10 @@ use crate::trace::writer::Step;
 
 /// A code of the `dmarc` area.
 pub(crate) enum DmarcCode {
+    /// `dmarc.author`: what the From fields give.
+    Author,
+    /// `dmarc.mailbox`: one mailbox of the From fields.
+    Mailbox,
     /// `dmarc.discovery`: policy discovery for one author domain.
     Discovery,
     /// `dmarc.suffix`: the public suffix of a domain, in RFC 7489 mode.
@@ -39,6 +43,8 @@ pub(crate) enum DmarcCode {
 impl Code for DmarcCode {
     fn text(&self) -> &'static str {
         match self {
+            DmarcCode::Author => "dmarc.author",
+            DmarcCode::Mailbox => "dmarc.mailbox",
             DmarcCode::Discovery => "dmarc.discovery",
             DmarcCode::Suffix => "dmarc.suffix",
             DmarcCode::Query => "dmarc.query",
