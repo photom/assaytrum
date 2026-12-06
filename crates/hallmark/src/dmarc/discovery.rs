@@ -16,7 +16,7 @@ use crate::trace::writer::Step;
 use crate::{Data, EventKind, Limit, Parties, Value};
 
 /// The parties of the author domain and the names built from it (TRC-013).
-const FROM_SENDER: Parties = Parties {
+pub(super) const FROM_SENDER: Parties = Parties {
     caller: false,
     dns: false,
     sender: true,
@@ -43,13 +43,13 @@ pub(crate) struct TreeWalk {
 }
 
 /// A name the walk asked.
-struct Asked {
-    answer: Stored,
-    outcome: Query,
+pub(super) struct Asked {
+    pub(super) answer: Stored,
+    pub(super) outcome: Query,
 }
 
 /// The answer to a TXT question, kept until the walk ends.
-enum Stored {
+pub(super) enum Stored {
     /// The resolver's answer.
     Answer(Answer),
     /// The answer went over this limit.
@@ -58,7 +58,7 @@ enum Stored {
 
 /// The outcome of a `dmarc.query` step.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Query {
+pub(super) enum Query {
     /// One DMARC record, with the value of a valid `psd` tag that stopped
     /// the walk.
     Found(Option<&'static str>),
@@ -66,16 +66,19 @@ enum Query {
     Nothing,
     /// Several DMARC records, which the walk discards.
     Discarded,
+    /// Several DMARC records in RFC 7489 mode, which stop discovery.
+    Several,
     Tempfail,
 }
 
 impl Query {
     /// The outcome as the trace records it.
-    fn text(self) -> &'static str {
+    pub(super) fn text(self) -> &'static str {
         match self {
             Query::Found(_) => "found",
             Query::Nothing => "none",
             Query::Discarded => "discarded",
+            Query::Several => "several",
             Query::Tempfail => "tempfail",
         }
     }
@@ -153,41 +156,25 @@ impl TreeWalk {
         lookup: &Lookup<'_>,
         recorder: &mut Recorder,
     ) -> Option<Discovered> {
-        let ended = self.step(lookup)?;
+        let ended = self.step(lookup, recorder)?;
         self.next = self.names.len();
         self.record_end(&ended, recorder);
         Some(ended)
     }
 
     /// One step of the walk, for the answer at the name asked now.
-    fn step(&mut self, lookup: &Lookup<'_>) -> Option<Discovered> {
+    fn step(&mut self, lookup: &Lookup<'_>, recorder: &mut Recorder) -> Option<Discovered> {
         let domain = self.names.get(self.next)?.clone();
-        let (stored, cause) = match lookup {
-            Lookup::Answer(answer) => {
-                let cause = match answer {
-                    Answer::TemporaryFailure(description) => {
-                        Some(Failure::Dns(description.clone()))
-                    }
-                    Answer::Records(_) | Answer::NameNotFound | Answer::NoRecords => None,
-                };
-                (Stored::Answer((*answer).clone()), cause)
-            }
-            Lookup::Limited(limit) => (Stored::Limited(*limit), Some(Failure::Limited(*limit))),
-        };
-        if let Some(cause) = cause {
-            let outcome = Query::Tempfail;
-            self.queries.push(Asked {
-                answer: stored,
-                outcome,
-            });
+        if let Some(cause) = failure(lookup) {
+            remember(&mut self.queries, lookup, Query::Tempfail, recorder);
             let name = format!("_dmarc.{domain}");
             return Some(Discovered::Tempfail { name, cause });
         }
         let at_author = self.next == 0;
         self.next += 1;
-        let (count, only) = match &stored {
-            Stored::Answer(Answer::Records(records)) => dmarc_records(records, Mode::Rfc9989),
-            Stored::Answer(_) | Stored::Limited(_) => (0, None),
+        let (count, only) = match lookup {
+            Lookup::Answer(Answer::Records(records)) => dmarc_records(records, Mode::Rfc9989),
+            Lookup::Answer(_) | Lookup::Limited(_) => (0, None),
         };
         if let Some((text, record)) = only {
             // `psd` shows where it can stop the walk, above the author domain.
@@ -196,11 +183,7 @@ impl TreeWalk {
                 (false, Psd::No) => Some("n"),
                 _ => None,
             };
-            let outcome = Query::Found(psd);
-            self.queries.push(Asked {
-                answer: stored,
-                outcome,
-            });
+            remember(&mut self.queries, lookup, Query::Found(psd), recorder);
             return self.keep(at_author, domain, text, record);
         }
         let outcome = if count > 1 {
@@ -208,10 +191,7 @@ impl TreeWalk {
         } else {
             Query::Nothing
         };
-        self.queries.push(Asked {
-            answer: stored,
-            outcome,
-        });
+        remember(&mut self.queries, lookup, outcome, recorder);
         if self.next >= self.names.len() {
             return Some(select(core::mem::take(&mut self.found)));
         }
@@ -255,77 +235,149 @@ impl TreeWalk {
     }
 
     /// Records the steps of each name asked, now that the walk knows which
-    /// record applies: its `dns.txt`, a `dmarc.txt_record` for each TXT
-    /// record, and its `dmarc.query`, then the `dmarc.discovery` step. The
-    /// steps of the name that holds the record that applies, or that failed,
-    /// are on the decided path.
+    /// record applies, then the `dmarc.discovery` step.
     fn record_end(&self, ended: &Discovered, recorder: &mut Recorder) {
         if !recorder.records() {
             return;
         }
-        let (outcome, found_at) = match ended {
-            Discovered::Found { at, .. } => ("found", Some(at)),
-            Discovered::NoRecord => ("no_record", None),
-            Discovered::Tempfail { .. } => ("tempfail", None),
-            // RFC 7489 mode alone gives these two.
-            Discovered::SeveralRecords => ("several_records", None),
-            Discovered::SuffixUnavailable => ("suffix_unavailable", None),
-        };
         for (place, asked) in self.queries.iter().enumerate() {
             let Some(domain) = self.names.get(place) else {
                 continue;
             };
-            let deciding = match asked.outcome {
-                Query::Tempfail => true,
-                Query::Found(_) => found_at == Some(domain),
-                Query::Nothing | Query::Discarded => false,
-            };
-            let name = Data {
-                bytes: format!("_dmarc.{domain}").into_bytes(),
-                from: FROM_SENDER,
-            };
             let position = self.at(&[2 + crate::trace::wide(place)]);
-            let txt = [position.as_slice(), &[1]].concat();
-            let lookup = match &asked.answer {
-                Stored::Answer(answer) => Lookup::Answer(answer),
-                Stored::Limited(limit) => Lookup::Limited(*limit),
-            };
-            record_lookup(recorder, &txt, QuestionType::Txt, &name, &lookup, deciding);
-            if let Stored::Answer(Answer::Records(records)) = &asked.answer {
-                record_txt_records(recorder, &position, records, deciding);
-            }
-            let mut params = vec![("name", Value::Data(name))];
-            if let Query::Found(Some(psd)) = asked.outcome {
-                params.push(("psd", Value::Keyword(psd.to_owned())));
-            }
-            let cite = ["RFC 9989 §4.10"];
-            let code = &DmarcCode::Query;
-            let text = asked.outcome.text();
-            recorder.record(&step(&position, code, text, &params, &cite, deciding));
+            record_query(recorder, &position, (domain, asked), ended, &RFC_9989_CITES);
         }
-        let mut params = Vec::new();
-        if let Some(at) = found_at {
+        record_discovery(recorder, &self.position, ended, RFC_9989_CITES.discovery);
+    }
+}
+
+/// The cites of the discovery steps of a mode.
+pub(super) struct Cites {
+    /// Of `dmarc.txt_record`.
+    pub(super) txt: &'static str,
+    /// Of `dmarc.query`.
+    pub(super) query: &'static str,
+    /// Of `dmarc.discovery`.
+    pub(super) discovery: &'static str,
+}
+
+/// The cites of RFC 9989 mode.
+const RFC_9989_CITES: Cites = Cites {
+    txt: "RFC 9989 §4.7",
+    query: "RFC 9989 §4.10",
+    discovery: "RFC 9989 §4.10.1",
+};
+
+/// The failure in `lookup`, when the TXT question failed.
+pub(super) fn failure(lookup: &Lookup<'_>) -> Option<Failure> {
+    match lookup {
+        Lookup::Answer(Answer::TemporaryFailure(description)) => {
+            Some(Failure::Dns(description.clone()))
+        }
+        Lookup::Answer(_) => None,
+        Lookup::Limited(limit) => Some(Failure::Limited(*limit)),
+    }
+}
+
+/// Keeps `lookup` and `outcome` in `queries` for the trace, when the recorder
+/// records, so that a check without a trace copies no answer.
+pub(super) fn remember(
+    queries: &mut Vec<Asked>,
+    lookup: &Lookup<'_>,
+    outcome: Query,
+    recorder: &Recorder,
+) {
+    if !recorder.records() {
+        return;
+    }
+    let answer = match lookup {
+        Lookup::Answer(answer) => Stored::Answer((*answer).clone()),
+        Lookup::Limited(limit) => Stored::Limited(*limit),
+    };
+    queries.push(Asked { answer, outcome });
+}
+
+/// Records the steps of the name `domain` asked, with its answer and outcome
+/// in `asked`, at `position`: its `dns.txt`, a `dmarc.txt_record` for each
+/// TXT record, and its `dmarc.query`. The steps of the name that holds the
+/// record that applies, or that ended discovery, are on the decided path.
+pub(super) fn record_query(
+    recorder: &mut Recorder,
+    position: &[u64],
+    (domain, asked): (&str, &Asked),
+    ended: &Discovered,
+    cites: &Cites,
+) {
+    let deciding = match (asked.outcome, ended) {
+        (Query::Tempfail | Query::Several, _) => true,
+        (Query::Found(_), Discovered::Found { at, .. }) => at == domain,
+        _ => false,
+    };
+    let name = Data {
+        bytes: format!("_dmarc.{domain}").into_bytes(),
+        from: FROM_SENDER,
+    };
+    let txt = [position, &[1]].concat();
+    let lookup = match &asked.answer {
+        Stored::Answer(answer) => Lookup::Answer(answer),
+        Stored::Limited(limit) => Lookup::Limited(*limit),
+    };
+    record_lookup(recorder, &txt, QuestionType::Txt, &name, &lookup, deciding);
+    if let Stored::Answer(Answer::Records(records)) = &asked.answer {
+        record_txt_records(recorder, position, records, deciding, cites.txt);
+    }
+    let mut params = vec![("name", Value::Data(name))];
+    if let Query::Found(Some(psd)) = asked.outcome {
+        params.push(("psd", Value::Keyword(psd.to_owned())));
+    }
+    let cite = [cites.query];
+    let text = asked.outcome.text();
+    recorder.record(&step(
+        position,
+        &DmarcCode::Query,
+        text,
+        &params,
+        &cite,
+        deciding,
+    ));
+}
+
+/// Records the `dmarc.discovery` step at `position` for how discovery ended.
+pub(super) fn record_discovery(
+    recorder: &mut Recorder,
+    position: &[u64],
+    ended: &Discovered,
+    cite: &'static str,
+) {
+    let mut params = Vec::new();
+    let outcome = match ended {
+        Discovered::Found { at, .. } => {
             let domain = Data {
                 bytes: at.as_bytes().to_vec(),
                 from: FROM_SENDER,
             };
             params.push(("found_at", Value::Data(domain)));
+            "found"
         }
-        let cite = ["RFC 9989 §4.10.1"];
-        let discovery = step(
-            &self.position,
-            &DmarcCode::Discovery,
-            outcome,
-            &params,
-            &cite,
-            true,
-        );
-        recorder.record(&discovery);
-    }
+        Discovered::NoRecord => "no_record",
+        Discovered::Tempfail { .. } => "tempfail",
+        // RFC 7489 mode alone gives these two.
+        Discovered::SeveralRecords => "several_records",
+        Discovered::SuffixUnavailable => "suffix_unavailable",
+    };
+    let cite = [cite];
+    recorder.record(&step(
+        position,
+        &DmarcCode::Discovery,
+        outcome,
+        &params,
+        &cite,
+        true,
+    ));
 }
 
 /// A fact step of the `dmarc` area.
-fn step<'a>(
+pub(super) fn step<'a>(
     position: &'a [u64],
     code: &'static DmarcCode,
     outcome: &'static str,
@@ -434,13 +486,14 @@ pub(super) fn dmarc_records(
 
 /// Records a `dmarc.txt_record` step for each TXT record of `records` below
 /// the `dmarc.query` step at `query`, which says why a record isn't DMARC
-/// (RFC 9989 §4.7). The DMARC record of a deciding query is on the decided
-/// path.
-fn record_txt_records(
+/// (RFC 9989 §4.7, RFC 7489 §6.3, which `cite` names). The DMARC record of a
+/// deciding query is on the decided path.
+pub(super) fn record_txt_records(
     recorder: &mut Recorder,
     query: &[u64],
     records: &[DnsRecord],
     deciding: bool,
+    cite: &'static str,
 ) {
     let mut place = 0;
     for record in records {
@@ -462,7 +515,7 @@ fn record_txt_records(
             }
         };
         let position = [query, &[1 + place]].concat();
-        let cite = ["RFC 9989 §4.7"];
+        let cite = [cite];
         let decided = deciding && outcome == "dmarc";
         let code = &DmarcCode::TxtRecord;
         recorder.record(&step(&position, code, outcome, &params, &cite, decided));

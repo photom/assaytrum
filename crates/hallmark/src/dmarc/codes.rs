@@ -8,6 +8,8 @@ use crate::trace::recorder::Code;
 pub(crate) enum DmarcCode {
     /// `dmarc.discovery`: policy discovery for one author domain.
     Discovery,
+    /// `dmarc.suffix`: the public suffix of a domain, in RFC 7489 mode.
+    Suffix,
     /// `dmarc.query`: the DMARC records at one name.
     Query,
     /// `dmarc.txt_record`: one TXT record at that name.
@@ -18,6 +20,7 @@ impl Code for DmarcCode {
     fn text(&self) -> &'static str {
         match self {
             DmarcCode::Discovery => "dmarc.discovery",
+            DmarcCode::Suffix => "dmarc.suffix",
             DmarcCode::Query => "dmarc.query",
             DmarcCode::TxtRecord => "dmarc.txt_record",
         }

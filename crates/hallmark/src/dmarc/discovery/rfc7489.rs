@@ -2,14 +2,34 @@
 //! author domain, or else the record at its organizational domain, which the
 //! public suffix that the verifying caller gives decides (§3.2, DMC-010,
 //! DMC-011). Several records at a name apply no DMARC. The suffix question
-//! goes out with the first TXT question (DNS-005). The trace steps come in
-//! the next change.
+//! goes out with the first TXT question (DNS-005). The trace holds the
+//! `dmarc.suffix` step at child 1 when discovery needed the organizational
+//! domain, and a `dmarc.query` for each name asked.
 
-use super::{Discovered, Failure, dmarc_records};
+use super::{
+    Asked, Cites, Discovered, FROM_SENDER, Query, dmarc_records, failure, record_discovery,
+    record_query, remember, step,
+};
+use crate::dmarc::codes::DmarcCode;
 use crate::dmarc::record::Mode;
 use crate::dns::Answer;
 use crate::dns::codes::Lookup;
-use crate::{Limit, SuffixAnswer};
+use crate::trace::recorder::Recorder;
+use crate::{Data, Limit, Parties, SuffixAnswer, Value};
+
+/// The cites of RFC 7489 mode.
+const RFC_7489_CITES: Cites = Cites {
+    txt: "RFC 7489 §6.3",
+    query: "RFC 7489 §6.6.3",
+    discovery: "RFC 7489 §6.6.3",
+};
+
+/// The parties of what the verifying caller gives (TRC-013).
+const FROM_CALLER: Parties = Parties {
+    caller: true,
+    dns: false,
+    sender: false,
+};
 
 /// What the check got for the public suffix question.
 pub(crate) enum SuffixLookup<'a> {
@@ -18,13 +38,7 @@ pub(crate) enum SuffixLookup<'a> {
     Answer(&'a SuffixAnswer),
     /// The verifying caller had no suffix, and its description went over this
     /// limit.
-    Limited(
-        #[cfg_attr(
-            test,
-            expect(dead_code, reason = "the trace step reads it in the next change")
-        )]
-        Limit,
-    ),
+    Limited(Limit),
 }
 
 /// Policy discovery for one author domain in RFC 7489 mode.
@@ -34,16 +48,36 @@ pub(crate) struct Discovery {
     /// The organizational domain from the public suffix answer.
     organizational: Organizational,
     stage: Stage,
+    /// The position of the `dmarc.discovery` step.
+    position: Vec<u64>,
+    /// The author domain's answer and outcome, then the organizational
+    /// domain's, for the trace.
+    queries: Vec<Asked>,
 }
 
 /// What discovery knows of the author domain's organizational domain.
 enum Organizational {
     /// The public suffix answer hasn't come yet.
     Pending,
-    /// The organizational domain (§3.2 step 4).
-    Known(String),
+    /// The organizational domain (§3.2 step 4), for a suffix of this many
+    /// labels from the list with this name.
+    Known {
+        domain: String,
+        labels: u8,
+        list: Option<String>,
+    },
     /// The verifying caller had no suffix (DMC-011).
-    Unavailable,
+    Unavailable(Unavailable),
+}
+
+/// How the verifying caller said it had no suffix.
+enum Unavailable {
+    /// With no description.
+    Silent,
+    /// With this description.
+    Described(Vec<u8>),
+    /// With a description that went over this limit.
+    Limited(Limit),
 }
 
 /// Where discovery stands.
@@ -59,8 +93,9 @@ enum Stage {
 }
 
 impl Discovery {
-    /// Starts policy discovery for `author`, the author domain in lookup form.
-    pub(crate) fn start(author: &str) -> Discovery {
+    /// Starts policy discovery for `author`, the author domain in lookup form,
+    /// with its steps below `position`, the place of `dmarc.discovery`.
+    pub(crate) fn start(author: &str, position: Vec<u64>) -> Discovery {
         let author = match author.strip_suffix('.') {
             Some(relative) => relative,
             None => author,
@@ -69,6 +104,8 @@ impl Discovery {
             author: author.to_owned(),
             organizational: Organizational::Pending,
             stage: Stage::Author,
+            position,
+            queries: Vec::new(),
         }
     }
 
@@ -94,63 +131,77 @@ impl Discovery {
 
     /// Takes the answer to the TXT question, and gives how discovery ended,
     /// or `None` while it goes on (§6.6.3).
-    pub(crate) fn answer(&mut self, lookup: &Lookup<'_>) -> Option<Discovered> {
+    pub(crate) fn answer(
+        &mut self,
+        lookup: &Lookup<'_>,
+        recorder: &mut Recorder,
+    ) -> Option<Discovered> {
         let domain = match &self.stage {
             Stage::Author => self.author.clone(),
             Stage::Organizational(domain) => domain.clone(),
             Stage::Suffix | Stage::Done => return None,
         };
-        let records = match lookup {
-            Lookup::Answer(Answer::Records(records)) => records.as_slice(),
-            Lookup::Answer(Answer::NameNotFound | Answer::NoRecords) => &[],
-            Lookup::Answer(Answer::TemporaryFailure(description)) => {
-                let cause = Failure::Dns(description.clone());
-                let name = format!("_dmarc.{domain}");
-                return Some(self.end(Discovered::Tempfail { name, cause }));
-            }
-            Lookup::Limited(limit) => {
-                let cause = Failure::Limited(*limit);
-                let name = format!("_dmarc.{domain}");
-                return Some(self.end(Discovered::Tempfail { name, cause }));
-            }
+        let found = match lookup {
+            Lookup::Answer(Answer::Records(records)) => dmarc_records(records, Mode::Rfc7489),
+            Lookup::Answer(_) | Lookup::Limited(_) => (0, None),
         };
-        let ended = match dmarc_records(records, Mode::Rfc7489) {
-            (_, Some((text, record))) => Some(Discovered::Found {
-                at: domain,
-                text,
-                record,
-            }),
-            (0, None) => None,
-            (_, None) => Some(Discovered::SeveralRecords),
+        let (outcome, ended) = match (failure(lookup), found) {
+            (Some(cause), _) => {
+                let name = format!("_dmarc.{domain}");
+                (Query::Tempfail, Some(Discovered::Tempfail { name, cause }))
+            }
+            (None, (_, Some((text, record)))) => {
+                let found = Discovered::Found {
+                    at: domain,
+                    text,
+                    record,
+                };
+                (Query::Found(None), Some(found))
+            }
+            (None, (0, None)) => (Query::Nothing, None),
+            (None, (_, None)) => (Query::Several, Some(Discovered::SeveralRecords)),
         };
+        remember(&mut self.queries, lookup, outcome, recorder);
         match ended {
-            Some(ended) => Some(self.end(ended)),
+            Some(ended) => Some(self.end(ended, recorder)),
             // No record at the author domain needs the organizational
             // domain (step 3), and none there applies no DMARC (step 5).
             None if matches!(self.stage, Stage::Author) => {
                 self.stage = Stage::Suffix;
-                self.organizational()
+                self.organizational(recorder)
             }
-            None => Some(self.end(Discovered::NoRecord)),
+            None => Some(self.end(Discovered::NoRecord, recorder)),
         }
     }
 
     /// Takes the public suffix answer, and gives how discovery ended when it
     /// waited for it (DMC-010, DMC-011).
-    pub(crate) fn answer_suffix(&mut self, lookup: &SuffixLookup<'_>) -> Option<Discovered> {
+    pub(crate) fn answer_suffix(
+        &mut self,
+        lookup: &SuffixLookup<'_>,
+        recorder: &mut Recorder,
+    ) -> Option<Discovered> {
         if !matches!(self.organizational, Organizational::Pending) {
             return None;
         }
         self.organizational = match lookup {
-            SuffixLookup::Answer(SuffixAnswer::Suffix { labels, .. }) => {
-                Organizational::Known(organizational(&self.author, *labels))
+            SuffixLookup::Answer(SuffixAnswer::Suffix { labels, list }) => Organizational::Known {
+                domain: organizational(&self.author, *labels),
+                labels: *labels,
+                list: list.clone(),
+            },
+            SuffixLookup::Answer(SuffixAnswer::Unavailable(None)) => {
+                Organizational::Unavailable(Unavailable::Silent)
             }
-            SuffixLookup::Answer(SuffixAnswer::Unavailable(_)) | SuffixLookup::Limited(_) => {
-                Organizational::Unavailable
+            SuffixLookup::Answer(SuffixAnswer::Unavailable(Some(description))) => {
+                Organizational::Unavailable(Unavailable::Described(description.clone()))
+            }
+            SuffixLookup::Limited(limit) => {
+                Organizational::Unavailable(Unavailable::Limited(*limit))
             }
         };
         if matches!(self.stage, Stage::Suffix) {
-            return self.organizational();
+            return self.organizational(recorder);
         }
         None
     }
@@ -158,24 +209,99 @@ impl Discovery {
     /// Goes on with the organizational domain once the suffix is known: its
     /// TXT question, or `none` when the author domain is its own (§6.6.3
     /// step 3), or `suffix_unavailable` (DMC-011).
-    fn organizational(&mut self) -> Option<Discovered> {
+    fn organizational(&mut self, recorder: &mut Recorder) -> Option<Discovered> {
         let ended = match &self.organizational {
             Organizational::Pending => return None,
-            Organizational::Known(domain) if *domain != self.author => {
+            Organizational::Known { domain, .. } if *domain != self.author => {
                 self.stage = Stage::Organizational(domain.clone());
                 return None;
             }
-            Organizational::Known(_) => Discovered::NoRecord,
-            Organizational::Unavailable => Discovered::SuffixUnavailable,
+            Organizational::Known { .. } => Discovered::NoRecord,
+            Organizational::Unavailable(_) => Discovered::SuffixUnavailable,
         };
-        Some(self.end(ended))
+        Some(self.end(ended, recorder))
     }
 
-    /// Ends discovery with `ended`.
-    fn end(&mut self, ended: Discovered) -> Discovered {
+    /// Ends discovery with `ended`, and records its steps: the suffix when
+    /// discovery needed the organizational domain, each name asked, and
+    /// `dmarc.discovery`.
+    fn end(&mut self, ended: Discovered, recorder: &mut Recorder) -> Discovered {
+        let needed_suffix = !matches!(self.stage, Stage::Author);
         self.stage = Stage::Done;
+        if recorder.records() {
+            if needed_suffix {
+                self.record_suffix(recorder);
+            }
+            self.record_queries(&ended, recorder);
+        }
         ended
     }
+
+    /// Records the `dmarc.suffix` step at child 1 (RFC 7489 §3.2).
+    fn record_suffix(&self, recorder: &mut Recorder) {
+        let mut params = vec![("domain", sender_data(&self.author))];
+        let outcome = match &self.organizational {
+            Organizational::Pending => return,
+            Organizational::Known {
+                domain,
+                labels,
+                list,
+            } => {
+                params.push(("labels", Value::Count(u64::from(*labels))));
+                if let Some(list) = list {
+                    let list = Data {
+                        bytes: list.as_bytes().to_vec(),
+                        from: FROM_CALLER,
+                    };
+                    params.push(("list", Value::Data(list)));
+                }
+                params.push(("organizational", sender_data(domain)));
+                "suffix"
+            }
+            Organizational::Unavailable(how) => {
+                match how {
+                    Unavailable::Silent => {}
+                    Unavailable::Described(description) => {
+                        let description = Data {
+                            bytes: description.clone(),
+                            from: FROM_CALLER,
+                        };
+                        params.push(("description", Value::Data(description)));
+                    }
+                    Unavailable::Limited(limit) => {
+                        params.push(("limit", Value::Keyword(limit.name().to_owned())));
+                    }
+                }
+                "unavailable"
+            }
+        };
+        let position = [self.position.as_slice(), &[1]].concat();
+        let cite = ["RFC 7489 §3.2"];
+        let code = &DmarcCode::Suffix;
+        recorder.record(&step(&position, code, outcome, &params, &cite, true));
+    }
+
+    /// Records the steps of each name asked, and the `dmarc.discovery` step.
+    fn record_queries(&self, ended: &Discovered, recorder: &mut Recorder) {
+        for (place, asked) in self.queries.iter().enumerate() {
+            let domain = match (place, &self.organizational) {
+                (0, _) => self.author.as_str(),
+                (_, Organizational::Known { domain, .. }) => domain.as_str(),
+                (_, Organizational::Pending | Organizational::Unavailable(_)) => continue,
+            };
+            let position = [self.position.as_slice(), &[2 + crate::trace::wide(place)]].concat();
+            record_query(recorder, &position, (domain, asked), ended, &RFC_7489_CITES);
+        }
+        record_discovery(recorder, &self.position, ended, RFC_7489_CITES.discovery);
+    }
+}
+
+/// `text` as data from the sender.
+fn sender_data(text: &str) -> Value {
+    Value::Data(Data {
+        bytes: text.as_bytes().to_vec(),
+        from: FROM_SENDER,
+    })
 }
 
 /// The organizational domain of `domain` for a public suffix of `labels`
@@ -208,22 +334,29 @@ mod tests {
     use crate::dmarc::discovery::{Discovered, Failure};
     use crate::dns::codes::Lookup;
     use crate::dns::{Answer, Record};
-    use crate::{Limit, SuffixAnswer};
+    use crate::trace::recorder::Recorder;
+    use crate::trace::{event_position, split_records};
+    use crate::{Level, Limit, SuffixAnswer};
+
+    /// The events of a trace, by position.
+    type Events = Vec<(Vec<u64>, String)>;
 
     /// Runs discovery for `author` with the suffix lookup `suffix`, answering
     /// each TXT question from `records`, the suffix first or when discovery
-    /// waits for it. Gives the TXT questions asked and how discovery ended.
+    /// waits for it. Gives the TXT questions asked, how discovery ended, and
+    /// the events.
     fn run(
         author: &str,
         suffix: &SuffixLookup<'_>,
         records: &[(&str, &str)],
         suffix_first: bool,
-    ) -> (Vec<String>, Discovered) {
-        let mut discovery = Discovery::start(author);
+    ) -> (Vec<String>, Discovered, Events) {
+        let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
+        let mut discovery = Discovery::start(author, vec![5, 2, 1]);
         assert_eq!(discovery.suffix_question(), Some(author));
         let mut ended = None;
         if suffix_first {
-            ended = discovery.answer_suffix(suffix);
+            ended = discovery.answer_suffix(suffix, &mut recorder);
         }
         let mut asked = Vec::new();
         while let Some(name) = discovery.question() {
@@ -234,12 +367,36 @@ mod tests {
             } else {
                 Answer::Records(found)
             };
-            ended = discovery.answer(&Lookup::Answer(&answer));
+            ended = discovery.answer(&Lookup::Answer(&answer), &mut recorder);
             if ended.is_none() && discovery.question().is_none() {
-                ended = discovery.answer_suffix(suffix);
+                ended = discovery.answer_suffix(suffix, &mut recorder);
             }
         }
-        (asked, ended.unwrap())
+        (asked, ended.unwrap(), events(&mut recorder))
+    }
+
+    /// The events that `recorder` holds.
+    fn events(recorder: &mut Recorder) -> Events {
+        recorder.finish();
+        let mut buffer = vec![0_u8; 1 << 16];
+        let length = recorder.read(&mut buffer);
+        let mut events = Vec::new();
+        for (offset, record) in split_records(&buffer[..length]).unwrap() {
+            let position = event_position(record, offset, 16).unwrap().path;
+            events.push((position, String::from_utf8(record.to_vec()).unwrap()));
+        }
+        events
+    }
+
+    /// The event at `position` below `dmarc.discovery` at `[5,2,1]`.
+    fn event<'a>(events: &'a Events, tail: &[u64]) -> Option<&'a str> {
+        let position = [&[5, 2, 1], tail].concat();
+        for (found, text) in events {
+            if *found == position {
+                return Some(text);
+            }
+        }
+        None
     }
 
     /// The TXT records of `records` at `name`.
@@ -259,10 +416,10 @@ mod tests {
         SuffixAnswer::Suffix { labels, list }
     }
 
-    /// RFC 7489 §6.6.3: several records at the author domain apply no DMARC
-    /// (DMR-005).
+    /// RFC 7489 §6.6.3: several records at the author domain apply no DMARC,
+    /// and discovery records no suffix step (DMR-005, STEP-134).
     #[test]
-    fn dmr_005_several_records() {
+    fn dmr_005_and_step_134_several_records() {
         let records = [
             ("mail.void.test", "v=DMARC1; p=reject"),
             ("mail.void.test", "v=DMARC1; p=none"),
@@ -270,26 +427,47 @@ mod tests {
         ];
         let suffix = suffix(2);
         let lookup = SuffixLookup::Answer(&suffix);
-        let (asked, ended) = run("mail.void.test", &lookup, &records, true);
+        let (asked, ended, events) = run("mail.void.test", &lookup, &records, true);
         assert_eq!(asked, ["_dmarc.mail.void.test"]);
         assert_eq!(ended, Discovered::SeveralRecords);
+        let query = event(&events, &[2]).unwrap();
+        assert!(query.contains(r#""outcome":"several""#), "{query}");
+        let discovery = event(&events, &[]).unwrap();
+        assert!(
+            discovery.contains(r#""outcome":"several_records""#),
+            "{discovery}"
+        );
+        assert!(event(&events, &[1]).is_none() && event(&events, &[3]).is_none());
     }
 
     /// RFC 7489 §3.2 and §6.6.3, DMC-010, DMC-011, TRC-012: the organizational
     /// domain from the suffix gets the second question, whatever order the
-    /// answers come in (DMR-064).
+    /// answers come in, and the trace records the suffix (DMR-064, STEP-135).
     #[test]
-    fn dmr_064_the_organizational_domain() {
+    fn dmr_064_and_step_135_the_organizational_domain() {
         let records = [("void.test", "v=DMARC1; p=reject")];
         let suffix = suffix(1);
         let lookup = SuffixLookup::Answer(&suffix);
+        let expected = r#""outcome":"suffix","params":{"domain":{"text":"a.b.void.test","from":["sender"]},"labels":1,"list":{"text":"test-1","from":["caller"]},"organizational":{"text":"void.test","from":["sender"]}}"#;
         for suffix_first in [true, false] {
-            let (asked, ended) = run("a.b.void.test", &lookup, &records, suffix_first);
+            let (asked, ended, events) = run("a.b.void.test", &lookup, &records, suffix_first);
             assert_eq!(asked, ["_dmarc.a.b.void.test", "_dmarc.void.test"]);
             let Discovered::Found { at, .. } = ended else {
                 panic!("no record: {ended:?}");
             };
             assert_eq!(at, "void.test");
+            let step = event(&events, &[1]).unwrap();
+            assert!(step.contains(expected), "{step}");
+            assert!(
+                event(&events, &[2])
+                    .unwrap()
+                    .contains(r#""outcome":"none""#)
+            );
+            assert!(
+                event(&events, &[3])
+                    .unwrap()
+                    .contains(r#""outcome":"found""#)
+            );
         }
     }
 
@@ -300,16 +478,39 @@ mod tests {
     #[test]
     fn dmr_066_and_068_no_second_question() {
         let suffix = suffix(2);
-        let (asked, ended) = run("void.test", &SuffixLookup::Answer(&suffix), &[], false);
+        let lookup = SuffixLookup::Answer(&suffix);
+        let (asked, ended, events) = run("void.test", &lookup, &[], false);
         assert_eq!(asked, ["_dmarc.void.test"]);
         assert_eq!(ended, Discovered::NoRecord);
+        let step = event(&events, &[1]).unwrap();
+        assert!(
+            step.contains(r#""organizational":{"text":"void.test""#),
+            "{step}"
+        );
+        // STEP-136: one query, and no second one.
+        assert!(
+            event(&events, &[2])
+                .unwrap()
+                .contains(r#""outcome":"none""#)
+        );
+        let discovery = event(&events, &[]).unwrap();
+        assert!(
+            discovery.contains(r#""outcome":"no_record""#),
+            "{discovery}"
+        );
+        assert!(event(&events, &[3]).is_none());
         let unavailable = SuffixAnswer::Unavailable(Some(b"no list".to_vec()));
         let lookup = SuffixLookup::Answer(&unavailable);
-        let (_, ended) = run("a.void.test", &lookup, &[], true);
+        let (_, ended, events) = run("a.void.test", &lookup, &[], true);
         assert_eq!(ended, Discovered::SuffixUnavailable);
+        let step = event(&events, &[1]).unwrap();
+        let expected = r#""outcome":"unavailable","params":{"domain":{"text":"a.void.test","from":["sender"]},"description":{"text":"no list","from":["caller"]}}"#;
+        assert!(step.contains(expected), "{step}");
         let over = SuffixLookup::Limited(Limit::AnswerSize);
-        let (_, ended) = run("a.void.test", &over, &[], false);
+        let (_, ended, events) = run("a.void.test", &over, &[], false);
         assert_eq!(ended, Discovered::SuffixUnavailable);
+        let step = event(&events, &[1]).unwrap();
+        assert!(step.contains(r#""limit":"answer_size""#), "{step}");
     }
 
     /// RFC 7489 §6.6.3, GEN-005: a temporary failure or a limit ends
@@ -319,28 +520,52 @@ mod tests {
     fn dmr_064_the_second_name() {
         let suffix = suffix(1);
         let lookup = SuffixLookup::Answer(&suffix);
-        let mut discovery = Discovery::start("a.b.void.test");
+        let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
+        let mut discovery = Discovery::start("a.b.void.test", vec![5, 2, 1]);
         let failure = Answer::TemporaryFailure(None);
-        let ended = discovery.answer(&Lookup::Answer(&failure));
+        let ended = discovery.answer(&Lookup::Answer(&failure), &mut recorder);
         let name = "_dmarc.a.b.void.test".to_owned();
         let cause = Failure::Dns(None);
         assert_eq!(ended, Some(Discovered::Tempfail { name, cause }));
+        let failed = events(&mut recorder);
+        assert!(
+            event(&failed, &[2])
+                .unwrap()
+                .contains(r#""outcome":"tempfail""#)
+        );
+        assert!(
+            event(&failed, &[])
+                .unwrap()
+                .contains(r#""outcome":"tempfail""#)
+        );
         let records = [
             ("void.test", "v=DMARC1; p=reject"),
             ("void.test", "v=DMARC1; p=none"),
         ];
-        let (_, ended) = run("a.b.void.test", &lookup, &records, true);
+        let (_, ended, _) = run("a.b.void.test", &lookup, &records, true);
         assert_eq!(ended, Discovered::SeveralRecords);
-        let (asked, ended) = run("a.b.void.test", &lookup, &[], true);
-        assert_eq!(asked.len(), 2);
-        assert_eq!(ended, Discovered::NoRecord);
-        let mut discovery = Discovery::start("a.b.void.test");
-        assert_eq!(discovery.answer_suffix(&lookup), None);
+        let (asked, ended, _) = run("a.b.void.test", &lookup, &[], true);
+        assert_eq!((asked.len(), ended), (2, Discovered::NoRecord));
+        let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
+        let mut discovery = Discovery::start("a.b.void.test", vec![5, 2, 1]);
+        assert_eq!(discovery.answer_suffix(&lookup, &mut recorder), None);
         let none = Answer::NoRecords;
-        assert_eq!(discovery.answer(&Lookup::Answer(&none)), None);
-        let ended = discovery.answer(&Lookup::Limited(Limit::AnswerSize));
+        assert_eq!(
+            discovery.answer(&Lookup::Answer(&none), &mut recorder),
+            None
+        );
+        let over = Lookup::Limited(Limit::AnswerSize);
+        let ended = discovery.answer(&over, &mut recorder);
         let name = "_dmarc.void.test".to_owned();
         let cause = Failure::Limited(Limit::AnswerSize);
         assert_eq!(ended, Some(Discovered::Tempfail { name, cause }));
+        let limited = events(&mut recorder);
+        let txt = event(&limited, &[3, 1]).unwrap();
+        assert!(txt.contains(r#""limit":"answer_size""#), "{txt}");
+        assert!(
+            event(&limited, &[3])
+                .unwrap()
+                .contains(r#""outcome":"tempfail""#)
+        );
     }
 }
