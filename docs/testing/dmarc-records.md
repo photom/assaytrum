@@ -94,7 +94,7 @@ Unless a row says otherwise, DMARC runs in RFC 9989 mode, the author domain is `
 
 ## Organizational domains
 
-These rows find the organizational domain of a domain that relaxed alignment compares, in RFC 9989 mode, with a tree walk of its own. The walk starts at the domain in the Given column, and a name that a row doesn't mention has no TXT records.
+These rows find the organizational domain of a domain that relaxed alignment compares: in RFC 9989 mode with a tree walk of its own, and in RFC 7489 mode from the public suffix that the verifying caller gives. The walk starts at the domain in the Given column, and a name that a row doesn't mention has no TXT records.
 
 | ID | Level | Given | When | Then | Spec |
 |----|-------|-------|------|------|------|
@@ -104,6 +104,9 @@ These rows find the organizational domain of a domain that relaxed alignment com
 | DMR-086 | unit | The domain `void.test`, and the record `v=DMARC1; p=none; psd=y` at `_dmarc.void.test` | the walk runs | the organizational domain is `void.test`, and no question goes out for `_dmarc.test`: `psd=y` stops the walk, and the domain where the walk started names itself | [DMC-003](../reference/requirements.md#dmarc), [RFC 9989 §4.10](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.10), [RFC 9989 §4.10.2](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.10.2) |
 | DMR-087 | unit | The domain `mail.void.test`, and no records | the walk runs | it asks for `_dmarc.mail.void.test`, `_dmarc.void.test` and `_dmarc.test`, and the organizational domain is `mail.void.test`, the domain where the walk started | [DMC-003](../reference/requirements.md#dmarc), [RFC 9989 §4.10.2](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.10.2) |
 | DMR-088 | unit | The domain `mail.void.test`, and a temporary failure for the TXT question at `_dmarc.void.test` | the walk runs | the organizational domain is unknown, and no question goes out for `_dmarc.test` | [DMC-003](../reference/requirements.md#dmarc), [GEN-005](../reference/requirements.md#general), [RFC 9989 §4.10.2](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.10.2) |
+| DMR-089 | unit | The domain `mail.void.test`, and the answer 1 to its public suffix question, from a list named `test-1` | the organizational domain is found in RFC 7489 mode | `void.test`, the last two labels. The step holds the suffix question and no TXT question | [DMC-003](../reference/requirements.md#dmarc), [DMC-010](../reference/requirements.md#dmarc), [DMC-011](../reference/requirements.md#dmarc), [RFC 7489 §3.2](https://www.rfc-editor.org/rfc/rfc7489.html#section-3.2) |
+| DMR-090 | unit | The domain `void.test`, and the answer 2 to its public suffix question | the organizational domain is found in RFC 7489 mode | `void.test`: the suffix is the whole domain, so the domain is its own organizational domain | [DMC-003](../reference/requirements.md#dmarc), [DMC-010](../reference/requirements.md#dmarc), [DMC-011](../reference/requirements.md#dmarc), [RFC 7489 §3.2](https://www.rfc-editor.org/rfc/rfc7489.html#section-3.2) |
+| DMR-091 | unit | The domain `mail.void.test`, and the answer that no suffix is available, with the description `no list` | the organizational domain is found in RFC 7489 mode | unknown, because no suffix is available, and the trace records the description | [DMC-003](../reference/requirements.md#dmarc), [DMC-010](../reference/requirements.md#dmarc), [DMC-011](../reference/requirements.md#dmarc), [RFC 7489 §3.2](https://www.rfc-editor.org/rfc/rfc7489.html#section-3.2) |
 
 ## Properties
 
