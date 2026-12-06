@@ -89,7 +89,7 @@ pub(crate) struct Record {
     pub(crate) adkim_strict: bool,
     /// `aspf=s`; relaxed by default.
     pub(crate) aspf_strict: bool,
-    /// `t=y` in RFC 9989 mode (DMC-007).
+    /// `t=y` in RFC 9989 mode, or `pct=0` in RFC 7489 mode (DMC-007).
     pub(crate) test: bool,
     pub(crate) psd: Psd,
     /// The entries of `rua`, with their ranges in the record, when at least
@@ -137,7 +137,7 @@ pub(crate) fn parse(text: &[u8], mode: Mode) -> Result<Record, NotDmarc> {
         let read = match &piece.form {
             Form::Tag { name } => {
                 let tag = (name, &piece.value);
-                let outcome = read_tag(text, known, &copies, tag, &mut record);
+                let outcome = read_tag(text, known, &copies, tag, mode, &mut record);
                 Read::Tag {
                     name: name.clone(),
                     value: piece.value.clone(),
@@ -170,6 +170,7 @@ fn read_tag(
     known: &[&[u8]; 11],
     copies: &[usize; 11],
     (name_range, value_range): (&Range<usize>, &Range<usize>),
+    mode: Mode,
     record: &mut Record,
 ) -> Outcome {
     let (Some(name), Some(value)) = (text.get(name_range.clone()), text.get(value_range.clone()))
@@ -186,7 +187,7 @@ fn read_tag(
         Some(count) => *count,
         None => 0,
     };
-    let valid = copies == 1 && apply(name, value, value_range.start, record);
+    let valid = copies == 1 && apply(name, value, value_range.start, mode, record);
     // A repeated or invalid policy tag stays invalid for §4.10.1 (ADR 0023).
     if !valid {
         match name {
@@ -204,11 +205,9 @@ fn read_tag(
 }
 
 /// Applies the tag `name=value`, whose value starts at `start` in the record
-/// and which appears once, to `record`, and returns whether its value is
-/// valid (RFC 9989 §4.8, RFC 7489 §6.4). Until the next change gives `fo`,
-/// `pct`, `rf` and `ri` their rules, any value but an empty one is valid for
-/// them.
-fn apply(name: &[u8], value: &[u8], start: usize, record: &mut Record) -> bool {
+/// and which appears once, to `record` in `mode`, and returns whether its
+/// value is valid (RFC 9989 §4.8, RFC 7489 §6.4).
+fn apply(name: &[u8], value: &[u8], start: usize, mode: Mode, record: &mut Record) -> bool {
     match name {
         b"p" | b"sp" | b"np" => {
             let Some(request) = request(value) else {
@@ -258,8 +257,135 @@ fn apply(name: &[u8], value: &[u8], start: usize, record: &mut Record) -> bool {
             }
             any
         }
-        _ => !value.is_empty(),
+        b"fo" => match mode {
+            Mode::Rfc9989 => fo_rfc_9989(value),
+            Mode::Rfc7489 => fo_rfc_7489(value),
+        },
+        // Any other `pct` reads as 100: hallmark supports only 0 and 100
+        // (DMC-007).
+        b"pct" => {
+            let Some(percent) = number(value, 3) else {
+                return false;
+            };
+            record.test = percent == 0;
+            percent <= 100
+        }
+        b"ri" => fits_in_32_bits(value),
+        b"rf" => formats(value),
+        _ => false,
     }
+}
+
+/// The value of 1 to `most` digits.
+fn number(value: &[u8], most: usize) -> Option<u64> {
+    if value.is_empty() || value.len() > most {
+        return None;
+    }
+    let mut total: u64 = 0;
+    for octet in value {
+        if !octet.is_ascii_digit() {
+            return None;
+        }
+        total = total * 10 + u64::from(octet - b'0');
+    }
+    Some(total)
+}
+
+/// Whether `value` is digits whose value fits a 32-bit unsigned integer,
+/// leading zeros included (RFC 7489 §6.3, §6.4).
+fn fits_in_32_bits(value: &[u8]) -> bool {
+    if value.is_empty() {
+        return false;
+    }
+    let mut total: u64 = 0;
+    for octet in value {
+        if !octet.is_ascii_digit() {
+            return false;
+        }
+        total = total * 10 + u64::from(octet - b'0');
+        if u32::try_from(total).is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+/// The part of `value` from `at` to the next colon, and where the part after
+/// that colon starts, if there is one.
+fn next_part(value: &[u8], at: usize) -> (&[u8], Option<usize>) {
+    let mut end = at;
+    while end < value.len() && value.get(end) != Some(&b':') {
+        end += 1;
+    }
+    let next = if end < value.len() {
+        Some(end + 1)
+    } else {
+        None
+    };
+    match value.get(at..end) {
+        Some(part) => (part, next),
+        None => (&[], None),
+    }
+}
+
+/// `dmarc-fo` of RFC 9989 §4.8: one to three of `0`, `1`, `d` and `s`
+/// between colons, at most one digit, and no letter twice.
+fn fo_rfc_9989(value: &[u8]) -> bool {
+    let (mut digits, mut dkim, mut spf, mut count) = (0, 0, 0, 0);
+    let mut at = Some(0);
+    while let Some(start) = at {
+        let (option, next) = next_part(value, start);
+        count += 1;
+        match option {
+            b"0" | b"1" => digits += 1,
+            b"d" | b"D" => dkim += 1,
+            b"s" | b"S" => spf += 1,
+            _ => return false,
+        }
+        at = next;
+    }
+    count <= 3 && digits <= 1 && dkim <= 1 && spf <= 1
+}
+
+/// `dmarc-fo` of RFC 7489 §6.4: `0`, `1`, `d` and `s`, with colons and
+/// white space around them.
+fn fo_rfc_7489(value: &[u8]) -> bool {
+    let mut at = Some(0);
+    while let Some(start) = at {
+        let (option, next) = next_part(value, start);
+        let range = trim(option, 0..option.len());
+        if !matches!(
+            option.get(range),
+            Some(b"0" | b"1" | b"d" | b"D" | b"s" | b"S")
+        ) {
+            return false;
+        }
+        at = next;
+    }
+    true
+}
+
+/// `rf` of RFC 7489 §6.3 and §6.4: formats between colons, with white space
+/// allowed before each colon, each of them `afrf`, the only format of the
+/// registry of §11, without regard to ASCII case.
+fn formats(value: &[u8]) -> bool {
+    let mut at = Some(0);
+    while let Some(start) = at {
+        let (format, next) = next_part(value, start);
+        // White space may come before a colon, but not after one.
+        let range = trim(format, 0..format.len());
+        if range.start != 0 {
+            return false;
+        }
+        let Some(format) = format.get(range) else {
+            return false;
+        };
+        if !keyword(format, b"afrf") {
+            return false;
+        }
+        at = next;
+    }
+    true
 }
 
 /// Whether `value` is `keyword`, without regard to ASCII case (ADR 0024).
@@ -589,5 +715,46 @@ mod tests {
         assert!(!test.test);
         assert_eq!(test.nonexistent_policy, Policy::Absent);
         assert_eq!(outcomes(&test)[1..], [Outcome::Unknown; 2]);
+    }
+
+    /// The outcome of the second tag of `v=DMARC1; p=none; {tag}` in `mode`.
+    fn second(tag: &str, mode: Mode) -> Outcome {
+        let text = format!("v=DMARC1; p=none; {tag}");
+        outcomes(&parse(text.as_bytes(), mode).unwrap())[1]
+    }
+
+    /// RFC 9989 §4.8, RFC 7489 §6.3 and §6.4, DMC-007: the values of `fo`,
+    /// `pct`, `rf` and `ri`, and test mode from `pct=0` (DMR-022, DMR-062).
+    #[test]
+    fn dmr_022_and_062_reporting_values() {
+        let newer = Mode::Rfc9989;
+        let older = Mode::Rfc7489;
+        let cases = [
+            ("fo=0:d:s", newer, Outcome::Valid),
+            ("fo=D", newer, Outcome::Valid),
+            ("fo=1:0", newer, Outcome::Invalid),
+            ("fo=d:d", newer, Outcome::Invalid),
+            ("fo=0 : d", newer, Outcome::Invalid),
+            ("fo=0 : d", older, Outcome::Valid),
+            ("pct=50", older, Outcome::Valid),
+            ("pct=100", older, Outcome::Valid),
+            ("pct=101", older, Outcome::Invalid),
+            ("pct=1000", older, Outcome::Invalid),
+            ("ri=3600", older, Outcome::Valid),
+            ("ri=00000086400", older, Outcome::Valid),
+            ("ri=4294967296", older, Outcome::Invalid),
+            ("rf=afrf", older, Outcome::Valid),
+            ("rf=AFRF :afrf", older, Outcome::Valid),
+            ("rf=afrf:iodef", older, Outcome::Invalid),
+            ("rf=afrf: afrf", older, Outcome::Invalid),
+        ];
+        for (tag, mode, expected) in cases {
+            assert_eq!(second(tag, mode), expected, "{tag} {mode:?}");
+        }
+        assert!(old("v=DMARC1; p=none; pct=0").test);
+        assert!(!old("v=DMARC1; p=none; pct=50").test);
+        let both = old("v=DMARC1; p=reject; rf=afrf; ri=3600");
+        assert_eq!(both.policy, REJECT);
+        assert_eq!(outcomes(&both), [Outcome::Valid; 3]);
     }
 }
