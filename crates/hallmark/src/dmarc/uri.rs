@@ -43,9 +43,9 @@ pub(crate) fn entries(value: &[u8]) -> Vec<Entry> {
 }
 
 /// The octets that sub-delims allows, without the comma and the exclamation
-/// mark, which a DMARC URI must percent-encode (RFC 3986 §2.2, RFC 9989
-/// §4.8).
-const SUB_DELIMS: &[u8] = b"$&'()*+;=";
+/// mark, which a DMARC URI must percent-encode, and the semicolon, which no
+/// `dmarc-value` holds (RFC 3986 §2.2, RFC 9989 §4.8).
+const SUB_DELIMS: &[u8] = b"$&'()*+=";
 
 /// The range `start..end` of `value` without space and tab at either end.
 fn trim(value: &[u8], start: usize, end: usize) -> Range<usize> {
@@ -312,6 +312,7 @@ mod tests {
             "mailto:a%zz@void.test",
             "http://[2001:db8::g]/",
             "http://[::1.02.3.4]/",
+            "mailto:a;b@void.test",
             "mailto:a b@void.test",
         ];
         for uri in invalid {

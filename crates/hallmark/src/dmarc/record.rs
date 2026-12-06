@@ -2,10 +2,283 @@
 //! the version check and the pieces of the record. Tag names keep their
 //! case, and white space around a value isn't part of it (ADR 0024). White
 //! space may come before the first tag, and a piece between semicolons that
-//! is no tag is skipped (ADR 0073). The tags of each mode and their values
-//! come in the next change.
+//! is no tag is skipped (ADR 0073). Then the tags of the mode in use and
+//! their values, with the defaults of REC-032, and every copy of a repeated
+//! tag invalid (ADR 0024).
 
+use super::uri::{self, Entry};
 use core::ops::Range;
+
+/// The DMARC specification that the record is read under, as the verifying
+/// caller's DMARC mode chooses it (DMC-001, DMC-004).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// RFC 9989, the default.
+    Rfc9989,
+    /// RFC 7489.
+    Rfc7489,
+}
+
+/// A value of `p`, `sp` or `np` (`dmarc-request`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Request {
+    None,
+    Quarantine,
+    Reject,
+}
+
+/// A policy tag as the record gives it, which RFC 9989 §4.10.1 reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Policy {
+    /// The record has no such tag.
+    Absent,
+    /// The tag has this value.
+    Valid(Request),
+    /// The tag is invalid or repeated.
+    Invalid,
+}
+
+/// A value of `psd` (RFC 9989 §4.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Psd {
+    Yes,
+    No,
+    /// The default, also for an invalid value.
+    Unknown,
+}
+
+/// What hallmark made of a tag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    Valid,
+    Invalid,
+    /// A tag that the mode doesn't read.
+    Unknown,
+    /// A copy of a tag that appears more than once.
+    Repeated,
+    /// A `v` tag after the first.
+    Ignored,
+}
+
+/// A piece of the record after `v`, as hallmark read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Read {
+    /// A tag: its name, its value, and what hallmark made of it.
+    Tag {
+        name: Range<usize>,
+        value: Range<usize>,
+        outcome: Outcome,
+    },
+    /// A piece that is no tag (ADR 0073).
+    Malformed(Range<usize>),
+}
+
+/// A DMARC Policy Record, with the values of the mode in use and the
+/// defaults of REC-032.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Record {
+    /// The pieces after `v` that hold text, in record order.
+    pub(crate) pieces: Vec<Read>,
+    /// `p`.
+    pub(crate) policy: Policy,
+    /// `sp`.
+    pub(crate) subdomain_policy: Policy,
+    /// `np`, always absent in RFC 7489 mode, which has no `np`.
+    pub(crate) nonexistent_policy: Policy,
+    /// `adkim=s`; relaxed by default.
+    pub(crate) adkim_strict: bool,
+    /// `aspf=s`; relaxed by default.
+    pub(crate) aspf_strict: bool,
+    /// `t=y` in RFC 9989 mode (DMC-007).
+    pub(crate) test: bool,
+    pub(crate) psd: Psd,
+    /// The entries of `rua`, with their ranges in the record, when at least
+    /// one is valid (REC-033).
+    pub(crate) rua: Vec<Entry>,
+}
+
+/// The tags that each mode reads (RFC 9989 §4.7, RFC 7489 §6.3).
+const RFC_9989_TAGS: [&[u8]; 11] = [
+    b"adkim", b"aspf", b"fo", b"np", b"p", b"psd", b"rua", b"ruf", b"sp", b"t", b"v",
+];
+const RFC_7489_TAGS: [&[u8]; 11] = [
+    b"adkim", b"aspf", b"fo", b"p", b"pct", b"rf", b"ri", b"rua", b"ruf", b"sp", b"v",
+];
+
+/// Parses `text`, a TXT record with its strings joined, in `mode`.
+pub(crate) fn parse(text: &[u8], mode: Mode) -> Result<Record, NotDmarc> {
+    let found = pieces(text)?;
+    let mut record = Record {
+        pieces: Vec::new(),
+        policy: Policy::Absent,
+        subdomain_policy: Policy::Absent,
+        nonexistent_policy: Policy::Absent,
+        adkim_strict: false,
+        aspf_strict: false,
+        test: false,
+        psd: Psd::Unknown,
+        rua: Vec::new(),
+    };
+    let known = match mode {
+        Mode::Rfc9989 => &RFC_9989_TAGS,
+        Mode::Rfc7489 => &RFC_7489_TAGS,
+    };
+    // How often each tag of the mode appears, in one pass (SAF-001).
+    let mut copies = [0_usize; 11];
+    for piece in &found {
+        if let Form::Tag { name } = &piece.form
+            && let Some(place) = place_of(known, text.get(name.clone()))
+            && let Some(count) = copies.get_mut(place)
+        {
+            *count += 1;
+        }
+    }
+    for piece in &found {
+        let read = match &piece.form {
+            Form::Tag { name } => {
+                let tag = (name, &piece.value);
+                let outcome = read_tag(text, known, &copies, tag, &mut record);
+                Read::Tag {
+                    name: name.clone(),
+                    value: piece.value.clone(),
+                    outcome,
+                }
+            }
+            Form::Malformed => Read::Malformed(piece.value.clone()),
+        };
+        record.pieces.push(read);
+    }
+    Ok(record)
+}
+
+/// The place of `name` among the tags `known`.
+fn place_of(known: &[&[u8]; 11], name: Option<&[u8]>) -> Option<usize> {
+    let name = name?;
+    for (place, tag) in known.iter().enumerate() {
+        if *tag == name {
+            return Some(place);
+        }
+    }
+    None
+}
+
+/// What hallmark makes of the tag `name=value`, with `copies` of each tag of
+/// `known`, which it applies to `record` when the mode reads it and it
+/// appears once.
+fn read_tag(
+    text: &[u8],
+    known: &[&[u8]; 11],
+    copies: &[usize; 11],
+    (name_range, value_range): (&Range<usize>, &Range<usize>),
+    record: &mut Record,
+) -> Outcome {
+    let (Some(name), Some(value)) = (text.get(name_range.clone()), text.get(value_range.clone()))
+    else {
+        return Outcome::Invalid;
+    };
+    if name == b"v" {
+        return Outcome::Ignored;
+    }
+    let Some(place) = place_of(known, Some(name)) else {
+        return Outcome::Unknown;
+    };
+    let copies = match copies.get(place) {
+        Some(count) => *count,
+        None => 0,
+    };
+    let valid = copies == 1 && apply(name, value, value_range.start, record);
+    // A repeated or invalid policy tag stays invalid for §4.10.1 (ADR 0023).
+    if !valid {
+        match name {
+            b"p" => record.policy = Policy::Invalid,
+            b"sp" => record.subdomain_policy = Policy::Invalid,
+            b"np" => record.nonexistent_policy = Policy::Invalid,
+            _ => {}
+        }
+    }
+    match (copies > 1, valid) {
+        (true, _) => Outcome::Repeated,
+        (false, true) => Outcome::Valid,
+        (false, false) => Outcome::Invalid,
+    }
+}
+
+/// Applies the tag `name=value`, whose value starts at `start` in the record
+/// and which appears once, to `record`, and returns whether its value is
+/// valid (RFC 9989 §4.8, RFC 7489 §6.4). Until the next change gives `fo`,
+/// `pct`, `rf` and `ri` their rules, any value but an empty one is valid for
+/// them.
+fn apply(name: &[u8], value: &[u8], start: usize, record: &mut Record) -> bool {
+    match name {
+        b"p" | b"sp" | b"np" => {
+            let Some(request) = request(value) else {
+                return false;
+            };
+            let policy = Policy::Valid(request);
+            match name {
+                b"p" => record.policy = policy,
+                b"sp" => record.subdomain_policy = policy,
+                _ => record.nonexistent_policy = policy,
+            }
+            true
+        }
+        b"adkim" | b"aspf" => {
+            let strict = keyword(value, b"s");
+            if name == b"adkim" {
+                record.adkim_strict = strict;
+            } else {
+                record.aspf_strict = strict;
+            }
+            strict || keyword(value, b"r")
+        }
+        b"t" => {
+            record.test = keyword(value, b"y");
+            record.test || keyword(value, b"n")
+        }
+        b"psd" => {
+            record.psd = if keyword(value, b"y") {
+                Psd::Yes
+            } else if keyword(value, b"n") {
+                Psd::No
+            } else {
+                Psd::Unknown
+            };
+            record.psd != Psd::Unknown || keyword(value, b"u")
+        }
+        b"rua" | b"ruf" => {
+            let mut entries = uri::entries(value);
+            let mut any = false;
+            // The entries' ranges become ranges in the record (PAR-002).
+            for entry in &mut entries {
+                any |= entry.valid;
+                entry.range = entry.range.start + start..entry.range.end + start;
+            }
+            if any && name == b"rua" {
+                record.rua = entries;
+            }
+            any
+        }
+        _ => !value.is_empty(),
+    }
+}
+
+/// Whether `value` is `keyword`, without regard to ASCII case (ADR 0024).
+fn keyword(value: &[u8], keyword: &[u8]) -> bool {
+    value.eq_ignore_ascii_case(keyword)
+}
+
+/// `dmarc-request`, without regard to ASCII case.
+fn request(value: &[u8]) -> Option<Request> {
+    if keyword(value, b"none") {
+        Some(Request::None)
+    } else if keyword(value, b"quarantine") {
+        Some(Request::Quarantine)
+    } else if keyword(value, b"reject") {
+        Some(Request::Reject)
+    } else {
+        None
+    }
+}
 
 /// Why a TXT record is no DMARC Policy Record (RFC 9989 §4.7, REC-030).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,7 +407,7 @@ fn tag_of(text: &[u8], range: Range<usize>) -> Option<(Range<usize>, Range<usize
 
 #[cfg(test)]
 mod tests {
-    use super::{Form, NotDmarc, pieces};
+    use super::{Form, Mode, NotDmarc, Outcome, Policy, Psd, Read, Record, Request, parse, pieces};
 
     /// Each piece of `text` as its name, or `-` for one that is no tag, and
     /// its value.
@@ -196,5 +469,125 @@ mod tests {
             pair("adkim", "s"),
         ];
         assert_eq!(found("v=DMARC1; p=reject; junk; 1x=y;; adkim=s"), expected);
+    }
+
+    /// The record `text`, parsed in RFC 9989 mode.
+    fn bis(text: &str) -> Record {
+        parse(text.as_bytes(), Mode::Rfc9989).unwrap()
+    }
+
+    /// The record `text`, parsed in RFC 7489 mode.
+    fn old(text: &str) -> Record {
+        parse(text.as_bytes(), Mode::Rfc7489).unwrap()
+    }
+
+    /// What hallmark made of each tag of `record`, in record order, without
+    /// the pieces that are no tags.
+    fn outcomes(record: &Record) -> Vec<Outcome> {
+        let mut found = Vec::new();
+        for read in &record.pieces {
+            if let Read::Tag { outcome, .. } = read {
+                found.push(*outcome);
+            }
+        }
+        found
+    }
+
+    /// The policy `reject`.
+    const REJECT: Policy = Policy::Valid(Request::Reject);
+
+    /// RFC 9989 §4.7 and §4.8, ADR 0024, ADR 0073: the policy of records that
+    /// vary in their syntax (DMR-001, DMR-010, DMR-012, DMR-013, DMR-020,
+    /// DMR-021).
+    #[test]
+    fn dmr_001_010_012_013_020_and_021_policies() {
+        for text in [
+            "v=DMARC1; p=reject",
+            "v=DMARC1;p=reject",
+            "v = DMARC1 ; p = reject",
+            "v=DMARC1; p=REJECT",
+            "v=DMARC1; p=reject ",
+            "v=DMARC1; p=reject\t",
+            " v=DMARC1; p=reject",
+        ] {
+            assert_eq!(bis(text).policy, REJECT, "{text}");
+        }
+        let skipped = bis("v=DMARC1; p=reject; junk; 1x=y;; adkim=s");
+        assert_eq!((skipped.policy, skipped.adkim_strict), (REJECT, true));
+        assert_eq!(skipped.pieces.len(), 4);
+    }
+
+    /// REC-031, ADR 0024: names keep their case, an empty value is invalid,
+    /// every copy of a repeated tag is invalid, a later `v` is ignored, and
+    /// unknown tags stay (DMR-011, DMR-014 to DMR-019).
+    #[test]
+    fn dmr_011_and_014_to_019_tags() {
+        let text = "v=DMARC1; P=reject; rua=mailto:dmarc@void.test";
+        let upper = bis(text);
+        assert_eq!(upper.policy, Policy::Absent);
+        assert_eq!(outcomes(&upper), [Outcome::Unknown, Outcome::Valid]);
+        // The entry's range is a range in the record (PAR-002).
+        let entry = upper.rua[0].range.clone();
+        assert_eq!(text.get(entry), Some("mailto:dmarc@void.test"));
+        assert_eq!(
+            outcomes(&bis("v=DMARC1; p=none; fo=")),
+            [Outcome::Valid, Outcome::Invalid]
+        );
+        assert_eq!(bis("v=DMARC1; p=").policy, Policy::Invalid);
+        let twice = bis("v=DMARC1; p=reject; p=none; rua=mailto:dmarc@void.test");
+        assert_eq!(twice.policy, Policy::Invalid);
+        let repeated = [Outcome::Repeated, Outcome::Repeated, Outcome::Valid];
+        assert_eq!(outcomes(&twice), repeated);
+        assert!(!bis("v=DMARC1; p=reject; adkim=s; adkim=r").adkim_strict);
+        let second = bis("v=DMARC1; p=reject; v=DMARC2");
+        assert_eq!(
+            (second.policy, outcomes(&second)[1]),
+            (REJECT, Outcome::Ignored)
+        );
+        let unknown = bis("v=DMARC1; p=reject; foo=bar; pct=50; rf=afrf; ri=3600");
+        assert!(!unknown.test);
+        assert_eq!(outcomes(&unknown)[1..], [Outcome::Unknown; 4]);
+    }
+
+    /// REC-032, ADR 0023: invalid values take their defaults, and invalid
+    /// policy tags stay invalid for RFC 9989 §4.10.1 (DMR-030 to DMR-040).
+    #[test]
+    fn dmr_030_to_040_invalid_values() {
+        let bare = bis("v=DMARC1");
+        assert_eq!((bare.policy, bare.rua.len()), (Policy::Absent, 0));
+        assert_eq!(
+            bis("v=DMARC1; p=reject; sp=bogus").subdomain_policy,
+            Policy::Invalid
+        );
+        assert_eq!(
+            bis("v=DMARC1; p=reject; np=bogus").nonexistent_policy,
+            Policy::Invalid
+        );
+        let alignment = bis("v=DMARC1; p=reject; adkim=x; aspf=s");
+        assert_eq!(
+            (alignment.adkim_strict, alignment.aspf_strict),
+            (false, true)
+        );
+        assert!(!bis("v=DMARC1; p=quarantine; t=maybe").test);
+        assert_eq!(bis("v=DMARC1; p=reject; psd=x").psd, Psd::Unknown);
+        assert_eq!(bis("v=DMARC1; p=reject; psd=y").psd, Psd::Yes);
+        let kept = bis("v=DMARC1; p=bogus; adkim=s; t=y; rua=mailto:dmarc@void.test");
+        assert_eq!(kept.policy, Policy::Invalid);
+        assert!(kept.adkim_strict && kept.test);
+        let no_uri = bis("v=DMARC1; p=bogus; rua=not a uri");
+        assert!(no_uri.rua.is_empty());
+        assert_eq!(outcomes(&no_uri)[1], Outcome::Invalid);
+    }
+
+    /// RFC 7489 §6.3 and §6.4: `p` anywhere after `v`, and `t` and `np`
+    /// unknown (DMR-060, DMR-063).
+    #[test]
+    fn dmr_060_and_063_rfc_7489_mode() {
+        let late = old("v=DMARC1; rua=mailto:dmarc@void.test; p=reject");
+        assert_eq!(late.policy, REJECT);
+        let test = old("v=DMARC1; p=reject; t=y; np=none");
+        assert!(!test.test);
+        assert_eq!(test.nonexistent_policy, Policy::Absent);
+        assert_eq!(outcomes(&test)[1..], [Outcome::Unknown; 2]);
     }
 }
