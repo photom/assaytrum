@@ -413,7 +413,7 @@ flowchart TD
 |---|---|
 | Kind | `fact` |
 | Position | `[3]` |
-| Parameters | `signatures`: count, when the outcome is `checked`, the DKIM-Signature fields in the header section; `limit`: keyword, when the outcome is `permerror`, the header limit that stopped DKIM, such as `header_fields` |
+| Parameters | `signatures`: count, when the outcome is `checked`, the DKIM-Signature fields in the header section; `limit`: keyword, when the outcome is `permerror`, the `HeaderLimit` that stopped DKIM: `header_fields`, `header_field_size` or `header_section_size` |
 | Outcomes | `checked`, `permerror` |
 | Cites | `RFC 6376 §6` |
 | English | "DKIM verification of {signatures} signatures." or "A header limit ({limit}) stopped DKIM before any signature." |
@@ -850,7 +850,7 @@ The steps of DKIM signing (RFC 6376 §5), as [DKIM](design/dkim.md#signing) desc
 |---|---|
 | Kind | `fact` |
 | Position | `[6]` |
-| Parameters | `signatures`: count, the `DkimSigning` entries; `error`: keyword, when the outcome is `stopped`, the code of the `SignatureError` that stopped signing, such as `signature.signer_failed` |
+| Parameters | `signatures`: count, the `DkimSigning` entries; `error`: keyword, when the outcome is `stopped`, the code of the `SignatureError` that stopped signing, such as `signature.signer_failed`; `limit`: keyword, when `error` is `signature.header_limit`, the `HeaderLimit` that stopped the splitter: `header_fields`, `header_field_size` or `header_section_size` |
 | Outcomes | `written`, `stopped` |
 | Cites | `RFC 6376 §5` |
 | English | "DKIM signing with {signatures} signatures: {outcome}." |
@@ -947,7 +947,7 @@ The steps of the header section that the checks or the signings of a call read, 
 |---|---|
 | Kind | `fact` |
 | Position | `[8]` |
-| Parameters | `input`: keyword, `whole_message`, `header_section` or `header_field`, the call that gave it; `fields`: count, the header fields; `malformed`: count, the malformed lines; `limit`: keyword, when the outcome is `permerror`, the header limit that stopped the splitter, such as `header_fields` |
+| Parameters | `input`: keyword, `whole_message`, `header_section` or `header_field`, the call that gave it; `fields`: count, the header fields; `malformed`: count, the malformed lines; `limit`: keyword, when the outcome is `permerror`, the `HeaderLimit` that stopped the splitter: `header_fields`, `header_field_size` or `header_section_size` |
 | Outcomes | `split`, `permerror` |
 | Cites | `RFC 5322 §2.2` |
 | English | "The header section holds {fields} fields and {malformed} malformed lines." or "The header section reached the limit {limit}." |

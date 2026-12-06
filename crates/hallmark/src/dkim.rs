@@ -5,7 +5,7 @@ pub(crate) mod header_hash;
 
 // The public items wait for verification and stay in the docs until then.
 #[cfg(doc)]
-use crate::{CheckResults, Data, Domain, Limit, Position};
+use crate::{CheckResults, Data, Domain, HeaderLimit, Limit, Position};
 
 /// The results of DKIM verification (DKV-001).
 ///
@@ -19,7 +19,7 @@ pub struct DkimResults {
     pub signatures: Vec<DkimResult>,
     /// The header limit that stopped DKIM before any signature, which gives
     /// `permerror` for the whole check (SAF-002).
-    pub stopped: Option<Limit>,
+    pub stopped: Option<HeaderLimit>,
 }
 
 /// The result of one DKIM-Signature field (DKV-004).
