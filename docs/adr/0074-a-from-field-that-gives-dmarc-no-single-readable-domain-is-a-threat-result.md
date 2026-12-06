@@ -1,6 +1,6 @@
 # ADR 0074: A From field that gives DMARC no single readable domain is a threat result
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-06
 - Affects: DMARC evaluation (DMC-002, ADS-005, ADS-012), the public DMARC types, the check options and results, the `author_domains` limit, Authentication-Results, and the trace
 - Supersedes: [ADR 0013](0013-a-from-domain-literal-gives-dmarc-no-author-domain.md)
@@ -39,13 +39,23 @@ Option (A).
   - a mailbox whose domain has no lookup form, alone or next to others;
   - a From field that doesn't parse, alone or next to others.
 - The reason lists every case the From fields show. hallmark evaluates no policy, asks no DNS question for DMARC, and gives no author domain.
-- A message with one From field that holds only domain literals keeps "not applied" with the reason `DomainLiteral`: it shows no domain that could be spoofed. Two From fields of only literals are more than one From field, so they get `threat`. So does a message with no From field, or with a group that holds no mailbox.
+- Three cases keep "not applied", since none of them shows a domain that a domain owner could protect:
+  - no From field, with the reason `NoFrom`;
+  - one From field with no mailbox, such as an empty group (RFC 6854), with the reason `NoMailbox`;
+  - one From field that holds only domain literals, with the reason `DomainLiteral`.
+- Two From fields of only domain literals get `threat` on the ground of RFC 5322 §3.6 alone, which allows exactly one From field. They show no domain that could be spoofed.
 - `CheckOptions::several_author_domains` and the `author_domains` limit go from the API, the code and the docs. `CheckResults::dmarc` holds at most one result, so it becomes an `Option`.
 - Authentication-Results writes `dmarc=permerror reason="From field threat"` without `header.from`. RFC 9989 §9.2 and RFC 7489 §11.2 register no result for this case, and `permerror` is the registered result for an error that a later attempt won't fix.
 - The trace records which From fields don't parse, every case the `dmarc.author` step found, and each mailbox with its domain as written, including a domain with no lookup form. The `dmarc.result` step has the outcome `threat` and cites RFC 9989 §11.5.
 - The guide for verifying callers recommends rejecting a message whose DMARC outcome is `threat`.
 
-Option (B) would evaluate a domain the attacker chose next to the spoofed one, and the result would rest on whichever domains hallmark could read. A From field that doesn't parse would still escape: hallmark can't name the domain a reader sees in it. Option (A) gives the verifying caller one result to reject, whatever the attacker put in the From field.
+Option (B) leaves three problems:
+
+- A From field that doesn't parse still escapes. §11.5 offers the per-domain approach for "a syntactically valid multi-valued RFC5322.From field", and hallmark can't name the domain a reader sees in a field that doesn't parse.
+- §11.5 warns that evaluating many domains "will expose the Mail Receiver to a form of denial-of-service attack", and says that limiting the number of Author Domains avoids it. Once a limit exists, an attacker can put enough domains ahead of the spoofed one that hallmark never evaluates it, and "the DMARC evaluation is incomplete". The verifying caller would then need to reject an incomplete result as well.
+- It adds an opt-in, a limit, an incomplete result and their tests.
+
+Option (A) gives the verifying caller one result to reject, whatever the attacker put in the From field.
 
 ## Consequences
 

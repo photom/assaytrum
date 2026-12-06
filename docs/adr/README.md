@@ -16,7 +16,7 @@ Decisions that shape hallmark's design and specification, with their context and
 | [0010](0010-header-parsers-follow-the-abnf-and-never-repair-input.md) | Header parsers follow the ABNF and never repair input | Accepted |
 | [0011](0011-hallmark-reads-no-mime-structure.md) | hallmark reads no MIME structure | Accepted |
 | [0012](0012-hallmark-converts-domain-names-to-a-labels-with-its-own-rfc-5891-code.md) | hallmark converts domain names to A-labels with its own RFC 5891 code | Accepted |
-| [0013](0013-a-from-domain-literal-gives-dmarc-no-author-domain.md) | A From domain literal gives DMARC no author domain | Accepted |
+| [0013](0013-a-from-domain-literal-gives-dmarc-no-author-domain.md) | A From domain literal gives DMARC no author domain | Superseded by ADR 0074 |
 | [0014](0014-hallmark-looks-up-header-domains-as-written-whatever-ascii-they-hold.md) | hallmark looks up header domains as written, whatever ASCII they hold | Accepted |
 | [0015](0015-spf-macros-expand-the-local-part-as-written.md) | SPF macros expand the local part as written | Accepted |
 | [0016](0016-dkim2-compares-local-parts-as-written-and-ignores-source-routes.md) | DKIM2 compares local parts as written and ignores source routes | Accepted |
@@ -77,7 +77,7 @@ Decisions that shape hallmark's design and specification, with their context and
 | [0071](0071-signing-goes-through-a-signer-the-caller-supplies-the-caller-can-have-each-signature-verified-and-the-memory-signer-takes-random-values-from-the-caller.md) | Signing goes through a signer the caller supplies, the caller can have each signature verified, and the memory signer takes random values from the caller | Accepted |
 | [0072](0072-the-signing-caller-chooses-how-wide-the-memory-signer-holds-the-primes-of-an-rsa-key.md) | The signing caller chooses how wide the memory signer holds the primes of an RSA key | Accepted |
 | [0073](0073-a-dmarc-record-may-start-with-white-space-and-a-piece-that-is-no-tag-is-skipped.md) | A DMARC record may start with white space, and a piece that is no tag is skipped | Accepted |
-| [0074](0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) | A From field that gives DMARC no single readable domain is a threat result | Proposed |
+| [0074](0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) | A From field that gives DMARC no single readable domain is a threat result | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

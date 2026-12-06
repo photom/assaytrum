@@ -50,17 +50,19 @@ The policy questions go out when the header section ends, so they resolve while 
 
 ## Author domain
 
-| Case | Result | Requirements |
-|---|---|---|
-| One From field that parses, whose mailboxes all have one domain with a lookup form | That domain, as an A-label | DMC-002, ADS-002 |
-| More than one domain, from one field or several | `threat` | DMC-002, ADS-012, RFC 9989 §11.5, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
-| More than one From field, even with one domain | `threat` | DMC-002, ADS-012, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
-| A domain literal next to a readable domain | `threat` | DMC-002, ADS-005, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
-| A domain with no lookup form, alone or next to others | `threat` | DMC-002, ADS-002, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
-| A From field that doesn't parse, alone or next to others | `threat` | DMC-002, FLD-055, RFC 9989 §4.2, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
-| No From field, a group with no mailbox, or one From field with only domain literals | Not applied, with the reason | DMC-002, ADS-005, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
+| Case | Outcome | Reason | Why | Requirements |
+|---|---|---|---|---|
+| One From field that parses, whose mailboxes all have one domain with a lookup form | DMARC goes on with that domain, as an A-label | None | RFC 9989 §5.3.1 needs exactly one domain | DMC-002, ADS-002 |
+| One From field that names more than one domain | `threat` | `several_domains` | A reader may see the spoofed domain among them | DMC-002, ADS-012, RFC 9989 §11.5, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
+| More than one From field, whatever they hold | `threat` | `several_from_fields`, and `several_domains` when they name more than one domain | RFC 5322 §3.6 allows exactly one From field | DMC-002, ADS-012, RFC 5322 §3.6, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
+| A domain literal next to a readable domain | `threat` | `domain_literal` | A reader sees the readable domain | DMC-002, ADS-005, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
+| A domain with no lookup form, alone or next to others | `threat` | `no_lookup_form` | A reader still sees a domain, though DNS can't look it up | DMC-002, ADS-002, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
+| A From field that doesn't parse, alone or next to others | `threat` | `from_unparsable` | A reader may show a domain from it, as from `<ceo@bank.test` without its `>` | DMC-002, FLD-055, RFC 9989 §4.2, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
+| No From field | Not applied | `NoFrom` | No domain shows | DMC-002, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
+| One From field with no mailbox, such as an empty group | Not applied | `NoMailbox` | No domain shows | DMC-002, RFC 6854, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
+| One From field with only domain literals | Not applied | `DomainLiteral` | No domain that a domain owner could protect shows | DMC-002, ADS-005, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
 
-A `threat` result names every case the From fields show. hallmark evaluates no policy for it and asks no DNS question, and the verifying caller decides what to do with the message. [Handle DMARC threats](../../how-to/handle-dmarc-threats.md) shows how to reject it, as RFC 9989 §11.5 allows.
+A `threat` result names in `FromThreat` every case the From fields show: two From fields that name two domains set `several_from_fields` and `several_domains`. The `dmarc.author` step writes the reasons in snake case, such as `no_from` ([trace codes](../trace-codes.md#dmarcauthor)). hallmark evaluates no policy for it and asks no DNS question, and the verifying caller decides what to do with the message. [Handle DMARC threats](../../how-to/handle-dmarc-threats.md) shows how to reject it, as RFC 9989 §11.5 allows.
 
 ## Policy discovery
 

@@ -1,6 +1,6 @@
 # ADR 0013: A From domain literal gives DMARC no author domain
 
-- Status: Accepted
+- Status: Superseded by ADR 0074
 - Date: 2026-11-13
 - Affects: DMARC evaluation (DMC-002, ADS-005) and the trace
 
