@@ -28,6 +28,10 @@ pub(crate) mod codes;
 #[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
 pub(crate) mod discovery;
 
+// The evaluation aligns the identifiers in a later change.
+#[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
+pub(crate) mod alignment;
+
 // The evaluation decides the policy in a later change.
 #[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
 pub(crate) mod policy;
