@@ -59,6 +59,12 @@ pub(crate) struct Discovery {
 enum Organizational {
     /// The public suffix answer hasn't come yet.
     Pending,
+    /// What the public suffix answer gave.
+    Answered(Suffix),
+}
+
+/// What a public suffix answer gives for a domain.
+pub(super) enum Suffix {
     /// The organizational domain (§3.2 step 4), for a suffix of this many
     /// labels from the list with this name.
     Known {
@@ -71,7 +77,7 @@ enum Organizational {
 }
 
 /// How the verifying caller said it had no suffix.
-enum Unavailable {
+pub(super) enum Unavailable {
     /// With no description.
     Silent,
     /// With this description.
@@ -184,22 +190,7 @@ impl Discovery {
         if !matches!(self.organizational, Organizational::Pending) {
             return None;
         }
-        self.organizational = match lookup {
-            SuffixLookup::Answer(SuffixAnswer::Suffix { labels, list }) => Organizational::Known {
-                domain: organizational(&self.author, *labels),
-                labels: *labels,
-                list: list.clone(),
-            },
-            SuffixLookup::Answer(SuffixAnswer::Unavailable(None)) => {
-                Organizational::Unavailable(Unavailable::Silent)
-            }
-            SuffixLookup::Answer(SuffixAnswer::Unavailable(Some(description))) => {
-                Organizational::Unavailable(Unavailable::Described(description.clone()))
-            }
-            SuffixLookup::Limited(limit) => {
-                Organizational::Unavailable(Unavailable::Limited(*limit))
-            }
-        };
+        self.organizational = Organizational::Answered(suffix_of(&self.author, lookup));
         if matches!(self.stage, Stage::Suffix) {
             return self.organizational(recorder);
         }
@@ -212,12 +203,12 @@ impl Discovery {
     fn organizational(&mut self, recorder: &mut Recorder) -> Option<Discovered> {
         let ended = match &self.organizational {
             Organizational::Pending => return None,
-            Organizational::Known { domain, .. } if *domain != self.author => {
+            Organizational::Answered(Suffix::Known { domain, .. }) if *domain != self.author => {
                 self.stage = Stage::Organizational(domain.clone());
                 return None;
             }
-            Organizational::Known { .. } => Discovered::NoRecord,
-            Organizational::Unavailable(_) => Discovered::SuffixUnavailable,
+            Organizational::Answered(Suffix::Known { .. }) => Discovered::NoRecord,
+            Organizational::Answered(Suffix::Unavailable(_)) => Discovered::SuffixUnavailable,
         };
         Some(self.end(ended, recorder))
     }
@@ -239,46 +230,10 @@ impl Discovery {
 
     /// Records the `dmarc.suffix` step at child 1 (RFC 7489 §3.2).
     fn record_suffix(&self, recorder: &mut Recorder) {
-        let mut params = vec![("domain", sender_data(&self.author))];
-        let outcome = match &self.organizational {
-            Organizational::Pending => return,
-            Organizational::Known {
-                domain,
-                labels,
-                list,
-            } => {
-                params.push(("labels", Value::Count(u64::from(*labels))));
-                if let Some(list) = list {
-                    let list = Data {
-                        bytes: list.as_bytes().to_vec(),
-                        from: FROM_CALLER,
-                    };
-                    params.push(("list", Value::Data(list)));
-                }
-                params.push(("organizational", sender_data(domain)));
-                "suffix"
-            }
-            Organizational::Unavailable(how) => {
-                match how {
-                    Unavailable::Silent => {}
-                    Unavailable::Described(description) => {
-                        let description = Data {
-                            bytes: description.clone(),
-                            from: FROM_CALLER,
-                        };
-                        params.push(("description", Value::Data(description)));
-                    }
-                    Unavailable::Limited(limit) => {
-                        params.push(("limit", Value::Keyword(limit.name().to_owned())));
-                    }
-                }
-                "unavailable"
-            }
-        };
-        let position = [self.position.as_slice(), &[1]].concat();
-        let cite = ["RFC 7489 §3.2"];
-        let code = &DmarcCode::Suffix;
-        recorder.record(&step(&position, code, outcome, &params, &cite, true));
+        if let Organizational::Answered(suffix) = &self.organizational {
+            let position = [self.position.as_slice(), &[1]].concat();
+            record_suffix(recorder, &position, &self.author, suffix, true);
+        }
     }
 
     /// Records the steps of each name asked, and the `dmarc.discovery` step.
@@ -286,8 +241,10 @@ impl Discovery {
         for (place, asked) in self.queries.iter().enumerate() {
             let domain = match (place, &self.organizational) {
                 (0, _) => self.author.as_str(),
-                (_, Organizational::Known { domain, .. }) => domain.as_str(),
-                (_, Organizational::Pending | Organizational::Unavailable(_)) => continue,
+                (_, Organizational::Answered(Suffix::Known { domain, .. })) => domain.as_str(),
+                (_, Organizational::Pending | Organizational::Answered(Suffix::Unavailable(_))) => {
+                    continue;
+                }
             };
             let position = [self.position.as_slice(), &[2 + crate::trace::wide(place)]].concat();
             let deciding = deciding(domain, asked, ended);
@@ -301,6 +258,75 @@ impl Discovery {
         }
         record_discovery(recorder, &self.position, ended, RFC_7489_CITES.discovery);
     }
+}
+
+/// What the public suffix answer in `lookup` gives for `domain` (DMC-010,
+/// DMC-011).
+pub(super) fn suffix_of(domain: &str, lookup: &SuffixLookup<'_>) -> Suffix {
+    match lookup {
+        SuffixLookup::Answer(SuffixAnswer::Suffix { labels, list }) => Suffix::Known {
+            domain: organizational(domain, *labels),
+            labels: *labels,
+            list: list.clone(),
+        },
+        SuffixLookup::Answer(SuffixAnswer::Unavailable(None)) => {
+            Suffix::Unavailable(Unavailable::Silent)
+        }
+        SuffixLookup::Answer(SuffixAnswer::Unavailable(Some(description))) => {
+            Suffix::Unavailable(Unavailable::Described(description.clone()))
+        }
+        SuffixLookup::Limited(limit) => Suffix::Unavailable(Unavailable::Limited(*limit)),
+    }
+}
+
+/// Records the `dmarc.suffix` step of `domain` at `position`, with what its
+/// public suffix answer gave, on the decided path when `decided` (RFC 7489
+/// §3.2).
+pub(super) fn record_suffix(
+    recorder: &mut Recorder,
+    position: &[u64],
+    domain: &str,
+    suffix: &Suffix,
+    decided: bool,
+) {
+    let mut params = vec![("domain", sender_data(domain))];
+    let outcome = match suffix {
+        Suffix::Known {
+            domain,
+            labels,
+            list,
+        } => {
+            params.push(("labels", Value::Count(u64::from(*labels))));
+            if let Some(list) = list {
+                let list = Data {
+                    bytes: list.as_bytes().to_vec(),
+                    from: FROM_CALLER,
+                };
+                params.push(("list", Value::Data(list)));
+            }
+            params.push(("organizational", sender_data(domain)));
+            "suffix"
+        }
+        Suffix::Unavailable(how) => {
+            match how {
+                Unavailable::Silent => {}
+                Unavailable::Described(description) => {
+                    let description = Data {
+                        bytes: description.clone(),
+                        from: FROM_CALLER,
+                    };
+                    params.push(("description", Value::Data(description)));
+                }
+                Unavailable::Limited(limit) => {
+                    params.push(("limit", Value::Keyword(limit.name().to_owned())));
+                }
+            }
+            "unavailable"
+        }
+    };
+    let cite = ["RFC 7489 §3.2"];
+    let code = &DmarcCode::Suffix;
+    recorder.record(&step(position, code, outcome, &params, &cite, decided));
 }
 
 /// `text` as data from the sender.
