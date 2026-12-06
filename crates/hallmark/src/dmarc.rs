@@ -20,6 +20,10 @@ pub(crate) mod uri;
 )]
 pub(crate) mod record;
 
+// The codes of the steps that the evaluation records.
+#[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
+pub(crate) mod codes;
+
 // The evaluation runs policy discovery in a later change.
 #[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
 pub(crate) mod discovery;
