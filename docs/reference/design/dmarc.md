@@ -18,9 +18,10 @@ The steps of a DMARC check in its two modes, RFC 9989 and RFC 7489 ([ADR 0040](.
 
 ```mermaid
 flowchart TD
-    from["From fields"] --> author{"Exactly one author domain"}
-    author -->|"none, or several and several_author_domains off"| na["Not applied, with the reason"]
-    author -->|"yes, or each of several"| disc["Policy discovery"]
+    from["From fields"] --> author{"One From field that parses, with one domain"}
+    author -->|"several domains or fields, a literal or invalid domain next to them, or a field that doesn't parse"| threat["threat"]
+    author -->|"no From field, no mailbox, or one field of only literals"| na["Not applied, with the reason"]
+    author -->|"yes"| disc["Policy discovery"]
     disc -->|"temporary failure"| temp1["temperror"]
     disc -->|"no DMARC Policy Record"| none["none"]
     disc -->|"a record"| ids["Authenticated identifiers from SPF and DKIM"]
@@ -49,13 +50,19 @@ The policy questions go out when the header section ends, so they resolve while 
 
 ## Author domain
 
-| Case | Result | Requirements |
-|---|---|---|
-| One From field with one mailbox whose domain has a lookup form | That domain, as an A-label | DMC-002, ADS-002 |
-| No From field, a group with no mailbox, or a domain literal | Not applied, with the reason | DMC-002, [ADR 0013](../../adr/0013-a-from-domain-literal-gives-dmarc-no-author-domain.md) |
-| More than one domain, from one field or several | Not applied, unless `several_author_domains` is on | DMC-002, ADS-012 |
-| Several domains with `several_author_domains` on | One result for each, up to `author_domains`. More gives not applied for the limit | DMC-002, SAF-002 |
-| A From field that doesn't parse | Not applied, for lack of an author domain | DMC-002, FLD-055 |
+| Case | Outcome | Reason | Why | Requirements |
+|---|---|---|---|---|
+| One From field that parses, whose mailboxes all have one domain with a lookup form | DMARC goes on with that domain, as an A-label | None | RFC 9989 §5.3.1 needs exactly one domain | DMC-002, ADS-002 |
+| One From field that names more than one domain | `threat` | `several_domains` | A reader may see the spoofed domain among them | DMC-002, ADS-012, RFC 9989 §11.5, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
+| More than one From field, whatever they hold | `threat` | `several_from_fields`, and `several_domains` when they name more than one domain | RFC 5322 §3.6 allows exactly one From field | DMC-002, ADS-012, RFC 5322 §3.6, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
+| A domain literal next to a readable domain | `threat` | `domain_literal` | A reader sees the readable domain | DMC-002, ADS-005, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
+| A domain with no lookup form, alone or next to others | `threat` | `no_lookup_form` | A reader still sees a domain, though DNS can't look it up | DMC-002, ADS-002, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
+| A From field that doesn't parse, alone or next to others | `threat` | `from_unparsable` | A reader may show a domain from it, as from `<ceo@bank.test` without its `>` | DMC-002, FLD-055, RFC 9989 §4.2, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
+| No From field | Not applied | `NoFrom` | No domain shows | DMC-002, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
+| One From field with no mailbox, such as an empty group | Not applied | `NoMailbox` | No domain shows | DMC-002, RFC 6854, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
+| One From field with only domain literals | Not applied | `DomainLiteral` | No domain that a domain owner could protect shows | DMC-002, ADS-005, [ADR 0074](../../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
+
+A `threat` result names in `FromThreat` every case the From fields show: two From fields that name two domains set `several_from_fields` and `several_domains`. The `dmarc.author` step writes the reasons in snake case, such as `no_from` ([trace codes](../trace-codes.md#dmarcauthor)). hallmark evaluates no policy for it and asks no DNS question, and the verifying caller decides what to do with the message. [Handle DMARC threats](../../how-to/handle-dmarc-threats.md) shows how to reject it, as RFC 9989 §11.5 allows.
 
 ## Policy discovery
 
@@ -137,16 +144,17 @@ flowchart TD
 | `none` | No DMARC Policy Record | DMC-006 |
 | `temperror` | A question needed for the result failed, or a public suffix needed for it is unavailable | GEN-005, DMC-011, REC-032 |
 | `permerror` | A limit stopped the check, such as `dns_questions` | SAF-002 |
-| Not applied | No single author domain, too many author domains, an invalid policy tag with no valid `rua`, or in RFC 7489 mode more than one record at a name | DMC-002, REC-030, REC-032 |
+| `threat` | The From fields give no single readable domain: more than one domain or From field, or a literal, a domain with no lookup form or a field that doesn't parse | DMC-002, RFC 9989 §11.5 |
+| Not applied | No From field, a group with no mailbox, one From field with only domain literals, an invalid policy tag with no valid `rua`, or in RFC 7489 mode more than one record at a name | DMC-002, REC-030, REC-032 |
 
-Each result carries a `DmarcReason` that names the case of this table: the identifier that aligned and passed, the question that failed, the domain without a public suffix, the limit, or why DMARC wasn't applied (GEN-004). [Authentication-Results](authentication-results.md#dmarc) maps each reason to a result value.
+Each result carries a `DmarcReason` that names the case of this table: the identifier that aligned and passed, the question that failed, the domain without a public suffix, the limit, the cases of a threat, or why DMARC wasn't applied (GEN-004). [Authentication-Results](authentication-results.md#dmarc) maps each reason to a result value.
 
 ## Trace
 
 | Step | Code | Records | Requirements |
 |---|---|---|---|
 | Author domain | `dmarc.author`, with a `dmarc.mailbox` for each mailbox | The From fields, each mailbox and its domain in both forms, the domains found and the case that applied | DMC-002, ADS-030 |
-| Each result | `dmarc.result`, one for each author domain | The outcome and the reason | DMC-006, GEN-004 |
+| The result | `dmarc.result` | The outcome and the reason | DMC-006, GEN-004 |
 | Policy discovery | `dmarc.discovery`, with `dmarc.suffix`, `dmarc.query`, `dns.txt` and `dmarc.txt_record` | Each question and answer, each public suffix question and answer, the records kept and dropped | TRC-008, DMC-011 |
 | The record | `dmarc.record` and `dmarc.tag` | Each tag as published, with its byte range, and why hallmark ignored or rejected it | REC-031, REC-032, REC-033 |
 | Alignment | `dmarc.alignment`, with `dmarc.org_domain` and `dmarc.identifier` | Each identifier, its mode, its organizational domain and the result it came from | DMC-005 |

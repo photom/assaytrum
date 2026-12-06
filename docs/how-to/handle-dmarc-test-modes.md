@@ -15,7 +15,7 @@ Use this guide when your program acts on hallmark's DMARC result, for example a 
 
 The DMARC result (DMC-006 to DMC-008) gives you:
 
-- the result: `pass`, `fail`, `none`, `temperror` or `permerror`
+- the result: `pass`, `fail`, `none`, `temperror` or `permerror`, or `threat`, which [Handle DMARC threats](handle-dmarc-threats.md) covers
 - the policy tag that applied, `p`, `sp` or `np`, and its published value: `none`, `quarantine` or `reject`
 - whether the record asks for test mode, and which tag set it: `t=y` in RFC 9989 mode, or `pct=0` in RFC 7489 mode
 - whether a pass rests only on DKIM signatures from testing-mode keys

@@ -88,7 +88,7 @@ Header fields arrive whole, one per call, or as one raw header section. A check 
 
 ## Header fields
 
-No parser repairs its input ([ADR 0010](../adr/0010-header-parsers-follow-the-abnf-and-never-repair-input.md)). A From field that doesn't parse gives DMARC no author domain, and hallmark ignores a DKIM-Signature field that doesn't parse, as RFC 6376 §6.1.1 requires. Either way, the trace records the rule that failed and where. hallmark reads no MIME structure: bodies are octets, and display names keep their encoded words ([ADR 0011](../adr/0011-hallmark-reads-no-mime-structure.md)).
+No parser repairs its input ([ADR 0010](../adr/0010-header-parsers-follow-the-abnf-and-never-repair-input.md)). A From field that doesn't parse gives the DMARC outcome `threat`, and hallmark ignores a DKIM-Signature field that doesn't parse, as RFC 6376 §6.1.1 requires. Either way, the trace records the rule that failed and where. hallmark reads no MIME structure: bodies are octets, and display names keep their encoded words ([ADR 0011](../adr/0011-hallmark-reads-no-mime-structure.md)).
 
 The specifications leave three cases of header hashing open to more than one reading, and an ADR fixes hallmark's reading of each, because each one changes a result:
 
@@ -104,7 +104,7 @@ Header fields hold addresses in the grammar of RFC 5322, and the SMTP envelope i
 
 Every DNS question and every comparison of domain names uses the lookup form, in which each U-label becomes an A-label under RFC 5891. hallmark makes no DNS question for an address literal. A header domain may hold any ASCII that RFC 5322 allows, and hallmark looks it up as written ([ADR 0014](../adr/0014-hallmark-looks-up-header-domains-as-written-whatever-ascii-they-hold.md)). An envelope domain holds only letters, digits and hyphens, as RFC 5321 says.
 
-An ADR fixes hallmark's reading wherever the RFCs leave a case open: a From address with a domain literal gives DMARC no author domain ([ADR 0013](../adr/0013-a-from-domain-literal-gives-dmarc-no-author-domain.md)), SPF macros expand the local part as written ([ADR 0015](../adr/0015-spf-macros-expand-the-local-part-as-written.md)), and the DKIM2 chain of custody compares local parts as written and ignores source routes ([ADR 0016](../adr/0016-dkim2-compares-local-parts-as-written-and-ignores-source-routes.md)). The DKIM2 reading stays under review in [hallmark#2](https://github.com/photom/hallmark/issues/2) until a revision of the draft settles it. [Internal architecture](internal-architecture.md#reading-addresses) shows the two parsers.
+An ADR fixes hallmark's reading wherever the RFCs leave a case open: a From field that gives DMARC no single readable domain gets the result `threat` ([ADR 0074](../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md)), SPF macros expand the local part as written ([ADR 0015](../adr/0015-spf-macros-expand-the-local-part-as-written.md)), and the DKIM2 chain of custody compares local parts as written and ignores source routes ([ADR 0016](../adr/0016-dkim2-compares-local-parts-as-written-and-ignores-source-routes.md)). The DKIM2 reading stays under review in [hallmark#2](https://github.com/photom/hallmark/issues/2) until a revision of the draft settles it. [Internal architecture](internal-architecture.md#reading-addresses) shows the two parsers.
 
 ## DNS records
 

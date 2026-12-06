@@ -593,17 +593,17 @@ Each caution has the kind `caution` and no outcomes.
 
 ## DMARC
 
-The steps of a DMARC check, in RFC 9989 mode or RFC 7489 mode, as [DMARC](design/dmarc.md) describes them. Scenarios STEP-020, STEP-044, STEP-074 to STEP-077, STEP-130 to STEP-150 and STEP-162, and the DMARC record, test mode and address scenarios that name a trace step, check them. A cite that differs between the modes gives the RFC 9989 section first and the RFC 7489 section after it.
+The steps of a DMARC check, in RFC 9989 mode or RFC 7489 mode, as [DMARC](design/dmarc.md) describes them. Scenarios STEP-020, STEP-044, STEP-074 to STEP-077, STEP-130 to STEP-150, STEP-162 and STEP-163, and the DMARC record, test mode and address scenarios that name a trace step, check them. A cite that differs between the modes gives the RFC 9989 section first and the RFC 7489 section after it.
 
 ### The DMARC tree
 
-`dmarc` holds the step that reads the From fields, then one `dmarc.result` for each author domain. When the From fields give no author domain to evaluate, one `dmarc.result` still says why DMARC wasn't applied. Each result's position is the `position` of its `DmarcResult` (DMC-005).
+`dmarc` holds the step that reads the From fields, then one `dmarc.result`. When the From fields give no author domain to evaluate, the result says why DMARC wasn't applied, or that they are a threat. The result's position is the `position` of its `DmarcResult` (DMC-005).
 
 ```mermaid
 flowchart TD
     slot["dmarc"] --> author["1: dmarc.author"]
     author --> mailbox["k: dmarc.mailbox for the k-th mailbox"]
-    slot --> result["1 + k: dmarc.result for the k-th author domain"]
+    slot --> result["2: dmarc.result"]
     result --> disc["1: dmarc.discovery"]
     disc --> suffix["1: dmarc.suffix, in RFC 7489 mode"]
     disc --> query["1 + j: dmarc.query for the j-th name asked"]
@@ -625,7 +625,7 @@ flowchart TD
 |---|---|---|
 | `dmarc` | 1 | `dmarc.author` |
 | `dmarc.author` | k | `dmarc.mailbox` for the k-th mailbox, in the order of the From fields and of the mailboxes in each |
-| `dmarc` | 1 + k | `dmarc.result` for the k-th author domain, in the order of the From fields. With no author domain to evaluate, one `dmarc.result` at child 2 |
+| `dmarc` | 2 | `dmarc.result` |
 | `dmarc.result` | 1 | `dmarc.discovery` |
 | `dmarc.result` | 2 | `dmarc.record`, when discovery found a record |
 | `dmarc.result` | 3 | `dmarc.alignment`, when alignment ran |
@@ -650,10 +650,10 @@ An answer that several steps read sits under each of them (TRC-008). In RFC 9989
 |---|---|
 | Kind | `fact` |
 | Position | `[5]` |
-| Parameters | `mode`: keyword, `rfc9989` or `rfc7489`; `results`: count, the `dmarc.result` children |
+| Parameters | `mode`: keyword, `rfc9989` or `rfc7489` |
 | Outcomes | none |
 | Cites | `RFC 9989 §5.3`, `RFC 7489 §6.6` |
-| English | "DMARC under {mode}, with {results} results." |
+| English | "DMARC under {mode}." |
 | Requirement | DMC-001, DMC-002 |
 
 ### `dmarc.author`
@@ -662,11 +662,11 @@ An answer that several steps read sits under each of them (TRC-008). In RFC 9989
 |---|---|
 | Kind | `fact` |
 | Position | Child 1 of `dmarc` |
-| Parameters | `from_fields`: count, the From fields of the message; `domains`: list of data, from the sender, the distinct author domains in lookup form, in the order of the From fields; `case`: keyword, when the outcome is `none`: `no_from`, `from_unparsable`, `no_mailbox`, `domain_literal` or `no_lookup_form`; `limit`: keyword, `author_domains`, when the outcome is `limit` |
-| Outcomes | `one`; `each`, for several domains that hallmark evaluates one by one because `several_author_domains` is on; `several`, for several domains with the option off; `none`; `limit`, for more domains than `author_domains` |
-| Cites | `RFC 9989 §5.3.1`, `RFC 7489 §6.6.1`, and `RFC 9989 §11.5` for `each` and `several` |
-| English | "{from_fields} From fields give the author domains {domains}: {outcome}." |
-| Requirement | DMC-002, ADS-012, SAF-002 |
+| Parameters | `from_fields`: count, the From fields of the message; `unparsable`: list of counts, the From fields that don't parse, from 1 in the order of the header section, when there are any; `domains`: list of data, from the sender, the distinct domains that have a lookup form, in that form and in the order of the From fields. A domain with no lookup form is left out, and its `dmarc.mailbox` step records it as written with the outcome `invalid`; `case`: keyword, when the outcome is `none`: `no_from`, `no_mailbox` or `domain_literal`; `threats`: list of keywords, when the outcome is `threat`, each case the From fields show: `several_domains`, `several_from_fields`, `domain_literal`, `no_lookup_form` and `from_unparsable` |
+| Outcomes | `one`; `threat`, for From fields that give no single readable domain; `none` |
+| Cites | `RFC 9989 §5.3.1`, `RFC 7489 §6.6.1`, and `RFC 9989 §11.5` for `threat` |
+| English | "{from_fields} From fields give the domains {domains}: {outcome}." |
+| Requirement | DMC-002, ADS-012, [ADR 0074](../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
 
 ### `dmarc.mailbox`
 
@@ -685,10 +685,10 @@ An answer that several steps read sits under each of them (TRC-008). In RFC 9989
 | Field | Value |
 |---|---|
 | Kind | `fact` |
-| Position | Child 1 + k of `dmarc`, for the k-th author domain |
-| Parameters | `domain`: data, from the sender, the author domain in lookup form, absent when there is none; `reason`: keyword, the case of `DmarcReason`: `aligned_pass`, `no_aligned_pass`, `no_record`, `temporary_failure`, `suffix_unavailable` or `limit`, and for `not_applied` the case of `NotApplied`: `no_from`, `from_unparsable`, `no_mailbox`, `domain_literal`, `no_lookup_form`, `several_author_domains`, `author_domain_limit`, `several_records` or `no_valid_policy`; `identifier`: position, for `aligned_pass`, the SPF or DKIM result of the first identifier that aligned; `limit`: keyword, for `limit`, the limit reached, such as `dns_questions` ([Limits](design/limits.md)); `testing_keys`: boolean, for `pass`, true when the pass rests only on DKIM keys with `t=y` (DMC-008) |
-| Outcomes | `pass`, `fail`, `none`, `temperror`, `permerror`, `not_applied` |
-| Cites | `RFC 9989 §5.3.5`, `RFC 7489 §6.6.2`, and `RFC 9989 §5.3.6` for `temperror` |
+| Position | Child 2 of `dmarc` |
+| Parameters | `domain`: data, from the sender, the author domain in lookup form, absent when there is none; `reason`: keyword, the case of `DmarcReason`: `aligned_pass`, `no_aligned_pass`, `no_record`, `temporary_failure`, `suffix_unavailable`, `limit` or `from_threat`, and for `not_applied` the case of `NotApplied`: `no_from`, `no_mailbox`, `domain_literal`, `several_records` or `no_valid_policy`; `identifier`: position, for `aligned_pass`, the SPF or DKIM result of the first identifier that aligned; `limit`: keyword, for `limit`, the limit reached, such as `dns_questions` ([Limits](design/limits.md)); `testing_keys`: boolean, for `pass`, true when the pass rests only on DKIM keys with `t=y` (DMC-008) |
+| Outcomes | `pass`, `fail`, `none`, `temperror`, `permerror`, `threat`, `not_applied` |
+| Cites | `RFC 9989 §5.3.5`, `RFC 7489 §6.6.2`, `RFC 9989 §5.3.6` for `temperror`, and `RFC 9989 §11.5` for `threat` |
 | English | "DMARC for {domain}: {outcome}, {reason}." |
 | Requirement | DMC-002, DMC-006, DMC-008, GEN-004 |
 

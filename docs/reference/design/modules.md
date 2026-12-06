@@ -218,7 +218,7 @@ Every call also takes the recorder and the position of the evaluation's slot ([T
 | SPF | `spf::Evaluation`, one for each identity | `record`: the terms, mechanisms and modifiers. `macros`: macro expansion. `evaluation`: the frames of `check_host()` and the counters. `result`: the public results. `codes` |
 | DKIM | `dkim::Verification`, for all signatures of the message, and `dkim::Signing` | `field`: DKIM-Signature tags. `key`: key records. `header_hash`: the selection of `h=` and the hash input (HCN-003, HCN-004). `verification`: the states of each signature, time checks, cautions and hints. `signing`. `result`. `codes` |
 | DKIM2 | `dkim2::Verification` and `dkim2::Signing` | `fields`: Message-Instance and DKIM2-Signature. `recipe`: recipe JSON into the copy and insert steps of `canonical`. `key`. `policy`: Domain Policy Records. `header_hash` (HCN-005, HCN-006). `signing_input` (HCN-007). `custody`: the chain of custody. `verification`. `signing`, with revisions (DK2-014). `result`. `codes` |
-| DMARC | `dmarc::Evaluation`, with one evaluation for each author domain inside it | `record` and `uri`: the record and its reporting URIs. `discovery`: the DNS tree walk and the public suffix questions. `alignment`. `evaluation`. `result`. `codes` |
+| DMARC | `dmarc::Evaluation`, for the one author domain | `record` and `uri`: the record and its reporting URIs. `discovery`: the DNS tree walk and the public suffix questions. `alignment`. `evaluation`. `result`. `codes` |
 
 | Rule | Why |
 |---|---|

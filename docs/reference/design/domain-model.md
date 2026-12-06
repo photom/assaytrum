@@ -85,7 +85,6 @@ classDiagram
         +Option~Text~ receiving_host
         +SpfSource dmarc_spf
         +DkimSource dmarc_dkim
-        +bool several_author_domains
     }
     class Kind {
         <<enumeration>>
@@ -345,7 +344,7 @@ classDiagram
         +Option~SpfResult~ spf_mail_from
         +Option~DkimResults~ dkim
         +Option~Dkim2Result~ dkim2
-        +List~DmarcResult~ dmarc
+        +Option~DmarcResult~ dmarc
         +bool time_checks
     }
     class SpfResult {
@@ -403,7 +402,7 @@ classDiagram
     DkimResults "1" *-- "0..*" DkimResult
     DkimResult "1" *-- "0..*" DkimKeyRecord
     CheckResults "1" *-- "0..1" Dkim2Result
-    CheckResults "1" *-- "0..*" DmarcResult
+    CheckResults "1" *-- "0..1" DmarcResult
     DmarcResult "1" *-- "0..*" Alignment
 ```
 
@@ -412,7 +411,7 @@ classDiagram
 | `SpfOutcome` | `none`, `neutral`, `pass`, `fail`, `softfail`, `temperror`, `permerror` | SPF-003 |
 | `DkimOutcome` | `success`, `permfail`, `tempfail` for each signature, and `permerror` for the whole check when a header limit stops it | RFC 6376 §3.9, DKV-004, SAF-002 |
 | `Dkim2State` | `NONE`, `PASS`, `FAIL`, `PERMERROR`, `TEMPERROR`, with the text of draft-09 §14 | DK2-013 |
-| `DmarcOutcome` | `pass`, `fail`, `none`, `temperror`, `permerror`, or not applied with the reason | DMC-002, DMC-006 |
+| `DmarcOutcome` | `pass`, `fail`, `none`, `temperror`, `permerror`, `threat` with its cases, or not applied with the reason | DMC-002, DMC-006 |
 | `PolicyTag` | `p`, `sp` or `np` with its published value, undetermined, or no policy | DMC-006, REC-032 |
 
 Each result carries a typed reason (GEN-004) and its position in the trace, so another check can point at it (DMC-005).

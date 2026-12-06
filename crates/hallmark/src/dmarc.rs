@@ -3,7 +3,7 @@
 
 // The public items wait for the evaluation and stay in the docs until then.
 #[cfg(doc)]
-use crate::{CheckOptions, CheckResults, Data, Domain, Limit, Position, QuestionType};
+use crate::{CheckResults, Data, Domain, Limit, Position, QuestionType};
 
 // The record parser reads the URIs, and the evaluation the record, in later
 // changes, so only the tests and the fuzz entry points use them for now.
@@ -36,18 +36,17 @@ pub(crate) mod alignment;
 #[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
 pub(crate) mod policy;
 
-/// The result of DMARC for one author domain (DMC-002, DMC-006).
+/// The result of DMARC for the message (DMC-002, DMC-006).
 ///
-/// [`CheckResults::dmarc`] holds one, or one for each author domain when
-/// [`CheckOptions::several_author_domains`] is on. hallmark computes no policy
+/// [`CheckResults::dmarc`] holds it. hallmark computes no policy
 /// from these values: the verifying caller decides what to do with the message
 /// ([ADR 0020](https://github.com/photom/hallmark/blob/main/docs/adr/0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md)).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 #[cfg(doc)]
 pub struct DmarcResult {
-    /// The author domain, absent when DMARC wasn't applied for lack of one
-    /// (DMC-002).
+    /// The author domain, absent for `Threat` and when DMARC wasn't applied
+    /// for lack of one (DMC-002).
     pub author_domain: Option<Domain>,
     /// The DMARC result (DMC-002, DMC-006).
     pub outcome: DmarcOutcome,
@@ -82,6 +81,11 @@ pub enum DmarcOutcome {
     Temperror,
     /// `permerror`.
     Permerror,
+    /// The From fields give no single readable domain, a denial of DMARC
+    /// processing attack (RFC 9989 §11.5). hallmark evaluates no policy, and
+    /// [`DmarcReason::Threat`] lists the cases
+    /// ([ADR 0074](https://github.com/photom/hallmark/blob/main/docs/adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md)).
+    Threat,
     /// DMARC wasn't applied. [`DmarcReason::NotApplied`] says why
     /// (DMC-002).
     NotApplied,
@@ -125,8 +129,29 @@ pub enum DmarcReason {
     /// The check reached a limit, such as `dns_questions`, for `Permerror`
     /// (SAF-002).
     Limit(Limit),
+    /// The cases of a threat, for `Threat` (DMC-002, RFC 9989 §11.5).
+    Threat(FromThreat),
     /// Why DMARC wasn't applied, for `NotApplied` (DMC-002).
     NotApplied(NotApplied),
+}
+
+/// The cases that make the From fields a threat (DMC-002, RFC 9989 §11.5,
+/// [ADR 0074](https://github.com/photom/hallmark/blob/main/docs/adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md)). hallmark builds it with at least one case
+/// that holds, and the verifying caller only reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[cfg(doc)]
+pub struct FromThreat {
+    /// The From fields name more than one domain.
+    pub several_domains: bool,
+    /// The message has more than one From field.
+    pub several_from_fields: bool,
+    /// A domain literal sits next to a readable domain.
+    pub domain_literal: bool,
+    /// A domain has no lookup form (ADS-002).
+    pub no_lookup_form: bool,
+    /// A From field doesn't parse (FLD-055).
+    pub from_unparsable: bool,
 }
 
 /// Why DMARC wasn't applied (DMC-002).
@@ -136,20 +161,11 @@ pub enum DmarcReason {
 pub enum NotApplied {
     /// The message has no From field (DMC-002).
     NoFrom,
-    /// A From field doesn't parse (DMC-002, FLD-055).
-    FromUnparsable,
     /// The From field holds a group with no mailbox (DMC-002, RFC 6854).
     NoMailbox,
-    /// The From address has a domain literal (ADS-005,
-    /// [ADR 0013](https://github.com/photom/hallmark/blob/main/docs/adr/0013-a-from-domain-literal-gives-dmarc-no-author-domain.md)).
+    /// The one From field holds only domain literals (ADS-005,
+    /// [ADR 0074](https://github.com/photom/hallmark/blob/main/docs/adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md)).
     DomainLiteral,
-    /// The author domain has no lookup form (ADS-002).
-    NoLookupForm,
-    /// More than one author domain, and `several_author_domains` is off
-    /// (DMC-002).
-    SeveralAuthorDomains,
-    /// More author domains than `author_domains` (DMC-002, SAF-002).
-    AuthorDomainLimit,
     /// More than one DMARC Policy Record remains at a name, in RFC 7489 mode
     /// (REC-030, RFC 7489 §6.6.3).
     SeveralRecords,

@@ -2,7 +2,7 @@
 
 #[cfg(feature = "unstable-dkim2")]
 use crate::Dkim2Result;
-use crate::{Check, CheckOptions, DkimResults, DmarcResult, SpfResult};
+use crate::{Check, DkimResults, DmarcResult, SpfResult};
 
 /// The results of a check: one result for each kind of check, each with a
 /// typed reason (GEN-004) and its position in the trace (DMC-005).
@@ -24,10 +24,8 @@ pub struct CheckResults {
     /// `unstable-dkim2` feature.
     #[cfg(feature = "unstable-dkim2")]
     pub dkim2: Option<Dkim2Result>,
-    /// One result when the kinds hold `Dmarc`, or one for each author domain
-    /// when [`CheckOptions::several_author_domains`] is on. Empty otherwise
-    /// (DMC-002).
-    pub dmarc: Vec<DmarcResult>,
+    /// Present when the kinds hold `Dmarc` (DMC-002).
+    pub dmarc: Option<DmarcResult>,
     /// Whether time checks were on (TIM-005).
     pub time_checks: bool,
 }

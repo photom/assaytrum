@@ -46,9 +46,6 @@ pub struct CheckOptions {
     /// The source of DMARC's DKIM identifiers. Default
     /// [`DkimSource::SameCheck`] (DMC-005).
     pub dmarc_dkim: DkimSource,
-    /// Whether DMARC evaluates a message with several author domains. Default
-    /// `false` (DMC-002).
-    pub several_author_domains: bool,
 }
 
 impl CheckOptions {

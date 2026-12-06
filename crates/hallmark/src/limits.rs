@@ -52,9 +52,6 @@ pub struct Limits {
     pub rsa_key_bits: u32,
     /// The most bits of an RSA public exponent in a DKIM key (REC-051).
     pub rsa_exponent_bits: u32,
-    /// The most author domains evaluated when the verifying caller asks for
-    /// several (DMC-002).
-    pub author_domains: u32,
     /// The most distinct DNS questions in one check (SAF-002).
     pub dns_questions: u32,
     /// The most octets of record data and description in one DNS answer, and of
@@ -98,7 +95,6 @@ impl Default for Limits {
             key_records: Limit::KeyRecords.default_value(),
             rsa_key_bits: Limit::RsaKeyBits.default_value(),
             rsa_exponent_bits: Limit::RsaExponentBits.default_value(),
-            author_domains: Limit::AuthorDomains.default_value(),
             dns_questions: Limit::DnsQuestions.default_value(),
             answer_size: Limit::AnswerSize.default_value(),
             dkim2_signatures: Limit::Dkim2Signatures.default_value(),
@@ -143,7 +139,6 @@ impl Limits {
             (Limit::KeyRecords, self.key_records),
             (Limit::RsaKeyBits, self.rsa_key_bits),
             (Limit::RsaExponentBits, self.rsa_exponent_bits),
-            (Limit::AuthorDomains, self.author_domains),
             (Limit::DnsQuestions, self.dns_questions),
             (Limit::AnswerSize, self.answer_size),
             (Limit::Dkim2Signatures, self.dkim2_signatures),
@@ -260,8 +255,6 @@ pub enum Limit {
     RsaKeyBits,
     /// `rsa_exponent_bits`: bits of an RSA public exponent in a DKIM key.
     RsaExponentBits,
-    /// `author_domains`: author domains evaluated when the verifying caller asks for several.
-    AuthorDomains,
     /// `dns_questions`: distinct DNS questions in one check.
     DnsQuestions,
     /// `answer_size`: octets of record data and description in one DNS answer,
@@ -316,7 +309,6 @@ impl Limit {
             Limit::KeyRecords => "key_records",
             Limit::RsaKeyBits => "rsa_key_bits",
             Limit::RsaExponentBits => "rsa_exponent_bits",
-            Limit::AuthorDomains => "author_domains",
             Limit::DnsQuestions => "dns_questions",
             Limit::AnswerSize => "answer_size",
             Limit::Dkim2Signatures => "dkim2_signatures",
@@ -352,7 +344,6 @@ impl Limit {
             Limit::KeyRecords => (8, 1..=100),
             Limit::RsaKeyBits => (4_096, 1_024..=16_384),
             Limit::RsaExponentBits => (32, 2..=16_384),
-            Limit::AuthorDomains => (4, 1..=100),
             Limit::DnsQuestions => (512, 1..=100_000),
             Limit::AnswerSize => (65_535, 512..=16_777_216),
             Limit::Dkim2Signatures => (32, 1..=1_000),
@@ -502,7 +493,6 @@ mod tests {
             (limits.key_records, 8),
             (limits.rsa_key_bits, 4_096),
             (limits.rsa_exponent_bits, 32),
-            (limits.author_domains, 4),
             (limits.dns_questions, 512),
             (limits.answer_size, 65_535),
             (limits.dkim2_signatures, 32),
@@ -564,7 +554,6 @@ mod tests {
             (Limit::KeyRecords, "key_records"),
             (Limit::RsaKeyBits, "rsa_key_bits"),
             (Limit::RsaExponentBits, "rsa_exponent_bits"),
-            (Limit::AuthorDomains, "author_domains"),
             (Limit::DnsQuestions, "dns_questions"),
             (Limit::AnswerSize, "answer_size"),
             (Limit::Dkim2Signatures, "dkim2_signatures"),

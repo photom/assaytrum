@@ -1,0 +1,40 @@
+# Handle DMARC threats
+
+Use this guide when your program acts on hallmark's DMARC result, for example a milter that decides whether to reject a message. A DMARC result with the outcome `threat` marks a message whose From fields give no single domain that DMARC can evaluate. RFC 9989 §11.5 calls this a denial of DMARC processing attack. hallmark evaluates no policy for such a message ([ADR 0074](../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md)), so these steps are yours to take.
+
+## Contents
+
+- [Why these messages are threats](#why-these-messages-are-threats)
+- [What the result tells you](#what-the-result-tells-you)
+- [Reject the message](#reject-the-message)
+- [Related](#related)
+
+## Why these messages are threats
+
+An attacker who wants to spoof a domain with `p=reject` can put a second address, a second From field, or an address you can't parse next to the spoofed one. RFC 9989 §5.3.1 then lets DMARC stop, and the domain owner's policy never applies. The reader's mail program can still show the spoofed domain.
+
+## What the result tells you
+
+The result has no author domain, no policy tag and no alignment. Its reason lists each case the From fields show:
+
+- more than one domain, in one From field or across several
+- more than one From field, even with one domain
+- a domain literal next to a readable domain
+- a domain with no lookup form
+- a From field that doesn't parse
+
+The trace names each From field and mailbox, and which From fields don't parse, so you can see what the sender wrote.
+
+A message with no From field, a group with no address, or one From field with only domain literals isn't a threat. It shows no domain that a domain owner could protect, and hallmark reports that DMARC wasn't applied.
+
+## Reject the message
+
+RFC 9989 §11.5 allows you to "make a negative disposition decision for the message prior to and instead of its being subjected to DMARC processing", and RFC 7489 §6.6.1 reports that such messages "are typically rejected". Reject a message whose DMARC outcome is `threat`, or quarantine it if you can't reject at your stage of delivery. If you accept it, no domain owner's policy has run on it.
+
+## Related
+
+- [Requirements: DMARC](../reference/requirements.md#dmarc)
+- [DMARC design: Author domain](../reference/design/dmarc.md#author-domain)
+- [Handle DMARC test modes](handle-dmarc-test-modes.md)
+- [RFC 9989 §5.3.1](https://www.rfc-editor.org/rfc/rfc9989.html#section-5.3.1) and [§11.5](https://www.rfc-editor.org/rfc/rfc9989.html#section-11.5)
+- [RFC 7489 §6.6.1](https://www.rfc-editor.org/rfc/rfc7489.html#section-6.6.1)
