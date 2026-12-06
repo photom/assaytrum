@@ -8,9 +8,9 @@
 
 use super::{
     Asked, Cites, Discovered, FROM_SENDER, Query, dmarc_records, failure, record_discovery,
-    record_query, remember, step,
+    record_query, remember,
 };
-use crate::dmarc::codes::DmarcCode;
+use crate::dmarc::codes::{DmarcCode, step};
 use crate::dmarc::record::Mode;
 use crate::dns::Answer;
 use crate::dns::codes::Lookup;

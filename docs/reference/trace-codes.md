@@ -759,7 +759,7 @@ A snapshot takes its suffix answers from these steps ([Trace format](trace-forma
 | Field | Value |
 |---|---|
 | Kind | `fact` |
-| Position | Child i of `dmarc.record`, for the i-th piece after `v` that holds text |
+| Position | Child i of `dmarc.record`, for the i-th piece that holds text: the leading `v` is child 1 |
 | Parameters | `name`: data, from DNS, absent when the outcome is `malformed`; `value`: data, from DNS, as published, without the white space at either end; `start` and `end`: counts, the byte range of the value in the record, `end` not included (PAR-002); `default`: keyword, the default value the tag took, when the outcome is `invalid` or `repeated` and the tag has one (REC-032); `invalid_uris`: list of counts, for `rua` and `ruf`, the entries that aren't valid URIs, from 1 (REC-033) |
 | Outcomes | `valid`; `invalid`; `unknown`, for a tag that the mode doesn't read; `repeated`, for each copy of a tag that appears more than once; `ignored`, for a `v` tag after the first; `malformed`, for a piece between semicolons that is no tag, which has no `name` ([ADR 0073](../adr/0073-a-dmarc-record-may-start-with-white-space-and-a-piece-that-is-no-tag-is-skipped.md)) |
 | Cites | `RFC 9989 §4.8`, `RFC 7489 §6.4` |
