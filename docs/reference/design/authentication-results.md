@@ -21,7 +21,7 @@ flowchart TD
     id --> spf["spf for HELO, then spf for MAIL FROM"]
     spf --> dkim["dkim, one result per signature in header order"]
     dkim --> dkim2["dkim2, one result"]
-    dkim2 --> dmarc["dmarc, one result per author domain"]
+    dkim2 --> dmarc["dmarc, one result"]
 ```
 
 | Rule | Requirements |
@@ -106,7 +106,7 @@ The properties appear with every result, as in RFC 8601 Appendix B.6, so a reade
 
 ## DMARC
 
-One result for each author domain, in the order of the From fields (DMC-002).
+One result (DMC-002).
 
 | `DmarcReason` | Result | `reason` |
 |---|---|---|
@@ -116,17 +116,14 @@ One result for each author domain, in the order of the From fields (DMC-002).
 | `TemporaryFailure` | `temperror` | `DNS temporary failure` |
 | `SuffixUnavailable` | `temperror` | `public suffix unavailable` |
 | `Limit` | `permerror` | `limit reached` |
+| `Threat` | `permerror` | `From field threat` |
 | `NotApplied` with `NoFrom` | `permerror` | `no From field` |
-| `NotApplied` with `FromUnparsable` | `permerror` | `From field does not parse` |
 | `NotApplied` with `NoMailbox` | `permerror` | `no mailbox in From field` |
 | `NotApplied` with `DomainLiteral` | `permerror` | `From domain is a literal` |
-| `NotApplied` with `NoLookupForm` | `permerror` | `author domain has no lookup form` |
-| `NotApplied` with `SeveralAuthorDomains` | `permerror` | `several author domains` |
-| `NotApplied` with `AuthorDomainLimit` | `permerror` | `too many author domains` |
 | `NotApplied` with `SeveralRecords` | `permerror` | `several DMARC records` |
 | `NotApplied` with `NoValidPolicy` | `permerror` | `no valid policy` |
 
-RFC 9989 §9.2 and RFC 7489 §11.2 register no result for a message that DMARC can't evaluate. Of the registered results, `permerror` is the one for an error that a later attempt won't fix.
+RFC 9989 §9.2 and RFC 7489 §11.2 register no result for a message that DMARC can't evaluate, or for the denial of DMARC processing attack of RFC 9989 §11.5. Of the registered results, `permerror` is the one for an error that a later attempt won't fix.
 
 | Property | Value | Written when | Requirements |
 |---|---|---|---|
