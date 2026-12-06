@@ -1874,9 +1874,9 @@ mod tests {
     }
 
     /// RFC 7208 §5.5: a validated name matches when it is the target or
-    /// below it (SPR-100).
+    /// below it (SPR-108).
     #[test]
-    fn spr_100_validated_names_at_or_below_the_target() {
+    fn spr_108_validated_names_at_or_below_the_target() {
         let cases = [
             (
                 "v=spf1 ptr -all",
@@ -1922,9 +1922,9 @@ mod tests {
 
     /// RFC 7208 §5.5, TRC-012: a DNS error on the PTR question matches
     /// nothing, and one on an address question skips that name, whatever
-    /// order the answers come in (SPR-101).
+    /// order the answers come in (SPR-109).
     #[test]
-    fn spr_101_dns_errors_in_ptr() {
+    fn spr_109_dns_errors_in_ptr() {
         let records = ["v=spf1 ptr -all"];
         let failed = [(REVERSE4, Answer::TemporaryFailure(None))];
         let (evaluation, events) = walk("user", &records, &failed);
@@ -1950,9 +1950,9 @@ mod tests {
     }
 
     /// RFC 7208 §4.6.4, SPF-006: a PTR answer with no name is a void lookup,
-    /// and the address answers of its names never are (SPR-102).
+    /// and the address answers of its names never are (SPR-110).
     #[test]
-    fn spr_102_void_lookups_in_ptr() {
+    fn spr_110_void_lookups_in_ptr() {
         let records = ["v=spf1 ptr:a.void.test ptr:b.void.test ptr:c.void.test -all"];
         let (evaluation, events) = walk("user", &records, &[(REVERSE4, Answer::NameNotFound)]);
         let term = Position {
@@ -1980,9 +1980,9 @@ mod tests {
     }
 
     /// RFC 7208 §5.5: an answer over a limit such as `answer_size` acts as a
-    /// DNS error, on the PTR question and on an address question (SPR-101).
+    /// DNS error, on the PTR question and on an address question (SPR-109).
     #[test]
-    fn spr_101_limits_act_as_dns_errors() {
+    fn spr_109_limits_act_as_dns_errors() {
         let over = Lookup::Limited(Limit::AnswerSize);
         let reverse = "1.2.0.192.in-addr.arpa";
         let txt = txt(&["v=spf1 ptr -all"]);
