@@ -7,8 +7,8 @@
 //! domain, and a `dmarc.query` for each name asked.
 
 use super::{
-    Asked, Cites, Discovered, FROM_SENDER, Query, dmarc_records, failure, record_discovery,
-    record_query, remember,
+    Asked, Cites, Discovered, FROM_SENDER, Query, deciding, dmarc_records, failure, last_labels,
+    record_discovery, record_query, remember,
 };
 use crate::dmarc::codes::{DmarcCode, step};
 use crate::dmarc::record::Mode;
@@ -290,7 +290,14 @@ impl Discovery {
                 (_, Organizational::Pending | Organizational::Unavailable(_)) => continue,
             };
             let position = [self.position.as_slice(), &[2 + crate::trace::wide(place)]].concat();
-            record_query(recorder, &position, (domain, asked), ended, &RFC_7489_CITES);
+            let deciding = deciding(domain, asked, ended);
+            record_query(
+                recorder,
+                &position,
+                (domain, asked),
+                deciding,
+                &RFC_7489_CITES,
+            );
         }
         record_discovery(recorder, &self.position, ended, RFC_7489_CITES.discovery);
     }
@@ -308,24 +315,7 @@ fn sender_data(text: &str) -> Value {
 /// labels: its last `labels` + 1 labels, or the domain itself when the suffix
 /// is all of it (RFC 7489 §3.2 step 4, DMC-011).
 fn organizational(domain: &str, labels: u8) -> String {
-    let keep = usize::from(labels) + 1;
-    let total = domain.split('.').count();
-    if keep >= total {
-        return domain.to_owned();
-    }
-    let mut dots = 0;
-    for (index, octet) in domain.bytes().enumerate() {
-        if octet != b'.' {
-            continue;
-        }
-        dots += 1;
-        if dots == total - keep
-            && let Some(rest) = domain.get(index + 1..)
-        {
-            return rest.to_owned();
-        }
-    }
-    domain.to_owned()
+    last_labels(domain, usize::from(labels) + 1)
 }
 
 #[cfg(test)]

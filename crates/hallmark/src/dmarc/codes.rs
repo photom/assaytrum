@@ -21,6 +21,9 @@ pub(crate) enum DmarcCode {
     Record,
     /// `dmarc.tag`: one piece of that record.
     Tag,
+    /// `dmarc.org_domain`: the organizational domain of a domain that
+    /// relaxed alignment compares.
+    OrgDomain,
     /// `dmarc.policy`: the policy tag that applies, or why none does.
     Policy,
     /// `dmarc.pct_ignored`: a `pct` that reads as 100.
@@ -36,6 +39,7 @@ impl Code for DmarcCode {
             DmarcCode::TxtRecord => "dmarc.txt_record",
             DmarcCode::Record => "dmarc.record",
             DmarcCode::Tag => "dmarc.tag",
+            DmarcCode::OrgDomain => "dmarc.org_domain",
             DmarcCode::Policy => "dmarc.policy",
             DmarcCode::PctIgnored => "dmarc.pct_ignored",
         }

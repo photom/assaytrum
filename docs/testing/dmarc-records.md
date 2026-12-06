@@ -11,6 +11,7 @@ Unless a row says otherwise, DMARC runs in RFC 9989 mode, the author domain is `
 - [Invalid values and the policy](#invalid-values-and-the-policy)
 - [Reporting URIs](#reporting-uris)
 - [RFC 7489 mode](#rfc-7489-mode)
+- [Organizational domains](#organizational-domains)
 - [Properties](#properties)
 
 ## Record selection
@@ -90,6 +91,19 @@ Unless a row says otherwise, DMARC runs in RFC 9989 mode, the author domain is `
 | DMR-067 | unit | RFC 7489 mode, and the author domain `a.void.test`, which has 3 labels | the verifying caller answers its public suffix question with 0, then with 4 | an error to the verifying caller for each answer, and the question stays open | [DMC-011](../reference/requirements.md#dmarc), [CHK-004](../reference/requirements.md#running-a-check) |
 | DMR-068 | unit | The author domain `a.void.test` with no record of its own, and the answer that no suffix is available | DMARC runs in RFC 7489 mode | `temperror` | [DMC-011](../reference/requirements.md#dmarc), [GEN-005](../reference/requirements.md#general) |
 | DMR-069 | unit | Any message | DMARC runs in RFC 9989 mode | the check asks no public suffix question | [DMC-010](../reference/requirements.md#dmarc), [ADR 0038](../adr/0038-in-rfc-7489-mode-the-caller-answers-public-suffix-questions.md) |
+
+## Organizational domains
+
+These rows find the organizational domain of a domain that relaxed alignment compares, in RFC 9989 mode, with a tree walk of its own. The walk starts at the domain in the Given column, and a name that a row doesn't mention has no TXT records.
+
+| ID | Level | Given | When | Then | Spec |
+|----|-------|-------|------|------|------|
+| DMR-083 | unit | The domain `a.mail.void.test`, the record `v=DMARC1; p=reject` at `_dmarc.mail.void.test`, and the record `v=DMARC1; p=none` at `_dmarc.void.test` | the walk runs | it asks for `_dmarc.a.mail.void.test`, `_dmarc.mail.void.test`, `_dmarc.void.test` and `_dmarc.test`, and the organizational domain is `void.test`: with no `psd` tag, the record with the fewest labels names it | [DMC-003](../reference/requirements.md#dmarc), [RFC 9989 §4.10.2](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.10.2) |
+| DMR-084 | unit | The domain `a.mail.void.test`, the record `v=DMARC1; p=reject; psd=n` at `_dmarc.mail.void.test`, and the record `v=DMARC1; p=none` at `_dmarc.void.test` | the walk runs | the organizational domain is `mail.void.test`, and no question goes out for `_dmarc.void.test`: `psd=n` stops the walk | [DMC-003](../reference/requirements.md#dmarc), [RFC 9989 §4.10](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.10), [RFC 9989 §4.10.2](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.10.2) |
+| DMR-085 | unit | The domain `a.mail.void.test`, and the record `v=DMARC1; p=reject; psd=y` at `_dmarc.test` | the walk runs | the organizational domain is `void.test`, one label below the `psd=y` record | [DMC-003](../reference/requirements.md#dmarc), [RFC 9989 §4.10.2](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.10.2) |
+| DMR-086 | unit | The domain `void.test`, and the record `v=DMARC1; p=none; psd=y` at `_dmarc.void.test` | the walk runs | the organizational domain is `void.test`, and no question goes out for `_dmarc.test`: `psd=y` stops the walk, and the domain where the walk started names itself | [DMC-003](../reference/requirements.md#dmarc), [RFC 9989 §4.10](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.10), [RFC 9989 §4.10.2](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.10.2) |
+| DMR-087 | unit | The domain `mail.void.test`, and no records | the walk runs | it asks for `_dmarc.mail.void.test`, `_dmarc.void.test` and `_dmarc.test`, and the organizational domain is `mail.void.test`, the domain where the walk started | [DMC-003](../reference/requirements.md#dmarc), [RFC 9989 §4.10.2](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.10.2) |
+| DMR-088 | unit | The domain `mail.void.test`, and a temporary failure for the TXT question at `_dmarc.void.test` | the walk runs | the organizational domain is unknown, and no question goes out for `_dmarc.test` | [DMC-003](../reference/requirements.md#dmarc), [GEN-005](../reference/requirements.md#general), [RFC 9989 §4.10.2](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.10.2) |
 
 ## Properties
 

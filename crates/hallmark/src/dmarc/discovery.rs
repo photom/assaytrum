@@ -5,6 +5,7 @@
 //! a `dmarc.query` for each name asked, with its `dns.txt` and a
 //! `dmarc.txt_record` for each TXT record.
 
+pub(crate) mod organizational;
 pub(crate) mod rfc7489;
 
 use super::codes::{DmarcCode, step};
@@ -244,7 +245,14 @@ impl TreeWalk {
                 continue;
             };
             let position = self.at(&[2 + crate::trace::wide(place)]);
-            record_query(recorder, &position, (domain, asked), ended, &RFC_9989_CITES);
+            let deciding = deciding(domain, asked, ended);
+            record_query(
+                recorder,
+                &position,
+                (domain, asked),
+                deciding,
+                &RFC_9989_CITES,
+            );
         }
         record_discovery(recorder, &self.position, ended, RFC_9989_CITES.discovery);
     }
@@ -296,22 +304,27 @@ pub(super) fn remember(
     queries.push(Asked { answer, outcome });
 }
 
+/// Whether the name `domain` asked, with its outcome in `asked`, decided
+/// how discovery `ended`: it holds the record that applies, or it ended
+/// discovery.
+pub(super) fn deciding(domain: &str, asked: &Asked, ended: &Discovered) -> bool {
+    match (asked.outcome, ended) {
+        (Query::Tempfail | Query::Several, _) => true,
+        (Query::Found(_), Discovered::Found { at, .. }) => at == domain,
+        _ => false,
+    }
+}
+
 /// Records the steps of the name `domain` asked, with its answer and outcome
 /// in `asked`, at `position`: its `dns.txt`, a `dmarc.txt_record` for each
-/// TXT record, and its `dmarc.query`. The steps of the name that holds the
-/// record that applies, or that ended discovery, are on the decided path.
+/// TXT record, and its `dmarc.query`, on the decided path when `deciding`.
 pub(super) fn record_query(
     recorder: &mut Recorder,
     position: &[u64],
     (domain, asked): (&str, &Asked),
-    ended: &Discovered,
+    deciding: bool,
     cites: &Cites,
 ) {
-    let deciding = match (asked.outcome, ended) {
-        (Query::Tempfail | Query::Several, _) => true,
-        (Query::Found(_), Discovered::Found { at, .. }) => at == domain,
-        _ => false,
-    };
     let name = Data {
         bytes: format!("_dmarc.{domain}").into_bytes(),
         from: FROM_SENDER,
@@ -427,6 +440,28 @@ fn names(author: &str) -> Vec<String> {
         }
     }
     found
+}
+
+/// The last `keep` labels of `domain`, or the whole domain when it has no
+/// more than that.
+fn last_labels(domain: &str, keep: usize) -> String {
+    let total = labels(domain);
+    if keep >= total {
+        return domain.to_owned();
+    }
+    let mut dots = 0;
+    for (index, octet) in domain.bytes().enumerate() {
+        if octet != b'.' {
+            continue;
+        }
+        dots += 1;
+        if dots == total - keep
+            && let Some(rest) = domain.get(index + 1..)
+        {
+            return rest.to_owned();
+        }
+    }
+    domain.to_owned()
 }
 
 /// The number of labels of `name`.
