@@ -19,7 +19,7 @@ The result has no author domain, no policy tag and no alignment. Its reason list
 
 - more than one domain, in one From field or across several
 - more than one From field, even with one domain
-- a domain literal next to a readable domain
+- a domain literal next to a domain that isn't a literal
 - a domain with no lookup form
 - a From field that doesn't parse, including one over the `comment_depth`, `mailboxes` or `address_size` limit
 - a header section that reached `header_fields`, `header_field_size` or `header_section_size`, with the limit named

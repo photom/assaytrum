@@ -1,6 +1,6 @@
 //! The results of a signing.
 
-use crate::{HeaderFieldOut, Limit, SignerFailure, Signing, SigningOptions};
+use crate::{HeaderFieldOut, HeaderLimit, SignerFailure, Signing, SigningOptions};
 
 /// The results of a signing: one outcome for DKIM and one for DKIM2.
 ///
@@ -74,7 +74,7 @@ pub enum SignatureError {
         selector: Vec<u8>,
     },
     /// `signature.header_limit`: the header section reached a header limit.
-    HeaderLimit(Limit),
+    HeaderLimit(HeaderLimit),
     /// `signature.exploded_first_signature`: the `exploded` flag on a message
     /// with no DKIM2-Signature yet.
     ExplodedFirstSignature,

@@ -221,9 +221,9 @@ impl DocumentLimits {
     }
 }
 
-/// A limit of the header section splitter, which a DMARC threat names when the
-/// splitter stopped at it (SAF-002, DMC-002). Each variant is the [`Limit`] of the
-/// same name.
+/// A limit of the header section splitter, which DKIM, a DMARC threat and a
+/// stopped signing name when the splitter stopped at it (SAF-002). Each
+/// variant is the [`Limit`] of the same name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg(doc)]

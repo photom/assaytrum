@@ -149,7 +149,8 @@ pub struct FromThreat {
     pub several_domains: bool,
     /// The message has more than one From field.
     pub several_from_fields: bool,
-    /// A domain literal sits next to a readable domain.
+    /// A domain literal sits next to a domain that isn't a literal, with or
+    /// without a lookup form.
     pub domain_literal: bool,
     /// A domain has no lookup form (ADS-002).
     pub no_lookup_form: bool,

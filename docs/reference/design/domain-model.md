@@ -356,7 +356,7 @@ classDiagram
         +Option~Data~ explanation
     }
     class DkimResults {
-        +Option~Limit~ stopped
+        +Option~HeaderLimit~ stopped
     }
     class DkimResult {
         +Position position
