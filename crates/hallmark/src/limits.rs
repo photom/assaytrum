@@ -226,7 +226,6 @@ impl DocumentLimits {
 /// variant is the [`Limit`] of the same name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-#[cfg(doc)]
 pub enum HeaderLimit {
     /// `header_fields`: header fields and malformed lines in the header section.
     HeaderFields,
