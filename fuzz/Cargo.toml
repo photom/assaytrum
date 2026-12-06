@@ -59,3 +59,10 @@ path = "fuzz_targets/dmarc_uris.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "dmarc_record"
+path = "fuzz_targets/dmarc_record.rs"
+test = false
+doc = false
+bench = false

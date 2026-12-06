@@ -8,6 +8,7 @@ use core::ops::Range;
 
 use crate::base64::{self, Base64Error};
 use crate::crypto::rsa::{KeyData, KeyForm, PublicKey};
+use crate::dmarc::record::{self, Form};
 use crate::dmarc::uri;
 use crate::ip::{self, Grammar as IpGrammar};
 use crate::spf::record::{Mechanism, Record};
@@ -87,6 +88,58 @@ pub fn spf_record(input: &[u8]) -> bool {
         Ok(parsed) => record_ranges(&parsed, &record),
         Err(error) => SPF_START.len() <= error.at && error.at <= record.len(),
     }
+}
+
+/// The start of a DMARC record that hands the rest to the parser of its pieces.
+const DMARC_START: &[u8] = b"v=DMARC1;";
+
+/// Runs the DMARC record parser on `v=DMARC1;` followed by `input` (DMR-080, DMR-081). Returns
+/// whether each piece lies within the record in record order, after the start, with a name of
+/// letters before its value, a piece that is no tag not empty, and no white space at either end
+/// of a name or a value.
+pub fn dmarc_record(input: &[u8]) -> bool {
+    let record = [DMARC_START, input].concat();
+    let Ok(pieces) = record::pieces(&record) else {
+        return false;
+    };
+    let mut kept = true;
+    let mut end = DMARC_START.len();
+    for piece in pieces {
+        let start = match &piece.form {
+            Form::Tag { name } => {
+                kept &= match record.get(name.clone()) {
+                    Some(written) => !written.is_empty() && letters(written),
+                    None => false,
+                };
+                kept &= name.end <= piece.value.start;
+                name.start
+            }
+            Form::Malformed => {
+                kept &= !piece.value.is_empty();
+                piece.value.start
+            }
+        };
+        kept &= match record.get(piece.value.clone()) {
+            Some(value) => {
+                !matches!(value.first(), Some(b' ' | b'\t'))
+                    && !matches!(value.last(), Some(b' ' | b'\t'))
+            }
+            None => false,
+        };
+        kept &= end <= start;
+        end = piece.value.end;
+    }
+    kept
+}
+
+/// Whether `written` holds only ASCII letters.
+fn letters(written: &[u8]) -> bool {
+    for octet in written {
+        if !octet.is_ascii_alphabetic() {
+            return false;
+        }
+    }
+    true
 }
 
 /// Runs the parser of DMARC reporting URIs on `input` (DMR-082). Returns whether the entries lie
@@ -466,7 +519,8 @@ fn recipes(input: &[u8], limits: &Limits) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        dmarc_uris, ipv6_address, offset_in_line, pasted_records, rsa_key_data, spf_record, tags,
+        DMARC_START, dmarc_record, dmarc_uris, ipv6_address, offset_in_line, pasted_records,
+        rsa_key_data, spf_record, tags,
     };
     use crate::base64;
     use crate::crypto::rsa::KeyData;
@@ -617,6 +671,34 @@ mod tests {
         }
         input.truncate(length);
         input
+    }
+
+    /// SAF-001, SAF-003, REC-031 and PAR-002: the pieces of a DMARC record lie within it in
+    /// order, for chosen inputs and for inputs from the seeded generator of up to 64 KiB
+    /// (DMR-080, DMR-081).
+    #[test]
+    fn dmr_080_081_dmarc_records_stay_within_the_record() {
+        let cases: [&[u8]; 6] = [
+            b"",
+            b" p=reject; sp=none ;",
+            b";;;=;a=;=b;1x=y; junk",
+            b"rua=mailto:a@void.test, x; v=DMARC2",
+            b"\t\x00\xff=;p=\xc3\xa9",
+            b"     ",
+        ];
+        for input in cases {
+            assert!(dmarc_record(input));
+        }
+        let mut state: u64 = 0x444d_5230_3830;
+        for round in 0..200_usize {
+            let length = if round == 199 {
+                64 * 1024 - DMARC_START.len()
+            } else {
+                round % 40 * 9
+            };
+            let input = generated(&mut state, length);
+            assert!(dmarc_record(&input), "round {round}");
+        }
     }
 
     /// SAF-003 and REC-033: the entries of a list of reporting URIs lie within it, in order and

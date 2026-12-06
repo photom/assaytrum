@@ -5,13 +5,20 @@
 #[cfg(doc)]
 use crate::{CheckOptions, CheckResults, Data, Domain, Limit, Position, QuestionType};
 
-// The record parser reads the URIs in a later change, so only the tests and
-// the fuzz entry points use them for now.
+// The record parser reads the URIs, and the evaluation the record, in later
+// changes, so only the tests and the fuzz entry points use them for now.
 #[cfg_attr(
     not(any(test, feature = "fuzzing")),
-    expect(dead_code, reason = "the record parser comes later")
+    expect(dead_code, reason = "the evaluation comes later")
 )]
 pub(crate) mod uri;
+
+// The evaluation reads the record in a later change.
+#[cfg_attr(
+    not(any(test, feature = "fuzzing")),
+    expect(dead_code, reason = "the evaluation comes later")
+)]
+pub(crate) mod record;
 
 /// The result of DMARC for one author domain (DMC-002, DMC-006).
 ///
