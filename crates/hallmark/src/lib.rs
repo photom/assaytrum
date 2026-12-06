@@ -234,8 +234,8 @@ pub use dkim::{
 };
 #[cfg(doc)]
 pub use dmarc::{
-    Alignment, AlignmentMode, DmarcOutcome, DmarcReason, DmarcResult, NotApplied, PolicyTag,
-    PolicyTagName, PublishedPolicy, TestModeTag,
+    Alignment, AlignmentMode, DmarcOutcome, DmarcReason, DmarcResult, FromThreat, NotApplied,
+    PolicyTag, PolicyTagName, PublishedPolicy, TestModeTag,
 };
 pub use dns::{Answer, Question, QuestionId, QuestionType, Record};
 #[cfg(doc)]

@@ -84,7 +84,7 @@ pub enum DmarcOutcome {
     /// The From fields give no single readable domain, a denial of DMARC
     /// processing attack (RFC 9989 §11.5). hallmark evaluates no policy, and
     /// [`DmarcReason::Threat`] lists the cases
-    /// ([ADR 0074](https://github.com/photom/hallmark/blob/main/docs/adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md)).
+    /// ([ADR 0075](https://github.com/photom/hallmark/blob/main/docs/adr/0075-from-fields-that-dmarc-cant-read-as-one-domain-are-a-threat-result.md)).
     Threat,
     /// DMARC wasn't applied. [`DmarcReason::NotApplied`] says why
     /// (DMC-002).
@@ -126,8 +126,9 @@ pub enum DmarcReason {
         /// The verifying caller's description.
         description: Option<Vec<u8>>,
     },
-    /// The check reached a limit, such as `dns_questions`, for `Permerror`
-    /// (SAF-002).
+    /// A step of DMARC reached a limit, such as `dns_questions`, for
+    /// `Permerror` (SAF-002). A header limit gives [`DmarcReason::Threat`]
+    /// instead.
     Limit(Limit),
     /// The cases of a threat, for `Threat` (DMC-002, RFC 9989 §11.5).
     Threat(FromThreat),
@@ -136,8 +137,9 @@ pub enum DmarcReason {
 }
 
 /// The cases that make the From fields a threat (DMC-002, RFC 9989 §11.5,
-/// [ADR 0074](https://github.com/photom/hallmark/blob/main/docs/adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md)). hallmark builds it with at least one case
-/// that holds, and the verifying caller only reads it.
+/// [ADR 0075](https://github.com/photom/hallmark/blob/main/docs/adr/0075-from-fields-that-dmarc-cant-read-as-one-domain-are-a-threat-result.md)). hallmark builds it with at least one case
+/// that holds, where a `header_limit` counts as a case even when the splitter
+/// stopped before any From field, and the verifying caller only reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 #[cfg(doc)]
@@ -150,8 +152,12 @@ pub struct FromThreat {
     pub domain_literal: bool,
     /// A domain has no lookup form (ADS-002).
     pub no_lookup_form: bool,
-    /// A From field doesn't parse (FLD-055).
+    /// A From field doesn't parse (FLD-055), including one over the
+    /// `comment_depth`, `mailboxes` or `address_size` limit.
     pub from_unparsable: bool,
+    /// The header section reached this header limit, so a From field may lie
+    /// past it (SAF-002).
+    pub header_limit: Option<Limit>,
 }
 
 /// Why DMARC wasn't applied (DMC-002).
@@ -164,7 +170,7 @@ pub enum NotApplied {
     /// The From field holds a group with no mailbox (DMC-002, RFC 6854).
     NoMailbox,
     /// The one From field holds only domain literals (ADS-005,
-    /// [ADR 0074](https://github.com/photom/hallmark/blob/main/docs/adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md)).
+    /// [ADR 0075](https://github.com/photom/hallmark/blob/main/docs/adr/0075-from-fields-that-dmarc-cant-read-as-one-domain-are-a-threat-result.md)).
     DomainLiteral,
     /// More than one DMARC Policy Record remains at a name, in RFC 7489 mode
     /// (REC-030, RFC 7489 §6.6.3).

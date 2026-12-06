@@ -79,6 +79,7 @@ flowchart LR
 | THR-001 | Spoofing | A message claims a From domain it doesn't come from | DMARC aligns the author domain with the domains that SPF and DKIM authenticated | DMC-005 |
 | THR-002 | Spoofing | An upstream host adds Authentication-Results with the receiver's authserv-id | hallmark reports the fields that carry the verifying caller's authserv-id, and the verifying caller deletes them | AR-005 |
 | THR-003 | Spoofing | A domain that looks like another through U-labels | The conversion to A-labels maps nothing and enforces RFC 5891, and comparisons use the lookup form | ADS-002, ADS-003 |
+| THR-026 | Spoofing | From fields or a header section crafted so that DMARC finds no single author domain and stops, as RFC 9989 §11.5 describes: several domains or From fields, a field that doesn't parse, or padding up to a header limit | DMARC gives the outcome `threat`, which the verifying caller rejects as [Handle DMARC threats](../../how-to/handle-dmarc-threats.md) shows | DMC-002, SAF-002 |
 | THR-004 | Tampering | Content appended after signing, under a DKIM `l=` | The result reports how much of the body went unsigned, with a caution | DKV-006, DKV-010 |
 | THR-005 | Tampering | A From field added after signing | A caution when `h=` names From only as often as the message has From fields. hallmark's own signatures oversign | DKV-010, DKS-003 |
 | THR-006 | Tampering | A signed message replayed to other recipients | DKIM `x=`, the DKIM2 time window and the DKIM2 chain of custody | TIM-002, ADS-024 |

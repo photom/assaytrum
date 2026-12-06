@@ -662,11 +662,11 @@ An answer that several steps read sits under each of them (TRC-008). In RFC 9989
 |---|---|
 | Kind | `fact` |
 | Position | Child 1 of `dmarc` |
-| Parameters | `from_fields`: count, the From fields of the message; `unparsable`: list of counts, the From fields that don't parse, from 1 in the order of the header section, when there are any; `domains`: list of data, from the sender, the distinct domains that have a lookup form, in that form and in the order of the From fields. A domain with no lookup form is left out, and its `dmarc.mailbox` step records it as written with the outcome `invalid`; `case`: keyword, when the outcome is `none`: `no_from`, `no_mailbox` or `domain_literal`; `threats`: list of keywords, when the outcome is `threat`, each case the From fields show: `several_domains`, `several_from_fields`, `domain_literal`, `no_lookup_form` and `from_unparsable` |
+| Parameters | `from_fields`: count, the From fields of the message, or after a header limit those that the splitter read before it stopped; `unparsable`: list of counts, the From fields that don't parse, from 1 in the order of the header section, when there are any; `domains`: list of data, from the sender, the distinct domains that have a lookup form, in that form and in the order of the From fields. Domains that differ only in ASCII case count as one, written as the first mailbox writes it. A domain with no lookup form is left out, and its `dmarc.mailbox` step records it as written with the outcome `invalid`; `case`: keyword, when the outcome is `none`: `no_from`, `no_mailbox` or `domain_literal`; `threats`: list of keywords, when the outcome is `threat`, each case the From fields show: `several_domains`, `several_from_fields`, `domain_literal`, `no_lookup_form`, `from_unparsable` and `header_limit`; `limit`: keyword, when `threats` holds `header_limit`, the header limit that stopped the splitter, as `header.section` names it |
 | Outcomes | `one`; `threat`, for From fields that give no single readable domain; `none` |
 | Cites | `RFC 9989 §5.3.1`, `RFC 7489 §6.6.1`, and `RFC 9989 §11.5` for `threat` |
 | English | "{from_fields} From fields give the domains {domains}: {outcome}." |
-| Requirement | DMC-002, ADS-012, [ADR 0074](../adr/0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) |
+| Requirement | DMC-002, ADS-012, SAF-002, [ADR 0075](../adr/0075-from-fields-that-dmarc-cant-read-as-one-domain-are-a-threat-result.md) |
 
 ### `dmarc.mailbox`
 
