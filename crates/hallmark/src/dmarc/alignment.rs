@@ -333,7 +333,7 @@ mod tests {
     use super::{Alignment, Identifier, Kind, Outcome, Status};
     use crate::dmarc::discovery::Failure;
     use crate::dmarc::discovery::organizational::OrgDomain;
-    use crate::dmarc::discovery::rfc7489::SuffixLookup;
+    use crate::dmarc::discovery::rfc7489::{SuffixLookup, Unavailable};
     use crate::dmarc::record::{Mode, parse};
     use crate::dns::codes::Lookup;
     use crate::dns::{Answer, Record};
@@ -524,10 +524,11 @@ mod tests {
         assert!(found.txt.is_empty());
         let none = SuffixAnswer::Unavailable(None);
         let found = run(vec![dkim("void.test", 1, false)], older, None, &none);
-        assert_eq!(
-            found.outcome,
-            Outcome::Unknown(OrgDomain::SuffixUnavailable)
-        );
+        let unknown = OrgDomain::SuffixUnavailable {
+            domain: "mail.void.test".to_owned(),
+            unavailable: Unavailable::Silent,
+        };
+        assert_eq!(found.outcome, Outcome::Unknown(unknown));
         assert_eq!(found.suffixes, ["mail.void.test", "void.test"]);
         assert!(found.txt.is_empty());
     }

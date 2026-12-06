@@ -12,7 +12,7 @@
 //! names its domain. With no record, the domain is its own organizational
 //! domain. The step holds a `dmarc.query` for each name asked from child 2.
 
-use super::rfc7489::{Suffix, SuffixLookup, record_suffix, suffix_of};
+use super::rfc7489::{Suffix, SuffixLookup, Unavailable, record_suffix, suffix_of};
 use super::{
     Asked, FROM_SENDER, Failure, Query, RFC_9989_CITES, dmarc_records, failure, labels,
     last_labels, names, record_query, remember,
@@ -34,9 +34,13 @@ pub(crate) enum OrgDomain {
     /// The TXT question at this name failed, so the organizational domain is
     /// unknown.
     Unknown { name: String, cause: Failure },
-    /// In RFC 7489 mode, the verifying caller had no public suffix, so the
-    /// organizational domain is unknown (DMC-011).
-    SuffixUnavailable,
+    /// In RFC 7489 mode, the verifying caller had no public suffix for this
+    /// domain, and said so this way, so the organizational domain is unknown
+    /// (DMC-011).
+    SuffixUnavailable {
+        domain: String,
+        unavailable: Unavailable,
+    },
 }
 
 /// A tree walk for the organizational domain of one domain.
@@ -132,7 +136,7 @@ impl OrgWalk {
         match ended {
             OrgDomain::Unknown { .. } => self.queries.len().checked_sub(1),
             // Only RFC 7489 mode, which asks for a suffix, ends so.
-            OrgDomain::SuffixUnavailable => None,
+            OrgDomain::SuffixUnavailable { .. } => None,
             OrgDomain::Found(_) => match self.found.last() {
                 Some((place, _, _)) => Some(*place),
                 None => None,
@@ -195,7 +199,10 @@ impl SuffixOrg {
     pub(crate) fn org_domain(&self) -> OrgDomain {
         match &self.suffix {
             Suffix::Known { domain, .. } => OrgDomain::Found(domain.clone()),
-            Suffix::Unavailable(_) => OrgDomain::SuffixUnavailable,
+            Suffix::Unavailable(unavailable) => OrgDomain::SuffixUnavailable {
+                domain: self.domain.clone(),
+                unavailable: unavailable.clone(),
+            },
         }
     }
 
@@ -228,7 +235,7 @@ fn record_org_domain(
             params.push(("organizational", sender_data(organizational)));
             "found"
         }
-        OrgDomain::Unknown { .. } | OrgDomain::SuffixUnavailable => "unknown",
+        OrgDomain::Unknown { .. } | OrgDomain::SuffixUnavailable { .. } => "unknown",
     };
     let cite = [cite];
     let code = &DmarcCode::OrgDomain;
@@ -247,7 +254,7 @@ pub(crate) fn sender_data(text: &str) -> Value {
 mod tests {
     use super::{OrgDomain, OrgWalk, SuffixOrg};
     use crate::dmarc::discovery::Failure;
-    use crate::dmarc::discovery::rfc7489::SuffixLookup;
+    use crate::dmarc::discovery::rfc7489::{SuffixLookup, Unavailable};
     use crate::dns::codes::Lookup;
     use crate::dns::{Answer, Record};
     use crate::trace::recorder::Recorder;
@@ -455,7 +462,15 @@ mod tests {
         assert!(at(&events, &[]).contains(expected), "{events:?}");
         let answer = SuffixAnswer::Unavailable(Some(b"no list".to_vec()));
         let (org, events) = suffix_org("mail.void.test", &answer);
-        assert_eq!(org, OrgDomain::SuffixUnavailable);
+        let domain = "mail.void.test".to_owned();
+        let unavailable = Unavailable::Described(b"no list".to_vec());
+        assert_eq!(
+            org,
+            OrgDomain::SuffixUnavailable {
+                domain,
+                unavailable
+            }
+        );
         assert!(at(&events, &[]).contains(r#""outcome":"unknown""#));
         let suffix = at(&events, &[1]);
         assert!(suffix.contains(r#""outcome":"unavailable""#), "{suffix}");

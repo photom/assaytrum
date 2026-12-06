@@ -122,6 +122,10 @@ pub enum DmarcReason {
         name: Vec<u8>,
         /// The resolver's description.
         description: Option<Vec<u8>>,
+        /// The limit the answer went over, such as `answer_size`, when a
+        /// limit made it a temporary failure rather than the resolver
+        /// (SAF-004).
+        limit: Option<Limit>,
     },
     /// The verifying caller has no public suffix for `domain`, and the result
     /// depends on its organizational domain, for `Temperror` (DMC-011).
@@ -130,6 +134,9 @@ pub enum DmarcReason {
         domain: Domain,
         /// The verifying caller's description.
         description: Option<Vec<u8>>,
+        /// The limit the description went over, such as `answer_size`, which
+        /// left it out (SAF-004).
+        limit: Option<Limit>,
     },
     /// A step of DMARC reached a limit, such as `dns_questions`, for
     /// `Permerror` (SAF-002). A header limit gives [`DmarcReason::Threat`]
@@ -189,6 +196,7 @@ pub enum NotApplied {
 
 /// The policy tag that applied (DMC-006, REC-032).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 #[cfg(doc)]
 pub enum PolicyTag {
     /// The tag that applied, with its value as published (DMC-006).
@@ -201,6 +209,10 @@ pub enum PolicyTag {
     /// The question about the author domain failed, so the tag couldn't be
     /// determined (REC-032).
     Undetermined,
+    /// `p` is missing or invalid, or `sp` or `np` is invalid, and `rua` holds
+    /// a valid URI, so the policy is `none` (RFC 9989 §4.10.1, REC-032,
+    /// [ADR 0023](https://github.com/photom/hallmark/blob/main/docs/adr/0023-dmarc-follows-rfc-9989-section-4-10-1-for-invalid-policy-tags-and-section-4-7-for-nonexistent-subdomains.md)).
+    InvalidTag,
     /// No DMARC Policy Record applied, as for `None` and `NotApplied`
     /// (DMC-006).
     NoPolicy,
@@ -210,11 +222,11 @@ pub enum PolicyTag {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg(doc)]
 pub enum PolicyTagName {
-    /// `p`.
+    /// `p` (REC-032).
     P,
-    /// `sp`.
+    /// `sp` (REC-032).
     Sp,
-    /// `np`, in RFC 9989 mode.
+    /// `np`, in RFC 9989 mode (REC-032).
     Np,
 }
 
@@ -235,9 +247,9 @@ pub struct PublishedPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg(doc)]
 pub enum TestModeTag {
-    /// `t=y`, in RFC 9989 mode.
+    /// `t=y`, in RFC 9989 mode (DMC-007).
     T,
-    /// `pct=0`, in RFC 7489 mode.
+    /// `pct=0`, in RFC 7489 mode (DMC-007).
     Pct,
 }
 
@@ -253,15 +265,31 @@ pub struct Alignment {
     /// The mode from `aspf` or `adkim` (DMC-005).
     pub mode: AlignmentMode,
     /// Whether the domain aligned with the author domain (DMC-005).
-    pub aligned: bool,
+    pub status: AlignmentStatus,
+}
+
+/// Whether an identifier aligned with the author domain (DMC-005).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[cfg(doc)]
+pub enum AlignmentStatus {
+    /// The domain aligned (DMC-005).
+    Aligned,
+    /// The domain didn't align (DMC-005).
+    NotAligned,
+    /// The organizational domain that relaxed alignment needed is unknown:
+    /// its TXT question failed, or the verifying caller had no public suffix
+    /// (RFC 9989 §4.10.2, RFC 7489 §3.2, DMC-011). The result is `temperror`
+    /// (RFC 9989 §5.3.6).
+    Unknown,
 }
 
 /// The alignment mode, from `aspf` or `adkim`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg(doc)]
 pub enum AlignmentMode {
-    /// Relaxed.
+    /// Relaxed (DMC-005).
     Relaxed,
-    /// Strict.
+    /// Strict (DMC-005).
     Strict,
 }
