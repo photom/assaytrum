@@ -1,6 +1,6 @@
 # ADR 0076: DMARC asks whether the author domain exists when `np` can change the policy, and needs the answer only when the result rests on it
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-07
 - Supersedes: [ADR 0050](0050-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-for-a-message-that-fails.md)
 - Affects: DMARC policy discovery in RFC 9989 mode, the check's DNS questions, the DMARC result, the trace, and snapshots

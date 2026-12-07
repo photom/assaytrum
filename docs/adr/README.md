@@ -53,7 +53,7 @@ Decisions that shape hallmark's design and specification, with their context and
 | [0047](0047-one-check-type-runs-any-set-of-checks-and-shares-their-dns-answers.md) | One check type runs any set of checks and shares their DNS answers | Superseded by ADR 0062 |
 | [0048](0048-the-resolver-the-suffix-source-and-the-signer-return-futures-that-are-send.md) | The resolver, the suffix source and the signer return futures that are `Send` | Accepted |
 | [0049](0049-hallmark-depends-on-cryptography-crates-zeroize-and-thiserror-and-writes-everything-else-itself.md) | hallmark depends on cryptography crates, `zeroize` and `thiserror`, and writes everything else itself | Accepted |
-| [0050](0050-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-for-a-message-that-fails.md) | DMARC asks whether the author domain exists when `np` can change the policy, and needs the answer only for a message that fails | Accepted |
+| [0050](0050-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-for-a-message-that-fails.md) | DMARC asks whether the author domain exists when `np` can change the policy, and needs the answer only for a message that fails | Superseded by ADR 0076 |
 | [0051](0051-a-bare-cr-or-lf-in-the-header-section-is-an-octet-of-the-line-that-holds-it.md) | A bare CR or LF in the header section is an octet of the line that holds it | Accepted |
 | [0052](0052-the-api-reference-is-rustdoc-published-on-github-pages.md) | The API reference is rustdoc, published on GitHub Pages | Accepted |
 | [0053](0053-the-tests-run-on-rocky-linux-9-and-debian-13.md) | The tests run on Rocky Linux 9 and Debian 13 | Accepted |
@@ -79,7 +79,7 @@ Decisions that shape hallmark's design and specification, with their context and
 | [0073](0073-a-dmarc-record-may-start-with-white-space-and-a-piece-that-is-no-tag-is-skipped.md) | A DMARC record may start with white space, and a piece that is no tag is skipped | Accepted |
 | [0074](0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) | A From field that gives DMARC no single readable domain is a threat result | Superseded by ADR 0075 |
 | [0075](0075-from-fields-that-dmarc-cant-read-as-one-domain-are-a-threat-result.md) | From fields that DMARC can't read as one domain are a threat result | Accepted |
-| [0076](0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md) | DMARC asks whether the author domain exists when `np` can change the policy, and needs the answer only when the result rests on it | Proposed |
+| [0076](0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md) | DMARC asks whether the author domain exists when `np` can change the policy, and needs the answer only when the result rests on it | Accepted |
 | [0077](0077-the-caller-answers-public-suffix-questions-in-rfc-7489-mode-and-relaxed-alignment-asks-only-about-identifiers-that-can-align.md) | The caller answers public suffix questions in RFC 7489 mode, and relaxed alignment asks only about identifiers that can align | Proposed |
 
 Conventions:
