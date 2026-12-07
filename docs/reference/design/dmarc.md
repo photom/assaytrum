@@ -135,6 +135,7 @@ flowchart TD
 | A missing or invalid policy tag follows RFC 9989 §4.10.1: `none` if `rua` holds a valid URI, with the policy tag `InvalidTag`, otherwise not applied | REC-032, REC-033, ADR 0023 |
 | The A question goes out only when `np` can change the policy, as soon as the record is found | REC-032, [ADR 0076](../../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md) |
 | When the A question fails and an organizational domain that relaxed alignment needed is unknown, hallmark can't tell whether the message fails, so the result doesn't rest on the A answer. The result is `temperror` with alignment's reason, and the policy tag is undetermined | RFC 9989 §5.3.6, [ADR 0076](../../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md) |
+| When DMARC isn't applied under RFC 9989 §4.10.1, the result lists the policy tags as published, and has no test mode and no alignment | REC-032, DMC-006, DMC-007 |
 | Test mode comes from `t=y`, or from `pct=0` in RFC 7489 mode. hallmark samples nothing | DMC-007, [ADR 0020](../../adr/0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md) |
 | hallmark computes no other policy. The verifying caller decides what to do with the message | DMC-006, GEN-006 |
 

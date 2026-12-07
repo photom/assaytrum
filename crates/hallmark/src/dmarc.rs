@@ -230,17 +230,19 @@ pub enum PolicyTagName {
     Np,
 }
 
-/// Each policy tag of the record, as published (REC-032).
+/// Each policy tag of the record, as published (REC-032). A tag holds every
+/// copy in the order of the record: none when the tag is absent, and several
+/// when it repeats, since no copy of a repeated tag wins (ADR 0024).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PublishedPolicy {
-    /// The value of `p`, or `None` when absent.
+    /// Each value of `p`.
     #[expect(clippy::min_ident_chars, reason = "the tag's name")]
-    pub p: Option<Data>,
-    /// The value of `sp`, or `None` when absent.
-    pub sp: Option<Data>,
-    /// The value of `np`, or `None` when absent.
-    pub np: Option<Data>,
+    pub p: Vec<Data>,
+    /// Each value of `sp`.
+    pub sp: Vec<Data>,
+    /// Each value of `np`.
+    pub np: Vec<Data>,
 }
 
 /// The tag that set test mode (DMC-007).

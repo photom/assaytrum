@@ -670,6 +670,25 @@ pub(super) fn valid_value<'a>(text: &'a [u8], record: &Record, name: &[u8]) -> O
     None
 }
 
+/// The values of the tag `name` of `record` as published, read from `text`: every copy, valid
+/// or not, in the order of the record, when the mode reads it (REC-032, ADR 0024).
+pub(super) fn published_values<'a>(text: &'a [u8], record: &Record, name: &[u8]) -> Vec<&'a [u8]> {
+    let mut values = Vec::new();
+    for read in &record.pieces {
+        if let Read::Tag {
+            name: range,
+            value,
+            outcome: Outcome::Valid | Outcome::Invalid | Outcome::Repeated,
+        } = read
+            && text.get(range.clone()) == Some(name)
+            && let Some(written) = text.get(value.clone())
+        {
+            values.push(written);
+        }
+    }
+    values
+}
+
 /// The value of a valid `pct` other than 0 and 100, which reads as if `pct`
 /// were absent, since hallmark supports only 0 and 100 (DMC-007). Only RFC
 /// 7489 mode reads `pct`, so in RFC 9989 mode it's never valid.

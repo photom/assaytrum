@@ -1,17 +1,19 @@
 //! The DMARC result that the evaluation gives, and its steps: `dmarc` at the slot and
 //! `dmarc.result` at child 2 (DMC-002, DMC-006, GEN-004).
 
+use super::alignment::{Alignment, Outcome};
 use super::author::{Found, Missing, Threats};
 use super::codes::{DmarcCode, step};
 use super::discovery::organizational::sender_data;
 use super::discovery::rfc7489::Unavailable;
 use super::discovery::{Discovered, Failure};
-use super::record::Mode;
+use super::policy::{Aligned, Decision, Existence, Pending, TagName};
+use super::record::{Mode, Record, TestMode, published_values, valid_value};
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
 use crate::{
-    DmarcOutcome, DmarcReason, DmarcResult, Domain, EventKind, FromThreat, NotApplied, PolicyTag,
-    Position, PublishedPolicy, QuestionType, Value,
+    Data, DmarcOutcome, DmarcReason, DmarcResult, Domain, EventKind, FromThreat, NotApplied,
+    Parties, PolicyTag, PolicyTagName, Position, PublishedPolicy, QuestionType, TestModeTag, Value,
 };
 
 /// The result for From fields that give no author domain: a threat, or DMARC not applied,
@@ -59,6 +61,172 @@ pub(crate) fn from_discovery(
         }
     };
     Some(unevaluated(Some(author.clone()), outcome, reason, position))
+}
+
+/// What the evaluation knows once a record applies to the author domain.
+pub(crate) struct Applied<'a> {
+    /// The author domain.
+    pub(crate) author: &'a Domain,
+    /// The record's text, as published.
+    pub(crate) text: &'a [u8],
+    /// The record that applies.
+    pub(crate) record: &'a Record,
+    /// What the policy tags decided, with the existence answer when they needed it.
+    pub(crate) policy: Settled,
+    /// The alignment of the authenticated identifiers.
+    pub(crate) alignment: &'a Alignment,
+}
+
+/// The policy tags, settled: decided without the existence question, or waiting for it with
+/// its answer now come (REC-032).
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Settled {
+    /// The policy needed no existence question.
+    Decided(Decision),
+    /// The policy waited for the existence question, and this is its answer.
+    Answered(Pending, ExistenceAnswer),
+}
+
+/// The answer to the question whether the author domain exists (REC-032).
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum ExistenceAnswer {
+    /// Records, or none of that type.
+    Exists,
+    /// The name doesn't exist.
+    Absent,
+    /// The question failed.
+    Failed,
+}
+
+/// The result once a record applies, at `position`: `pass`, `fail`, `temperror`, or not
+/// applied for a missing or invalid policy tag with no valid `rua` (RFC 9989 §5.3.5, §5.3.6,
+/// REC-032). `None` while alignment waits for an organizational domain. `None` too, for now,
+/// where the result would be `temperror`: a failed existence question with no aligned pass, or
+/// an organizational domain that stays unknown.
+pub(crate) fn evaluated(applied: &Applied<'_>, position: &Position) -> Option<DmarcResult> {
+    if let Settled::Decided(Decision::NotApplied) = applied.policy {
+        // DMARC doesn't apply (RFC 9989 §4.10.1), so alignment and test mode don't count.
+        let reason = DmarcReason::NotApplied(NotApplied::NoValidPolicy);
+        let mut result = unevaluated(
+            Some(applied.author.clone()),
+            DmarcOutcome::NotApplied,
+            reason,
+            position,
+        );
+        result.published = published_policy(applied);
+        return Some(result);
+    }
+    let outcome = applied.alignment.outcome()?;
+    let alignments = applied.alignment.checked()?;
+    let decision = match applied.policy {
+        Settled::Decided(decision) => decision,
+        Settled::Answered(pending, answer) => pending.decide(answer.kind(), aligned(&outcome)),
+    };
+    let (outcome, reason, rests_on_testing_keys) = match (decision, outcome) {
+        (
+            _,
+            Outcome::AlignedPass {
+                first,
+                testing_only,
+            },
+        ) => {
+            let identifier = applied.alignment.identifier(first)?.result.clone();
+            let reason = DmarcReason::AlignedPass { identifier };
+            (DmarcOutcome::Pass, reason, testing_only)
+        }
+        (Decision::Temperror, Outcome::NoAlignedPass) | (_, Outcome::Unknown(_)) => return None,
+        (_, Outcome::NoAlignedPass) => (DmarcOutcome::Fail, DmarcReason::NoAlignedPass, false),
+    };
+    let test_mode = match applied.record.test_mode {
+        Some(TestMode::T) => Some(TestModeTag::T),
+        Some(TestMode::Pct) => Some(TestModeTag::Pct),
+        None => None,
+    };
+    Some(DmarcResult {
+        author_domain: Some(applied.author.clone()),
+        outcome,
+        reason,
+        policy_tag: policy_tag(applied, decision),
+        published: published_policy(applied),
+        test_mode,
+        rests_on_testing_keys,
+        alignments,
+        position: position.clone(),
+    })
+}
+
+impl ExistenceAnswer {
+    /// The answer, as the policy needs it.
+    fn kind(&self) -> Existence {
+        match self {
+            ExistenceAnswer::Exists => Existence::Exists,
+            ExistenceAnswer::Absent => Existence::Absent,
+            ExistenceAnswer::Failed => Existence::Failed,
+        }
+    }
+}
+
+/// What alignment gave, as far as the policy needs it (ADR 0076).
+fn aligned(outcome: &Outcome) -> Aligned {
+    match outcome {
+        Outcome::AlignedPass { .. } => Aligned::Pass,
+        Outcome::NoAlignedPass => Aligned::NoPass,
+        Outcome::Unknown(_) => Aligned::Unknown,
+    }
+}
+
+/// Every policy tag of the record, as published (REC-032).
+fn published_policy(applied: &Applied<'_>) -> PublishedPolicy {
+    PublishedPolicy {
+        p: published(applied, b"p"),
+        sp: published(applied, b"sp"),
+        np: published(applied, b"np"),
+    }
+}
+
+/// The policy tag that applied, with its value as published (DMC-006, REC-032).
+fn policy_tag(applied: &Applied<'_>, decision: Decision) -> PolicyTag {
+    match decision {
+        Decision::Applied { tag: Some(tag), .. } => {
+            let (name, text): (_, &[u8]) = match tag {
+                TagName::P => (PolicyTagName::P, b"p"),
+                TagName::Sp => (PolicyTagName::Sp, b"sp"),
+                TagName::Np => (PolicyTagName::Np, b"np"),
+            };
+            match valid_value(applied.text, applied.record, text) {
+                Some(value) => PolicyTag::Applied {
+                    tag: name,
+                    value: dns_data(value),
+                },
+                None => PolicyTag::NoPolicy,
+            }
+        }
+        Decision::Applied { tag: None, .. } => PolicyTag::InvalidTag,
+        Decision::Undetermined { .. } | Decision::Temperror => PolicyTag::Undetermined,
+        Decision::NotApplied => PolicyTag::NoPolicy,
+    }
+}
+
+/// The value of the policy tag `name` as published, if the record has it.
+fn published(applied: &Applied<'_>, name: &[u8]) -> Vec<Data> {
+    let mut values = Vec::new();
+    for value in published_values(applied.text, applied.record, name) {
+        values.push(dns_data(value));
+    }
+    values
+}
+
+/// `bytes`, as a DNS publisher wrote them.
+fn dns_data(bytes: &[u8]) -> Data {
+    let from = Parties {
+        caller: false,
+        dns: true,
+        sender: false,
+    };
+    Data {
+        bytes: bytes.to_vec(),
+        from,
+    }
 }
 
 /// The reason for a question of `record_type` at `name` that failed with `cause` (GEN-005).
@@ -113,6 +281,13 @@ pub(crate) fn record_result(recorder: &mut Recorder, mode: Mode, result: &DmarcR
     }
     let reason = Value::Keyword(reason_keyword(&result.reason).to_owned());
     params.push(("reason", reason));
+    if let DmarcReason::AlignedPass { identifier } = &result.reason {
+        params.push(("identifier", Value::Position(identifier.clone())));
+    }
+    if result.outcome == DmarcOutcome::Pass {
+        let testing = Value::Boolean(result.rests_on_testing_keys);
+        params.push(("testing_keys", testing));
+    }
     let cites: &[&str] = match result.outcome {
         DmarcOutcome::Temperror => &[RFC_9989, RFC_7489, "RFC 9989 §5.3.6"],
         DmarcOutcome::Threat => &[RFC_9989, RFC_7489, "RFC 9989 §11.5"],
@@ -163,9 +338,9 @@ fn unevaluated(
         reason,
         policy_tag: PolicyTag::NoPolicy,
         published: PublishedPolicy {
-            p: None,
-            sp: None,
-            np: None,
+            p: Vec::new(),
+            sp: Vec::new(),
+            np: Vec::new(),
         },
         test_mode: None,
         rests_on_testing_keys: false,
@@ -221,15 +396,24 @@ fn reason_keyword(reason: &DmarcReason) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{from_author, from_discovery, record_result};
+    use super::{
+        Applied, ExistenceAnswer, Settled, dns_data, evaluated, from_author, from_discovery,
+        record_result,
+    };
     use crate::address::header::ListLimits;
+    use crate::dmarc::alignment::{Alignment, Identifier, Kind};
     use crate::dmarc::author::Author;
     use crate::dmarc::discovery::FROM_SENDER;
     use crate::dmarc::discovery::rfc7489::Unavailable;
     use crate::dmarc::discovery::{Discovered, Failure};
+    use crate::dmarc::policy::{Existence, Prepared, prepare};
     use crate::dmarc::record::Mode;
+    use crate::dmarc::record::parse;
+    use crate::dns::Answer;
+    use crate::dns::codes::Lookup;
     use crate::trace::recorder::Recorder;
     use crate::trace::split_records;
+    use crate::{AlignmentMode, AlignmentStatus, PolicyTag, PolicyTagName, TestModeTag};
     use crate::{
         Data, DmarcOutcome, DmarcReason, DmarcResult, Domain, FromThreat, Level, Limit, NotApplied,
         Position, QuestionType,
@@ -386,5 +570,161 @@ mod tests {
             limit: Some(Limit::AnswerSize),
         };
         assert_eq!(limited.reason, reason);
+    }
+
+    /// What a record gives once it applies to `author`, for `identifiers` that pass: the record
+    /// `text` in `mode`, found at the author domain when `at_author`, and how the A question at
+    /// the author domain ended when the policy waits for it.
+    fn applied(
+        author: &str,
+        (text, mode, at_author): (&str, Mode, bool),
+        identifiers: Vec<Identifier>,
+        existence: Option<Existence>,
+    ) -> DmarcResult {
+        let record = parse(text.as_bytes(), mode).unwrap();
+        let mut alignment = Alignment::start(author, identifiers, &record, mode);
+        let recorder = Recorder::new(Level::Full, None, 1 << 20);
+        loop {
+            let names = alignment.questions();
+            if names.is_empty() {
+                break;
+            }
+            for name in names {
+                let failure = Answer::TemporaryFailure(None);
+                alignment.answer(&name, &Lookup::Answer(&failure), &recorder);
+            }
+        }
+        let answer = match existence {
+            Some(Existence::Exists) => ExistenceAnswer::Exists,
+            Some(Existence::Absent) => ExistenceAnswer::Absent,
+            Some(Existence::Failed) => ExistenceAnswer::Failed,
+            None => ExistenceAnswer::Exists,
+        };
+        let policy = match prepare(&record, at_author, mode) {
+            Prepared::Decided(decision) => Settled::Decided(decision),
+            Prepared::Pending(pending) => Settled::Answered(pending, answer),
+        };
+        let domain = Domain {
+            written: Data {
+                bytes: author.as_bytes().to_vec(),
+                from: FROM_SENDER,
+            },
+            lookup: Some(author.to_owned()),
+        };
+        let parts = Applied {
+            author: &domain,
+            text: text.as_bytes(),
+            record: &record,
+            policy,
+            alignment: &alignment,
+        };
+        evaluated(&parts, &position()).unwrap()
+    }
+
+    /// A DKIM identifier at `[3,place]`, from a key with `t=y` when `testing`.
+    fn dkim(domain: &str, place: u64, testing: bool) -> Identifier {
+        Identifier {
+            kind: Kind::Dkim { testing },
+            domain: domain.to_owned(),
+            written: Data {
+                bytes: domain.as_bytes().to_vec(),
+                from: FROM_SENDER,
+            },
+            result: Position {
+                path: vec![3, place],
+            },
+        }
+    }
+
+    /// RFC 9989 §5.3.5, DMC-005 to DMC-008, REC-032: a record that applies gives `pass` with the
+    /// first aligned identifier, `fail` when none aligned, the policy tag with its published
+    /// value, every policy tag as published, test mode, and each identifier with its status
+    /// (the result part of STEP-130, POL-001 and POL-023).
+    #[test]
+    fn step_130_pol_001_pass_and_fail() {
+        let bis = ("v=DMARC1; p=reject; sp=quarantine", Mode::Rfc9989, true);
+        let pass = applied("void.test", bis, vec![dkim("void.test", 1, false)], None);
+        let identifier = Position { path: vec![3, 1] };
+        assert_eq!(pass.outcome, DmarcOutcome::Pass);
+        assert_eq!(pass.reason, DmarcReason::AlignedPass { identifier });
+        let reject = PolicyTag::Applied {
+            tag: PolicyTagName::P,
+            value: dns_data(b"reject"),
+        };
+        assert_eq!(pass.policy_tag, reject);
+        assert_eq!(pass.published.sp, [dns_data(b"quarantine")]);
+        assert!(pass.published.np.is_empty() && pass.test_mode.is_none());
+        assert_eq!(pass.alignments[0].status, AlignmentStatus::Aligned);
+        assert_eq!(pass.alignments[0].mode, AlignmentMode::Relaxed);
+        let trace = events(&pass, Mode::Rfc9989);
+        let expected = r#""outcome":"pass","params":{"domain":{"text":"void.test","from":["sender"]},"reason":"aligned_pass","identifier":[3,1],"testing_keys":false}"#;
+        assert!(trace[0].contains(expected), "{trace:?}");
+        let testing = applied("void.test", bis, vec![dkim("void.test", 1, true)], None);
+        assert!(testing.rests_on_testing_keys);
+        let strict = ("v=DMARC1; p=reject; adkim=s; t=y", Mode::Rfc9989, true);
+        let fail = applied(
+            "void.test",
+            strict,
+            vec![dkim("mail.void.test", 1, false)],
+            None,
+        );
+        assert_eq!(
+            (fail.outcome, &fail.reason),
+            (DmarcOutcome::Fail, &DmarcReason::NoAlignedPass)
+        );
+        assert_eq!(fail.alignments[0].status, AlignmentStatus::NotAligned);
+        assert_eq!(fail.alignments[0].mode, AlignmentMode::Strict);
+        assert_eq!(fail.test_mode, Some(TestModeTag::T));
+        assert!(events(&fail, Mode::Rfc9989)[0].contains(r#""reason":"no_aligned_pass"}"#));
+    }
+
+    /// RFC 9989 §4.10.1, §5.3.5, REC-032, ADR 0023, ADR 0024, ADR 0076: an invalid policy tag
+    /// gives the policy `none` with a valid `rua`, so the result `fail` names the tag
+    /// `InvalidTag`, and leaves DMARC not applied without one, with the tags as published but no
+    /// test mode and no alignment; a repeated tag lists every copy; a failed A question gives
+    /// `pass` with the tag undetermined after an aligned pass (the result part of STEP-141,
+    /// STEP-143, DMR-015, DMR-030, DMR-033, DMR-046 and DMR-106).
+    #[test]
+    fn step_141_143_dmr_015_030_106_invalid_tags_and_not_applied() {
+        let invalid = (
+            "v=DMARC1; p=reject; sp=bogus; rua=mailto:dmarc@void.test",
+            Mode::Rfc9989,
+            true,
+        );
+        let none = applied("void.test", invalid, vec![], None);
+        assert_eq!(
+            (none.outcome, none.policy_tag.clone()),
+            (DmarcOutcome::Fail, PolicyTag::InvalidTag)
+        );
+        assert_eq!(none.published.p, [dns_data(b"reject")]);
+        assert_eq!(none.published.sp, [dns_data(b"bogus")]);
+        let twice = (
+            "v=DMARC1; p=reject; p=none; rua=mailto:dmarc@void.test",
+            Mode::Rfc9989,
+            true,
+        );
+        let repeated = applied("void.test", twice, vec![], None);
+        assert_eq!(
+            repeated.published.p,
+            [dns_data(b"reject"), dns_data(b"none")]
+        );
+        let bare = applied("void.test", ("v=DMARC1", Mode::Rfc9989, true), vec![], None);
+        let reason = DmarcReason::NotApplied(NotApplied::NoValidPolicy);
+        assert_eq!(
+            (bare.outcome, &bare.reason),
+            (DmarcOutcome::NotApplied, &reason)
+        );
+        assert_eq!(bare.policy_tag, PolicyTag::NoPolicy);
+        let bogus = ("v=DMARC1; p=bogus; t=y", Mode::Rfc9989, true);
+        let signed = vec![dkim("void.test", 1, false)];
+        let ignored = applied("void.test", bogus, signed, None);
+        assert_eq!(ignored.outcome, DmarcOutcome::NotApplied);
+        assert_eq!(ignored.published.p, [dns_data(b"bogus")]);
+        assert_eq!((ignored.test_mode, ignored.alignments.len()), (None, 0));
+        let np = ("v=DMARC1; p=reject; np=reject", Mode::Rfc9989, false);
+        let aligned = vec![dkim("sub.void.test", 1, false)];
+        let undetermined = applied("sub.void.test", np, aligned, Some(Existence::Failed));
+        assert_eq!(undetermined.outcome, DmarcOutcome::Pass);
+        assert_eq!(undetermined.policy_tag, PolicyTag::Undetermined);
     }
 }
