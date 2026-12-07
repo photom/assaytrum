@@ -110,7 +110,28 @@ A signature from a key with `t=y` counts like any other, and the result says whe
 | Strict, `aspf=s` or `adkim=s` | Its domain equals the author domain, in lookup form without regard to case | DMC-005, ADS-003 |
 | Relaxed, the default | Its organizational domain equals the author domain's | DMC-005, RFC 9989 §4.10.2, RFC 7489 §3.1 |
 
-In RFC 7489 mode, the check asks a public suffix question for each domain it compares. Each alignment step names the identifier's result by its position, so a verifying caller that ran the checks one at a time can match them (DMC-005). An SPF failure next to an aligned DKIM pass adds the hint of DMC-009.
+An organizational domain is the domain itself or one of its parents, so relaxed alignment looks up an identifier's organizational domain only when the two can match (DMC-012).
+
+```mermaid
+flowchart TD
+    id["An identifier in relaxed mode"] --> same{"Its domain is the author domain"}
+    same -->|"yes"| al["aligned"]
+    same -->|"no"| last{"The two domains end in the same label"}
+    last -->|"no"| na1["not_aligned, with the rule different_last_label"]
+    last -->|"yes"| aorg["The author domain's organizational domain"]
+    aorg -->|"unknown"| unk["unknown, with the rule author_unknown"]
+    aorg -->|"found"| below{"The identifier's domain is it or below it"}
+    below -->|"no"| na2["not_aligned, with the rule outside"]
+    below -->|"yes"| iorg["The identifier's organizational domain, compared"]
+```
+
+| Rule | Requirements |
+|---|---|
+| An identifier that ends in a different label can't align, whatever the walks find, so the check asks nothing for it | DMC-012, RFC 9989 §4.10.2, [ADR 0077](../../adr/0077-the-caller-answers-public-suffix-questions-in-rfc-7489-mode-and-relaxed-alignment-asks-only-about-identifiers-that-can-align.md) |
+| The author domain's organizational domain comes first. An identifier outside it doesn't align, and the check asks nothing about its domain, so a sender can't turn `fail` into `temperror` with a domain whose questions fail | DMC-012, [ADR 0077](../../adr/0077-the-caller-answers-public-suffix-questions-in-rfc-7489-mode-and-relaxed-alignment-asks-only-about-identifiers-that-can-align.md) |
+| When the author domain's organizational domain is unknown, an identifier that ends in the same label is unknown, and the check asks nothing about its domain | DMC-012, DMC-011, [ADR 0077](../../adr/0077-the-caller-answers-public-suffix-questions-in-rfc-7489-mode-and-relaxed-alignment-asks-only-about-identifiers-that-can-align.md) |
+
+In RFC 7489 mode, the check asks a public suffix question for the author domain, and then for each identifier's domain that relaxed alignment looks up. Each alignment step names the identifier's result by its position, so a verifying caller that ran the checks one at a time can match them (DMC-005). An SPF failure next to an aligned DKIM pass adds the hint of DMC-009.
 
 ## Policy tag and test mode
 

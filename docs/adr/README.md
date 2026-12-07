@@ -80,6 +80,7 @@ Decisions that shape hallmark's design and specification, with their context and
 | [0074](0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) | A From field that gives DMARC no single readable domain is a threat result | Superseded by ADR 0075 |
 | [0075](0075-from-fields-that-dmarc-cant-read-as-one-domain-are-a-threat-result.md) | From fields that DMARC can't read as one domain are a threat result | Accepted |
 | [0076](0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md) | DMARC asks whether the author domain exists when `np` can change the policy, and needs the answer only when the result rests on it | Proposed |
+| [0077](0077-the-caller-answers-public-suffix-questions-in-rfc-7489-mode-and-relaxed-alignment-asks-only-about-identifiers-that-can-align.md) | The caller answers public suffix questions in RFC 7489 mode, and relaxed alignment asks only about identifiers that can align | Proposed |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

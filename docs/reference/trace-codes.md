@@ -635,9 +635,9 @@ flowchart TD
 | `dmarc.query` | 1 | `dns.txt` |
 | `dmarc.query` | 1 + i | `dmarc.txt_record` for the i-th TXT record, in the order of the answer |
 | `dmarc.record` | i | `dmarc.tag` for the i-th tag, in the order of the record |
-| `dmarc.alignment` | 1 | `dmarc.org_domain` of the author domain, when relaxed alignment compares it with a different domain |
+| `dmarc.alignment` | 1 | `dmarc.org_domain` of the author domain, when relaxed alignment compares it with a different domain that ends in the same label |
 | `dmarc.alignment` | 1 + i | `dmarc.identifier` for the i-th authenticated identifier: the SPF identifier first, then the DKIM identifiers in the order of their result positions |
-| `dmarc.identifier` | 1 | `dmarc.org_domain` of the identifier's domain, when relaxed alignment compares it with a different author domain |
+| `dmarc.identifier` | 1 | `dmarc.org_domain` of the identifier's domain, when relaxed alignment compares it with a different author domain and the identifier's domain is the author domain's organizational domain or below it (DMC-012) |
 | `dmarc.alignment` | 2 + n | `dmarc.hint.forwarded`, where the step checked n identifiers |
 | `dmarc.policy` | 1 | `dns.a`, the question whether the author domain exists ([ADR 0076](../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md)) |
 | `dmarc.policy` | 2 | `dmarc.pct_ignored` |
@@ -796,11 +796,11 @@ A snapshot takes its suffix answers from these steps ([Trace format](trace-forma
 |---|---|
 | Kind | `fact` |
 | Position | Child 1 + i of `dmarc.alignment`, for the i-th authenticated identifier |
-| Parameters | `result`: position, the SPF result or the DKIM signature, in this call's trace or in the trace of the call that gave it (DMC-005); `domain`: data, from the sender, the MAIL FROM domain, the HELO name when MAIL FROM is null, or the `d=` domain; `mode`: keyword, `relaxed` or `strict`; `testing`: boolean, for a DKIM identifier, true when its key has `t=y` (DMC-008) |
+| Parameters | `result`: position, the SPF result or the DKIM signature, in this call's trace or in the trace of the call that gave it (DMC-005); `domain`: data, from the sender, the MAIL FROM domain, the HELO name when MAIL FROM is null, or the `d=` domain; `mode`: keyword, `relaxed` or `strict`; `testing`: boolean, for a DKIM identifier, true when its key has `t=y` (DMC-008); `rule`: keyword, when relaxed alignment decided without the identifier's organizational domain (DMC-012): `different_last_label`, when the identifier's domain ends in a different label from the author domain, `outside`, when it isn't the author domain's organizational domain or below it, or `author_unknown`, when the author domain's organizational domain is unknown |
 | Outcomes | `aligned`, `not_aligned`, `unknown` |
-| Cites | `RFC 9989 §4.4.1` for DKIM and `RFC 9989 §4.4.2` for SPF, `RFC 7489 §3.1.1` for DKIM and `RFC 7489 §3.1.2` for SPF |
-| English | "The identifier {domain} from {result}, in {mode} alignment: {outcome}." |
-| Requirement | DMC-005, DMC-008 |
+| Cites | `RFC 9989 §4.4.1` for DKIM and `RFC 9989 §4.4.2` for SPF, `RFC 7489 §3.1.1` for DKIM and `RFC 7489 §3.1.2` for SPF, and with `rule`, `RFC 9989 §4.10.2` or `RFC 7489 §3.2` |
+| English | "The identifier {domain} from {result}, in {mode} alignment: {outcome}." For `different_last_label`, followed by "{domain} and the author domain end in different labels, so no organizational domain can be theirs both." For `outside`: "{domain} isn't the author domain's organizational domain or below it, so its own organizational domain is a different one." For `author_unknown`: "The author domain's organizational domain is unknown." |
+| Requirement | DMC-005, DMC-008, DMC-012, [ADR 0077](../adr/0077-the-caller-answers-public-suffix-questions-in-rfc-7489-mode-and-relaxed-alignment-asks-only-about-identifiers-that-can-align.md) |
 
 ### `dmarc.policy`
 

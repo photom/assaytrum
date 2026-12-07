@@ -44,7 +44,7 @@ hallmark is a library, so it reports and its callers act. A DMARC result carries
 
 ## The caller drives each check and signing
 
-A check is a state machine. The verifying caller feeds it input in the order mail arrives, and the check answers with the DNS questions it needs next. It never waits: when it needs an answer it doesn't have, it says so and returns. DMARC under RFC 7489 also asks for the public suffix of each domain it compares, and the verifying caller answers from the list it keeps, so it chooses the list and updates it while it runs ([ADR 0038](../adr/0038-in-rfc-7489-mode-the-caller-answers-public-suffix-questions.md)).
+A check is a state machine. The verifying caller feeds it input in the order mail arrives, and the check answers with the DNS questions it needs next. It never waits: when it needs an answer it doesn't have, it says so and returns. DMARC under RFC 7489 also asks for the public suffix of each domain it compares, and the verifying caller answers from the list it keeps, so it chooses the list and updates it while it runs ([ADR 0077](../adr/0077-the-caller-answers-public-suffix-questions-in-rfc-7489-mode-and-relaxed-alignment-asks-only-about-identifiers-that-can-align.md)).
 
 ```mermaid
 sequenceDiagram
