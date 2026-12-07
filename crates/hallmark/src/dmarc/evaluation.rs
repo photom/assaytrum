@@ -517,8 +517,8 @@ mod tests {
         After(Vec<Identifier>),
     }
 
-    /// What one run of the evaluation gave: the TXT names and suffix domains asked, the
-    /// evaluation, and its events by position.
+    /// What one run of the evaluation gave: the TXT names, the A names and the suffix domains
+    /// asked, the evaluation, and its events by position.
     struct Run {
         asked: Vec<String>,
         evaluation: Evaluation,
@@ -526,15 +526,25 @@ mod tests {
     }
 
     /// Runs the evaluation in `mode` for the From field `value`. The TXT question at
-    /// `_dmarc.void.test` finds `record` when there is one, the question at `failing` fails, and
-    /// other names have no records. Each public suffix answer is `suffix`.
+    /// `_dmarc.void.test` finds `record` when there is one, the questions at the names in
+    /// `failing` fail, and other names have no records. Each public suffix answer is `suffix`.
     fn run(
         value: &str,
         mode: Mode,
-        (record, failing): (Option<&str>, Option<&str>),
+        (record, failing): (Option<&str>, &[&str]),
         (suffix, given): (&SuffixAnswer, Given),
     ) -> Run {
-        let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
+        run_at(Level::Full, value, (mode, record, failing), (suffix, given))
+    }
+
+    /// `run`, with the trace at `level`.
+    fn run_at(
+        level: Level,
+        value: &str,
+        (mode, record, failing): (Mode, Option<&str>, &[&str]),
+        (suffix, given): (&SuffixAnswer, Given),
+    ) -> Run {
+        let mut recorder = Recorder::new(level, None, 1 << 20);
         let limits = ListLimits {
             comment_depth: 16,
             mailboxes: 64,
@@ -604,8 +614,8 @@ mod tests {
     }
 
     /// The answer at `name`.
-    fn answer_at(name: &str, record: Option<&str>, failing: Option<&str>) -> Answer {
-        match (record, failing == Some(name)) {
+    fn answer_at(name: &str, record: Option<&str>, failing: &[&str]) -> Answer {
+        match (record, failing.contains(&name)) {
             (_, true) => Answer::TemporaryFailure(None),
             _ if name.starts_with("gone.") => Answer::NameNotFound,
             (Some(text), false) if name == "_dmarc.void.test" => {
@@ -637,7 +647,7 @@ mod tests {
         let threat = run(
             " a@one.test, b@two.test",
             Mode::Rfc9989,
-            (None, None),
+            (None, &[]),
             (&ONE_LABEL, Given::Never),
         );
         assert!(threat.asked.is_empty());
@@ -657,7 +667,7 @@ mod tests {
         let literal = run(
             " a@[192.0.2.1]",
             Mode::Rfc7489,
-            (None, None),
+            (None, &[]),
             (&ONE_LABEL, Given::Never),
         );
         let reason = DmarcReason::NotApplied(NotApplied::DomainLiteral);
@@ -673,7 +683,7 @@ mod tests {
         let none = run(
             " a@mail.void.test",
             Mode::Rfc9989,
-            (None, None),
+            (None, &[]),
             (&ONE_LABEL, Given::Never),
         );
         assert_eq!(
@@ -689,7 +699,7 @@ mod tests {
                 .unwrap()
                 .contains(r#""code":"dmarc.discovery""#)
         );
-        let failing = Some("_dmarc.void.test");
+        let failing: &[&str] = &["_dmarc.void.test"];
         let tempfail = run(
             " a@void.test",
             Mode::Rfc9989,
@@ -715,7 +725,7 @@ mod tests {
         let unavailable = run(
             " a@a.void.test",
             Mode::Rfc7489,
-            (None, None),
+            (None, &[]),
             (&missing, Given::Never),
         );
         let result = unavailable.evaluation.result().unwrap();
@@ -724,7 +734,7 @@ mod tests {
         let found = run(
             " a@void.test",
             Mode::Rfc9989,
-            (Some("v=DMARC1; p=reject"), None),
+            (Some("v=DMARC1; p=reject"), &[]),
             (&ONE_LABEL, Given::Never),
         );
         assert_eq!(found.evaluation.result(), None);
@@ -757,7 +767,7 @@ mod tests {
         let pass = run(
             " a@void.test",
             Mode::Rfc9989,
-            (REJECT, None),
+            (REJECT, &[]),
             (&ONE_LABEL, given),
         );
         assert_eq!(
@@ -797,7 +807,7 @@ mod tests {
         let fail = run(
             " a@mail.void.test",
             Mode::Rfc9989,
-            (REJECT, None),
+            (REJECT, &[]),
             (&ONE_LABEL, given),
         );
         assert_eq!(
@@ -821,7 +831,7 @@ mod tests {
         let none = run(
             " a@void.test",
             Mode::Rfc9989,
-            (bare, None),
+            (bare, &[]),
             (&ONE_LABEL, Given::Never),
         );
         let reason = DmarcReason::NotApplied(NotApplied::NoValidPolicy);
@@ -848,7 +858,7 @@ mod tests {
         let walked = run(
             " a@mail.void.test",
             Mode::Rfc9989,
-            (REJECT, None),
+            (REJECT, &[]),
             (&ONE_LABEL, given),
         );
         assert_eq!(
@@ -860,7 +870,7 @@ mod tests {
         let older = run(
             " a@mail.void.test",
             Mode::Rfc7489,
-            (REJECT, None),
+            (REJECT, &[]),
             (&ONE_LABEL, given),
         );
         assert_eq!(
@@ -881,7 +891,7 @@ mod tests {
     #[test]
     fn step_142_143_162_dmr_042_the_existence_question() {
         let none = (&ONE_LABEL, Given::After(Vec::new()));
-        let gone = run(" a@gone.void.test", Mode::Rfc9989, (WITH_NP, None), none);
+        let gone = run(" a@gone.void.test", Mode::Rfc9989, (WITH_NP, &[]), none);
         assert!(gone.asked.contains(&"gone.void.test".to_owned()));
         assert_eq!(
             gone.evaluation.result().unwrap().outcome,
@@ -895,9 +905,9 @@ mod tests {
                 .contains(r#""outcome":"nxdomain""#)
         );
         let none = (&ONE_LABEL, Given::After(Vec::new()));
-        let exists = run(" a@sub.void.test", Mode::Rfc9989, (WITH_NP, None), none);
+        let exists = run(" a@sub.void.test", Mode::Rfc9989, (WITH_NP, &[]), none);
         assert!(at(&exists, &[5, 2, 4]).unwrap().contains(r#""tag":"sp""#));
-        let failing = Some("sub.void.test");
+        let failing: &[&str] = &["sub.void.test"];
         let signed = (&ONE_LABEL, Given::Before(vec![dkim("sub.void.test")]));
         let passed = run(
             " a@sub.void.test",
@@ -936,7 +946,7 @@ mod tests {
     #[test]
     fn step_143_162_an_existence_answer_over_a_limit() {
         let none = (&ONE_LABEL, Given::Before(Vec::new()));
-        let failed = run(" a@big.void.test", Mode::Rfc9989, (WITH_NP, None), none);
+        let failed = run(" a@big.void.test", Mode::Rfc9989, (WITH_NP, &[]), none);
         let reason = DmarcReason::TemporaryFailure {
             record_type: QuestionType::A,
             name: b"big.void.test".to_vec(),
@@ -945,7 +955,7 @@ mod tests {
         };
         assert_eq!(failed.evaluation.result().unwrap().reason, reason);
         let signed = (&ONE_LABEL, Given::Before(vec![dkim("big.void.test")]));
-        let passed = run(" a@big.void.test", Mode::Rfc9989, (WITH_NP, None), signed);
+        let passed = run(" a@big.void.test", Mode::Rfc9989, (WITH_NP, &[]), signed);
         assert_eq!(
             passed.evaluation.result().unwrap().outcome,
             DmarcOutcome::Pass
@@ -955,5 +965,52 @@ mod tests {
                 .unwrap()
                 .contains(r#""outcome":"undetermined""#)
         );
+    }
+
+    /// RFC 9989 §4.10.2, §5.3.6, TRC-004, ADR 0076: with both the A question and an
+    /// organizational domain unknown, alignment gives the reason, and at the summary level the
+    /// `dmarc.policy` step is off the decided path (STEP-165).
+    #[test]
+    fn step_165_alignment_unknown_with_a_failed_existence_question() {
+        let np = Some("v=DMARC1; p=reject; np=reject");
+        let failing: &[&str] = &["sub.void.test", "_dmarc.mail.void.test"];
+        let signed = (&ONE_LABEL, Given::Before(vec![dkim("mail.void.test")]));
+        let full = run(" a@sub.void.test", Mode::Rfc9989, (np, failing), signed);
+        let result = full.evaluation.result().unwrap();
+        assert_eq!(result.outcome, DmarcOutcome::Temperror);
+        for name in ["sub.void.test", "_dmarc.sub.void.test", "_dmarc.test"] {
+            assert!(full.asked.contains(&name.to_owned()), "{name}");
+        }
+        assert!(full.asked.contains(&"_dmarc.mail.void.test".to_owned()));
+        assert!(
+            at(&full, &[5, 2, 3, 2])
+                .unwrap()
+                .contains(r#""outcome":"unknown""#)
+        );
+        let DmarcReason::TemporaryFailure {
+            record_type, name, ..
+        } = &result.reason
+        else {
+            panic!("{result:?}");
+        };
+        assert_eq!(
+            (*record_type, name.as_slice()),
+            (QuestionType::Txt, b"_dmarc.mail.void.test".as_slice())
+        );
+        assert!(
+            at(&full, &[5, 2, 4])
+                .unwrap()
+                .contains(r#""outcome":"undetermined""#)
+        );
+        let signed = (&ONE_LABEL, Given::Before(vec![dkim("mail.void.test")]));
+        let input = (Mode::Rfc9989, np, failing);
+        let summary = run_at(Level::Summary, " a@sub.void.test", input, signed);
+        assert!(at(&summary, &[5, 2]).is_some());
+        assert!(
+            at(&summary, &[5, 2, 3])
+                .unwrap()
+                .contains(r#""outcome":"unknown""#)
+        );
+        assert_eq!(at(&summary, &[5, 2, 4]), None);
     }
 }
