@@ -7,47 +7,40 @@ use crate::CheckResults;
 
 use crate::{Data, Domain, HeaderLimit, Limit, Position, QuestionType};
 
-// The record parser reads the URIs, and the evaluation the record, in later
-// changes, so only the tests and the fuzz entry points use them for now.
+// The evaluation uses every module below, and the check runs the evaluation in a later
+// change (phase 13), so until then only the tests, and for the record and its URIs the fuzz
+// entry points, use them.
 #[cfg_attr(
     not(any(test, feature = "fuzzing")),
-    expect(dead_code, reason = "the evaluation comes later")
+    expect(dead_code, reason = "the check comes later")
 )]
 pub(crate) mod uri;
 
-// The evaluation reads the record in a later change.
 #[cfg_attr(
     not(any(test, feature = "fuzzing")),
-    expect(dead_code, reason = "the evaluation comes later")
+    expect(dead_code, reason = "the check comes later")
 )]
 pub(crate) mod record;
 
-// The codes of the steps that the evaluation records.
-#[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
 pub(crate) mod codes;
 
-// The evaluation reads the author domain in a later change.
-#[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
 pub(crate) mod author;
 
-// The evaluation gives its result in a later change.
-#[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
 pub(crate) mod result;
 
-// The check runs the evaluation in a later change.
 #[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
 pub(crate) mod evaluation;
 
-// The evaluation runs policy discovery in a later change.
-#[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
 pub(crate) mod discovery;
 
-// The evaluation aligns the identifiers in a later change.
-#[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
 pub(crate) mod alignment;
 
-// The evaluation decides the policy in a later change.
-#[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
 pub(crate) mod policy;
 
 /// The result of DMARC for the message (DMC-002, DMC-006).

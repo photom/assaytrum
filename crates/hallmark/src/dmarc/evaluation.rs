@@ -6,17 +6,18 @@
 use super::alignment::{Alignment, Identifier};
 use super::author::Author;
 use super::discovery::rfc7489::{self, SuffixLookup};
-use super::discovery::{Discovered, TreeWalk};
-use super::policy::{Decision, Prepared, policy_steps, prepare};
+use super::discovery::{Discovered, Failure, TreeWalk};
+use super::policy::{Decision, Pending, Prepared, policy_steps, prepare};
 use super::record::{Mode, Record, record_steps};
 use super::result::{
-    AfterDiscovery, Applied, FromFields, Settled, evaluated, from_author, from_discovery,
-    record_result,
+    AfterDiscovery, Applied, ExistenceAnswer, FromFields, Settled, decided, evaluated, from_author,
+    from_discovery, record_result,
 };
 use crate::address::header::ListLimits;
+use crate::dns::Answer;
 use crate::dns::codes::Lookup;
 use crate::trace::recorder::Recorder;
-use crate::{DmarcResult, Domain, HeaderLimit, Position};
+use crate::{DmarcResult, Domain, HeaderLimit, Limit, Position};
 
 /// The position of the `dmarc` slot under the root.
 const SLOT: u64 = 5;
@@ -38,6 +39,22 @@ struct Applying {
     record: Record,
 }
 
+/// The policy of the record that applies (REC-032, ADR 0076).
+enum Tags {
+    /// Decided without the question whether the author domain exists.
+    Decided(Decision),
+    /// Waits for the answer to the A question at the author domain.
+    Asking(Pending),
+    /// The answer to the A question, which the policy and the trace read.
+    Answered(Pending, Asked),
+}
+
+/// The answer to the A question at the author domain, as the check took it.
+enum Asked {
+    Answer(Answer),
+    Limited(Limit),
+}
+
 /// Where the evaluation stands.
 enum State {
     /// Policy discovery runs for the author domain, `lookup` in lookup form.
@@ -46,14 +63,13 @@ enum State {
         lookup: String,
         discovery: Discovery,
     },
-    /// Discovery found the record that applies, and the policy tags gave what they could
-    /// without alignment. A decided policy waits for the identifiers. A policy that waits for
-    /// the existence question waits until the question comes in a later change.
-    Found(Applying, Prepared),
-    /// Alignment runs, with the policy decided, and the SPF failure for the hint of DMC-009.
+    /// Discovery found the record that applies, and the evaluation waits for the identifiers.
+    /// The A question at the author domain goes out now when the policy needs it.
+    Found(Applying, Tags),
+    /// Alignment runs, with the policy and the SPF failure for the hint of DMC-009.
     Aligning {
         applying: Applying,
-        decision: Decision,
+        policy: Tags,
         alignment: Alignment,
         spf_failure: Option<Position>,
     },
@@ -131,6 +147,48 @@ impl Evaluation {
             self.identifiers = Identifiers::Given { list, spf_failure };
             self.advance(recorder);
         }
+    }
+
+    /// The name of the A question at the author domain, while the policy waits for its answer
+    /// (REC-032, ADR 0076).
+    pub(crate) fn existence_question(&self) -> Option<&str> {
+        match &self.state {
+            State::Found(applying, Tags::Asking(_))
+            | State::Aligning {
+                applying,
+                policy: Tags::Asking(_),
+                ..
+            } => Some(&applying.lookup),
+            _ => None,
+        }
+    }
+
+    /// Takes the answer to the A question at `name`, without regard to case.
+    pub(crate) fn answer_existence(
+        &mut self,
+        name: &str,
+        lookup: &Lookup<'_>,
+        recorder: &mut Recorder,
+    ) {
+        let (State::Found(applying, policy)
+        | State::Aligning {
+            applying, policy, ..
+        }) = &mut self.state
+        else {
+            return;
+        };
+        let Tags::Asking(pending) = policy else {
+            return;
+        };
+        if !applying.lookup.eq_ignore_ascii_case(name) {
+            return;
+        }
+        let asked = match lookup {
+            Lookup::Answer(answer) => Asked::Answer((*answer).clone()),
+            Lookup::Limited(limit) => Asked::Limited(*limit),
+        };
+        *policy = Tags::Answered(*pending, asked);
+        self.advance(recorder);
     }
 
     /// The TXT questions the evaluation waits for.
@@ -251,14 +309,17 @@ impl Evaluation {
             AfterDiscovery::Result(result) => finish(recorder, self.mode, *result),
             AfterDiscovery::Found { at, text, record } => {
                 let at_author = at.eq_ignore_ascii_case(without_dot(&lookup));
-                let prepared = prepare(&record, at_author, self.mode);
+                let policy = match prepare(&record, at_author, self.mode) {
+                    Prepared::Decided(decision) => Tags::Decided(decision),
+                    Prepared::Pending(pending) => Tags::Asking(pending),
+                };
                 let applying = Applying {
                     domain,
                     lookup,
                     text,
                     record,
                 };
-                State::Found(applying, prepared)
+                State::Found(applying, policy)
             }
         };
         self.advance(recorder);
@@ -268,67 +329,103 @@ impl Evaluation {
     fn advance(&mut self, recorder: &mut Recorder) {
         let state = core::mem::replace(&mut self.state, State::Moving);
         self.state = match state {
-            State::Found(applying, Prepared::Decided(Decision::NotApplied)) => {
+            State::Found(applying, Tags::Decided(Decision::NotApplied)) => {
                 // DMARC doesn't apply (RFC 9989 §4.10.1): an empty alignment stands in, unread.
                 let alignment =
                     Alignment::start(&applying.lookup, Vec::new(), &applying.record, self.mode);
-                let applied = applied(&applying, Decision::NotApplied, &alignment);
-                match evaluated(&applied, &result_position()) {
-                    Some(result) => {
-                        self.conclude(&applying, Decision::NotApplied, None, result, recorder)
-                    }
-                    None => State::Found(applying, Prepared::Decided(Decision::NotApplied)),
-                }
+                let policy = Tags::Decided(Decision::NotApplied);
+                self.aligned(applying, policy, (alignment, None), recorder)
             }
-            State::Found(applying, Prepared::Decided(decision)) => match &mut self.identifiers {
+            State::Found(applying, policy) => match &mut self.identifiers {
                 Identifiers::Given { list, spf_failure } => {
                     let list = core::mem::take(list);
                     let alignment =
                         Alignment::start(&applying.lookup, list, &applying.record, self.mode);
                     let spf_failure = spf_failure.take();
-                    self.aligned(applying, decision, (alignment, spf_failure), recorder)
+                    self.aligned(applying, policy, (alignment, spf_failure), recorder)
                 }
-                Identifiers::Waiting => State::Found(applying, Prepared::Decided(decision)),
+                Identifiers::Waiting => State::Found(applying, policy),
             },
             State::Aligning {
                 applying,
-                decision,
+                policy,
                 alignment,
                 spf_failure,
-            } => self.aligned(applying, decision, (alignment, spf_failure), recorder),
+            } => self.aligned(applying, policy, (alignment, spf_failure), recorder),
             other => other,
         };
     }
 
-    /// The result once alignment has its outcome, or alignment still running. `spf_failure` is
-    /// the SPF result for MAIL FROM when it gave `fail` or `softfail` (DMC-009).
+    /// The result once alignment has its outcome and the policy what it needs, or alignment
+    /// still running. `spf_failure` is the SPF result for MAIL FROM when it gave `fail` or
+    /// `softfail` (DMC-009).
     fn aligned(
         &self,
         applying: Applying,
-        decision: Decision,
+        policy: Tags,
         (alignment, spf_failure): (Alignment, Option<Position>),
         recorder: &mut Recorder,
     ) -> State {
-        let applied = applied(&applying, decision, &alignment);
-        let Some(result) = evaluated(&applied, &result_position()) else {
+        let failure = match &policy {
+            Tags::Answered(_, asked) => failure(asked),
+            Tags::Decided(_) | Tags::Asking(_) => None,
+        };
+        let ready = match (&policy, alignment.outcome()) {
+            (Tags::Decided(decision), Some(outcome)) => {
+                Some((Settled::Decided(*decision), outcome))
+            }
+            (Tags::Answered(pending, asked), Some(outcome)) => {
+                let answer = existence(asked, &applying.lookup, failure.as_ref());
+                Some((Settled::Answered(*pending, answer), outcome))
+            }
+            // The result waits for alignment, and for the A answer, which the result names
+            // the tag of, as the check waits for every question it handed out.
+            (Tags::Decided(_) | Tags::Answered(..), None) | (Tags::Asking(_), _) => None,
+        };
+        let found = match ready {
+            Some((settled, outcome)) => {
+                let applied = Applied {
+                    author: &applying.domain,
+                    text: &applying.text,
+                    record: &applying.record,
+                    policy: settled,
+                    alignment: &alignment,
+                };
+                match evaluated(&applied, &result_position()) {
+                    Some(result) => Some((result, decided(settled, &outcome))),
+                    None => None,
+                }
+            }
+            None => None,
+        };
+        let Some((result, decision)) = found else {
             return State::Aligning {
                 applying,
-                decision,
+                policy,
                 alignment,
                 spf_failure,
             };
         };
-        let ran = Some((&alignment, spf_failure.as_ref()));
-        self.conclude(&applying, decision, ran, result, recorder)
+        let ran = match decision {
+            Decision::NotApplied => None,
+            _ => Some((&alignment, spf_failure.as_ref())),
+        };
+        let asked = match &policy {
+            Tags::Answered(_, Asked::Answer(answer)) => Some(Lookup::Answer(answer)),
+            Tags::Answered(_, Asked::Limited(limit)) => Some(Lookup::Limited(*limit)),
+            Tags::Decided(_) | Tags::Asking(_) => None,
+        };
+        self.conclude(&applying, (decision, asked.as_ref()), ran, result, recorder)
     }
 
     /// Records the steps of a record that applies and `result`, and ends the evaluation:
     /// `dmarc.record`, `dmarc.alignment` when alignment ran, with the SPF failure for its hint,
-    /// and `dmarc.policy` (DMC-005, DMC-006, DMC-009, REC-032).
+    /// and `dmarc.policy` with the A question when it went out (DMC-005, DMC-006, DMC-009,
+    /// REC-032).
     fn conclude(
         &self,
         applying: &Applying,
-        decision: Decision,
+        (decision, asked): (Decision, Option<&Lookup<'_>>),
         ran: Option<(&Alignment, Option<&Position>)>,
         result: DmarcResult,
         recorder: &mut Recorder,
@@ -344,24 +441,34 @@ impl Evaluation {
             &[SLOT, 2, 4],
             parts,
             decision,
-            (&applying.lookup, None),
+            (&applying.lookup, asked),
         );
         finish(recorder, self.mode, result)
     }
 }
 
-/// What `evaluated` needs of a record that applies with `decision`.
-fn applied<'a>(
-    applying: &'a Applying,
-    decision: Decision,
-    alignment: &'a Alignment,
-) -> Applied<'a> {
-    Applied {
-        author: &applying.domain,
-        text: &applying.text,
-        record: &applying.record,
-        policy: Settled::Decided(decision),
-        alignment,
+/// Why the A question failed, if it did (GEN-005).
+fn failure(asked: &Asked) -> Option<Failure> {
+    match asked {
+        Asked::Answer(Answer::TemporaryFailure(description)) => {
+            Some(Failure::Dns(description.clone()))
+        }
+        Asked::Limited(limit) => Some(Failure::Limited(*limit)),
+        Asked::Answer(_) => None,
+    }
+}
+
+/// The answer to the A question at `name`, as the policy reads it: the name doesn't exist
+/// for NXDOMAIN, and exists for records or no records of that type (RFC 9989 §3.2.13).
+fn existence<'a>(
+    asked: &Asked,
+    name: &'a str,
+    failure: Option<&'a Failure>,
+) -> ExistenceAnswer<'a> {
+    match (asked, failure) {
+        (_, Some(cause)) => ExistenceAnswer::Failed { name, cause },
+        (Asked::Answer(Answer::NameNotFound), None) => ExistenceAnswer::Absent,
+        (_, None) => ExistenceAnswer::Exists,
     }
 }
 
@@ -398,7 +505,10 @@ mod tests {
     use crate::dns::{Answer, Record};
     use crate::trace::recorder::Recorder;
     use crate::trace::{event_position, split_records};
-    use crate::{Data, DmarcOutcome, DmarcReason, Level, NotApplied, Position, SuffixAnswer};
+    use crate::{
+        Data, DmarcOutcome, DmarcReason, Level, Limit, NotApplied, Position, QuestionType,
+        SuffixAnswer,
+    };
 
     /// When the identifiers come.
     enum Given {
@@ -447,8 +557,22 @@ mod tests {
             for domain in evaluation.suffix_questions() {
                 domains.push(domain.to_owned());
             }
-            if names.is_empty() && domains.is_empty() {
+            let existence = match evaluation.existence_question() {
+                Some(name) => vec![name.to_owned()],
+                None => Vec::new(),
+            };
+            if names.is_empty() && domains.is_empty() && existence.is_empty() {
                 break;
+            }
+            for name in existence {
+                let answer = answer_at(&name, record, failing);
+                // An answer at a name under `big.` goes over `answer_size`.
+                let lookup = match name.starts_with("big.") {
+                    true => Lookup::Limited(Limit::AnswerSize),
+                    false => Lookup::Answer(&answer),
+                };
+                evaluation.answer_existence(&name, &lookup, &mut recorder);
+                asked.push(name);
             }
             for domain in domains {
                 evaluation.answer_suffix(&domain, &SuffixLookup::Answer(suffix), &mut recorder);
@@ -483,6 +607,7 @@ mod tests {
     fn answer_at(name: &str, record: Option<&str>, failing: Option<&str>) -> Answer {
         match (record, failing == Some(name)) {
             (_, true) => Answer::TemporaryFailure(None),
+            _ if name.starts_with("gone.") => Answer::NameNotFound,
             (Some(text), false) if name == "_dmarc.void.test" => {
                 Answer::Records(vec![Record::Txt(vec![text.as_bytes().to_vec()])])
             }
@@ -744,5 +869,91 @@ mod tests {
         );
         assert!(older.asked.contains(&"mail.void.test".to_owned()));
         assert!(older.asked.contains(&"void.test".to_owned()));
+    }
+
+    const WITH_NP: Option<&str> = Some("v=DMARC1; p=reject; sp=quarantine; np=none");
+
+    /// RFC 9989 §4.7, §3.2.13, §5.3.6, REC-032, ADR 0076: a record above the author domain
+    /// with a valid `np` sends the A question at the author domain as soon as the record is
+    /// found. A name that doesn't exist takes `np`, one that exists takes `sp`, and a failed
+    /// question gives `pass` with the tag undetermined after an aligned pass, and `temperror`
+    /// without one (STEP-142, STEP-143, STEP-162, DMR-042, DMR-043, DMR-046).
+    #[test]
+    fn step_142_143_162_dmr_042_the_existence_question() {
+        let none = (&ONE_LABEL, Given::After(Vec::new()));
+        let gone = run(" a@gone.void.test", Mode::Rfc9989, (WITH_NP, None), none);
+        assert!(gone.asked.contains(&"gone.void.test".to_owned()));
+        assert_eq!(
+            gone.evaluation.result().unwrap().outcome,
+            DmarcOutcome::Fail
+        );
+        let policy = at(&gone, &[5, 2, 4]).unwrap();
+        assert!(policy.contains(r#""tag":"np""#) && policy.contains(r#""rule":"nonexistent""#));
+        assert!(
+            at(&gone, &[5, 2, 4, 1])
+                .unwrap()
+                .contains(r#""outcome":"nxdomain""#)
+        );
+        let none = (&ONE_LABEL, Given::After(Vec::new()));
+        let exists = run(" a@sub.void.test", Mode::Rfc9989, (WITH_NP, None), none);
+        assert!(at(&exists, &[5, 2, 4]).unwrap().contains(r#""tag":"sp""#));
+        let failing = Some("sub.void.test");
+        let signed = (&ONE_LABEL, Given::Before(vec![dkim("sub.void.test")]));
+        let passed = run(
+            " a@sub.void.test",
+            Mode::Rfc9989,
+            (WITH_NP, failing),
+            signed,
+        );
+        assert_eq!(
+            passed.evaluation.result().unwrap().outcome,
+            DmarcOutcome::Pass
+        );
+        assert!(
+            at(&passed, &[5, 2, 4])
+                .unwrap()
+                .contains(r#""outcome":"undetermined""#)
+        );
+        assert!(
+            at(&passed, &[5, 2, 4, 1])
+                .unwrap()
+                .contains(r#""outcome":"tempfail""#)
+        );
+        let none = (&ONE_LABEL, Given::Before(Vec::new()));
+        let failed = run(" a@sub.void.test", Mode::Rfc9989, (WITH_NP, failing), none);
+        let result = failed.evaluation.result().unwrap();
+        assert_eq!(result.outcome, DmarcOutcome::Temperror);
+        assert!(
+            at(&failed, &[5, 2, 4])
+                .unwrap()
+                .contains(r#""outcome":"temperror""#)
+        );
+    }
+
+    /// GEN-005, SAF-004, ADR 0076: an A answer over `answer_size` is a failed question, so it
+    /// gives `temperror` that names the limit without an aligned pass, and `pass` with one
+    /// (STEP-162, STEP-143).
+    #[test]
+    fn step_143_162_an_existence_answer_over_a_limit() {
+        let none = (&ONE_LABEL, Given::Before(Vec::new()));
+        let failed = run(" a@big.void.test", Mode::Rfc9989, (WITH_NP, None), none);
+        let reason = DmarcReason::TemporaryFailure {
+            record_type: QuestionType::A,
+            name: b"big.void.test".to_vec(),
+            description: None,
+            limit: Some(Limit::AnswerSize),
+        };
+        assert_eq!(failed.evaluation.result().unwrap().reason, reason);
+        let signed = (&ONE_LABEL, Given::Before(vec![dkim("big.void.test")]));
+        let passed = run(" a@big.void.test", Mode::Rfc9989, (WITH_NP, None), signed);
+        assert_eq!(
+            passed.evaluation.result().unwrap().outcome,
+            DmarcOutcome::Pass
+        );
+        assert!(
+            at(&passed, &[5, 2, 4])
+                .unwrap()
+                .contains(r#""outcome":"undetermined""#)
+        );
     }
 }
