@@ -208,7 +208,7 @@ Each protocol context has a crate-private aggregate root for verification, and D
 | The canonical body from the pipeline | DKIM and DKIM2 verification, and DKIM and DKIM2 signing, which hash it with `crypto` | Nothing, or for signing the data to sign |
 | An answer, with its type and lookup name | The evaluations that asked for it | Questions that follow from it, such as an SPF `include` |
 | A public suffix answer | DMARC | Questions, such as the query at the organizational domain of RFC 7489 §6.6.3 step 3 |
-| The authenticated identifiers | DMARC | Nothing new. With an aligned identifier, the result no longer depends on the answer to the author domain question of REC-032 ([ADR 0050](../../adr/0050-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-for-a-message-that-fails.md)) |
+| The authenticated identifiers | DMARC | Nothing new. With an aligned identifier, the result no longer depends on the answer to the author domain question of REC-032 ([ADR 0076](../../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md)) |
 | A signature, from the signing | DKIM and DKIM2 signing | The header fields to add, or the error that stopped the signing |
 
 Every call also takes the recorder and the position of the evaluation's slot ([Trace codes](../trace-codes.md#slots-under-the-root)), and records with the context's own codes.
