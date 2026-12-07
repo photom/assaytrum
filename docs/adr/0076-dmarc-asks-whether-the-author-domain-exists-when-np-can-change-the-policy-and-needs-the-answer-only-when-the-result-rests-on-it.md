@@ -15,7 +15,7 @@ The test matters only in some cases. Under [ADR 0023](0023-dmarc-follows-rfc-998
 
 The answer matters only for a message that fails. A message passes the DMARC mechanism check when an authenticated identifier aligns with the author domain (§5.3.5), and the policy applies only to a message that fails (§5.3.6). §5.3.6 also says that a message whose required DNS queries don't complete can neither pass nor fail. For a message with an aligned identifier, the question about the author domain isn't required, because its answer changes only the policy tag that would apply to a failure. DMC-011 already gives `temperror` for a missing public suffix only when the result depends on it.
 
-Relaxed alignment compares organizational domains (§4.4), which a tree walk finds (§4.10.2), or in RFC 7489 mode a public suffix answer. When one of those is unknown, after a failed TXT question or a missing public suffix, alignment can't tell whether an identifier aligns, so hallmark can't tell whether the message passes or fails, and the result is `temperror` (§5.3.6).
+Relaxed alignment compares organizational domains (§4.4), which a tree walk finds (§4.10.2), or in RFC 7489 mode a public suffix answer. When one that alignment needs is unknown, after a failed TXT question or a missing public suffix, alignment can't tell whether an identifier aligns, so hallmark can't tell whether the message passes or fails, and the result is `temperror` (§5.3.6).
 
 RFC 9989 erratum 8995, still Reported, proposes that a DNSSEC compact denial (RFC 9824) also proves that a name doesn't exist. [hallmark#3](https://github.com/photom/hallmark/issues/3) tracks it.
 
