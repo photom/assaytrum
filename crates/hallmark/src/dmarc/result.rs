@@ -139,10 +139,7 @@ pub(crate) fn evaluated(applied: &Applied<'_>, position: &Position) -> Option<Dm
     }
     let outcome = applied.alignment.outcome()?;
     let alignments = applied.alignment.checked()?;
-    let decision = match applied.policy {
-        Settled::Decided(decision) => decision,
-        Settled::Answered(pending, answer) => pending.decide(answer.kind(), aligned(&outcome)),
-    };
+    let decision = decided(applied.policy, &outcome);
     let failure = match applied.policy {
         Settled::Answered(_, ExistenceAnswer::Failed { name, cause }) => Some((name, cause)),
         _ => None,
@@ -202,6 +199,16 @@ impl ExistenceAnswer<'_> {
             ExistenceAnswer::Absent => Existence::Absent,
             ExistenceAnswer::Failed { .. } => Existence::Failed,
         }
+    }
+}
+
+/// What the policy tags decide with alignment's `outcome`: the decision they settled on, or
+/// the pending one with the answer to the existence question (ADR 0076). The result and the
+/// `dmarc.policy` step both take it from here.
+pub(crate) fn decided(policy: Settled<'_>, outcome: &Outcome) -> Decision {
+    match policy {
+        Settled::Decided(decision) => decision,
+        Settled::Answered(pending, answer) => pending.decide(answer.kind(), aligned(outcome)),
     }
 }
 
