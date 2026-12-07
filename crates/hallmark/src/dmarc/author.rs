@@ -20,8 +20,8 @@ use std::collections::HashSet;
 /// What the From fields give DMARC (DMC-002, ADR 0075).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Found {
-    /// One author domain, written as its first mailbox writes it.
-    One(Domain),
+    /// One author domain, written as its first mailbox writes it, and its lookup form.
+    One { domain: Domain, lookup: String },
     /// A threat, with every case the From fields show (RFC 9989 §11.5).
     Threat(Threats),
     /// No domain that a domain owner could protect, so DMARC isn't applied.
@@ -137,8 +137,11 @@ impl Author {
         };
         let found = if threats.any() {
             Found::Threat(threats)
-        } else if let Some(Read::Lookup { domain, .. }) = first_read(&mailboxes, &distinct) {
-            Found::One(domain.clone())
+        } else if let Some(Read::Lookup { domain, lookup }) = first_read(&mailboxes, &distinct) {
+            Found::One {
+                domain: domain.clone(),
+                lookup: lookup.clone(),
+            }
         } else if values.is_empty() {
             Found::NotApplied(Missing::NoFrom)
         } else if mailboxes.is_empty() {
@@ -187,7 +190,7 @@ impl Author {
         params.push(("domains", Value::List(names)));
         let mut cites = vec!["RFC 9989 §5.3.1", "RFC 7489 §6.6.1"];
         let outcome = match &self.found {
-            Found::One(_) => "one",
+            Found::One { .. } => "one",
             Found::NotApplied(missing) => {
                 params.push(("case", keyword(missing.keyword())));
                 "none"
@@ -479,7 +482,7 @@ mod tests {
     /// The lookup form of the author domain that `values` give.
     fn one(values: &[&str]) -> String {
         match read(values, None) {
-            Found::One(domain) => domain.lookup.unwrap(),
+            Found::One { lookup, .. } => lookup,
             other => panic!("{values:?}: {other:?}"),
         }
     }

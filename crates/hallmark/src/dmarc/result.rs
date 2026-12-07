@@ -16,11 +16,31 @@ use crate::{
     Parties, PolicyTag, PolicyTagName, Position, PublishedPolicy, QuestionType, TestModeTag, Value,
 };
 
+/// What the From fields give the evaluation.
+pub(crate) enum FromFields<'a> {
+    /// No author domain: the result.
+    Result(Box<DmarcResult>),
+    /// The one author domain, for policy discovery, and its lookup form.
+    Domain { domain: &'a Domain, lookup: &'a str },
+}
+
+/// What policy discovery gives the evaluation.
+pub(crate) enum AfterDiscovery {
+    /// No record applies: the result.
+    Result(Box<DmarcResult>),
+    /// The record that applies, at `_dmarc.` `at`, and its text.
+    Found {
+        at: String,
+        text: Vec<u8>,
+        record: Record,
+    },
+}
+
 /// The result for From fields that give no author domain: a threat, or DMARC not applied,
-/// at `position`. `None` for one author domain.
-pub(crate) fn from_author(found: &Found, position: &Position) -> Option<DmarcResult> {
+/// at `position`; or the one author domain.
+pub(crate) fn from_author<'a>(found: &'a Found, position: &Position) -> FromFields<'a> {
     let (outcome, reason) = match found {
-        Found::One(_) => return None,
+        Found::One { domain, lookup } => return FromFields::Domain { domain, lookup },
         Found::Threat(threats) => (
             DmarcOutcome::Threat,
             DmarcReason::Threat(from_threat(threats)),
@@ -34,18 +54,20 @@ pub(crate) fn from_author(found: &Found, position: &Position) -> Option<DmarcRes
             (DmarcOutcome::NotApplied, DmarcReason::NotApplied(case))
         }
     };
-    Some(unevaluated(None, outcome, reason, position))
+    FromFields::Result(Box::new(unevaluated(None, outcome, reason, position)))
 }
 
-/// The result for policy discovery that found no record to apply for `author`, at `position`.
-/// `None` when it found one.
+/// The result for policy discovery that found no record to apply for `author`, at `position`;
+/// or the record that applies.
 pub(crate) fn from_discovery(
     author: &Domain,
-    ended: &Discovered,
+    ended: Discovered,
     position: &Position,
-) -> Option<DmarcResult> {
+) -> AfterDiscovery {
     let (outcome, reason) = match ended {
-        Discovered::Found { .. } => return None,
+        Discovered::Found { at, text, record } => {
+            return AfterDiscovery::Found { at, text, record };
+        }
         Discovered::NoRecord => (DmarcOutcome::None, DmarcReason::NoRecord),
         Discovered::SeveralRecords => (
             DmarcOutcome::NotApplied,
@@ -53,14 +75,15 @@ pub(crate) fn from_discovery(
         ),
         Discovered::SuffixUnavailable(unavailable) => (
             DmarcOutcome::Temperror,
-            suffix_unavailable(author, unavailable),
+            suffix_unavailable(author, &unavailable),
         ),
         Discovered::Tempfail { name, cause } => {
-            let reason = temporary_failure(QuestionType::Txt, name, cause);
+            let reason = temporary_failure(QuestionType::Txt, &name, &cause);
             (DmarcOutcome::Temperror, reason)
         }
     };
-    Some(unevaluated(Some(author.clone()), outcome, reason, position))
+    let result = unevaluated(Some(author.clone()), outcome, reason, position);
+    AfterDiscovery::Result(Box::new(result))
 }
 
 /// What the evaluation knows once a record applies to the author domain.
@@ -449,8 +472,8 @@ fn reason_keyword(reason: &DmarcReason) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::{
-        Applied, ExistenceAnswer, Settled, dns_data, evaluated, from_author, from_discovery,
-        record_result,
+        AfterDiscovery, Applied, ExistenceAnswer, FromFields, Settled, dns_data, evaluated,
+        from_author, from_discovery, record_result,
     };
     use crate::address::header::ListLimits;
     use crate::dmarc::alignment::{Alignment, Identifier, Kind};
@@ -505,15 +528,29 @@ mod tests {
         Position { path: vec![5, 2] }
     }
 
-    /// The result for the From field value `value`.
-    fn author(value: &str) -> Option<DmarcResult> {
+    /// The result for the From field value `value`, or the author domain as written and its
+    /// lookup form.
+    fn author(value: &str) -> Result<DmarcResult, (Vec<u8>, String)> {
         let limits = ListLimits {
             comment_depth: 16,
             mailboxes: 64,
             address_size: 1024,
         };
         let found = Author::read(&[value.as_bytes()], None, &limits);
-        from_author(found.found(), &position())
+        match from_author(found.found(), &position()) {
+            FromFields::Result(result) => Ok(*result),
+            FromFields::Domain { domain, lookup } => {
+                Err((domain.written.bytes.clone(), lookup.to_owned()))
+            }
+        }
+    }
+
+    /// The result for `ended` at the author domain `void.test`, where no record applies.
+    fn discovered(ended: Discovered) -> DmarcResult {
+        match from_discovery(&void(), ended, &position()) {
+            AfterDiscovery::Result(result) => *result,
+            AfterDiscovery::Found { at, .. } => panic!("{at}"),
+        }
     }
 
     /// The author domain `void.test`, as the sender wrote it.
@@ -541,11 +578,38 @@ mod tests {
         events
     }
 
+    /// RFC 9989 §4.10.1: discovery that found the record that applies hands it on, with where
+    /// it was found and its text, instead of a result (the result part of STEP-131).
+    #[test]
+    fn step_131_discovery_hands_on_the_record() {
+        let (text, record) = (
+            b"v=DMARC1; p=reject",
+            parse(b"v=DMARC1; p=reject", Mode::Rfc9989),
+        );
+        let (at, text, record) = ("void.test".to_owned(), text.to_vec(), record.unwrap());
+        let found = Discovered::Found {
+            at: at.clone(),
+            text: text.clone(),
+            record: record.clone(),
+        };
+        let AfterDiscovery::Found {
+            at: kept,
+            text: read,
+            record: parsed,
+        } = from_discovery(&void(), found, &position())
+        else {
+            panic!("no record");
+        };
+        assert_eq!((kept, read, parsed), (at, text, record));
+    }
+
     /// RFC 9989 §11.5, DMC-002, ADR 0075: From fields that give no author domain end DMARC as a
     /// threat or not applied, with no domain, no policy and no child of `dmarc.result`
     /// (the result part of STEP-146 and STEP-147).
     #[test]
     fn step_146_147_results_from_the_from_fields() {
+        let one = author(" a@VOID.test").unwrap_err();
+        assert_eq!(one, (b"VOID.test".to_vec(), "VOID.test".to_owned()));
         let threat = author(" a@one.test, b@two.test").unwrap();
         let cases = FromThreat {
             several_domains: true,
@@ -576,7 +640,7 @@ mod tests {
         );
         let expected = r#""outcome":"not_applied","params":{"reason":"domain_literal"}"#;
         assert!(trace[0].contains(expected), "{trace:?}");
-        assert_eq!(author(" a@void.test"), None);
+        assert!(author(" a@void.test").is_err());
     }
 
     /// DMC-006, REC-030, GEN-005, DMC-011: discovery with no record gives `none`, several
@@ -585,7 +649,7 @@ mod tests {
     /// STEP-149, DMR-068 and API-134).
     #[test]
     fn step_134_149_dmr_068_results_from_discovery() {
-        let none = from_discovery(&void(), &Discovered::NoRecord, &position()).unwrap();
+        let none = discovered(Discovered::NoRecord);
         assert_eq!(
             (none.outcome, &none.reason),
             (DmarcOutcome::None, &DmarcReason::NoRecord)
@@ -593,7 +657,7 @@ mod tests {
         let trace = events(&none, Mode::Rfc9989);
         let expected = r#""outcome":"none","params":{"domain":{"text":"void.test","from":["sender"]},"reason":"no_record"}"#;
         assert!(trace[0].contains(expected), "{trace:?}");
-        let several = from_discovery(&void(), &Discovered::SeveralRecords, &position()).unwrap();
+        let several = discovered(Discovered::SeveralRecords);
         let reason = DmarcReason::NotApplied(NotApplied::SeveralRecords);
         assert_eq!(several.reason, reason);
         assert!(events(&several, Mode::Rfc7489)[0].contains(r#""reason":"several_records""#));
@@ -602,7 +666,7 @@ mod tests {
             name: name.clone(),
             cause: Failure::Dns(Some(b"timeout".to_vec())),
         };
-        let temperror = from_discovery(&void(), &failed, &position()).unwrap();
+        let temperror = discovered(failed);
         let reason = DmarcReason::TemporaryFailure {
             record_type: QuestionType::Txt,
             name: name.clone().into_bytes(),
@@ -620,7 +684,7 @@ mod tests {
             name: name.clone(),
             cause: Failure::Limited(Limit::AnswerSize),
         };
-        let limited = from_discovery(&void(), &over, &position()).unwrap();
+        let limited = discovered(over);
         let reason = DmarcReason::TemporaryFailure {
             record_type: QuestionType::Txt,
             name: name.into_bytes(),
@@ -630,7 +694,7 @@ mod tests {
         assert_eq!(limited.reason, reason);
         let described = Unavailable::Described(b"no list".to_vec());
         let missing = Discovered::SuffixUnavailable(described);
-        let unavailable = from_discovery(&void(), &missing, &position()).unwrap();
+        let unavailable = discovered(missing);
         let reason = DmarcReason::SuffixUnavailable {
             domain: void(),
             description: Some(b"no list".to_vec()),
@@ -644,7 +708,7 @@ mod tests {
             events(&unavailable, Mode::Rfc7489)[0].contains(r#""reason":"suffix_unavailable""#)
         );
         let over = Discovered::SuffixUnavailable(Unavailable::Limited(Limit::AnswerSize));
-        let limited = from_discovery(&void(), &over, &position()).unwrap();
+        let limited = discovered(over);
         let reason = DmarcReason::SuffixUnavailable {
             domain: void(),
             description: None,
