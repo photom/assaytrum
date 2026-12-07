@@ -4,7 +4,7 @@
 use super::alignment::{Alignment, Outcome};
 use super::author::{Found, Missing, Threats};
 use super::codes::{DmarcCode, step};
-use super::discovery::organizational::sender_data;
+use super::discovery::organizational::{OrgDomain, sender_data};
 use super::discovery::rfc7489::Unavailable;
 use super::discovery::{Discovered, Failure};
 use super::policy::{Aligned, Decision, Existence, Pending, TagName};
@@ -72,7 +72,7 @@ pub(crate) struct Applied<'a> {
     /// The record that applies.
     pub(crate) record: &'a Record,
     /// What the policy tags decided, with the existence answer when they needed it.
-    pub(crate) policy: Settled,
+    pub(crate) policy: Settled<'a>,
     /// The alignment of the authenticated identifiers.
     pub(crate) alignment: &'a Alignment,
 }
@@ -80,29 +80,27 @@ pub(crate) struct Applied<'a> {
 /// The policy tags, settled: decided without the existence question, or waiting for it with
 /// its answer now come (REC-032).
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum Settled {
+pub(crate) enum Settled<'a> {
     /// The policy needed no existence question.
     Decided(Decision),
     /// The policy waited for the existence question, and this is its answer.
-    Answered(Pending, ExistenceAnswer),
+    Answered(Pending, ExistenceAnswer<'a>),
 }
 
 /// The answer to the question whether the author domain exists (REC-032).
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum ExistenceAnswer {
+pub(crate) enum ExistenceAnswer<'a> {
     /// Records, or none of that type.
     Exists,
     /// The name doesn't exist.
     Absent,
-    /// The question failed.
-    Failed,
+    /// The question at `name` failed, for `cause`.
+    Failed { name: &'a str, cause: &'a Failure },
 }
 
 /// The result once a record applies, at `position`: `pass`, `fail`, `temperror`, or not
 /// applied for a missing or invalid policy tag with no valid `rua` (RFC 9989 §5.3.5, §5.3.6,
-/// REC-032). `None` while alignment waits for an organizational domain. `None` too, for now,
-/// where the result would be `temperror`: a failed existence question with no aligned pass, or
-/// an organizational domain that stays unknown.
+/// REC-032). `None` while alignment waits for an organizational domain.
 pub(crate) fn evaluated(applied: &Applied<'_>, position: &Position) -> Option<DmarcResult> {
     if let Settled::Decided(Decision::NotApplied) = applied.policy {
         // DMARC doesn't apply (RFC 9989 §4.10.1), so alignment and test mode don't count.
@@ -122,20 +120,38 @@ pub(crate) fn evaluated(applied: &Applied<'_>, position: &Position) -> Option<Dm
         Settled::Decided(decision) => decision,
         Settled::Answered(pending, answer) => pending.decide(answer.kind(), aligned(&outcome)),
     };
-    let (outcome, reason, rests_on_testing_keys) = match (decision, outcome) {
+    let failure = match applied.policy {
+        Settled::Answered(_, ExistenceAnswer::Failed { name, cause }) => Some((name, cause)),
+        _ => None,
+    };
+    let (outcome, reason, rests_on_testing_keys) = match (decision, outcome, failure) {
         (
             _,
             Outcome::AlignedPass {
                 first,
                 testing_only,
             },
+            _,
         ) => {
             let identifier = applied.alignment.identifier(first)?.result.clone();
             let reason = DmarcReason::AlignedPass { identifier };
             (DmarcOutcome::Pass, reason, testing_only)
         }
-        (Decision::Temperror, Outcome::NoAlignedPass) | (_, Outcome::Unknown(_)) => return None,
-        (_, Outcome::NoAlignedPass) => (DmarcOutcome::Fail, DmarcReason::NoAlignedPass, false),
+        // Only a failed existence question gives `Temperror` (ADR 0076).
+        (Decision::Temperror, Outcome::NoAlignedPass, Some((name, cause))) => {
+            let name = match name.strip_suffix('.') {
+                Some(relative) => relative,
+                None => name,
+            };
+            let reason = temporary_failure(QuestionType::A, name, cause);
+            (DmarcOutcome::Temperror, reason, false)
+        }
+        (Decision::Temperror, Outcome::NoAlignedPass, None) => return None,
+        (_, Outcome::NoAlignedPass, _) => (DmarcOutcome::Fail, DmarcReason::NoAlignedPass, false),
+        (_, Outcome::Unknown(org), _) => {
+            let reason = unknown_org(&org, applied)?;
+            (DmarcOutcome::Temperror, reason, false)
+        }
     };
     let test_mode = match applied.record.test_mode {
         Some(TestMode::T) => Some(TestModeTag::T),
@@ -155,13 +171,13 @@ pub(crate) fn evaluated(applied: &Applied<'_>, position: &Position) -> Option<Dm
     })
 }
 
-impl ExistenceAnswer {
+impl ExistenceAnswer<'_> {
     /// The answer, as the policy needs it.
     fn kind(&self) -> Existence {
         match self {
             ExistenceAnswer::Exists => Existence::Exists,
             ExistenceAnswer::Absent => Existence::Absent,
-            ExistenceAnswer::Failed => Existence::Failed,
+            ExistenceAnswer::Failed { .. } => Existence::Failed,
         }
     }
 }
@@ -182,6 +198,42 @@ fn published_policy(applied: &Applied<'_>) -> PublishedPolicy {
         sp: published(applied, b"sp"),
         np: published(applied, b"np"),
     }
+}
+
+/// The reason for an organizational domain that relaxed alignment needed and that is unknown
+/// (RFC 9989 §4.10.2, DMC-011). A missing suffix names the domain as the input wrote it: the
+/// author domain, or the first identifier with that domain (ADS-002, TRC-013).
+fn unknown_org(org: &OrgDomain, applied: &Applied<'_>) -> Option<DmarcReason> {
+    let author = applied.author;
+    match org {
+        OrgDomain::Unknown { name, cause } => {
+            Some(temporary_failure(QuestionType::Txt, name, cause))
+        }
+        OrgDomain::SuffixUnavailable {
+            domain,
+            unavailable,
+        } => {
+            if is_author(author, domain) {
+                return Some(suffix_unavailable(author, unavailable));
+            }
+            let written = applied.alignment.written_of(domain)?.clone();
+            let lookup = Some(domain.clone());
+            Some(suffix_unavailable(&Domain { written, lookup }, unavailable))
+        }
+        OrgDomain::Found(_) => None,
+    }
+}
+
+/// Whether `domain`, in lookup form without a final dot, is the author domain (ADS-003).
+fn is_author(author: &Domain, domain: &str) -> bool {
+    let Some(lookup) = &author.lookup else {
+        return false;
+    };
+    let lookup = match lookup.strip_suffix('.') {
+        Some(relative) => relative,
+        None => lookup,
+    };
+    lookup.eq_ignore_ascii_case(domain)
 }
 
 /// The policy tag that applied, with its value as published (DMC-006, REC-032).
@@ -404,7 +456,7 @@ mod tests {
     use crate::dmarc::alignment::{Alignment, Identifier, Kind};
     use crate::dmarc::author::Author;
     use crate::dmarc::discovery::FROM_SENDER;
-    use crate::dmarc::discovery::rfc7489::Unavailable;
+    use crate::dmarc::discovery::rfc7489::{SuffixLookup, Unavailable};
     use crate::dmarc::discovery::{Discovered, Failure};
     use crate::dmarc::policy::{Existence, Prepared, prepare};
     use crate::dmarc::record::Mode;
@@ -413,11 +465,40 @@ mod tests {
     use crate::dns::codes::Lookup;
     use crate::trace::recorder::Recorder;
     use crate::trace::split_records;
-    use crate::{AlignmentMode, AlignmentStatus, PolicyTag, PolicyTagName, TestModeTag};
+    use crate::{
+        AlignmentMode, AlignmentStatus, PolicyTag, PolicyTagName, SuffixAnswer, TestModeTag,
+    };
     use crate::{
         Data, DmarcOutcome, DmarcReason, DmarcResult, Domain, FromThreat, Level, Limit, NotApplied,
         Position, QuestionType,
     };
+
+    /// The answer to a TXT question of a tree walk: the record
+    /// `v=DMARC1; p=reject` at `_dmarc.void.test`, no records at
+    /// `_dmarc.sub.void.test` and `_dmarc.test`, and a temporary failure
+    /// elsewhere.
+    fn walk_answer(name: &str) -> Answer {
+        match name {
+            "_dmarc.void.test" => Answer::Records(vec![crate::dns::Record::Txt(vec![
+                b"v=DMARC1; p=reject".to_vec(),
+            ])]),
+            "_dmarc.sub.void.test" | "_dmarc.test" => Answer::NoRecords,
+            _ => Answer::TemporaryFailure(None),
+        }
+    }
+
+    /// The public suffix answer for `domain`: one label for `mail.void.test`, and none
+    /// available elsewhere.
+    fn suffix_answer(domain: &str) -> SuffixAnswer {
+        if domain == "mail.void.test" {
+            SuffixAnswer::Suffix {
+                labels: 1,
+                list: None,
+            }
+        } else {
+            SuffixAnswer::Unavailable(None)
+        }
+    }
 
     /// The position of `dmarc.result`.
     fn position() -> Position {
@@ -583,6 +664,19 @@ mod tests {
     ) -> DmarcResult {
         let record = parse(text.as_bytes(), mode).unwrap();
         let mut alignment = Alignment::start(author, identifiers, &record, mode);
+        loop {
+            let mut asked = Vec::new();
+            for domain in alignment.suffix_questions() {
+                asked.push(domain.to_owned());
+            }
+            if asked.is_empty() {
+                break;
+            }
+            for domain in asked {
+                let answer = suffix_answer(&domain);
+                alignment.answer_suffix(&domain, &SuffixLookup::Answer(&answer));
+            }
+        }
         let recorder = Recorder::new(Level::Full, None, 1 << 20);
         loop {
             let names = alignment.questions();
@@ -590,14 +684,18 @@ mod tests {
                 break;
             }
             for name in names {
-                let failure = Answer::TemporaryFailure(None);
-                alignment.answer(&name, &Lookup::Answer(&failure), &recorder);
+                let answer = walk_answer(&name);
+                alignment.answer(&name, &Lookup::Answer(&answer), &recorder);
             }
         }
+        let cause = Failure::Dns(None);
         let answer = match existence {
             Some(Existence::Exists) => ExistenceAnswer::Exists,
             Some(Existence::Absent) => ExistenceAnswer::Absent,
-            Some(Existence::Failed) => ExistenceAnswer::Failed,
+            Some(Existence::Failed) => ExistenceAnswer::Failed {
+                name: author,
+                cause: &cause,
+            },
             None => ExistenceAnswer::Exists,
         };
         let policy = match prepare(&record, at_author, mode) {
@@ -726,5 +824,73 @@ mod tests {
         let undetermined = applied("sub.void.test", np, aligned, Some(Existence::Failed));
         assert_eq!(undetermined.outcome, DmarcOutcome::Pass);
         assert_eq!(undetermined.policy_tag, PolicyTag::Undetermined);
+    }
+
+    /// RFC 9989 §5.3.6, §4.10.2, RFC 7489 §3.2, REC-032, DMC-011, ADS-002, ADR 0076: a failed A
+    /// question gives `temperror` with no aligned pass; an unknown organizational domain gives
+    /// `temperror`, naming a missing suffix as the input wrote the domain; and with both the A
+    /// question and alignment unknown, alignment gives the reason (the result part of STEP-162,
+    /// STEP-165, DMR-043, DMR-098 and DMR-107).
+    #[test]
+    fn step_162_165_dmr_043_098_107_temperror() {
+        let np = ("v=DMARC1; p=reject; np=reject", Mode::Rfc9989, false);
+        let failed = Some(Existence::Failed);
+        let temperror = applied("sub.void.test", np, vec![], failed);
+        let reason = DmarcReason::TemporaryFailure {
+            record_type: QuestionType::A,
+            name: b"sub.void.test".to_vec(),
+            description: None,
+            limit: None,
+        };
+        assert_eq!(
+            (temperror.outcome, &temperror.reason),
+            (DmarcOutcome::Temperror, &reason)
+        );
+        assert_eq!(temperror.policy_tag, PolicyTag::Undetermined);
+        let older = ("v=DMARC1; p=reject", Mode::Rfc7489, true);
+        let unknown = applied(
+            "mail.void.test",
+            older,
+            vec![dkim("void.test", 1, false)],
+            None,
+        );
+        let reason = DmarcReason::SuffixUnavailable {
+            domain: Domain {
+                written: Data {
+                    bytes: b"void.test".to_vec(),
+                    from: FROM_SENDER,
+                },
+                lookup: Some("void.test".to_owned()),
+            },
+            description: None,
+            limit: None,
+        };
+        assert_eq!(
+            (unknown.outcome, &unknown.reason),
+            (DmarcOutcome::Temperror, &reason)
+        );
+        assert_eq!(unknown.alignments[0].status, AlignmentStatus::Unknown);
+        let mut upper = dkim("x.void.test", 1, false);
+        upper.written.bytes = b"X.void.test".to_vec();
+        let found = applied("mail.void.test", older, vec![upper], None);
+        let DmarcReason::SuffixUnavailable { domain, .. } = found.reason else {
+            panic!("{found:?}");
+        };
+        assert_eq!(domain.written.bytes, b"X.void.test");
+        assert_eq!(domain.lookup.as_deref(), Some("x.void.test"));
+        let walks = vec![dkim("mail.void.test", 1, false)];
+        let both = applied("sub.void.test", np, walks, failed);
+        let DmarcReason::TemporaryFailure {
+            record_type, name, ..
+        } = both.reason
+        else {
+            panic!("{both:?}");
+        };
+        assert_eq!(
+            (record_type, name),
+            (QuestionType::Txt, b"_dmarc.mail.void.test".to_vec())
+        );
+        assert_eq!(both.policy_tag, PolicyTag::Undetermined);
+        assert_eq!(both.alignments[0].status, AlignmentStatus::Unknown);
     }
 }
