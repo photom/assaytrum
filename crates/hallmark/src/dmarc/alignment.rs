@@ -270,6 +270,17 @@ impl Alignment {
         self.identifiers.get(index)
     }
 
+    /// The domain as the input wrote it of the first identifier whose domain is `domain`, in
+    /// lookup form without a final dot.
+    pub(crate) fn written_of(&self, domain: &str) -> Option<&crate::Data> {
+        for identifier in &self.identifiers {
+            if without_dot(&identifier.domain).eq_ignore_ascii_case(domain) {
+                return Some(&identifier.written);
+            }
+        }
+        None
+    }
+
     /// The organizational domain of `domain`, which relaxed alignment
     /// compares, once it is known or known to be unknown.
     fn org_domain_of(&self, domain: &str) -> Option<OrgDomain> {
