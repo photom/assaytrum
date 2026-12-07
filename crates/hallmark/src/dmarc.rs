@@ -34,6 +34,10 @@ pub(crate) mod author;
 #[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
 pub(crate) mod result;
 
+// The check runs the evaluation in a later change.
+#[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
+pub(crate) mod evaluation;
+
 // The evaluation runs policy discovery in a later change.
 #[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
 pub(crate) mod discovery;
