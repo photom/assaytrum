@@ -232,7 +232,6 @@ pub use check::{
 pub use dkim::{
     DkimFieldCheck, DkimKeyCheck, DkimKeyRecord, DkimOutcome, DkimReason, DkimResult, DkimResults,
 };
-#[cfg(doc)]
 pub use dmarc::{
     Alignment, AlignmentMode, AlignmentStatus, DmarcOutcome, DmarcReason, DmarcResult, FromThreat,
     NotApplied, PolicyTag, PolicyTagName, PublishedPolicy, TestModeTag,

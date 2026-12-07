@@ -1,9 +1,11 @@
 //! The result of DMARC. The record parser, policy discovery, alignment and
 //! evaluation stay crate-private.
 
-// The public items wait for the evaluation and stay in the docs until then.
+// The doc comments link to items of other modules.
 #[cfg(doc)]
-use crate::{CheckResults, Data, Domain, HeaderLimit, Limit, Position, QuestionType};
+use crate::CheckResults;
+
+use crate::{Data, Domain, HeaderLimit, Limit, Position, QuestionType};
 
 // The record parser reads the URIs, and the evaluation the record, in later
 // changes, so only the tests and the fuzz entry points use them for now.
@@ -28,6 +30,10 @@ pub(crate) mod codes;
 #[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
 pub(crate) mod author;
 
+// The evaluation gives its result in a later change.
+#[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
+pub(crate) mod result;
+
 // The evaluation runs policy discovery in a later change.
 #[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
 pub(crate) mod discovery;
@@ -47,7 +53,6 @@ pub(crate) mod policy;
 /// ([ADR 0020](https://github.com/photom/hallmark/blob/main/docs/adr/0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md)).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-#[cfg(doc)]
 pub struct DmarcResult {
     /// The author domain, absent for `Threat` and when DMARC wasn't applied
     /// for lack of one (DMC-002).
@@ -73,7 +78,6 @@ pub struct DmarcResult {
 
 /// The DMARC result, under RFC 9989 or RFC 7489 (DMC-006).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg(doc)]
 pub enum DmarcOutcome {
     /// `pass`.
     Pass,
@@ -99,7 +103,6 @@ pub enum DmarcOutcome {
 /// Why DMARC gave its result (GEN-004, AR-002).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-#[cfg(doc)]
 pub enum DmarcReason {
     /// An identifier aligned with the author domain and passed, for `Pass`
     /// (RFC 9989 §5.3.5, DMC-005).
@@ -154,7 +157,6 @@ pub enum DmarcReason {
 /// stopped before any From field, and the verifying caller only reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-#[cfg(doc)]
 pub struct FromThreat {
     /// The From fields name more than one domain.
     pub several_domains: bool,
@@ -176,7 +178,6 @@ pub struct FromThreat {
 /// Why DMARC wasn't applied (DMC-002).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-#[cfg(doc)]
 pub enum NotApplied {
     /// The message has no From field (DMC-002).
     NoFrom,
@@ -197,7 +198,6 @@ pub enum NotApplied {
 /// The policy tag that applied (DMC-006, REC-032).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-#[cfg(doc)]
 pub enum PolicyTag {
     /// The tag that applied, with its value as published (DMC-006).
     Applied {
@@ -220,9 +220,9 @@ pub enum PolicyTag {
 
 /// The name of a policy tag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg(doc)]
 pub enum PolicyTagName {
     /// `p` (REC-032).
+    #[expect(clippy::min_ident_chars, reason = "the tag's name")]
     P,
     /// `sp` (REC-032).
     Sp,
@@ -233,9 +233,9 @@ pub enum PolicyTagName {
 /// Each policy tag of the record, as published (REC-032).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-#[cfg(doc)]
 pub struct PublishedPolicy {
     /// The value of `p`, or `None` when absent.
+    #[expect(clippy::min_ident_chars, reason = "the tag's name")]
     pub p: Option<Data>,
     /// The value of `sp`, or `None` when absent.
     pub sp: Option<Data>,
@@ -245,9 +245,9 @@ pub struct PublishedPolicy {
 
 /// The tag that set test mode (DMC-007).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg(doc)]
 pub enum TestModeTag {
     /// `t=y`, in RFC 9989 mode (DMC-007).
+    #[expect(clippy::min_ident_chars, reason = "the tag's name")]
     T,
     /// `pct=0`, in RFC 7489 mode (DMC-007).
     Pct,
@@ -256,7 +256,6 @@ pub enum TestModeTag {
 /// One identifier that DMARC checked for alignment (DMC-005).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
-#[cfg(doc)]
 pub struct Alignment {
     /// The SPF or DKIM result the identifier came from (DMC-005).
     pub identifier: Position,
@@ -271,7 +270,6 @@ pub struct Alignment {
 /// Whether an identifier aligned with the author domain (DMC-005).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
-#[cfg(doc)]
 pub enum AlignmentStatus {
     /// The domain aligned (DMC-005).
     Aligned,
@@ -286,7 +284,6 @@ pub enum AlignmentStatus {
 
 /// The alignment mode, from `aspf` or `adkim`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[cfg(doc)]
 pub enum AlignmentMode {
     /// Relaxed (DMC-005).
     Relaxed,
