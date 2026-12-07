@@ -46,7 +46,7 @@ The policy questions go out when the header section ends, so they resolve while 
 | Several records at one name | All discarded, and the walk goes on | Not applied | REC-030 |
 | Tags read | Adds `np`, `psd` and `t`. Drops `pct`, `rf` and `ri` | `pct`, `rf` and `ri` | DMC-004, REC-031 |
 | Test mode | `t=y` | `pct=0`. Other `pct` values read as 100 | DMC-007 |
-| Nonexistent subdomain | `np`, then `sp`, then `p`, with the A question of ADR 0050 | No `np` | REC-032 |
+| Nonexistent subdomain | `np`, then `sp`, then `p`, with the A question of ADR 0076 | No `np` | REC-032 |
 
 ## Author domain
 
@@ -126,13 +126,15 @@ flowchart TD
     exists -->|"temporary failure"| tf{"An aligned identifier passed"}
     tf -->|"yes"| und["pass, with the policy tag undetermined"]
     tf -->|"no"| temp["temperror"]
+    tf -->|"alignment can't tell"| unk["temperror from alignment, with the policy tag undetermined"]
 ```
 
 | Rule | Requirements |
 |---|---|
 | The result names the policy tag that applied with its published value, and lists every policy tag as published. Each identifier checked shows whether it aligned, or that its organizational domain is unknown | DMC-005, DMC-006, REC-032 |
 | A missing or invalid policy tag follows RFC 9989 §4.10.1: `none` if `rua` holds a valid URI, with the policy tag `InvalidTag`, otherwise not applied | REC-032, REC-033, ADR 0023 |
-| The A question goes out only when `np` can change the policy, as soon as the record is found | REC-032, [ADR 0050](../../adr/0050-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-for-a-message-that-fails.md) |
+| The A question goes out only when `np` can change the policy, as soon as the record is found | REC-032, [ADR 0076](../../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md) |
+| When the A question fails and an organizational domain that relaxed alignment needed is unknown, hallmark can't tell whether the message fails, so the result doesn't rest on the A answer. The result is `temperror` with alignment's reason, and the policy tag is undetermined | RFC 9989 §5.3.6, [ADR 0076](../../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md) |
 | Test mode comes from `t=y`, or from `pct=0` in RFC 7489 mode. hallmark samples nothing | DMC-007, [ADR 0020](../../adr/0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md) |
 | hallmark computes no other policy. The verifying caller decides what to do with the message | DMC-006, GEN-006 |
 

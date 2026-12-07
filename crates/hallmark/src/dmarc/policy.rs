@@ -4,7 +4,7 @@
 //! has a valid `np`, else `sp`, else `p`; and the rule of §4.10.1 for an
 //! invalid policy tag (ADR 0023). Whether the author domain exists comes
 //! from an A question, which the check asks only when `np` can change the
-//! policy (ADR 0050). hallmark computes no policy beyond naming the tag.
+//! policy (ADR 0076). hallmark computes no policy beyond naming the tag.
 
 use super::codes::{DmarcCode, step};
 use super::discovery::FROM_SENDER;
@@ -38,7 +38,7 @@ pub(crate) enum Rule {
     InvalidTag,
 }
 
-/// The answer to the question whether the author domain exists (ADR 0050).
+/// The answer to the question whether the author domain exists (ADR 0076).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Existence {
     /// Records, or none of that type: the name exists.
@@ -60,11 +60,14 @@ pub(crate) enum Decision {
         rule: Rule,
         test_mode: Option<TestMode>,
     },
-    /// The question whether the author domain exists failed, and an
-    /// identifier aligned and passed, so the result doesn't need the tag.
+    /// The question whether the author domain exists failed, and the result
+    /// doesn't rest on its answer: an identifier aligned and passed, which
+    /// gives `pass`, or alignment can't tell whether one did, which gives
+    /// alignment's `temperror`. The result comes from alignment either way.
     Undetermined { test_mode: Option<TestMode> },
-    /// The question whether the author domain exists failed, and no
-    /// identifier aligned and passed: `temperror` (GEN-005).
+    /// The question whether the author domain exists failed, no identifier
+    /// aligned and passed, and every organizational domain that alignment
+    /// needed is known: `temperror` (GEN-005).
     Temperror,
     /// An invalid policy tag, and `rua` holds no valid URI: DMARC isn't
     /// applied (§4.10.1).
@@ -78,7 +81,7 @@ pub(crate) enum Prepared {
     /// The policy needs no question.
     Decided(Decision),
     /// The policy needs to know whether the author domain exists: the check
-    /// asks for its A records (ADR 0050).
+    /// asks for its A records (ADR 0076).
     Pending(Pending),
 }
 
@@ -95,7 +98,7 @@ pub(crate) struct Pending {
 /// The policy of `record`, found at the author domain when `at_author`, in
 /// `mode`: decided, or waiting for the existence question when the record
 /// was found above the author domain and has a valid `np`, which only RFC
-/// 9989 mode reads (ADR 0050).
+/// 9989 mode reads (ADR 0076).
 pub(crate) fn prepare(record: &Record, at_author: bool, mode: Mode) -> Prepared {
     let test_mode = record.test_mode;
     // A missing or invalid `p`, or an invalid `sp` or `np`, starts the rule
@@ -147,16 +150,32 @@ pub(crate) fn prepare(record: &Record, at_author: bool, mode: Mode) -> Prepared 
     }
 }
 
+/// What alignment gave, as far as the policy needs it (ADR 0076): the
+/// policy needs only these three cases, not the identifier or the
+/// organizational domain that alignment's outcome carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Aligned {
+    /// An identifier aligned and passed.
+    Pass,
+    /// No identifier aligned and passed.
+    NoPass,
+    /// An organizational domain that relaxed alignment needed is unknown, so
+    /// alignment can't tell whether an identifier aligned (RFC 9989 §4.10.2).
+    Unknown,
+}
+
 impl Pending {
-    /// The policy with the answer to the existence question, and whether an
-    /// identifier aligned and passed (ADR 0050).
-    pub(crate) fn decide(self, existence: Existence, aligned_pass: bool) -> Decision {
+    /// The policy with the answer to the existence question, and what alignment
+    /// gave. A failed question leaves the tag undetermined unless the result
+    /// rests on its answer, which only a message with no aligned pass does
+    /// (ADR 0076).
+    pub(crate) fn decide(self, existence: Existence, aligned: Aligned) -> Decision {
         let test_mode = self.test_mode;
         let (tag, policy, rule) = match existence {
             Existence::Absent => (TagName::Np, self.nonexistent, Rule::Nonexistent),
             Existence::Exists => (self.existing.0, self.existing.1, Rule::Subdomain),
-            Existence::Failed if aligned_pass => return Decision::Undetermined { test_mode },
-            Existence::Failed => return Decision::Temperror,
+            Existence::Failed if aligned == Aligned::NoPass => return Decision::Temperror,
+            Existence::Failed => return Decision::Undetermined { test_mode },
         };
         Decision::Applied {
             tag: Some(tag),
@@ -171,7 +190,7 @@ impl Pending {
 /// `record`, read from `text` in `mode`, then the `dns.a` of the question
 /// whether `author`, in lookup form, exists, when the check asked it, and a
 /// `dmarc.pct_ignored` for a `pct` that reads as 100 (REC-032, DMC-007,
-/// ADR 0023, ADR 0050).
+/// ADR 0023, ADR 0076).
 pub(crate) fn policy_steps(
     recorder: &mut Recorder,
     position: &[u64],
@@ -234,7 +253,7 @@ pub(crate) fn policy_steps(
     let code = &DmarcCode::Policy;
     recorder.record(&step(position, code, outcome, &params, &cite, deciding));
     // The answer to the existence question decided the policy, unless the
-    // result didn't need it (ADR 0050).
+    // result didn't need it (ADR 0076).
     let needed = !matches!(decision, Decision::Undetermined { .. });
     if let Some(lookup) = asked {
         let name = Data {
@@ -303,7 +322,7 @@ fn rule_text(rule: Rule) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::policy_steps;
-    use super::{Decision, Existence, Pending, Prepared, Rule, TagName, prepare};
+    use super::{Aligned, Decision, Existence, Pending, Prepared, Rule, TagName, prepare};
     use crate::Level;
     use crate::dmarc::record::{Mode, Record, Request, TestMode, parse};
     use crate::dns::Answer;
@@ -354,7 +373,7 @@ mod tests {
         }
     }
 
-    /// RFC 9989 §4.10.1, REC-032, ADR 0023, ADR 0050: an invalid or missing
+    /// RFC 9989 §4.10.1, REC-032, ADR 0023, ADR 0076: an invalid or missing
     /// policy tag gives `none` with a valid `rua`, and no DMARC without one,
     /// while the record's other tags keep their values, and asks no existence
     /// question (DMR-030 to DMR-034, DMR-040, DMR-051, DMR-052).
@@ -383,7 +402,7 @@ mod tests {
         assert_eq!(decided(&invalid_p, false, bis), rule_none(None));
     }
 
-    /// RFC 9989 §4.7 and §4.10.1, ADR 0050: the tag for a subdomain, and when
+    /// RFC 9989 §4.7 and §4.10.1, ADR 0076: the tag for a subdomain, and when
     /// the policy waits for the existence question (DMR-035, DMR-036,
     /// DMR-041, DMR-042, DMR-044, DMR-045).
     #[test]
@@ -393,32 +412,45 @@ mod tests {
         assert_eq!(decided("v=DMARC1; p=reject; sp=none", false, bis), sp_none);
         let with_np = "v=DMARC1; p=reject; sp=quarantine; np=none";
         let np = applied(TagName::Np, Request::None, Rule::Nonexistent, None);
-        assert_eq!(pending(with_np).decide(Existence::Absent, false), np);
+        assert_eq!(
+            pending(with_np).decide(Existence::Absent, Aligned::NoPass),
+            np
+        );
         let sp = applied(TagName::Sp, Request::Quarantine, Rule::Subdomain, None);
-        assert_eq!(pending(with_np).decide(Existence::Exists, false), sp);
+        assert_eq!(
+            pending(with_np).decide(Existence::Exists, Aligned::NoPass),
+            sp
+        );
         let only_p = "v=DMARC1; p=reject; np=none";
         let own_p = applied(TagName::P, Request::Reject, Rule::AuthorDomain, None);
         assert_eq!(decided(only_p, true, bis), own_p);
         let subdomain_p = applied(TagName::P, Request::Reject, Rule::Subdomain, None);
         assert_eq!(
-            pending(only_p).decide(Existence::Exists, false),
+            pending(only_p).decide(Existence::Exists, Aligned::NoPass),
             subdomain_p
         );
         assert_eq!(decided(with_np, false, Mode::Rfc7489), sp);
     }
 
-    /// ADR 0050, GEN-005: a failed existence question gives `temperror`
-    /// without an aligned pass, and an undetermined tag with one (DMR-043,
-    /// DMR-046).
+    /// ADR 0076, GEN-005: a failed existence question gives `temperror`
+    /// without an aligned pass, and an undetermined tag with one or when
+    /// alignment can't tell (DMR-043, DMR-046, STEP-165).
     #[test]
-    fn dmr_043_and_046_a_failed_existence_question() {
+    fn dmr_043_046_step_165_a_failed_existence_question() {
         let with_np = pending("v=DMARC1; p=reject; sp=quarantine; np=none");
         assert_eq!(
-            with_np.decide(Existence::Failed, false),
+            with_np.decide(Existence::Failed, Aligned::NoPass),
             Decision::Temperror
         );
         let undetermined = Decision::Undetermined { test_mode: None };
-        assert_eq!(with_np.decide(Existence::Failed, true), undetermined);
+        assert_eq!(
+            with_np.decide(Existence::Failed, Aligned::Pass),
+            undetermined
+        );
+        assert_eq!(
+            with_np.decide(Existence::Failed, Aligned::Unknown),
+            undetermined
+        );
     }
 
     /// RFC 9989 §4.7, RFC 9989 Appendix A.6, DMC-007: test mode from `t=y`
@@ -502,7 +534,7 @@ mod tests {
     /// The `dmarc.policy` subtree of STEP-131, STEP-140 to STEP-144 and
     /// STEP-162: the step with its tag, value, policy, rule and test mode, the
     /// `dns.a` of the existence question at child 1, and `dmarc.pct_ignored`
-    /// at child 2 (REC-032, DMC-007, ADR 0023, ADR 0050, POL-006). The rest of
+    /// at child 2 (REC-032, DMC-007, ADR 0023, ADR 0076, POL-006). The rest of
     /// those scenarios, the result and the other steps, needs the evaluation.
     #[test]
     fn step_131_and_140_to_144_and_162_the_policy_subtree() {
@@ -524,19 +556,19 @@ mod tests {
         assert!(at(&events, &[]).contains(expected), "{events:?}");
         let text = "v=DMARC1; p=reject; sp=quarantine; np=none";
         let gone = Answer::NameNotFound;
-        let decision = pending(text).decide(Existence::Absent, false);
+        let decision = pending(text).decide(Existence::Absent, Aligned::NoPass);
         let events = steps(text, bis, decision, Some(("gone.void.test", &gone)));
         let expected = r#""outcome":"applied","params":{"tag":"np","value":{"text":"none","from":["dns"]},"policy":"none","rule":"nonexistent"},"cite":["RFC 9989 §4.10.1","RFC 9989 §3.2.13"]"#;
         assert!(at(&events, &[]).contains(expected), "{events:?}");
         let expected = r#""code":"dns.a","outcome":"nxdomain","params":{"name":{"text":"gone.void.test","from":["sender"]}}"#;
         assert!(at(&events, &[1]).contains(expected), "{events:?}");
         let failure = Answer::TemporaryFailure(None);
-        let decision = pending(text).decide(Existence::Failed, true);
+        let decision = pending(text).decide(Existence::Failed, Aligned::Pass);
         let events = steps(text, bis, decision, Some(("sub.void.test", &failure)));
         let expected = r#""outcome":"undetermined","cite":["RFC 9989 §4.10.1","RFC 9989 §5.3.6"]"#;
         assert!(at(&events, &[]).contains(expected), "{events:?}");
         assert!(at(&events, &[1]).contains(r#""outcome":"tempfail""#));
-        let decision = pending(text).decide(Existence::Failed, false);
+        let decision = pending(text).decide(Existence::Failed, Aligned::NoPass);
         let events = steps(text, bis, decision, Some(("sub.void.test", &failure)));
         let expected = r#""outcome":"temperror","cite":["RFC 9989 §4.10.1","RFC 9989 §5.3.6"]"#;
         assert!(at(&events, &[]).contains(expected), "{events:?}");
