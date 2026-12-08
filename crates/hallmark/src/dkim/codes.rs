@@ -1,0 +1,43 @@
+//! The codes of the `dkim` area
+//! ([Trace codes](https://github.com/photom/hallmark/blob/main/docs/reference/trace-codes.md#dkim-verification),
+//! [ADR 0061](https://github.com/photom/hallmark/blob/main/docs/adr/0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md)).
+
+#![cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the DKIM evaluation comes later")
+)]
+
+use crate::trace::recorder::Code;
+use crate::{Data, Parties, Value};
+
+/// A code of the `dkim` area.
+pub(crate) enum DkimCode {
+    /// `dkim.tags`: the tag list of a DKIM-Signature field and its values.
+    Tags,
+    /// `dkim.tag`: one tag of that list.
+    Tag,
+}
+
+impl Code for DkimCode {
+    fn text(&self) -> &'static str {
+        match self {
+            DkimCode::Tags => "dkim.tags",
+            DkimCode::Tag => "dkim.tag",
+        }
+    }
+}
+
+/// The parties of bytes from a DKIM-Signature field.
+const FROM_SENDER: Parties = Parties {
+    caller: false,
+    dns: false,
+    sender: true,
+};
+
+/// Bytes that the sender controls, as a data value.
+pub(super) fn sender_data(bytes: &[u8]) -> Value {
+    Value::Data(Data {
+        bytes: bytes.to_vec(),
+        from: FROM_SENDER,
+    })
+}
