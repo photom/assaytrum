@@ -12,13 +12,15 @@ use std::ops::Range;
 /// The characters of `atext` besides letters and digits (RFC 5322 §3.2.3).
 const ATEXT: &[u8] = b"!#$%&'*+-/=?^_`{|}~";
 
-/// The octets a Domain label may hold besides letters, digits and hyphens.
+/// Whether a local part and the labels of a Domain may hold octets beyond ASCII.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Labels {
-    /// None: a HELO name holds A-labels (RFC 8616 §4), so an octet beyond ASCII breaks the
-    /// Domain rule where it stands, also right after the last label it would extend.
+pub(crate) enum Octets {
+    /// ASCII only: a HELO name holds A-labels (RFC 8616 §4), and so do the DKIM tags of a
+    /// message without internationalized header fields (RFC 6376 §3.5). An octet beyond ASCII
+    /// breaks the rule where it stands, also right after the last label it would extend.
     Ascii,
-    /// Octets beyond ASCII, which RFC 6531 §3.3 allows in the domain of a path.
+    /// Octets beyond ASCII, which RFC 6531 §3.3 allows in a path, and RFC 8616 §5 in the DKIM
+    /// tags of a message with internationalized header fields.
     Utf8,
 }
 
@@ -113,7 +115,7 @@ pub(crate) fn helo(input: &[u8], limit: usize) -> Result<Host, PathError> {
     if input.len() > limit {
         return Err(PathError::TooLong(limit));
     }
-    let (host, end) = host(input, 0, Labels::Ascii)?;
+    let (host, end) = host(input, 0, Octets::Ascii)?;
     if end != input.len() {
         return Err(PathError::Syntax(Rule::Ehlo, end));
     }
@@ -139,7 +141,7 @@ fn path(input: &[u8]) -> Result<Mailbox, PathError> {
         // A-d-l: At-domain *( "," At-domain ) ":", which RFC 5321 §4.1.2 says to ignore.
         loop {
             at = expect(input, at, b'@', Rule::Path)?;
-            at = domain(input, at, Labels::Utf8)?.written.end;
+            at = domain(input, at, Octets::Utf8)?.written.end;
             if input.get(at) != Some(&b',') {
                 break;
             }
@@ -147,9 +149,9 @@ fn path(input: &[u8]) -> Result<Mailbox, PathError> {
         }
         at = expect(input, at, b':', Rule::Path)?;
     }
-    let (local_part, after) = local_part(input, at)?;
+    let (local_part, after) = local_part(input, at, Octets::Utf8)?;
     at = expect(input, after, b'@', Rule::Mailbox)?;
-    let (host, end) = host(input, at, Labels::Utf8)?;
+    let (host, end) = host(input, at, Octets::Utf8)?;
     let end = expect(input, end, b'>', Rule::Path)?;
     if end != input.len() {
         return Err(PathError::Syntax(Rule::Path, end));
@@ -158,8 +160,13 @@ fn path(input: &[u8]) -> Result<Mailbox, PathError> {
 }
 
 /// Reads a Local-part at `at`, a Dot-string or a Quoted-string, and gives it and the offset after
-/// it.
-fn local_part(input: &[u8], at: usize) -> Result<(LocalPart, usize), PathError> {
+/// it. With `Octets::Ascii` an octet beyond ASCII breaks the rule where it stands.
+pub(super) fn local_part(
+    input: &[u8],
+    at: usize,
+    octets: Octets,
+) -> Result<(LocalPart, usize), PathError> {
+    let utf8 = octets == Octets::Utf8;
     let mut value = Vec::new();
     let mut index = at;
     if input.get(at) == Some(&b'"') {
@@ -174,7 +181,7 @@ fn local_part(input: &[u8], at: usize) -> Result<(LocalPart, usize), PathError> 
                     }
                     _ => return Err(PathError::Syntax(Rule::QuotedString, index)),
                 },
-                Some(octet) if *octet >= 128 || (32..=126).contains(octet) => {
+                Some(octet) if (utf8 && *octet >= 128) || (32..=126).contains(octet) => {
                     value.push(*octet);
                     index += 1;
                 }
@@ -188,6 +195,9 @@ fn local_part(input: &[u8], at: usize) -> Result<(LocalPart, usize), PathError> 
     loop {
         let start = index;
         while let Some(octet) = input.get(index) {
+            if !utf8 && *octet >= 128 {
+                return Err(PathError::Syntax(Rule::DotString, index));
+            }
             if !(octet.is_ascii_alphanumeric() || ATEXT.contains(octet) || *octet >= 128) {
                 break;
             }
@@ -214,27 +224,27 @@ fn local_part(input: &[u8], at: usize) -> Result<(LocalPart, usize), PathError> 
 }
 
 /// Reads a Domain or an address literal at `at`, and gives it and the offset after it.
-fn host(input: &[u8], at: usize, labels: Labels) -> Result<(Host, usize), PathError> {
+fn host(input: &[u8], at: usize, octets: Octets) -> Result<(Host, usize), PathError> {
     if input.get(at) == Some(&b'[') {
         let (written, literal) = address_literal(input, at)?;
         let end = written.end;
         return Ok((Host::Literal(written, literal), end));
     }
-    let name = domain(input, at, labels)?;
+    let name = domain(input, at, octets)?;
     let end = name.written.end;
     Ok((Host::Domain(name), end))
 }
 
 /// Reads a Domain at `at` and gives it: labels of letters, digits and inner hyphens, and
-/// with `Labels::Utf8` octets beyond ASCII, which RFC 6531 §3.3 allows as U-labels and the lookup
+/// with `Octets::Utf8` octets beyond ASCII, which RFC 6531 §3.3 allows as U-labels and the lookup
 /// form checks.
-fn domain(input: &[u8], at: usize, labels: Labels) -> Result<DomainName, PathError> {
+pub(super) fn domain(input: &[u8], at: usize, octets: Octets) -> Result<DomainName, PathError> {
     let mut value = Vec::new();
     let mut index = at;
     loop {
         let start = index;
         while let Some(octet) = input.get(index) {
-            if labels == Labels::Ascii && *octet >= 128 {
+            if octets == Octets::Ascii && *octet >= 128 {
                 return Err(PathError::Syntax(Rule::Domain, index));
             }
             if !(octet.is_ascii_alphanumeric() || *octet == b'-' || *octet >= 128) {
@@ -246,7 +256,7 @@ fn domain(input: &[u8], at: usize, labels: Labels) -> Result<DomainName, PathErr
             return Err(PathError::Syntax(Rule::Domain, start));
         };
         // sub-domain = Let-dig [Ldh-str] (RFC 5321 §4.1.2): no hyphen at either end. With
-        // `Labels::Utf8` a label may be a U-label, which can't begin or end with one either
+        // `Octets::Utf8` a label may be a U-label, which can't begin or end with one either
         // (RFC 5891 §4.2.3.1).
         let hyphen_end = label.first() == Some(&b'-') || label.last() == Some(&b'-');
         if label.is_empty() || hyphen_end {
