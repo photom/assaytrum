@@ -56,14 +56,42 @@ pub(crate) struct Field {
     pub(crate) expiration: Option<Number>,
 }
 
-/// The field check that failed.
+/// The field check that failed: one of those `check_field` runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FieldFailure {
-    /// A check other than the canonicalization.
-    Check(DkimFieldCheck),
+    /// `v`, `a`, `b`, `bh`, `d`, `h` or `s` is missing.
+    MissingTag,
+    /// `v=` isn't `1`.
+    Version,
+    /// `a=` names an algorithm hallmark doesn't verify.
+    Algorithm,
     /// `c=` names an algorithm hallmark doesn't know, as its range in the field (RFC 6376 §3.4,
     /// ADR 0068).
     Canonicalization(Range<usize>),
+    /// The domain check.
+    DomainMismatch,
+    /// `h=` doesn't name From.
+    FromNotSigned,
+    /// `x=` isn't later than `t=`.
+    TimeOrder,
+    /// The DNS-name check.
+    Name,
+}
+
+impl FieldFailure {
+    /// The check as the results name it.
+    pub(crate) fn check(&self) -> DkimFieldCheck {
+        match self {
+            FieldFailure::MissingTag => DkimFieldCheck::MissingTag,
+            FieldFailure::Version => DkimFieldCheck::Version,
+            FieldFailure::Algorithm => DkimFieldCheck::Algorithm,
+            FieldFailure::Canonicalization(_) => DkimFieldCheck::Canonicalization,
+            FieldFailure::DomainMismatch => DkimFieldCheck::DomainMismatch,
+            FieldFailure::FromNotSigned => DkimFieldCheck::FromNotSigned,
+            FieldFailure::TimeOrder => DkimFieldCheck::TimeOrder,
+            FieldFailure::Name => DkimFieldCheck::Name,
+        }
+    }
 }
 
 /// Runs the field checks on `values`, the decoded values of `field`.
@@ -86,16 +114,16 @@ pub(crate) fn check_field(field: &[u8], values: Values) -> Result<Field, FieldFa
         values.selector,
     )
     else {
-        return Err(FieldFailure::Check(DkimFieldCheck::MissingTag));
+        return Err(FieldFailure::MissingTag);
     };
     if field.get(version) != Some(b"1") {
-        return Err(FieldFailure::Check(DkimFieldCheck::Version));
+        return Err(FieldFailure::Version);
     }
     // RFC 8301 §3.1: rsa-sha1 never verifies. Keywords match as written (ADR 0067).
     let algorithm = match field.get(algorithm) {
         Some(b"rsa-sha256") => SigningAlgorithm::RsaSha256,
         Some(b"ed25519-sha256") => SigningAlgorithm::Ed25519Sha256,
-        _ => return Err(FieldFailure::Check(DkimFieldCheck::Algorithm)),
+        _ => return Err(FieldFailure::Algorithm),
     };
     let canonicalization = match values.canonicalization {
         Canon::Known(known) => known,
@@ -104,19 +132,19 @@ pub(crate) fn check_field(field: &[u8], values: Values) -> Result<Field, FieldFa
     if let Some((_, address)) = &values.identity
         && !within(&address.domain, &domain)
     {
-        return Err(FieldFailure::Check(DkimFieldCheck::DomainMismatch));
+        return Err(FieldFailure::DomainMismatch);
     }
     if !names_from(field, &headers) {
-        return Err(FieldFailure::Check(DkimFieldCheck::FromNotSigned));
+        return Err(FieldFailure::FromNotSigned);
     }
     // RFC 6376 §3.5: x= must be greater than t=. Two infinite values are equal (HDR-013).
     if let (Some(timestamp), Some(expiration)) = (values.timestamp, values.expiration)
         && expiration <= timestamp
     {
-        return Err(FieldFailure::Check(DkimFieldCheck::TimeOrder));
+        return Err(FieldFailure::TimeOrder);
     }
     let Some(key_name) = key_name(&selector, &domain) else {
-        return Err(FieldFailure::Check(DkimFieldCheck::Name));
+        return Err(FieldFailure::Name);
     };
     Ok(Field {
         algorithm,
@@ -207,7 +235,7 @@ mod tests {
     /// The check that `field` fails.
     fn fails(field: &str) -> DkimFieldCheck {
         match check(field) {
-            Err(FieldFailure::Check(check)) => check,
+            Err(failure) => failure.check(),
             other => panic!("{field}: {other:?}"),
         }
     }
