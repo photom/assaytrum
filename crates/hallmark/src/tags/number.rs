@@ -20,6 +20,8 @@ pub(crate) enum Digits {
     DkimTime,
     /// DKIM `l=`: `1*76DIGIT` (RFC 6376 §3.5).
     DkimLength,
+    /// DKIM `v=`: `1*DIGIT` (RFC 6376 §3.5).
+    DkimVersion,
     /// DKIM2 `t=`, `m=` and `i=`: `1*DIGIT` (draft-09 §9.1, §10.1, §10.2,
     /// §10.4).
     Dkim2,

@@ -50,7 +50,7 @@ The body hash and the header hash come from [Canonicalization](canonicalization.
 
 | Check | Fails with | Requirements |
 |---|---|---|
-| The tag list parses, with no tag twice | PERMFAIL, signature syntax error | HDR-006, RFC 6376 §6.1.1 |
+| The tag list parses, with no tag twice, and then each tag that RFC 6376 defines decodes under its own rule, in the order of the field. `dkim.tags` records the first that fails, before any other check runs | PERMFAIL, signature syntax error | HDR-006, HDR-007, RFC 6376 §3.5, RFC 6376 §6.1.1 |
 | `v`, `a`, `b`, `bh`, `d`, `h` and `s` are present | PERMFAIL, signature missing required tag | RFC 6376 §6.1.1 |
 | `v=1` | PERMFAIL, incompatible version | RFC 6376 §6.1.1 |
 | `a=` is `rsa-sha256` or `ed25519-sha256`. `rsa-sha1` never verifies | PERMFAIL, the algorithm | DKV-002, RFC 8301 §3.1 |

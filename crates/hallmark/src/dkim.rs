@@ -2,6 +2,7 @@
 //! verification and signing stay crate-private.
 
 pub(crate) mod header_hash;
+pub(crate) mod values;
 
 // The public items wait for verification and stay in the docs until then.
 #[cfg(doc)]
