@@ -71,8 +71,9 @@ A field check is one check of a DKIM-Signature field before its key is looked up
 | More than `key_records` records | PERMFAIL before any is tried | REC-052, SAF-002 |
 | The tag list parses, `v=` is the first tag if it appears, and then each tag of RFC 6376 §3.6.1 decodes under its rule, in the order of the record, before the service check. `p=` is present | PERMFAIL, key syntax error | REC-050, RFC 6376 §6.1.2 |
 | `s=` lists `*` or `email`, checked once every value decoded, so a record not for email never reaches the checks below | The record is dropped | REC-050 |
-| `p=` isn't empty | PERMFAIL, key revoked | REC-051 |
-| `k=` fits `a=`, and `h=` lists the hash | PERMFAIL, inappropriate key or hash algorithm | REC-051 |
+| `h=` lists the hash of `a=`, if the record has `h=` | PERMFAIL, inappropriate hash algorithm | REC-051, RFC 6376 §6.1.2 |
+| `p=` isn't empty | PERMFAIL, key revoked | REC-051, RFC 6376 §6.1.2 |
+| `k=` fits `a=` | PERMFAIL, inappropriate key algorithm | REC-051, RFC 6376 §6.1.2 |
 | With `t=s` in the key, the domain of `i=` equals `d=` | PERMFAIL, domain mismatch | REC-050, [ADR 0044](../../adr/0044-a-dkim-signature-that-breaks-the-s-flag-of-its-key-gets-permfail-domain-mismatch.md) |
 | The key data decodes: an RSAPublicKey, a SubjectPublicKeyInfo that holds one, or 32 octets of Ed25519 | PERMFAIL, key syntax error | REC-051, [ADR 0026](../../adr/0026-rsa-keys-in-key-records-may-be-rsapublickey-or-subjectpublickeyinfo.md) |
 | An RSA modulus has from 1,024 bits to `rsa_key_bits`, and an exponent of at most `rsa_exponent_bits` | PERMFAIL with the size | DKV-003, REC-051, [ADR 0043](../../adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md) |

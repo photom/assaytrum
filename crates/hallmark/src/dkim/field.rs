@@ -45,14 +45,28 @@ pub(crate) struct Field {
     pub(crate) key_name: String,
     /// `h=`, the field names as ranges of the field.
     pub(crate) headers: Vec<Range<usize>>,
-    /// `i=`, decoded and read, when the field has one.
-    pub(crate) identity: Option<(Vec<u8>, Identity)>,
+    /// The lookup form of `d=`, which the DNS-name check found.
+    pub(crate) domain_lookup: String,
+    /// `i=`, when the field has one.
+    pub(crate) identity: Option<Auid>,
     /// `l=`.
     pub(crate) length: Option<Decimal>,
     /// `t=`.
     pub(crate) timestamp: Option<Decimal>,
     /// `x=`.
     pub(crate) expiration: Option<Decimal>,
+}
+
+/// The AUID of `i=` (RFC 6376 §3.5): the decoded octets, the address read from them, and the
+/// lookup form of its domain, which the domain check found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Auid {
+    /// The octets after dkim-quoted-printable decoding.
+    pub(crate) octets: Vec<u8>,
+    /// The address, whose ranges count from the start of `octets`.
+    pub(crate) address: Identity,
+    /// The lookup form of the address's domain.
+    pub(crate) lookup: String,
 }
 
 /// The field check that failed: one of those `check_field` runs.
@@ -128,11 +142,20 @@ pub(crate) fn check_field(field: &[u8], values: Values) -> Result<Field, FieldFa
         Canon::Known(known) => known,
         Canon::Unrecognized(name) => return Err(FieldFailure::Canonicalization(name)),
     };
-    if let Some((_, address)) = &values.identity
-        && !within(&address.domain, &domain)
-    {
-        return Err(FieldFailure::DomainMismatch);
-    }
+    // The domain check compares lookup forms. A d= with none passes it, and the DNS-name check
+    // fails it below, so a Field never holds an i= without its lookup form.
+    let domain_lookup = lookup(&domain);
+    let identity = match (values.identity, &domain_lookup) {
+        (Some((octets, address)), Some(domain_lookup)) => match lookup(&address.domain) {
+            Some(found) if within(&found, domain_lookup) => Some(Auid {
+                octets,
+                address,
+                lookup: found,
+            }),
+            _ => return Err(FieldFailure::DomainMismatch),
+        },
+        _ => None,
+    };
     if !names_from(field, &headers) {
         return Err(FieldFailure::FromNotSigned);
     }
@@ -142,7 +165,8 @@ pub(crate) fn check_field(field: &[u8], values: Values) -> Result<Field, FieldFa
     {
         return Err(FieldFailure::TimeOrder);
     }
-    let Some(key_name) = key_name(&selector, &domain) else {
+    let (Some(key_name), Some(domain_lookup)) = (key_name(&selector, &domain), domain_lookup)
+    else {
         return Err(FieldFailure::Name);
     };
     Ok(Field {
@@ -154,31 +178,24 @@ pub(crate) fn check_field(field: &[u8], values: Values) -> Result<Field, FieldFa
         selector,
         key_name,
         headers,
-        identity: values.identity,
+        domain_lookup,
+        identity,
         length: values.length,
         timestamp: values.timestamp,
         expiration: values.expiration,
     })
 }
 
-/// The domain check: whether `identity`, the domain of `i=`, is `domain` or a subdomain of it,
-/// compared in lookup form without regard to ASCII case (ADS-002, ADS-003). A `domain` with no
-/// lookup form passes, since the DNS-name check fails it next, and an `identity` with none
-/// fails.
-fn within(identity: &DomainName, domain: &DomainName) -> bool {
-    let Some(domain) = lookup(domain) else {
-        return true;
-    };
-    let Some(identity) = lookup(identity) else {
-        return false;
-    };
+/// The domain check: whether `identity`, the lookup form of the domain of `i=`, is `domain` or a
+/// subdomain of it, without regard to ASCII case (ADS-002, ADS-003).
+fn within(identity: &str, domain: &str) -> bool {
     let Some(cut) = identity.len().checked_sub(domain.len()) else {
         return false;
     };
     let (Some(head), Some(tail)) = (identity.get(..cut), identity.get(cut..)) else {
         return false;
     };
-    tail.eq_ignore_ascii_case(&domain) && (head.is_empty() || head.ends_with('.'))
+    tail.eq_ignore_ascii_case(domain) && (head.is_empty() || head.ends_with('.'))
 }
 
 /// The lookup form of `name`, if it has one.
