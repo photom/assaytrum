@@ -48,6 +48,8 @@ The body hash and the header hash come from [Canonicalization](canonicalization.
 
 ## Field checks
 
+A field check is one check of a DKIM-Signature field before its key is looked up. hallmark runs them in the order of this table, and the first that fails decides the outcome. [`DkimFieldCheck`](https://photom.github.io/hallmark/api/hallmark/enum.DkimFieldCheck.html) names each one.
+
 | Check | Fails with | Requirements |
 |---|---|---|
 | The tag list parses, with no tag twice, and then each tag that RFC 6376 defines decodes under its own rule, in the order of the field. `dkim.tags` records the first that fails, before any other check runs | PERMFAIL, signature syntax error | HDR-006, HDR-007, RFC 6376 §3.5, RFC 6376 §6.1.1 |
@@ -55,11 +57,11 @@ The body hash and the header hash come from [Canonicalization](canonicalization.
 | `v=1` | PERMFAIL, incompatible version | RFC 6376 §6.1.1 |
 | `a=` is `rsa-sha256` or `ed25519-sha256`. `rsa-sha1` never verifies | PERMFAIL, the algorithm | DKV-002, RFC 8301 §3.1 |
 | Each name in `c=` is `simple` or `relaxed`, as written. A missing `c=` or body name means `simple` | PERMFAIL, unsupported canonicalization | HDR-007, RFC 6376 §3.4, ADR 0068 |
-| The domain of `i=` is `d=` or a subdomain of it | PERMFAIL, domain mismatch | ADS-013, RFC 6376 §6.1.1 |
+| The domain of `i=` is `d=` or a subdomain of it, compared in lookup form. A `d=` with no lookup form passes this check, so a later check fails it: the DNS-name check, unless one before it fails first. An `i=` domain with no lookup form fails this one | PERMFAIL, domain mismatch | ADS-002, ADS-013, RFC 6376 §6.1.1 |
 | `h=` names From | PERMFAIL, From field not signed | RFC 6376 §6.1.1 |
 | `x=` is later than `t=` | PERMFAIL, the times | TIM-003, RFC 6376 §3.5 |
+| `d=`, `s=` and the key name `s._domainkey.d` have lookup forms that fit ADS-004 | PERMFAIL, the name rule | ADS-004, ADS-008, DNS-008 |
 | `x=` hasn't passed, and `t=` isn't in the future | PERMFAIL, signature expired, or a future timestamp, unless time checks are off | TIM-002 |
-| `d=`, `s=` and the key name fit ADS-004 | PERMFAIL, the name rule | ADS-008, DNS-008 |
 
 ## Key checks
 

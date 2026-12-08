@@ -9,6 +9,7 @@ This page defines the words that hallmark's documents, doc comments and test sce
 - [Trace](#trace)
 - [Documents and replay](#documents-and-replay)
 - [Names, values and limits](#names-values-and-limits)
+- [Checks](#checks)
 
 ## Callers and calls
 
@@ -83,7 +84,16 @@ This page defines the words that hallmark's documents, doc comments and test sce
 |---|---|---|---|
 | As written | Byte for byte as the message, the envelope or DNS gives the value, with no change of case and no conversion | | [ADR 0014](../adr/0014-hallmark-looks-up-header-domains-as-written-whatever-ascii-they-hold.md), [ADR 0067](../adr/0067-dkim-value-keywords-match-only-as-written.md) |
 | Lookup form | The form of a domain name that hallmark asks DNS about: its non-ASCII labels converted to A-labels, its ASCII labels as written. A domain has one only if the conversion succeeds and its labels fit RFC 1035, and hallmark asks no question for a domain without one | `Domain` | [ADR 0012](../adr/0012-hallmark-converts-domain-names-to-a-labels-with-its-own-rfc-5891-code.md), [ADR 0014](../adr/0014-hallmark-looks-up-header-domains-as-written-whatever-ascii-they-hold.md), [domain-model.md](design/domain-model.md#invariants) (INV-006) |
+| ASCII DNS form | Another name for the lookup form, in plain words. hallmark's documents, its code (`Domain::lookup`) and the trace (`lookup`, `lookup_form`) say lookup form, the name RFC 5891 §5 gives the protocol. A domain may have no lookup form, while "ASCII DNS form" can read as if every domain had one | `Domain` | [Lookup form](#names-values-and-limits) |
 | Readable domain | A domain in a From field that has a lookup form, so DMARC can look it up. From fields that give no single readable domain are a DMARC threat | `FromThreat` | [dmarc.md](design/dmarc.md#author-domain), [ADR 0075](../adr/0075-from-fields-that-dmarc-cant-read-as-one-domain-are-a-threat-result.md) |
 | Field form | How a header field value from a milter is laid out: LF or CRLF between folded lines, and whether a leading space was removed | `FieldForm` | [header-section.md](design/header-section.md#fields-from-a-milter) |
 | Malformed line | A line of the header section that isn't a header field | | [header-section.md](design/header-section.md#what-a-line-becomes), [ADR 0029](../adr/0029-the-dkim2-header-hash-leaves-out-lines-that-are-not-header-fields.md) |
 | Limit | A bound on a size, a count or a depth, with a default and a range. Limits keep hostile input from using memory or time without bound | `Limit`, `Limits`, `DocumentLimits` | [limits.md](design/limits.md) |
+
+## Checks
+
+| Term | Meaning | Type | Defined in |
+|---|---|---|---|
+| Field check | One check of a DKIM-Signature field before its key is looked up, such as the version, the algorithm or the domain check. hallmark runs them in a fixed order, and the first that fails gives the signature PERMFAIL | `DkimFieldCheck` | [dkim.md](design/dkim.md#field-checks) |
+| Domain check | The field check `domain_mismatch`: the domain of `i=` must be the `d=` domain or a subdomain of it, compared in lookup form. A `d=` with no lookup form passes it, so a later check fails it: the DNS-name check, unless one before it fails first. An `i=` domain with no lookup form fails it | `DkimFieldCheck::DomainMismatch` | [dkim.md](design/dkim.md#field-checks), RFC 6376 §6.1.1 |
+| DNS-name check | The field check `name`: `d=`, `s=` and the key name `s._domainkey.d` must have lookup forms whose labels and length fit DNS, so hallmark can ask for the key. It runs after the other checks of the field's values, and before the time checks against the verification time | `DkimFieldCheck::Name` | [dkim.md](design/dkim.md#field-checks), ADS-004 |

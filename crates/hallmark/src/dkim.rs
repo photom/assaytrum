@@ -1,6 +1,7 @@
 //! The results of DKIM verification. DKIM-Signature fields, key records,
 //! verification and signing stay crate-private.
 
+pub(crate) mod field;
 pub(crate) mod header_hash;
 pub(crate) mod values;
 
@@ -144,7 +145,6 @@ pub enum DkimReason {
 ///
 /// [Field checks](https://github.com/photom/hallmark/blob/main/docs/reference/design/dkim.md#field-checks)
 /// lists them in the order hallmark runs them.
-#[cfg(doc)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum DkimFieldCheck {
