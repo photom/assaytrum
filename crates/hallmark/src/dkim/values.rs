@@ -1,6 +1,6 @@
 //! The values of a DKIM-Signature field (RFC 6376 §3.5). After the tag list parses, each tag
-//! in `DEFINED` decodes under its own rule, in the order of the field, and the first value that
-//! breaks its rule makes the whole field a syntax error (RFC 6376 §6.1.1, HDR-007).
+//! that RFC 6376 defines decodes under its own rule, in the order of the field, and the first
+//! value that breaks its rule makes the whole field a syntax error (RFC 6376 §6.1.1, HDR-007).
 //! Every value decodes before any field check runs, so a syntax error wins over a missing tag
 //! or a wrong version.
 
@@ -8,10 +8,15 @@
 
 use core::ops::Range;
 
+use crate::address::dkim::{Identity, identity, selector, signing_domain};
+use crate::address::envelope::{Octets, PathError, Rule};
+use crate::address::parts::DomainName;
 use crate::base64;
-use crate::tags::TagList;
 use crate::tags::canon::{Algorithm, CanonError, Canonicalization, canonicalization};
+use crate::tags::fields::{FieldsError, copies, names};
 use crate::tags::number::{Digits, Number, decimal};
+use crate::tags::qp::{QpError, decode};
+use crate::tags::{Grammar, TagList};
 
 /// The values of the tags that RFC 6376 defines, decoded. A tag the field leaves out is `None`,
 /// and the field checks decide what that means.
@@ -27,8 +32,17 @@ pub(crate) struct Values {
     pub(crate) body_hash: Option<Vec<u8>>,
     /// `c=`, which RFC 6376 §3.5 makes `simple/simple` when the field leaves it out.
     pub(crate) canonicalization: Canon,
+    /// `d=`, whose ranges count from the start of its value.
+    pub(crate) domain: Option<DomainName>,
+    /// `h=`, the field names as ranges of the field.
+    pub(crate) headers: Option<Vec<Range<usize>>>,
+    /// `i=` after dkim-quoted-printable decoding, and the address read from it, whose ranges
+    /// count from the start of the decoded octets.
+    pub(crate) identity: Option<(Vec<u8>, Identity)>,
     /// `l=`.
     pub(crate) length: Option<Number>,
+    /// `s=`, whose ranges count from the start of its value.
+    pub(crate) selector: Option<DomainName>,
     /// `t=`.
     pub(crate) timestamp: Option<Number>,
     /// `x=`.
@@ -52,7 +66,8 @@ pub(crate) struct ValueError {
     pub(crate) tag: &'static str,
     /// The rule it broke.
     pub(crate) rule: ValueRule,
-    /// The offset in the field of the first octet that broke it.
+    /// The offset in the field of the first octet that broke it. For an address error in `i=`,
+    /// which the decoded octets show, the start of the value.
     pub(crate) offset: usize,
 }
 
@@ -68,11 +83,29 @@ pub(crate) enum ValueRule {
     Base64String,
     /// `sig-c-tag`.
     CanonicalizationName,
+    /// A rule of RFC 5321 §4.1.2 in `d=`, `s=` or the decoded `i=`.
+    Address(Rule),
+    /// `hdr-name`.
+    HeaderName,
+    /// `sig-h-tag`: a name that neither a colon nor the end follows.
+    HeaderSeparator,
+    /// `sig-z-tag-copy`: a copy whose name no colon follows.
+    CopyColon,
+    /// `hex-octet`.
+    HexOctet,
+    /// `dkim-quoted-printable`.
+    QuotedPrintable,
+    /// `sig-q-tag-method`.
+    QueryMethod,
 }
 
 /// Decodes the values of `field`, the value of a DKIM-Signature field whose tag list `list`
-/// is.
-pub(crate) fn decode_values(field: &[u8], list: &TagList) -> Result<Values, ValueError> {
+/// is, under `grammar`, which says whether the message has internationalized header fields.
+pub(crate) fn decode_values(
+    field: &[u8],
+    list: &TagList,
+    grammar: Grammar,
+) -> Result<Values, ValueError> {
     let mut values = Values {
         version: None,
         algorithm: None,
@@ -82,7 +115,11 @@ pub(crate) fn decode_values(field: &[u8], list: &TagList) -> Result<Values, Valu
             header: Algorithm::Simple,
             body: Algorithm::Simple,
         }),
+        domain: None,
+        headers: None,
+        identity: None,
         length: None,
+        selector: None,
         timestamp: None,
         expiration: None,
     };
@@ -96,7 +133,7 @@ pub(crate) fn decode_values(field: &[u8], list: &TagList) -> Result<Values, Valu
             continue;
         };
         let start = tag.value.start;
-        if let Err(fault) = decode_tag(&mut values, defined, value, start) {
+        if let Err(fault) = decode_tag(&mut values, defined, value, start, grammar) {
             return Err(ValueError {
                 tag: defined,
                 rule: fault.rule,
@@ -107,9 +144,10 @@ pub(crate) fn decode_values(field: &[u8], list: &TagList) -> Result<Values, Valu
     Ok(values)
 }
 
-/// The tags of RFC 6376 §3.5 that decode here: those whose values need no address, field name
-/// or dkim-quoted-printable reader.
-const DEFINED: [&str; 8] = ["v", "a", "b", "bh", "c", "l", "t", "x"];
+/// The tags that RFC 6376 §3.5 defines for a DKIM-Signature field.
+const DEFINED: [&str; 14] = [
+    "v", "a", "b", "bh", "c", "d", "h", "i", "l", "q", "s", "t", "x", "z",
+];
 
 /// A rule that a value broke, and the offset in the value where it did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,7 +171,17 @@ fn defined(name: &[u8]) -> Option<&'static str> {
 
 /// Decodes `value`, the value of the tag `name`, which starts at `start` in the field, into
 /// `values`.
-fn decode_tag(values: &mut Values, name: &str, value: &[u8], start: usize) -> Result<(), Fault> {
+fn decode_tag(
+    values: &mut Values,
+    name: &str,
+    value: &[u8],
+    start: usize,
+    grammar: Grammar,
+) -> Result<(), Fault> {
+    let octets = match grammar {
+        Grammar::DkimUtf8 => Octets::Utf8,
+        Grammar::Dkim | Grammar::Dkim2 => Octets::Ascii,
+    };
     let range = start..start + value.len();
     match name {
         "v" => {
@@ -147,9 +195,25 @@ fn decode_tag(values: &mut Values, name: &str, value: &[u8], start: usize) -> Re
         "b" => values.signature = Some(base64_value(value)?),
         "bh" => values.body_hash = Some(base64_value(value)?),
         "c" => values.canonicalization = canon(value, start)?,
+        "d" => values.domain = Some(address(signing_domain(value, octets))?),
+        "h" => values.headers = Some(header_names(value, start)?),
+        "i" => {
+            let decoded = qp(decode(value, grammar))?;
+            match identity(&decoded, octets) {
+                Ok(read) => values.identity = Some((decoded, read)),
+                Err(error) => return Err(identity_fault(error)),
+            }
+        }
         "l" => values.length = Some(number(value, Digits::DkimLength)?),
+        "q" => query_methods(value, grammar)?,
+        "s" => values.selector = Some(address(selector(value, octets))?),
         "t" => values.timestamp = Some(number(value, Digits::DkimTime)?),
         "x" => values.expiration = Some(number(value, Digits::DkimTime)?),
+        "z" => {
+            if let Err(error) = copies(value, grammar) {
+                return Err(fields_fault(error));
+            }
+        }
         // `defined` gives no other name.
         _ => {}
     }
@@ -239,9 +303,203 @@ fn canon(value: &[u8], start: usize) -> Result<Canon, Fault> {
     }
 }
 
+/// Takes the name that an address reader gave, or its fault.
+fn address(read: Result<DomainName, PathError>) -> Result<DomainName, Fault> {
+    match read {
+        Ok(name) => Ok(name),
+        Err(error) => Err(path_fault(error)),
+    }
+}
+
+/// The fault of an address reader. The DKIM readers check no length, so `TooLong` doesn't
+/// occur, and it would name the `Path` rule.
+fn path_fault(error: PathError) -> Fault {
+    match error {
+        PathError::Syntax(rule, at) => Fault {
+            rule: ValueRule::Address(rule),
+            at,
+        },
+        PathError::TooLong(at) => Fault {
+            rule: ValueRule::Address(Rule::Path),
+            at,
+        },
+    }
+}
+
+/// The fault of `i=`, whose decoded octets broke the address rules. The offset is the start
+/// of the value, since the decoded octets don't map back to the field.
+fn identity_fault(error: PathError) -> Fault {
+    Fault {
+        at: 0,
+        ..path_fault(error)
+    }
+}
+
+/// Decodes `h=` into ranges of the field, whose value starts at `start`.
+fn header_names(value: &[u8], start: usize) -> Result<Vec<Range<usize>>, Fault> {
+    let read = match names(value) {
+        Ok(read) => read,
+        Err(error) => return Err(fields_fault(error)),
+    };
+    let mut ranges = Vec::new();
+    for name in read {
+        ranges.push(start + name.start..start + name.end);
+    }
+    Ok(ranges)
+}
+
+/// The fault of an `h=` or `z=` value.
+fn fields_fault(error: FieldsError) -> Fault {
+    match error {
+        FieldsError::Name(at) => Fault {
+            rule: ValueRule::HeaderName,
+            at,
+        },
+        FieldsError::Separator(at) => Fault {
+            rule: ValueRule::HeaderSeparator,
+            at,
+        },
+        FieldsError::Colon(at) => Fault {
+            rule: ValueRule::CopyColon,
+            at,
+        },
+        FieldsError::Value(error) => qp_fault(error),
+    }
+}
+
+/// Takes the octets that the dkim-quoted-printable decoder gave, or its fault.
+fn qp(decoded: Result<Vec<u8>, QpError>) -> Result<Vec<u8>, Fault> {
+    match decoded {
+        Ok(octets) => Ok(octets),
+        Err(error) => Err(qp_fault(error)),
+    }
+}
+
+/// The fault of a dkim-quoted-printable value.
+fn qp_fault(error: QpError) -> Fault {
+    match error {
+        QpError::HexOctet(at) => Fault {
+            rule: ValueRule::HexOctet,
+            at,
+        },
+        QpError::Char(at) => Fault {
+            rule: ValueRule::QuotedPrintable,
+            at,
+        },
+    }
+}
+
+/// Checks `q=`: `sig-q-tag-method *([FWS] ":" [FWS] sig-q-tag-method)`, where a method is a
+/// hyphenated-word with an optional `/` and qp-hdr-value (RFC 6376 §3.5). A colon ends a
+/// method, so the value after `/` runs to the next colon.
+fn query_methods(value: &[u8], grammar: Grammar) -> Result<(), Fault> {
+    let mut at = 0;
+    loop {
+        at = hyphenated_word(value, at)?;
+        if value.get(at) == Some(&b'/') {
+            at = method_args(value, at + 1, grammar)?;
+        }
+        at = fws(value, at);
+        if at == value.len() {
+            return Ok(());
+        }
+        if value.get(at) != Some(&b':') {
+            return Err(Fault {
+                rule: ValueRule::QueryMethod,
+                at,
+            });
+        }
+        at = fws(value, at + 1);
+    }
+}
+
+/// Decodes the qp-hdr-value of a method, which starts at `args` and runs to the next colon or
+/// the end, and gives the offset after it. A qp-hdr-value writes `|` encoded (RFC 6376 §2.11),
+/// so a raw `|` breaks dkim-quoted-printable.
+fn method_args(value: &[u8], args: usize, grammar: Grammar) -> Result<usize, Fault> {
+    let mut end = args;
+    while let Some(octet) = value.get(end) {
+        if *octet == b':' {
+            break;
+        }
+        if *octet == b'|' {
+            return Err(Fault {
+                rule: ValueRule::QuotedPrintable,
+                at: end,
+            });
+        }
+        end += 1;
+    }
+    let Some(text) = value.get(args..end) else {
+        return Ok(end);
+    };
+    if let Err(error) = decode(text, grammar) {
+        let fault = qp_fault(error);
+        return Err(Fault {
+            at: args + fault.at,
+            ..fault
+        });
+    }
+    Ok(end)
+}
+
+/// Reads `hyphenated-word = ALPHA [ *(ALPHA / DIGIT / "-") (ALPHA / DIGIT) ]` at `at`, and gives
+/// the offset after it. A hyphen at the end breaks the rule where the hyphens start.
+fn hyphenated_word(value: &[u8], at: usize) -> Result<usize, Fault> {
+    match value.get(at) {
+        Some(first) if first.is_ascii_alphabetic() => {}
+        _ => {
+            return Err(Fault {
+                rule: ValueRule::QueryMethod,
+                at,
+            });
+        }
+    }
+    let mut end = at + 1;
+    while let Some(octet) = value.get(end) {
+        if !(octet.is_ascii_alphanumeric() || *octet == b'-') {
+            break;
+        }
+        end += 1;
+    }
+    let mut last = end;
+    while last > at + 1 && value.get(last - 1) == Some(&b'-') {
+        last -= 1;
+    }
+    if last != end {
+        return Err(Fault {
+            rule: ValueRule::QueryMethod,
+            at: last,
+        });
+    }
+    Ok(end)
+}
+
+/// The offset after any FWS at `at`: `[*WSP CRLF] 1*WSP`, or none (RFC 6376 §2.8).
+fn fws(value: &[u8], at: usize) -> usize {
+    let mut end = wsp(value, at);
+    if value.get(end) == Some(&b'\r')
+        && value.get(end + 1) == Some(&b'\n')
+        && matches!(value.get(end + 2), Some(b' ' | b'\t'))
+    {
+        end = wsp(value, end + 2);
+    }
+    end
+}
+
+/// The offset after any WSP at `at`.
+fn wsp(value: &[u8], at: usize) -> usize {
+    let mut end = at;
+    while matches!(value.get(end), Some(b' ' | b'\t')) {
+        end += 1;
+    }
+    end
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Canon, ValueError, ValueRule, Values, decode_values};
+    use crate::address::envelope::Rule;
     use crate::tags::canon::Algorithm;
     use crate::tags::number::Number;
     use crate::tags::{Grammar, TagList};
@@ -260,10 +518,36 @@ mod tests {
         kept.join("; ")
     }
 
-    /// The values of `field`.
+    /// The values of `field` in a message without internationalized header fields.
     fn values(field: &str) -> Result<Values, ValueError> {
-        let list = TagList::parse(field.as_bytes(), Grammar::Dkim).unwrap();
-        decode_values(field.as_bytes(), &list)
+        values_in(field, Grammar::Dkim)
+    }
+
+    /// The values of `field` under `grammar`.
+    fn values_in(field: &str, grammar: Grammar) -> Result<Values, ValueError> {
+        let list = TagList::parse(field.as_bytes(), grammar).unwrap();
+        decode_values(field.as_bytes(), &list, grammar)
+    }
+
+    /// Checks that `tag`, put first and then last among the other tags of `BASE`, breaks
+    /// `rule` at `offset` from the start of its own text.
+    fn breaks(tag: &str, name: &'static str, rule: ValueRule, offset: usize) {
+        let rest = without(name);
+        let field = format!("{tag}; {rest}");
+        let error = values(&field).unwrap_err();
+        let expected = ValueError {
+            tag: name,
+            rule,
+            offset,
+        };
+        assert_eq!(error, expected, "{field}");
+        let field = format!("{rest}; {tag}");
+        let error = values(&field).unwrap_err();
+        let expected = ValueError {
+            offset: offset + rest.len() + 2,
+            ..expected
+        };
+        assert_eq!(error, expected, "{field}");
     }
 
     /// RFC 6376 §3.5: each value decodes, and an optional tag left out is `None`.
@@ -308,23 +592,53 @@ mod tests {
             ("x=", "x", ValueRule::Digits, 2),
         ];
         for (tag, name, rule, offset) in cases {
-            let rest = without(name);
-            let field = format!("{tag}; {rest}");
-            let error = values(&field).unwrap_err();
-            let expected = ValueError {
-                tag: name,
-                rule,
-                offset,
-            };
-            assert_eq!(error, expected, "{field}");
-            let field = format!("{rest}; {tag}");
-            let error = values(&field).unwrap_err();
-            let expected = ValueError {
-                offset: offset + rest.len() + 2,
-                ..expected
-            };
-            assert_eq!(error, expected, "{field}");
+            breaks(tag, name, rule, offset);
         }
+    }
+
+    /// RFC 6376 §3.5, §6.1.1, HDR-007, ADS-008, ADS-013: `d=`, `s=`, `h=`, `i=`, `q=` and `z=`
+    /// decode under their rules too. An address error in `i=` points at the start of the value,
+    /// since its decoded octets don't map back to the field (VER-011, DOM-017, ADDR-046).
+    #[test]
+    fn ver_011_address_and_field_values() {
+        let cases: [(&str, &str, ValueRule, usize); 10] = [
+            ("d=foo_bar.test", "d", ValueRule::Address(Rule::Domain), 5),
+            ("h=from::to", "h", ValueRule::HeaderName, 7),
+            ("i=a=3d@void.test", "i", ValueRule::HexOctet, 5),
+            (
+                "i=a(c)@void.test",
+                "i",
+                ValueRule::Address(Rule::Mailbox),
+                2,
+            ),
+            ("q=dns/txt:", "q", ValueRule::QueryMethod, 10),
+            ("q=dns-/txt", "q", ValueRule::QueryMethod, 5),
+            ("q=x-new/a|b", "q", ValueRule::QuotedPrintable, 9),
+            ("q=dns \r\n \r\n :x-a", "q", ValueRule::QueryMethod, 9),
+            ("s=sel.", "s", ValueRule::Address(Rule::Domain), 6),
+            ("z=From", "z", ValueRule::CopyColon, 6),
+        ];
+        for (tag, name, rule, offset) in cases {
+            breaks(tag, name, rule, offset);
+        }
+        let field = format!("{BASE}; i=a=3Db@void.test; q=x-new/a=3Ab:dns/txt; z=To:a=7Cb");
+        let decoded = values(&field).unwrap();
+        assert_eq!(decoded.domain.unwrap().value, b"void.test");
+        assert_eq!(decoded.selector.unwrap().value, b"sel");
+        let headers = decoded.headers.unwrap();
+        assert_eq!(field.get(headers.first().unwrap().clone()), Some("from"));
+        let (octets, address) = decoded.identity.unwrap();
+        assert_eq!(octets, b"a=b@void.test");
+        assert_eq!(address.local_part.unwrap().value, b"a=b");
+        assert_eq!(values(BASE).unwrap().identity, None);
+    }
+
+    /// RFC 6376 §6.1.1: a `d=` that breaks its rule wins over a missing `bh=` (VER-012).
+    #[test]
+    fn ver_012_address_error_wins() {
+        let field = "v=1; a=rsa-sha256; d=foo_bar.test; s=sel; h=from; b=YWJj";
+        let error = values(field).unwrap_err();
+        assert_eq!(error.tag, "d");
     }
 
     /// RFC 6376 §6.1.1: values decode in the order of the field, before any check, so the first
@@ -353,5 +667,20 @@ mod tests {
         }
         let decoded = values("c=simple/x-new").unwrap();
         assert_eq!(decoded.canonicalization, Canon::Unrecognized(9..14));
+    }
+
+    /// RFC 8616 §5, HDR-006: `d=`, `s=` and `i=` may hold U-labels in a message with
+    /// internationalized header fields, and not in others: a raw `ü` breaks the tag list, and an
+    /// encoded one the local part (ADDR-047, and the reading of `d=` in DOM-016).
+    #[test]
+    fn addr_047_values_beyond_ascii() {
+        let field = "d=例え.test; s=セレクタ; i=ü@例え.test";
+        let decoded = values_in(field, Grammar::DkimUtf8).unwrap();
+        assert_eq!(decoded.domain.unwrap().value, "例え.test".as_bytes());
+        let (octets, _) = decoded.identity.unwrap();
+        assert_eq!(octets, "ü@例え.test".as_bytes());
+        let error = values("i==C3=BC@void.test").unwrap_err();
+        assert_eq!(error.rule, ValueRule::Address(Rule::DotString));
+        assert!(TagList::parse("i=ü@void.test".as_bytes(), Grammar::Dkim).is_err());
     }
 }
