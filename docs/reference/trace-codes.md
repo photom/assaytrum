@@ -437,11 +437,32 @@ flowchart TD
 |---|---|---|
 | Kind | `fact` | `fact` |
 | Position | Child 1 of `dkim.signature` | A child of `dkim.tags`, one for each tag, in the order of the field |
-| Parameters | When the outcome is `permfail`: `rule`: keyword, the rule of the tag list that failed; `offset`: count, the byte offset in the raw field | `name`: data, from the sender; `value`: data, from the sender, as written; `start` and `end`: counts, the byte range of the value in the raw field, `end` not included (PAR-002) |
+| Parameters | When the outcome is `permfail`: `rule`: keyword, the rule that failed, as [Tag-list and value rules](#tag-list-and-value-rules) names it; `tag`: data, from the sender, the name of a tag named twice or whose value broke its rule; `offset`: count, the byte offset in the raw field of the octet that broke the rule, of the name where it occurs again, or of the start of an `i=` value whose decoded octets break the address rules | `name`: data, from the sender; `value`: data, from the sender, as written; `start` and `end`: counts, the byte range of the value in the raw field, `end` not included (PAR-002) |
 | Outcomes | `parsed`, `permfail` | none |
-| Cites | `RFC 6376 §3.2`, `RFC 6376 §6.1.1` | none |
-| English | "The tag list parses." or "The tag list doesn't parse: {rule} at byte {offset}." | "{name}={value}" |
-| Requirement | HDR-006, PAR-001, PAR-002 | PAR-002 |
+| Cites | `RFC 6376 §3.2`, `RFC 6376 §6.1.1`, and `RFC 6376 §3.5` when a value broke its rule | none |
+| English | "The tag list parses, and each value decodes." or "The tag list doesn't parse: {rule} at byte {offset}." or "The value of {tag} breaks {rule} at byte {offset}." | "{name}={value}" |
+| Requirement | HDR-006, HDR-007, PAR-001, PAR-002 | PAR-002 |
+
+#### Tag-list and value rules
+
+The tag list comes first, and then each tag that RFC 6376 defines decodes in the order of the field. The first rule that fails gives the keyword. Each keyword is the name of the ABNF rule in RFC 6376, or in RFC 5321 for the parts of an address, except `duplicate`, which names the rule of RFC 6376 §3.2 that "Tags with duplicate names MUST NOT occur within a single tag-list".
+
+| Keyword | Where it fails |
+|---|---|
+| `tag-list`, `tag-spec`, `tag-name`, `tag-value` | The tag list (RFC 6376 §3.2) |
+| `duplicate` | A tag named twice, with `tag` |
+| `sig-v-tag`, `sig-l-tag`, `sig-t-tag`, `sig-x-tag` | The digits of `v=`, `l=`, `t=` or `x=` |
+| `sig-a-tag-alg` | `a=` |
+| `base64string` | `b=` or `bh=`, with its padding (ADR 0066) |
+| `sig-c-tag` | `c=` |
+| `domain-name` | `d=`, or the domain of `i=` |
+| `selector` | `s=` |
+| `Dot-string`, `Quoted-string` | The local part of `i=` |
+| `sig-i-tag` | The `@` of `i=` |
+| `hdr-name`, `sig-h-tag` | A name in `h=` or `z=`, or the colon between names in `h=` |
+| `sig-z-tag-copy` | The colon after a name in `z=` |
+| `hex-octet`, `dkim-quoted-printable` | A quoted-printable value: `i=`, a copy in `z=`, or the argument of a method in `q=` |
+| `sig-q-tag-method` | A method in `q=` |
 
 ### `dkim.fields`
 
