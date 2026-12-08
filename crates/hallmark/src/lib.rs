@@ -228,9 +228,9 @@ pub use check::{
     Check, CheckError, CheckOptions, CheckOptionsError, CheckResults, DkimSource, DmarcMode,
     Envelope, EnvelopeField, ExpectedInput, Kind, Request, SpfSource, TraceRead, Waiting,
 };
-pub use dkim::DkimFieldCheck;
+pub use dkim::{DkimFieldCheck, DkimKeyCheck};
 #[cfg(doc)]
-pub use dkim::{DkimKeyCheck, DkimKeyRecord, DkimOutcome, DkimReason, DkimResult, DkimResults};
+pub use dkim::{DkimKeyRecord, DkimOutcome, DkimReason, DkimResult, DkimResults};
 pub use dmarc::{
     Alignment, AlignmentMode, AlignmentStatus, DmarcOutcome, DmarcReason, DmarcResult, FromThreat,
     NotApplied, PolicyTag, PolicyTagName, PublishedPolicy, TestModeTag,
