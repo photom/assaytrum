@@ -508,11 +508,26 @@ A `t=` or `x=` of more than 12 digits counts as infinite (HDR-013), and the para
 |---|---|
 | Kind | `fact` |
 | Position | Child 1 + j of `dkim.key`, for the j-th record in ascending order of its octets |
-| Parameters | `record`: data, from DNS, the record with its strings joined (DNS-006); `flags`: list of keywords, the `t=` flags hallmark knows, `y` and `s`, in that order; `form`: keyword, `rsa_public_key`, `subject_public_key_info` or `ed25519`, when the key data decodes; `bits`: count, the bits of an RSA modulus; `reason`: keyword, for `dropped`: `version` or `service`, for `permfail`: the check that failed, as `DkimKeyCheck` names it, such as `revoked`, and for `failed`: `body_hash` or `signature`; `limit`: keyword, `rsa_key_bits` when the reason is `key_size` for a modulus over that limit, and `rsa_exponent_bits` when the reason is `exponent_size` |
+| Parameters | `record`: data, from DNS, the record with its strings joined (DNS-006); `flags`: list of keywords, the `t=` flags hallmark knows, `y` and `s`, in that order; `form`: keyword, `rsa_public_key`, `subject_public_key_info` or `ed25519`, when the key data decodes; `bits`: count, the bits of an RSA modulus; `reason`: keyword, for `dropped`: `version` or `service`, for `permfail`: the check that failed, as `DkimKeyCheck` names it, such as `revoked`, and for `failed`: `body_hash` or `signature`; `limit`: keyword, `rsa_key_bits` when the reason is `key_size` for a modulus over that limit, and `rsa_exponent_bits` when the reason is `exponent_size`; `rule` and `offset`: when the record is malformed, the rule it broke, as [Key record rules](#key-record-rules) names it, and the byte offset in the record (PAR-001); `identity` and `domain`: data, from the sender, when the reason is `domain_mismatch`, the domain of `i=` and the `d=` domain, as written |
 | Outcomes | `verified`, `failed`, `permfail`, `dropped` |
 | Cites | `RFC 6376 §3.6.1`, `RFC 6376 §6.1.2`, and `RFC 8301 §3.2` for `key_size`, `RFC 6376 §8.13` for `exponent_size` |
 | English | "The key record {record}: {outcome}." |
 | Requirement | DKV-003, DKV-005, REC-050, REC-051, REC-052, [ADR 0025](../adr/0025-a-dkim-selector-with-several-key-records-passes-if-any-of-them-verifies-the-signature.md), [ADR 0026](../adr/0026-rsa-keys-in-key-records-may-be-rsapublickey-or-subjectpublickeyinfo.md), [ADR 0043](../adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md) |
+
+#### Key record rules
+
+A malformed key record gives the reason `syntax` with the rule that failed. Each keyword is the name of the rule in RFC 6376 §3.2 and §3.6.1, as erratum 5137 corrects them, except `duplicate`, the rule of §3.2 that "Tags with duplicate names MUST NOT occur within a single tag-list".
+
+| Keyword | Where it fails |
+|---|---|
+| `tag-list`, `tag-spec`, `tag-name`, `tag-value` | The tag list (RFC 6376 §3.2) |
+| `duplicate` | A tag named twice |
+| `key-v-tag` | A `v=` that isn't the first tag |
+| `key-h-tag`, `key-k-tag`, `key-s-tag`, `key-t-tag` | A name in `h=`, `k=`, `s=` or `t=` |
+| `key-n-tag` | `n=`, a `qp-section` |
+| `key-p-tag` | `p=`, a `base64string`, or a record without `p=` |
+
+Key data that doesn't decode to its form also gives `syntax`, with no rule: the form of RSA key data comes from ASN.1 DER, not from the record's grammar.
 
 ### `dkim.header_hash`
 
