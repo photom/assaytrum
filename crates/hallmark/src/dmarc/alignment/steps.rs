@@ -251,11 +251,20 @@ mod tests {
     /// The events of a trace, by position.
     type Events = Vec<(Vec<u64>, String)>;
 
+    /// `domain`, as the sender wrote it.
+    fn written(domain: &str) -> crate::Data {
+        crate::Data {
+            bytes: domain.as_bytes().to_vec(),
+            from: crate::dmarc::discovery::FROM_SENDER,
+        }
+    }
+
     /// A DKIM identifier `void.test` at `[3,1]`.
     fn dkim() -> Identifier {
         Identifier {
             kind: Kind::Dkim { testing: false },
             domain: "void.test".to_owned(),
+            written: written("void.test"),
             result: Position { path: vec![3, 1] },
         }
     }
@@ -386,11 +395,13 @@ mod tests {
         let spf = Identifier {
             kind: Kind::Spf,
             domain: "other.test".to_owned(),
+            written: written("other.test"),
             result: Position { path: vec![2] },
         };
         let dkim = Identifier {
             kind: Kind::Dkim { testing: false },
             domain: "void.example".to_owned(),
+            written: written("void.example"),
             result: Position { path: vec![3, 1] },
         };
         let events = steps("mail.void.test", vec![spf, dkim], Mode::Rfc9989, None);
@@ -420,6 +431,7 @@ mod tests {
         let spf = Identifier {
             kind: Kind::Spf,
             domain: "void.test".to_owned(),
+            written: written("void.test"),
             result: failure,
         };
         let both = vec![spf, dkim()];

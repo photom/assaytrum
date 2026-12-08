@@ -7,43 +7,40 @@ use crate::CheckResults;
 
 use crate::{Data, Domain, HeaderLimit, Limit, Position, QuestionType};
 
-// The record parser reads the URIs, and the evaluation the record, in later
-// changes, so only the tests and the fuzz entry points use them for now.
+// The evaluation uses every module below, and the check runs the evaluation in a later
+// change (phase 13), so until then only the tests, and for the record and its URIs the fuzz
+// entry points, use them.
 #[cfg_attr(
     not(any(test, feature = "fuzzing")),
-    expect(dead_code, reason = "the evaluation comes later")
+    expect(dead_code, reason = "the check comes later")
 )]
 pub(crate) mod uri;
 
-// The evaluation reads the record in a later change.
 #[cfg_attr(
     not(any(test, feature = "fuzzing")),
-    expect(dead_code, reason = "the evaluation comes later")
+    expect(dead_code, reason = "the check comes later")
 )]
 pub(crate) mod record;
 
-// The codes of the steps that the evaluation records.
-#[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
 pub(crate) mod codes;
 
-// The evaluation reads the author domain in a later change.
-#[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
 pub(crate) mod author;
 
-// The evaluation gives its result in a later change.
-#[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
 pub(crate) mod result;
 
-// The evaluation runs policy discovery in a later change.
-#[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
+pub(crate) mod evaluation;
+
+#[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
 pub(crate) mod discovery;
 
-// The evaluation aligns the identifiers in a later change.
-#[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
 pub(crate) mod alignment;
 
-// The evaluation decides the policy in a later change.
-#[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
 pub(crate) mod policy;
 
 /// The result of DMARC for the message (DMC-002, DMC-006).
@@ -230,17 +227,19 @@ pub enum PolicyTagName {
     Np,
 }
 
-/// Each policy tag of the record, as published (REC-032).
+/// Each policy tag of the record, as published (REC-032). A tag holds every
+/// copy in the order of the record: none when the tag is absent, and several
+/// when it repeats, since no copy of a repeated tag wins (ADR 0024).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PublishedPolicy {
-    /// The value of `p`, or `None` when absent.
+    /// Each value of `p`.
     #[expect(clippy::min_ident_chars, reason = "the tag's name")]
-    pub p: Option<Data>,
-    /// The value of `sp`, or `None` when absent.
-    pub sp: Option<Data>,
-    /// The value of `np`, or `None` when absent.
-    pub np: Option<Data>,
+    pub p: Vec<Data>,
+    /// Each value of `sp`.
+    pub sp: Vec<Data>,
+    /// Each value of `np`.
+    pub np: Vec<Data>,
 }
 
 /// The tag that set test mode (DMC-007).

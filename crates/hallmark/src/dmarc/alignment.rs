@@ -17,9 +17,9 @@ mod steps;
 use super::discovery::organizational::{OrgDomain, OrgWalk, SuffixOrg};
 use super::discovery::rfc7489::SuffixLookup;
 use super::record::{Mode, Record};
-use crate::Position;
 use crate::dns::codes::Lookup;
 use crate::trace::recorder::Recorder;
+use crate::{AlignmentMode, AlignmentStatus, Position};
 
 /// What kind of authenticated identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +38,9 @@ pub(crate) struct Identifier {
     pub(crate) kind: Kind,
     /// The domain, in lookup form.
     pub(crate) domain: String,
+    /// The domain as the input wrote it, with the parties that control it
+    /// (ADS-002, TRC-013).
+    pub(crate) written: crate::Data,
     /// The position of the SPF result or the DKIM signature (DMC-005).
     pub(crate) result: Position,
 }
@@ -294,6 +297,54 @@ impl Alignment {
         Some((relaxed(&author, &self.org_domain_of(domain)?), None))
     }
 
+    /// Each identifier checked, with its mode and whether it aligned, once every organizational
+    /// domain needed is known or known to be unknown (DMC-005).
+    pub(crate) fn checked(&self) -> Option<Vec<crate::Alignment>> {
+        let statuses = self.statuses()?;
+        let mut checked = Vec::new();
+        for ((identifier, strict), status) in
+            self.identifiers.iter().zip(&self.strict).zip(statuses)
+        {
+            let domain = crate::Domain {
+                written: identifier.written.clone(),
+                lookup: Some(without_dot(&identifier.domain).to_owned()),
+            };
+            let mode = match strict {
+                true => AlignmentMode::Strict,
+                false => AlignmentMode::Relaxed,
+            };
+            let status = match status {
+                Status::Aligned => AlignmentStatus::Aligned,
+                Status::NotAligned => AlignmentStatus::NotAligned,
+                Status::Unknown => AlignmentStatus::Unknown,
+            };
+            let identifier = identifier.result.clone();
+            checked.push(crate::Alignment {
+                identifier,
+                domain,
+                mode,
+                status,
+            });
+        }
+        Some(checked)
+    }
+
+    /// The identifier that the outcome names, by index.
+    pub(crate) fn identifier(&self, index: usize) -> Option<&Identifier> {
+        self.identifiers.get(index)
+    }
+
+    /// The domain as the input wrote it of the first identifier whose domain is `domain`, in
+    /// lookup form without a final dot.
+    pub(crate) fn written_of(&self, domain: &str) -> Option<&crate::Data> {
+        for identifier in &self.identifiers {
+            if without_dot(&identifier.domain).eq_ignore_ascii_case(domain) {
+                return Some(&identifier.written);
+            }
+        }
+        None
+    }
+
     /// The organizational domain of `domain`, which relaxed alignment
     /// compares, once it is known or known to be unknown.
     fn org_domain_of(&self, domain: &str) -> Option<OrgDomain> {
@@ -454,9 +505,14 @@ mod tests {
 
     /// An identifier of `kind` with `domain`, at the position `path`.
     fn identifier(kind: Kind, domain: &str, path: &[u64]) -> Identifier {
+        let written = crate::Data {
+            bytes: domain.as_bytes().to_vec(),
+            from: crate::dmarc::discovery::FROM_SENDER,
+        };
         Identifier {
             kind,
             domain: domain.to_owned(),
+            written,
             result: Position {
                 path: path.to_vec(),
             },
