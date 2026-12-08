@@ -16,6 +16,8 @@ pub(crate) enum DkimCode {
     Tags,
     /// `dkim.tag`: one tag of that list.
     Tag,
+    /// `dkim.fields`: the field checks other than time.
+    Fields,
 }
 
 impl Code for DkimCode {
@@ -23,6 +25,7 @@ impl Code for DkimCode {
         match self {
             DkimCode::Tags => "dkim.tags",
             DkimCode::Tag => "dkim.tag",
+            DkimCode::Fields => "dkim.fields",
         }
     }
 }

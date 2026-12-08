@@ -1,6 +1,6 @@
-//! The trace steps of the tags of a DKIM-Signature field: `dkim.tags` with a `dkim.tag` for
-//! each tag (TRC-002, PAR-001, PAR-002). Offsets count in the raw field: the caller gives where
-//! the field value starts in it.
+//! The trace steps of a DKIM-Signature field before its key is looked up: `dkim.tags` with a
+//! `dkim.tag` for each tag, and `dkim.fields` (TRC-002, PAR-001, PAR-002). Offsets count in the
+//! raw field: the caller gives where the field value starts in it.
 
 #![cfg_attr(
     not(test),
@@ -8,7 +8,9 @@
 )]
 
 use super::codes::{DkimCode, sender_data};
+use super::field::FieldFailure;
 use super::values::{ValueError, ValueRule};
+use crate::DkimFieldCheck;
 use crate::address::envelope::Rule as AddressRule;
 use crate::tags::{Rule, TagList, TagListError};
 use crate::trace::recorder::Recorder;
@@ -106,6 +108,55 @@ fn record_tag_steps(
     }
 }
 
+/// Records `dkim.fields` at child 2 of `signature`: passed, or the check that failed.
+pub(crate) fn record_fields(
+    recorder: &mut Recorder,
+    signature: &[u64],
+    (field, base): (&[u8], usize),
+    failure: Option<&FieldFailure>,
+) {
+    if !recorder.records() {
+        return;
+    }
+    let position = [signature, &[2]].concat();
+    let mut cite = vec!["RFC 6376 §6.1.1"];
+    let Some(failure) = failure else {
+        recorder.record(&step(
+            &position,
+            &DkimCode::Fields,
+            Some("passed"),
+            &[],
+            &cite,
+            false,
+        ));
+        return;
+    };
+    let mut params = vec![("check", keyword(check_keyword(failure.check())))];
+    match failure {
+        FieldFailure::Algorithm => cite.push("RFC 8301 §3.1"),
+        FieldFailure::Canonicalization(name) => {
+            params.push(("unrecognized", sender_data(written(field, name))));
+            params.push(("start", count(base + name.start)));
+            params.push(("end", count(base + name.end)));
+            cite.push("RFC 6376 §3.4");
+        }
+        FieldFailure::TimeOrder => cite.push("RFC 6376 §3.5"),
+        FieldFailure::MissingTag
+        | FieldFailure::Version
+        | FieldFailure::DomainMismatch
+        | FieldFailure::FromNotSigned
+        | FieldFailure::Name => {}
+    }
+    recorder.record(&step(
+        &position,
+        &DkimCode::Fields,
+        Some("permfail"),
+        &params,
+        &cite,
+        true,
+    ));
+}
+
 /// A fact step of the `dkim` area.
 fn step<'a>(
     position: &'a [u64],
@@ -182,10 +233,28 @@ fn value_rule(tag: &str, rule: ValueRule) -> &'static str {
     }
 }
 
+/// The keyword of a field check, as `dkim.fields` and `DkimFieldCheck` name it.
+fn check_keyword(check: DkimFieldCheck) -> &'static str {
+    match check {
+        DkimFieldCheck::Syntax => "syntax",
+        DkimFieldCheck::MissingTag => "missing_tag",
+        DkimFieldCheck::Version => "version",
+        DkimFieldCheck::Algorithm => "algorithm",
+        DkimFieldCheck::Canonicalization => "canonicalization",
+        DkimFieldCheck::DomainMismatch => "domain_mismatch",
+        DkimFieldCheck::FromNotSigned => "from_not_signed",
+        DkimFieldCheck::TimeOrder => "time_order",
+        DkimFieldCheck::Name => "name",
+        DkimFieldCheck::Expired => "expired",
+        DkimFieldCheck::FutureTimestamp => "future_timestamp",
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Read, record_tags};
+    use super::{Read, record_fields, record_tags};
     use crate::Level;
+    use crate::dkim::field::check_field;
     use crate::dkim::values::decode_values;
     use crate::tags::{Grammar, TagList};
     use crate::trace::recorder::Recorder;
@@ -212,7 +281,11 @@ mod tests {
                     let read = Read::Tags(&list, Some(&error));
                     record_tags(&mut recorder, &signature, raw, read);
                 }
-                Ok(_) => record_tags(&mut recorder, &signature, raw, Read::Tags(&list, None)),
+                Ok(values) => {
+                    record_tags(&mut recorder, &signature, raw, Read::Tags(&list, None));
+                    let failure = check_field(field.as_bytes(), values).err();
+                    record_fields(&mut recorder, &signature, raw, failure.as_ref());
+                }
             },
         }
         recorder.finish();
@@ -325,5 +398,67 @@ mod tests {
             );
             assert!(at(&events, &[3, 1, 1, 1]).is_some(), "{field}");
         }
+    }
+
+    /// RFC 6376 §6.1.1, RFC 8301 §3.1, §3.4, §3.5: a failed field check gives `dkim.fields`
+    /// permfail with the check and its cites, and an unrecognized `c=` name with its range in
+    /// the raw field (STEP-105, VER-001 to VER-003, VER-005 to VER-007, VER-013, ADDR-042). A
+    /// field that passes gives `dkim.fields` passed, as `[3,1,2]` of STEP-100 and VER-004, and a
+    /// field whose values don't decode gives none (VER-009).
+    #[test]
+    fn step_105_ver_001_to_007_a_field_check_fails() {
+        let cases = [
+            (
+                "v=1; a=rsa-sha256; d=void.test; s=sel; h=from; b=YWJj",
+                r#""check":"missing_tag"},"cite":["RFC 6376 §6.1.1"]"#,
+            ),
+            (
+                "v=1; a=rsa-sha1; d=void.test; s=sel; h=from; bh=YWJj; b=YWJj",
+                r#""check":"algorithm"},"cite":["RFC 6376 §6.1.1","RFC 8301 §3.1"]"#,
+            ),
+            (
+                "v=2; a=rsa-sha256; d=void.test; s=sel; h=from; bh=YWJj; b=YWJj",
+                r#""check":"version""#,
+            ),
+            (
+                "v=1; a=rsa-sha256; d=void.test; s=sel; h=subject:date; bh=YWJj; b=YWJj",
+                r#""check":"from_not_signed""#,
+            ),
+            (
+                &format!("{PASSES}; t=1700000000; x=1699999999"),
+                r#""check":"time_order"},"cite":["RFC 6376 §6.1.1","RFC 6376 §3.5"]"#,
+            ),
+            (
+                &format!("{PASSES}; t=1700000000; x=1700000000"),
+                r#""check":"time_order""#,
+            ),
+            (
+                &format!("{PASSES}; i=user@other.test"),
+                r#""check":"domain_mismatch"},"cite":["RFC 6376 §6.1.1"]"#,
+            ),
+            (
+                &PASSES.replace("s=sel", &format!("s={}", "a".repeat(64))),
+                r#""check":"name"},"cite":["RFC 6376 §6.1.1"]"#,
+            ),
+            (
+                &format!("{PASSES}; c=simple/x-new"),
+                r#""check":"canonicalization","unrecognized":{"text":"x-new","from":["sender"]},"start":88,"end":93}"#,
+            ),
+            (
+                &format!("{PASSES}; c=Relaxed/simple"),
+                r#""check":"canonicalization","unrecognized":{"text":"Relaxed","from":["sender"]},"start":81,"end":88},"cite":["RFC 6376 §6.1.1","RFC 6376 §3.4"]"#,
+            ),
+        ];
+        for (field, part) in cases {
+            let events = steps(field);
+            let parts = [r#""code":"dkim.fields","outcome":"permfail""#, part];
+            holds(&events, &[3, 1, 2], &parts);
+        }
+        let passed = r#""code":"dkim.fields","outcome":"passed""#;
+        holds(&steps(PASSES), &[3, 1, 2], &[passed]);
+        let passes = PASSES.replace("h=from", "h=FROM:subject");
+        holds(&steps(&passes), &[3, 1, 2], &[passed]);
+        let failed = steps("v=1; a=rsa-sha256; d=void.test; s=sel; h=from; t=1a; b=YWJj");
+        assert!(at(&failed, &[3, 1, 2]).is_none(), "{failed:?}");
     }
 }
