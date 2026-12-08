@@ -4,6 +4,7 @@
 pub(crate) mod codes;
 pub(crate) mod field;
 pub(crate) mod header_hash;
+pub(crate) mod key;
 pub(crate) mod steps;
 pub(crate) mod time;
 pub(crate) mod values;

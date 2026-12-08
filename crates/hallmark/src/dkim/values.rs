@@ -413,7 +413,15 @@ fn qp_fault(error: QpError) -> Fault {
 fn query_methods(value: &[u8], grammar: Grammar) -> Result<(), Fault> {
     let mut at = 0;
     loop {
-        at = hyphenated_word(value, at)?;
+        at = match hyphenated_word(value, at) {
+            Ok(end) => end,
+            Err(at) => {
+                return Err(Fault {
+                    rule: ValueRule::QueryMethod,
+                    at,
+                });
+            }
+        };
         if value.get(at) == Some(&b'/') {
             at = method_args(value, at + 1, grammar)?;
         }
@@ -462,16 +470,12 @@ fn method_args(value: &[u8], args: usize, grammar: Grammar) -> Result<usize, Fau
 }
 
 /// Reads `hyphenated-word = ALPHA [ *(ALPHA / DIGIT / "-") (ALPHA / DIGIT) ]` at `at`, and gives
-/// the offset after it. A hyphen at the end breaks the rule where the hyphens start.
-fn hyphenated_word(value: &[u8], at: usize) -> Result<usize, Fault> {
+/// the offset after it, or the offset where the rule breaks: a hyphen at the end breaks it where
+/// the hyphens start (RFC 6376 §2.10).
+pub(super) fn hyphenated_word(value: &[u8], at: usize) -> Result<usize, usize> {
     match value.get(at) {
         Some(first) if first.is_ascii_alphabetic() => {}
-        _ => {
-            return Err(Fault {
-                rule: ValueRule::QueryMethod,
-                at,
-            });
-        }
+        _ => return Err(at),
     }
     let mut end = at + 1;
     while let Some(octet) = value.get(end) {
@@ -485,16 +489,13 @@ fn hyphenated_word(value: &[u8], at: usize) -> Result<usize, Fault> {
         last -= 1;
     }
     if last != end {
-        return Err(Fault {
-            rule: ValueRule::QueryMethod,
-            at: last,
-        });
+        return Err(last);
     }
     Ok(end)
 }
 
 /// The offset after any FWS at `at`: `[*WSP CRLF] 1*WSP`, or none (RFC 6376 §2.8).
-fn fws(value: &[u8], at: usize) -> usize {
+pub(super) fn fws(value: &[u8], at: usize) -> usize {
     let mut end = wsp(value, at);
     if value.get(end) == Some(&b'\r')
         && value.get(end + 1) == Some(&b'\n')
