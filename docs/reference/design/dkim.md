@@ -99,6 +99,8 @@ flowchart LR
 | Checks that don't use the verification time still run | TIM-003 |
 | With time checks off, the trace records the skipped check and its outcome | TIM-004 |
 | A `t=` or `x=` of more than 12 digits is infinite | HDR-013 |
+| `x=` has passed when the verification time is later than it, and `t=` is in the future when it is later than the verification time. An infinite `x=` never passes, and an infinite `t=` is always in the future | RFC 6376 §3.5, HDR-013 |
+| Both time checks run and go into the trace, `dkim.expiration` then `dkim.timestamp`, and the one that fails gives the signature its reason. They can't both fail, since `x=` is later than `t=` | TIM-002, TIM-003, TIM-004 |
 
 ## Results
 
