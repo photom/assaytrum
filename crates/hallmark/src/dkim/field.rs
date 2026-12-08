@@ -10,13 +10,12 @@
 
 use core::ops::Range;
 
-use super::values::{Canon, Values};
+use super::values::{Canon, Decimal, Values};
 use crate::DkimFieldCheck;
 use crate::address::dkim::Identity;
 use crate::address::parts::DomainName;
 use crate::idna::lookup::lookup_form;
 use crate::tags::canon::Canonicalization;
-use crate::tags::number::Number;
 
 /// A signing algorithm that hallmark verifies (DKV-002).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,11 +48,11 @@ pub(crate) struct Field {
     /// `i=`, decoded and read, when the field has one.
     pub(crate) identity: Option<(Vec<u8>, Identity)>,
     /// `l=`.
-    pub(crate) length: Option<Number>,
+    pub(crate) length: Option<Decimal>,
     /// `t=`.
-    pub(crate) timestamp: Option<Number>,
+    pub(crate) timestamp: Option<Decimal>,
     /// `x=`.
-    pub(crate) expiration: Option<Number>,
+    pub(crate) expiration: Option<Decimal>,
 }
 
 /// The field check that failed: one of those `check_field` runs.
@@ -138,8 +137,8 @@ pub(crate) fn check_field(field: &[u8], values: Values) -> Result<Field, FieldFa
         return Err(FieldFailure::FromNotSigned);
     }
     // RFC 6376 §3.5: x= must be greater than t=. Two infinite values are equal (HDR-013).
-    if let (Some(timestamp), Some(expiration)) = (values.timestamp, values.expiration)
-        && expiration <= timestamp
+    if let (Some(timestamp), Some(expiration)) = (&values.timestamp, &values.expiration)
+        && expiration.value <= timestamp.value
     {
         return Err(FieldFailure::TimeOrder);
     }

@@ -18,6 +18,10 @@ pub(crate) enum DkimCode {
     Tag,
     /// `dkim.fields`: the field checks other than time.
     Fields,
+    /// `dkim.expiration`: `x=` against the verification time.
+    Expiration,
+    /// `dkim.timestamp`: `t=` against the verification time.
+    Timestamp,
 }
 
 impl Code for DkimCode {
@@ -26,6 +30,8 @@ impl Code for DkimCode {
             DkimCode::Tags => "dkim.tags",
             DkimCode::Tag => "dkim.tag",
             DkimCode::Fields => "dkim.fields",
+            DkimCode::Expiration => "dkim.expiration",
+            DkimCode::Timestamp => "dkim.timestamp",
         }
     }
 }

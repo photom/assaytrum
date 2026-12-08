@@ -1,6 +1,7 @@
 //! The trace steps of a DKIM-Signature field before its key is looked up: `dkim.tags` with a
-//! `dkim.tag` for each tag, and `dkim.fields` (TRC-002, PAR-001, PAR-002). Offsets count in the
-//! raw field: the caller gives where the field value starts in it.
+//! `dkim.tag` for each tag, `dkim.fields`, and the time steps `dkim.expiration` and
+//! `dkim.timestamp` (TRC-002, TIM-004, PAR-001, PAR-002). Offsets count in the raw field: the
+//! caller gives where the field value starts in it.
 
 #![cfg_attr(
     not(test),
@@ -9,6 +10,7 @@
 
 use super::codes::{DkimCode, sender_data};
 use super::field::FieldFailure;
+use super::time::{TimeCheck, TimeChecks, TimeOutcome, Would};
 use super::values::{ValueError, ValueRule};
 use crate::DkimFieldCheck;
 use crate::address::envelope::Rule as AddressRule;
@@ -16,7 +18,7 @@ use crate::tags::{Rule, TagList, TagListError};
 use crate::trace::recorder::Recorder;
 use crate::trace::wide;
 use crate::trace::writer::Step;
-use crate::{EventKind, Value};
+use crate::{EventKind, Value, VerificationTime};
 
 /// What reading the tags of a field gave.
 #[derive(Debug, Clone, Copy)]
@@ -157,6 +159,109 @@ pub(crate) fn record_fields(
     ));
 }
 
+/// The parameters of a step.
+type Params = Vec<(&'static str, Value)>;
+
+/// One of the two time steps.
+struct TimeStep {
+    /// Its child number under `dkim.signature`.
+    child: u64,
+    /// Its code.
+    code: &'static DkimCode,
+    /// The tag it reads, which names its parameter.
+    name: &'static str,
+    /// Its cites.
+    cite: &'static [&'static str],
+}
+
+/// Records `dkim.expiration` at child 3 of `signature` when the field has `x=`, and
+/// `dkim.timestamp` at child 4 when it has `t=`, with the outcome of each time check against the
+/// time of `checks` (TIM-001, TIM-004). `field` is the field value that `checks` read.
+pub(crate) fn record_times(
+    recorder: &mut Recorder,
+    signature: &[u64],
+    field: &[u8],
+    checks: &TimeChecks,
+) {
+    if !recorder.records() {
+        return;
+    }
+    let expiration = TimeStep {
+        child: 3,
+        code: &DkimCode::Expiration,
+        name: "x",
+        cite: &["RFC 6376 §3.5", "RFC 6376 §6.1.1"],
+    };
+    let timestamp = TimeStep {
+        child: 4,
+        code: &DkimCode::Timestamp,
+        name: "t",
+        cite: &["RFC 6376 §3.5"],
+    };
+    let steps = [
+        (expiration, &checks.expiration),
+        (timestamp, &checks.timestamp),
+    ];
+    for (
+        TimeStep {
+            child,
+            code,
+            name,
+            cite,
+        },
+        check,
+    ) in steps
+    {
+        let Some(check) = check else {
+            continue;
+        };
+        let Some((outcome, params, decided)) = time_params(field, name, check, checks.time) else {
+            continue;
+        };
+        let position = [signature, &[child]].concat();
+        recorder.record(&step(
+            &position,
+            code,
+            Some(outcome),
+            &params,
+            cite,
+            decided,
+        ));
+    }
+}
+
+/// The outcome keyword, the parameters and whether the step decided, of the time step `check`
+/// of the tag `name` in `field`. `None` when the digits that `check` read aren't in `field`, so
+/// the step can't show them as written.
+fn time_params(
+    field: &[u8],
+    name: &'static str,
+    check: &TimeCheck,
+    time: VerificationTime,
+) -> Option<(&'static str, Params, bool)> {
+    // HDR-013: the parameter keeps the digits as written, also past twelve.
+    let digits = std::str::from_utf8(field.get(check.written.clone())?).ok()?;
+    if digits.is_empty() {
+        return None;
+    }
+    let mut params = vec![
+        (name, Value::Number(digits.to_owned())),
+        ("time", Value::Count(time.unix_seconds())),
+    ];
+    Some(match check.outcome {
+        TimeOutcome::Passed => ("passed", params, false),
+        TimeOutcome::Permfail => ("permfail", params, true),
+        TimeOutcome::Skipped(would) => {
+            let would = match would {
+                Would::Passed => "passed",
+                Would::Permfail => "permfail",
+            };
+            params.push(("would", keyword(would)));
+            ("skipped", params, false)
+        }
+    })
+}
+
 /// A fact step of the `dkim` area.
 fn step<'a>(
     position: &'a [u64],
@@ -252,13 +357,14 @@ fn check_keyword(check: DkimFieldCheck) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{Read, record_fields, record_tags};
-    use crate::Level;
+    use super::{Read, record_fields, record_tags, record_times};
     use crate::dkim::field::check_field;
+    use crate::dkim::time::check_times;
     use crate::dkim::values::decode_values;
     use crate::tags::{Grammar, TagList};
     use crate::trace::recorder::Recorder;
     use crate::trace::{event_position, split_records};
+    use crate::{Level, VerificationTime};
 
     /// The events of a trace, with their positions.
     type Events = Vec<(Vec<u64>, String)>;
@@ -460,5 +566,60 @@ mod tests {
         holds(&steps(&passes), &[3, 1, 2], &[passed]);
         let failed = steps("v=1; a=rsa-sha256; d=void.test; s=sel; h=from; t=1a; b=YWJj");
         assert!(at(&failed, &[3, 1, 2]).is_none(), "{failed:?}");
+    }
+
+    /// The verification time of the time rows.
+    const NOW: u64 = 1_700_000_000;
+
+    /// The time steps of `PASSES` with `times`, at `NOW`, with time checks `on` or off.
+    fn time_steps(times: &str, on: bool) -> Events {
+        let field = format!("{PASSES}; {times}");
+        let list = TagList::parse(field.as_bytes(), Grammar::Dkim).unwrap();
+        let values = decode_values(field.as_bytes(), &list, Grammar::Dkim).unwrap();
+        let checked = check_field(field.as_bytes(), values).unwrap();
+        let time = VerificationTime::from_unix_seconds(NOW).unwrap();
+        let checks = check_times(&checked, time, on);
+        let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
+        record_times(&mut recorder, &[3, 1], field.as_bytes(), &checks);
+        recorder.finish();
+        let mut buffer = vec![0_u8; 1 << 16];
+        let length = recorder.read(&mut buffer);
+        let mut events = Vec::new();
+        for (offset, event) in split_records(&buffer[..length]).unwrap() {
+            let position = event_position(event, offset, 16).unwrap().path;
+            events.push((position, String::from_utf8(event.to_vec()).unwrap()));
+        }
+        events
+    }
+
+    /// TIM-001, TIM-002, TIM-004, RFC 6376 §3.5: `x=` a day before the verification time gives
+    /// `dkim.expiration` skipped with `would` permfail with time checks off, and permfail with
+    /// them on, and `t=` a day after gives `dkim.timestamp` skipped with `would` permfail
+    /// (STEP-101, STEP-102, STEP-103). A field without `x=` or `t=` gives neither step.
+    #[test]
+    fn step_101_to_103_time_steps() {
+        let skipped = r#""code":"dkim.expiration","outcome":"skipped","params":{"x":"1699913600","time":1700000000,"would":"permfail"},"cite":["RFC 6376 §3.5","RFC 6376 §6.1.1"]"#;
+        holds(&time_steps("x=1699913600", false), &[3, 1, 3], &[skipped]);
+        let failed = r#""code":"dkim.expiration","outcome":"permfail","params":{"x":"1699913600","time":1700000000}"#;
+        holds(&time_steps("x=1699913600", true), &[3, 1, 3], &[failed]);
+        let future = r#""code":"dkim.timestamp","outcome":"skipped","params":{"t":"1700086400","time":1700000000,"would":"permfail"},"cite":["RFC 6376 §3.5"]"#;
+        holds(&time_steps("t=1700086400", false), &[3, 1, 4], &[future]);
+        let events = time_steps("l=1", true);
+        assert_eq!(events.len(), 1, "{events:?}");
+    }
+
+    /// HDR-013, TIM-004: a `t=` of more than twelve digits keeps its digits as written (VER-016).
+    /// Both time steps run, so a failed expiration comes with a timestamp that passed (VER-017).
+    #[test]
+    fn ver_016_017_digits_and_both_steps() {
+        let digits = r#""outcome":"permfail","params":{"t":"17000000000000","time":1700000000}"#;
+        holds(&time_steps("t=17000000000000", true), &[3, 1, 4], &[digits]);
+        let never = r#""outcome":"passed","params":{"x":"17000000000000","time":1700000000}"#;
+        holds(&time_steps("x=17000000000000", true), &[3, 1, 3], &[never]);
+        let would = r#""outcome":"skipped","params":{"x":"17000000000000","time":1700000000,"would":"passed"}"#;
+        holds(&time_steps("x=17000000000000", false), &[3, 1, 3], &[would]);
+        let events = time_steps("t=1699999998; x=1699999999", true);
+        holds(&events, &[3, 1, 3], &[r#""outcome":"permfail""#]);
+        holds(&events, &[3, 1, 4], &[r#""outcome":"passed""#]);
     }
 }

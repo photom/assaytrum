@@ -40,13 +40,23 @@ pub(crate) struct Values {
     /// count from the start of the decoded octets.
     pub(crate) identity: Option<(Vec<u8>, Identity)>,
     /// `l=`.
-    pub(crate) length: Option<Number>,
+    pub(crate) length: Option<Decimal>,
     /// `s=`, whose ranges count from the start of its value.
     pub(crate) selector: Option<DomainName>,
     /// `t=`.
-    pub(crate) timestamp: Option<Number>,
+    pub(crate) timestamp: Option<Decimal>,
     /// `x=`.
-    pub(crate) expiration: Option<Number>,
+    pub(crate) expiration: Option<Decimal>,
+}
+
+/// A decimal value with the range of its digits in the field, which the trace shows as written
+/// (HDR-013).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Decimal {
+    /// The digits, as a range of the field.
+    pub(crate) written: Range<usize>,
+    /// The value.
+    pub(crate) value: Number,
 }
 
 /// The `c=` algorithms, or the name hallmark doesn't know, which is no syntax error: RFC 6376
@@ -204,11 +214,11 @@ fn decode_tag(
                 Err(error) => return Err(identity_fault(error)),
             }
         }
-        "l" => values.length = Some(number(value, Digits::DkimLength)?),
+        "l" => values.length = Some(written_number(value, start, Digits::DkimLength)?),
         "q" => query_methods(value, grammar)?,
         "s" => values.selector = Some(address(selector(value, octets))?),
-        "t" => values.timestamp = Some(number(value, Digits::DkimTime)?),
-        "x" => values.expiration = Some(number(value, Digits::DkimTime)?),
+        "t" => values.timestamp = Some(written_number(value, start, Digits::DkimTime)?),
+        "x" => values.expiration = Some(written_number(value, start, Digits::DkimTime)?),
         "z" => {
             if let Err(error) = copies(value, grammar) {
                 return Err(fields_fault(error));
@@ -218,6 +228,14 @@ fn decode_tag(
         _ => {}
     }
     Ok(())
+}
+
+/// Reads a decimal value under `digits`, which starts at `start` in the field.
+fn written_number(value: &[u8], start: usize, digits: Digits) -> Result<Decimal, Fault> {
+    Ok(Decimal {
+        written: start..start + value.len(),
+        value: number(value, digits)?,
+    })
 }
 
 /// Reads a decimal value under `digits`.
@@ -564,9 +582,11 @@ mod tests {
         };
         assert_eq!(canon.header, Algorithm::Relaxed);
         assert_eq!(canon.body, Algorithm::Simple);
-        assert_eq!(decoded.length, Some(Number::Finite(12)));
-        assert_eq!(decoded.timestamp, Some(Number::Finite(1)));
-        assert_eq!(decoded.expiration, Some(Number::Finite(2)));
+        let length = decoded.length.unwrap();
+        assert_eq!(length.value, Number::Finite(12));
+        assert_eq!(field.get(length.written), Some("12"));
+        assert_eq!(decoded.timestamp.unwrap().value, Number::Finite(1));
+        assert_eq!(decoded.expiration.unwrap().value, Number::Finite(2));
         let bare = values(BASE).unwrap();
         assert_eq!(bare.length, None);
         assert_eq!(bare.timestamp, None);

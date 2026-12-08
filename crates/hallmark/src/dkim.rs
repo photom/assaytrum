@@ -5,6 +5,7 @@ pub(crate) mod codes;
 pub(crate) mod field;
 pub(crate) mod header_hash;
 pub(crate) mod steps;
+pub(crate) mod time;
 pub(crate) mod values;
 
 // The public items wait for verification and stay in the docs until then.
