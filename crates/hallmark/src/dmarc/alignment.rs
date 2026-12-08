@@ -4,8 +4,11 @@
 //! domains, and so does relaxed alignment when they are the same. Otherwise
 //! relaxed alignment compares their organizational domains, which a tree walk
 //! finds in RFC 9989 mode and a public suffix answer in RFC 7489 mode.
-//! Alignment asks the questions of every domain it compares, even those that
-//! policy discovery or another walk asked. The check asks each name once and
+//! An organizational domain is the domain itself or one of its parents, so
+//! alignment finds the author domain's first, and then an identifier's only
+//! when the identifier can align (DMC-012, ADR 0077). Alignment asks the
+//! questions of every domain it compares, even those that policy discovery or
+//! another walk asked. The check asks each name once and
 //! gives every step the same answer (DNS-007), and the names compare without
 //! regard to case.
 
@@ -49,6 +52,20 @@ pub(crate) enum Status {
     NotAligned,
     /// An organizational domain it needs is unknown.
     Unknown,
+}
+
+/// Why relaxed alignment decided an identifier without its organizational
+/// domain (DMC-012, ADR 0077).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rule {
+    /// The identifier's domain ends in a different label from the author
+    /// domain, so no organizational domain can be theirs both.
+    DifferentLastLabel,
+    /// The identifier's domain isn't the author domain's organizational
+    /// domain or below it.
+    Outside,
+    /// The author domain's organizational domain is unknown.
+    AuthorUnknown,
 }
 
 /// The outcome of alignment.
@@ -105,8 +122,12 @@ pub(crate) struct Alignment {
     identifiers: Vec<Identifier>,
     /// Whether each identifier compares in strict mode.
     strict: Vec<bool>,
-    /// The domains relaxed alignment compares, the author domain first.
+    /// The domains relaxed alignment compares, the author domain first, and
+    /// the identifiers' domains once the author domain's organizational
+    /// domain is found.
     compared: Vec<Compared>,
+    /// Whether the identifiers' domains joined `compared`.
+    identifiers_added: bool,
 }
 
 impl Alignment {
@@ -129,23 +150,13 @@ impl Alignment {
             };
             strict.push(is_strict);
             let domain = without_dot(&identifier.domain);
-            if is_strict || domain.eq_ignore_ascii_case(author) {
-                continue;
+            if !is_strict && may_share(domain, author) {
+                push_new(&mut needed, author);
             }
-            push_new(&mut needed, author);
-            push_new(&mut needed, domain);
         }
         let mut compared = Vec::new();
         for domain in needed {
-            let finding = match mode {
-                Mode::Rfc9989 => Finding::Walk {
-                    walk: OrgWalk::start(domain),
-                    ended: None,
-                },
-                Mode::Rfc7489 => Finding::Suffix(None),
-            };
-            let domain = domain.to_owned();
-            compared.push(Compared { domain, finding });
+            compared.push(Compared::start(domain, mode));
         }
         Alignment {
             author: author.to_owned(),
@@ -154,7 +165,32 @@ impl Alignment {
             identifiers,
             strict,
             compared,
+            identifiers_added: false,
         }
+    }
+
+    /// Adds the domains of the identifiers that can align once the author
+    /// domain's organizational domain is found: those at or below it.
+    fn add_identifiers(&mut self) {
+        if self.identifiers_added {
+            return;
+        }
+        let Some(OrgDomain::Found(org)) = self.org_domain_of(&self.author) else {
+            return;
+        };
+        self.identifiers_added = true;
+        let mut needed: Vec<&str> = Vec::new();
+        for (identifier, strict) in self.identifiers.iter().zip(&self.strict) {
+            let domain = without_dot(&identifier.domain);
+            if !*strict && may_share(domain, &self.author) && at_or_below(domain, &org) {
+                push_new(&mut needed, domain);
+            }
+        }
+        let mut added = Vec::new();
+        for domain in needed {
+            added.push(Compared::start(domain, self.mode));
+        }
+        self.compared.append(&mut added);
     }
 
     /// The TXT questions the walks wait for, each name once without regard
@@ -200,6 +236,7 @@ impl Alignment {
                 *ended = Some(end);
             }
         }
+        self.add_identifiers();
     }
 
     /// Takes the public suffix answer for `domain`.
@@ -211,26 +248,53 @@ impl Alignment {
                 *answered = Some(SuffixOrg::answer(&compared.domain, lookup));
             }
         }
+        self.add_identifiers();
     }
 
     /// How each identifier compares, once every organizational domain needed
     /// is known or known to be unknown.
     pub(crate) fn statuses(&self) -> Option<Vec<Status>> {
         let mut statuses = Vec::new();
-        for (identifier, strict) in self.identifiers.iter().zip(&self.strict) {
-            let domain = without_dot(&identifier.domain);
-            let status = if domain.eq_ignore_ascii_case(&self.author) {
-                Status::Aligned
-            } else if *strict {
-                Status::NotAligned
-            } else {
-                // Relaxed alignment compares both organizational domains.
-                let author = self.org_domain_of(&self.author)?;
-                relaxed(&author, &self.org_domain_of(domain)?)
-            };
+        for (status, _) in self.comparisons()? {
             statuses.push(status);
         }
         Some(statuses)
+    }
+
+    /// How each identifier compares, with the rule that decided without its
+    /// organizational domain, once every organizational domain needed is
+    /// known or known to be unknown.
+    fn comparisons(&self) -> Option<Vec<(Status, Option<Rule>)>> {
+        let mut found = Vec::new();
+        for place in 0..self.identifiers.len() {
+            found.push(self.compare(place)?);
+        }
+        Some(found)
+    }
+
+    /// How the identifier at `place` compares, and the rule that decided
+    /// without its organizational domain, once alignment knows (DMC-012).
+    fn compare(&self, place: usize) -> Option<(Status, Option<Rule>)> {
+        let identifier = self.identifiers.get(place)?;
+        let domain = without_dot(&identifier.domain);
+        if domain.eq_ignore_ascii_case(&self.author) {
+            return Some((Status::Aligned, None));
+        }
+        if *self.strict.get(place)? {
+            return Some((Status::NotAligned, None));
+        }
+        if !may_share(domain, &self.author) {
+            return Some((Status::NotAligned, Some(Rule::DifferentLastLabel)));
+        }
+        let author = self.org_domain_of(&self.author)?;
+        let OrgDomain::Found(org) = &author else {
+            return Some((Status::Unknown, Some(Rule::AuthorUnknown)));
+        };
+        if !at_or_below(domain, org) {
+            return Some((Status::NotAligned, Some(Rule::Outside)));
+        }
+        // Relaxed alignment compares both organizational domains.
+        Some((relaxed(&author, &self.org_domain_of(domain)?), None))
     }
 
     /// Each identifier checked, with its mode and whether it aligned, once every organizational
@@ -339,6 +403,54 @@ impl Alignment {
     }
 }
 
+impl Compared {
+    /// Starts finding the organizational domain of `domain` in `mode`.
+    fn start(domain: &str, mode: Mode) -> Compared {
+        let finding = match mode {
+            Mode::Rfc9989 => Finding::Walk {
+                walk: OrgWalk::start(domain),
+                ended: None,
+            },
+            Mode::Rfc7489 => Finding::Suffix(None),
+        };
+        Compared {
+            domain: domain.to_owned(),
+            finding,
+        }
+    }
+}
+
+/// Whether `domain` and `author`, which differ, end in the same label, so
+/// that a domain can be the parent of both or one the parent of the other.
+/// Organizational domains have at least one label (RFC 9989 §4.10, RFC 7489
+/// §3.2), so only then can relaxed alignment hold.
+fn may_share(domain: &str, author: &str) -> bool {
+    !domain.eq_ignore_ascii_case(author)
+        && last_label(domain).eq_ignore_ascii_case(last_label(author))
+}
+
+/// The last label of `domain`, without a final dot.
+fn last_label(domain: &str) -> &str {
+    match domain.rsplit_once('.') {
+        Some((_, last)) => last,
+        None => domain,
+    }
+}
+
+/// Whether `domain` is `org` or below it, without regard to case.
+fn at_or_below(domain: &str, org: &str) -> bool {
+    if domain.eq_ignore_ascii_case(org) {
+        return true;
+    }
+    let Some(cut) = domain.len().checked_sub(org.len() + 1) else {
+        return false;
+    };
+    match (domain.get(cut..=cut), domain.get(cut + 1..)) {
+        (Some("."), Some(tail)) => tail.eq_ignore_ascii_case(org),
+        _ => false,
+    }
+}
+
 /// `domain` without a final dot.
 fn without_dot(domain: &str) -> &str {
     match domain.strip_suffix('.') {
@@ -417,23 +529,30 @@ mod tests {
         identifier(Kind::Dkim { testing }, domain, &[3, place])
     }
 
-    /// What one alignment run gave.
+    /// What one alignment run gave: the names and domains asked, round by
+    /// round.
     struct Run {
-        txt: Vec<String>,
-        suffixes: Vec<String>,
+        txt: Vec<Vec<String>>,
+        suffixes: Vec<Vec<String>>,
         statuses: Vec<Status>,
         outcome: Outcome,
     }
 
+    impl Run {
+        /// Whether a round asked the TXT question at `name`.
+        fn asked(&self, name: &str) -> bool {
+            self.txt.concat().contains(&name.to_owned())
+        }
+    }
+
     /// Aligns `identifiers` with `mail.void.test` under `record` in `mode`.
     /// The only DMARC record is `v=DMARC1; p=reject` at `_dmarc.void.test`,
-    /// the TXT question at `failing` fails, and each public suffix answer is
-    /// `suffix`.
+    /// and the TXT question at `failing` fails. Each public suffix answer is
+    /// 1, but no suffix is available for the domain `failing`.
     fn run(
         identifiers: Vec<Identifier>,
         (record, mode): (&str, Mode),
         failing: Option<&str>,
-        suffix: &SuffixAnswer,
     ) -> Run {
         let recorder = Recorder::new(Level::Full, None, 1 << 20);
         let record = parse(record.as_bytes(), mode).unwrap();
@@ -448,14 +567,19 @@ mod tests {
             if names.is_empty() && domains.is_empty() {
                 break;
             }
-            for name in names {
-                let answer = answer_at(&name, failing);
-                alignment.answer(&name, &Lookup::Answer(&answer), &recorder);
-                txt.push(name);
+            for name in &names {
+                let answer = answer_at(name, failing);
+                alignment.answer(name, &Lookup::Answer(&answer), &recorder);
             }
-            for domain in domains {
-                alignment.answer_suffix(&domain, &SuffixLookup::Answer(suffix));
-                suffixes.push(domain);
+            for domain in &domains {
+                let suffix = suffix_at(domain, failing);
+                alignment.answer_suffix(domain, &SuffixLookup::Answer(&suffix));
+            }
+            if !names.is_empty() {
+                txt.push(names);
+            }
+            if !domains.is_empty() {
+                suffixes.push(domains);
             }
         }
         Run {
@@ -478,6 +602,16 @@ mod tests {
         }
     }
 
+    /// The public suffix answer for `domain`: none available at `failing`,
+    /// and one label elsewhere.
+    fn suffix_at(domain: &str, failing: Option<&str>) -> SuffixAnswer {
+        if failing == Some(domain) {
+            SuffixAnswer::Unavailable(None)
+        } else {
+            one_label()
+        }
+    }
+
     /// A public suffix of one label.
     fn one_label() -> SuffixAnswer {
         SuffixAnswer::Suffix {
@@ -494,47 +628,68 @@ mod tests {
         }
     }
 
+    /// The organizational domain unknown after the failed question at `name`.
+    fn unknown_at(name: &str) -> Outcome {
+        Outcome::Unknown(OrgDomain::Unknown {
+            name: name.to_owned(),
+            cause: Failure::Dns(None),
+        })
+    }
+
     const RELAXED: (&str, Mode) = ("v=DMARC1; p=reject", Mode::Rfc9989);
 
     /// RFC 9989 §4.4, §4.10.2: relaxed and strict alignment, case, the first
-    /// aligned identifier, and an unknown organizational domain that matters
-    /// and one that doesn't (DMR-092 to DMR-097).
+    /// aligned identifier, the author domain's walk before the identifier's,
+    /// and an unknown organizational domain that matters and one that doesn't
+    /// (DMR-092 to DMR-097).
     #[test]
     fn dmr_092_to_097_alignment() {
-        let suffix = one_label();
-        let found = run(vec![dkim("void.test", 1, false)], RELAXED, None, &suffix);
+        let found = run(vec![dkim("void.test", 1, false)], RELAXED, None);
         assert_eq!(found.outcome, aligned(0, false));
-        assert!(found.txt.contains(&"_dmarc.mail.void.test".to_owned()));
-        assert!(found.txt.contains(&"_dmarc.void.test".to_owned()));
+        assert_eq!(found.txt[0], ["_dmarc.mail.void.test"]);
+        assert!(found.asked("_dmarc.void.test"));
         let strict = ("v=DMARC1; p=reject; adkim=s", Mode::Rfc9989);
-        let found = run(vec![dkim("void.test", 1, false)], strict, None, &suffix);
+        let found = run(vec![dkim("void.test", 1, false)], strict, None);
         assert_eq!(found.outcome, Outcome::NoAlignedPass);
         assert!(found.txt.is_empty());
-        let found = run(
-            vec![dkim("MAIL.void.test", 1, false)],
-            RELAXED,
-            None,
-            &suffix,
-        );
+        let found = run(vec![dkim("MAIL.void.test", 1, false)], RELAXED, None);
         assert_eq!(found.outcome, aligned(0, false));
         assert!(found.txt.is_empty());
         let both = vec![spf("other.test"), dkim("void.test", 1, false)];
-        let found = run(both, RELAXED, None, &suffix);
+        let found = run(both, RELAXED, None);
         assert_eq!(found.statuses, [Status::NotAligned, Status::Aligned]);
         assert_eq!(found.outcome, aligned(1, false));
-        assert!(found.txt.contains(&"_dmarc.other.test".to_owned()));
+        assert!(!found.asked("_dmarc.other.test"));
         let failing = Some("_dmarc.void.test");
-        let found = run(vec![dkim("void.test", 1, false)], RELAXED, failing, &suffix);
-        let name = "_dmarc.void.test".to_owned();
-        let unknown = OrgDomain::Unknown {
-            name,
-            cause: Failure::Dns(None),
-        };
+        let found = run(vec![dkim("void.test", 1, false)], RELAXED, failing);
         assert_eq!(found.statuses, [Status::Unknown]);
-        assert_eq!(found.outcome, Outcome::Unknown(unknown));
+        assert_eq!(found.outcome, unknown_at("_dmarc.void.test"));
         let both = vec![spf("mail.void.test"), dkim("void.test", 1, false)];
-        let found = run(both, RELAXED, failing, &suffix);
+        let found = run(both, RELAXED, failing);
         assert_eq!(found.outcome, aligned(0, false));
+    }
+
+    /// RFC 9989 §4.10.2, DMC-012: an identifier outside the author domain's
+    /// organizational domain, or ending in a different label, doesn't align
+    /// and gets no question, and one that may share it is unknown while the
+    /// author domain's is unknown (DMR-100 to DMR-103).
+    #[test]
+    fn dmr_100_to_103_identifiers_that_cant_align() {
+        let failing = Some("_dmarc.other.test");
+        let found = run(vec![spf("other.test")], RELAXED, failing);
+        assert_eq!(found.statuses, [Status::NotAligned]);
+        assert_eq!(found.outcome, Outcome::NoAlignedPass);
+        assert!(!found.asked("_dmarc.other.test"));
+        let found = run(vec![dkim("void.example", 1, false)], RELAXED, None);
+        assert_eq!(found.outcome, Outcome::NoAlignedPass);
+        assert!(found.txt.is_empty());
+        let failing = Some("_dmarc.test");
+        let found = run(vec![dkim("sub.other.test", 1, false)], RELAXED, failing);
+        assert_eq!(found.statuses, [Status::Unknown]);
+        assert_eq!(found.outcome, unknown_at("_dmarc.test"));
+        assert!(!found.asked("_dmarc.sub.other.test"));
+        let found = run(vec![dkim("void.example", 1, false)], RELAXED, failing);
+        assert_eq!(found.outcome, Outcome::NoAlignedPass);
     }
 
     /// DNS-007, ADS-003: the names of a round differ in more than case, and
@@ -568,32 +723,44 @@ mod tests {
         assert_eq!(alignment.outcome(), Some(aligned(0, false)));
     }
 
-    /// RFC 7489 §3.1, DMC-010, DMC-011: the organizational domains from the
-    /// public suffix answers, for both domains and no TXT question (DMR-065,
-    /// DMR-098).
+    /// RFC 7489 §3.1, §3.2, DMC-010 to DMC-012: the organizational domains
+    /// from the public suffix answers, the author domain's first, for no
+    /// domain that can't align or while the author domain's is unknown, and
+    /// no TXT question (DMR-065, DMR-098, DMR-104, DMR-105).
     #[test]
-    fn dmr_065_and_098_alignment_in_rfc_7489_mode() {
+    fn dmr_065_098_104_105_alignment_in_rfc_7489_mode() {
         let older = ("v=DMARC1; p=reject; adkim=r", Mode::Rfc7489);
-        let found = run(vec![dkim("void.test", 1, false)], older, None, &one_label());
+        let found = run(vec![dkim("void.test", 1, false)], older, None);
         assert_eq!(found.outcome, aligned(0, false));
-        assert_eq!(found.suffixes, ["mail.void.test", "void.test"]);
+        assert_eq!(found.suffixes, [["mail.void.test"], ["void.test"]]);
         assert!(found.txt.is_empty());
-        let none = SuffixAnswer::Unavailable(None);
-        let found = run(vec![dkim("void.test", 1, false)], older, None, &none);
+        let found = run(vec![dkim("void.test", 1, false)], older, Some("void.test"));
+        let unknown = OrgDomain::SuffixUnavailable {
+            domain: "void.test".to_owned(),
+            unavailable: Unavailable::Silent,
+        };
+        assert_eq!(found.outcome, Outcome::Unknown(unknown));
+        assert_eq!(found.suffixes, [["mail.void.test"], ["void.test"]]);
+        assert!(found.txt.is_empty());
+        let both = vec![spf("other.test"), dkim("void.test", 1, false)];
+        let found = run(both, ("v=DMARC1; p=reject", Mode::Rfc7489), None);
+        assert_eq!(found.outcome, aligned(1, false));
+        assert_eq!(found.suffixes, [["mail.void.test"], ["void.test"]]);
+        let author = Some("mail.void.test");
+        let found = run(vec![dkim("void.test", 1, false)], older, author);
         let unknown = OrgDomain::SuffixUnavailable {
             domain: "mail.void.test".to_owned(),
             unavailable: Unavailable::Silent,
         };
+        assert_eq!(found.statuses, [Status::Unknown]);
         assert_eq!(found.outcome, Outcome::Unknown(unknown));
-        assert_eq!(found.suffixes, ["mail.void.test", "void.test"]);
-        assert!(found.txt.is_empty());
+        assert_eq!(found.suffixes, [["mail.void.test"]]);
     }
 
     /// DMC-008: a pass that rests only on DKIM keys with `t=y`, and passes
     /// that don't, counting only aligned identifiers (POL-023 to POL-026).
     #[test]
     fn pol_023_to_026_a_pass_from_testing_keys() {
-        let suffix = one_label();
         let cases = [
             (
                 vec![spf("other.test"), dkim("void.test", 1, true)],
@@ -621,7 +788,7 @@ mod tests {
             ),
         ];
         for (identifiers, expected) in cases {
-            assert_eq!(run(identifiers, RELAXED, None, &suffix).outcome, expected);
+            assert_eq!(run(identifiers, RELAXED, None).outcome, expected);
         }
     }
 }

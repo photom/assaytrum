@@ -3,7 +3,7 @@
 //! for each identifier from child 2 with the `dmarc.org_domain` of its domain
 //! at its child 1, and `dmarc.hint.forwarded` after them.
 
-use super::{Alignment, Compared, Finding, Kind, OrgDomain, Outcome, Status, without_dot};
+use super::{Alignment, Compared, Finding, Kind, OrgDomain, Outcome, Rule, Status, without_dot};
 use crate::dmarc::codes::{DmarcCode, step};
 use crate::dmarc::discovery::organizational::sender_data;
 use crate::dmarc::record::Mode;
@@ -39,26 +39,34 @@ impl Alignment {
         if !recorder.records() {
             return;
         }
-        let (Some(statuses), Some(outcome)) = (self.statuses(), self.outcome()) else {
+        let (Some(comparisons), Some(outcome)) = (self.comparisons(), self.outcome()) else {
             return;
         };
+        let mut statuses = Vec::new();
+        for (status, _) in &comparisons {
+            statuses.push(*status);
+        }
         let (mut author_compared, mut author_decided) = (false, false);
         let unknown = matches!(outcome, Outcome::Unknown(_));
-        for (place, (identifier, status)) in self.identifiers.iter().zip(&statuses).enumerate() {
+        for (place, (identifier, found)) in self.identifiers.iter().zip(comparisons).enumerate() {
+            let (status, rule) = found;
             let decided = match &outcome {
                 Outcome::AlignedPass { first, .. } => place == *first,
                 Outcome::NoAlignedPass => true,
-                Outcome::Unknown(_) => *status == Status::Unknown,
+                Outcome::Unknown(_) => status == Status::Unknown,
             };
             let child = [position, &[2 + crate::trace::wide(place)]].concat();
-            if self.compares(place) {
+            let compares = self.compares(place);
+            if compares && rule != Some(Rule::DifferentLastLabel) {
                 author_compared = true;
                 author_decided |= decided;
+            }
+            if compares && rule.is_none() {
                 let domain = without_dot(&identifier.domain);
                 let org = [child.as_slice(), &[1]].concat();
                 self.record_org_domain(recorder, &org, domain, (decided, unknown));
             }
-            self.record_identifier(recorder, &child, place, *status, decided);
+            self.record_identifier(recorder, &child, place, found, decided);
         }
         if author_compared {
             let child = [position, &[1]].concat();
@@ -106,7 +114,7 @@ impl Alignment {
         recorder: &mut Recorder,
         position: &[u64],
         place: usize,
-        status: Status,
+        (status, rule): (Status, Option<Rule>),
         decided: bool,
     ) {
         let (Some(identifier), Some(strict)) =
@@ -135,9 +143,21 @@ impl Alignment {
             Status::NotAligned => "not_aligned",
             Status::Unknown => "unknown",
         };
-        let cite = [cite];
+        let mut cites = vec![cite];
+        if let Some(rule) = rule {
+            let keyword = match rule {
+                Rule::DifferentLastLabel => "different_last_label",
+                Rule::Outside => "outside",
+                Rule::AuthorUnknown => "author_unknown",
+            };
+            params.push(("rule", Value::Keyword(keyword.to_owned())));
+            cites.push(match self.mode {
+                Mode::Rfc9989 => "RFC 9989 §4.10.2",
+                Mode::Rfc7489 => "RFC 7489 §3.2",
+            });
+        }
         let code = &DmarcCode::Identifier;
-        recorder.record(&step(position, code, outcome, &params, &cite, decided));
+        recorder.record(&step(position, code, outcome, &params, &cites, decided));
     }
 
     /// Records the `dmarc.alignment` step at `position`, which decides the
@@ -364,6 +384,36 @@ mod tests {
         }
         assert!(holds(&events, &[2, 1, 2], "_dmarc.void.test"));
         assert!(holds(&events, &[2, 1, 3], "_dmarc.test"));
+    }
+
+    /// RFC 9989 §4.10.2, DMC-012: the identifiers of STEP-166 that relaxed
+    /// alignment decides without their organizational domains, with the rule
+    /// that did and no child, and the author domain's organizational domain,
+    /// which `outside` needs.
+    #[test]
+    fn step_166_identifiers_decided_without_their_organizational_domains() {
+        let spf = Identifier {
+            kind: Kind::Spf,
+            domain: "other.test".to_owned(),
+            written: written("other.test"),
+            result: Position { path: vec![2] },
+        };
+        let dkim = Identifier {
+            kind: Kind::Dkim { testing: false },
+            domain: "void.example".to_owned(),
+            written: written("void.example"),
+            result: Position { path: vec![3, 1] },
+        };
+        let events = steps("mail.void.test", vec![spf, dkim], Mode::Rfc9989, None);
+        let expected = r#""outcome":"not_aligned","params":{"result":[2],"domain":{"text":"other.test","from":["sender"]},"mode":"relaxed","rule":"outside"},"cite":["RFC 9989 §4.4.2","RFC 9989 §4.10.2"]"#;
+        assert!(holds(&events, &[2], expected), "{events:?}");
+        let expected = r#""outcome":"not_aligned","params":{"result":[3,1],"domain":{"text":"void.example","from":["sender"]},"mode":"relaxed","testing":false,"rule":"different_last_label"},"cite":["RFC 9989 §4.4.1","RFC 9989 §4.10.2"]"#;
+        assert!(holds(&events, &[3], expected), "{events:?}");
+        let expected = r#""code":"dmarc.org_domain","outcome":"found","params":{"domain":{"text":"mail.void.test""#;
+        assert!(holds(&events, &[1], expected), "{events:?}");
+        for tail in [[2, 1], [3, 1]] {
+            assert_eq!(at(&events, &tail), None, "{events:?}");
+        }
     }
 
     /// RFC 7960 §2.2, §3.2.1: the hint of STEP-074 to STEP-077 after the

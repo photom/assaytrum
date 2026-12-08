@@ -9,7 +9,7 @@ use crate::{Check, Request};
 ///
 /// In RFC 7489 mode, the check asks for the public suffix of each domain whose
 /// organizational domain it may need. RFC 9989 mode asks none
-/// ([ADR 0038](https://github.com/photom/hallmark/blob/main/docs/adr/0038-in-rfc-7489-mode-the-caller-answers-public-suffix-questions.md)).
+/// ([ADR 0077](https://github.com/photom/hallmark/blob/main/docs/adr/0077-the-caller-answers-public-suffix-questions-in-rfc-7489-mode-and-relaxed-alignment-asks-only-about-identifiers-that-can-align.md)).
 /// [`Check::take_requests`] gives it inside [`Request::Suffix`], and the
 /// verifying caller answers it with [`Check::answer_suffix`].
 #[derive(Debug, Clone, PartialEq, Eq)]

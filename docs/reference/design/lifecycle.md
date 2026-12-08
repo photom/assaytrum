@@ -61,11 +61,11 @@ A check whose kinds are all SPF needs only the envelope, so it moves from Create
 
 | State | Input it accepts | Next state | Requests that can appear |
 |---|---|---|---|
-| Created | Envelope | Envelope, or Ended for SPF alone | SPF questions. In RFC 7489 mode, the public suffix question for the MAIL FROM domain, or the HELO name when MAIL FROM is null (DMC-010) |
+| Created | Envelope | Envelope, or Ended for SPF alone | SPF questions |
 | Envelope | One header field (STR-008), the raw header section, the end of header fields, or the whole message | Headers, Body or Ended | As for Body, once the header section is complete |
 | Headers | One header field, or the end of header fields | Headers or Body | None |
-| Body | A body chunk, or the end of the message | Body or Ended | DKIM and DKIM2 key questions, DKIM2 Domain Policy Record questions, DMARC policy questions, and in RFC 7489 mode public suffix questions for the author domain and each DKIM `d=` domain (DNS-005) |
-| Ended | None of the message input | Finished | Questions that follow from answers, such as SPF follow-ups, the DMARC tree walk and the author domain question of REC-032 |
+| Body | A body chunk, or the end of the message | Body or Ended | DKIM and DKIM2 key questions, DKIM2 Domain Policy Record questions, DMARC policy questions, and in RFC 7489 mode the public suffix question for the author domain (DNS-005) |
+| Ended | None of the message input | Finished | Questions that follow from answers, such as SPF follow-ups, the DMARC tree walk, the author domain question of REC-032, and in RFC 7489 mode the public suffix questions for the identifiers' domains that relaxed alignment looks up (DMC-010, DMC-012) |
 | Finished | None | | None |
 
 In every state from Envelope on, the check also accepts an answer to a question it handed out and a public suffix answer, and these can make new requests appear. Reading trace bytes is allowed in every state.
