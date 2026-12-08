@@ -1,6 +1,6 @@
 # ADR 0077: The caller answers public suffix questions in RFC 7489 mode, and relaxed alignment asks only about identifiers that can align
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-07
 - Supersedes: [ADR 0038](0038-in-rfc-7489-mode-the-caller-answers-public-suffix-questions.md)
 - Affects: DMARC alignment in both modes, the check's questions and answers, the trace, snapshots, the driver, the demo and hallmark-milter

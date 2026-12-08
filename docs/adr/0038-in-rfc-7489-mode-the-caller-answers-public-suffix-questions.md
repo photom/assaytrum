@@ -1,6 +1,6 @@
 # ADR 0038: In RFC 7489 mode, the caller answers public suffix questions
 
-- Status: Accepted
+- Status: Superseded by ADR 0077
 - Date: 2026-11-15
 - Affects: DMARC in RFC 7489 mode, the check's questions and answers, the trace, snapshots, the driver, the demo and hallmark-milter
 

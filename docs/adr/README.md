@@ -41,7 +41,7 @@ Decisions that shape hallmark's design and specification, with their context and
 | [0035](0035-dns-snapshots-and-demo-cases-are-documents-in-the-trace-formats-conventions.md) | DNS snapshots and demo cases are documents in the trace format's conventions | Accepted |
 | [0036](0036-the-minimum-supported-rust-version-starts-at-1-88-and-rises-when-a-dependency-needs-it.md) | The minimum supported Rust version starts at 1.88 and rises when a dependency needs it | Accepted |
 | [0037](0037-the-core-takes-crlf-line-endings-only-and-a-bare-cr-or-lf-in-the-body-is-an-octet.md) | The core takes CRLF line endings only, and a bare CR or LF in the body is an octet | Accepted |
-| [0038](0038-in-rfc-7489-mode-the-caller-answers-public-suffix-questions.md) | In RFC 7489 mode, the caller answers public suffix questions | Accepted |
+| [0038](0038-in-rfc-7489-mode-the-caller-answers-public-suffix-questions.md) | In RFC 7489 mode, the caller answers public suffix questions | Superseded by ADR 0077 |
 | [0039](0039-the-openspf-test-suite-is-copied-unchanged-into-a-test-crate-that-is-never-published.md) | The openspf test suite is copied unchanged into a test crate that is never published | Accepted |
 | [0040](0040-dmarc-supports-rfc-7489-and-dmarcbis-with-dmarcbis-the-default.md) | DMARC supports RFC 7489 and DMARCbis, with DMARCbis the default | Accepted |
 | [0041](0041-the-trace-records-places-in-the-body-and-a-separate-api-streams-the-canonical-body.md) | The trace records places in the body, and a separate API streams the canonical body | Accepted |
@@ -80,7 +80,7 @@ Decisions that shape hallmark's design and specification, with their context and
 | [0074](0074-a-from-field-that-gives-dmarc-no-single-readable-domain-is-a-threat-result.md) | A From field that gives DMARC no single readable domain is a threat result | Superseded by ADR 0075 |
 | [0075](0075-from-fields-that-dmarc-cant-read-as-one-domain-are-a-threat-result.md) | From fields that DMARC can't read as one domain are a threat result | Accepted |
 | [0076](0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md) | DMARC asks whether the author domain exists when `np` can change the policy, and needs the answer only when the result rests on it | Accepted |
-| [0077](0077-the-caller-answers-public-suffix-questions-in-rfc-7489-mode-and-relaxed-alignment-asks-only-about-identifiers-that-can-align.md) | The caller answers public suffix questions in RFC 7489 mode, and relaxed alignment asks only about identifiers that can align | Proposed |
+| [0077](0077-the-caller-answers-public-suffix-questions-in-rfc-7489-mode-and-relaxed-alignment-asks-only-about-identifiers-that-can-align.md) | The caller answers public suffix questions in RFC 7489 mode, and relaxed alignment asks only about identifiers that can align | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.
