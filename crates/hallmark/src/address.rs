@@ -4,6 +4,7 @@
 use crate::idna::lookup::{NoLookupForm, lookup_form};
 use crate::{Data, Parties};
 
+pub(crate) mod dkim;
 pub(crate) mod envelope;
 pub(crate) mod header;
 pub(crate) mod parts;
