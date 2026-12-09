@@ -95,8 +95,8 @@ flowchart LR
 | THR-016 | Denial of service | Input that is too large or nested too deep | Limits with defaults, parsers without recursion, and memory bounded by the limits | SAF-002, PAR-005, SAF-004 |
 | THR-017 | Denial of service | Input that makes hallmark panic | No panic in library code, enforced by lints | SAF-001 |
 | THR-018 | Denial of service | SPF records that fan out lookups, against the receiver or a third party | The lookup and void lookup limits, and each name asked once | SPF-006, DNS-007 |
-| THR-019 | Denial of service | Costly keys or many signatures | `rsa_key_bits`, `dkim_signatures` and `dkim2_signatures` | DKV-003, SAF-002 |
-| THR-020 | Denial of service | A trace that grows without end | `trace_size` and `trace_places` | TRC-005, TRC-010 |
+| THR-019 | Denial of service | Costly keys or many signatures | `rsa_key_bits`, `dkim_signature_count` and `dkim2_signature_count` | DKV-003, SAF-002 |
+| THR-020 | Denial of service | A trace that grows without end | `trace_size` and `trace_place_count` | TRC-005, TRC-010 |
 | THR-021 | Denial of service | An author domain with many labels | The DMARC tree walk asks at most 8 questions | DMC-003 |
 | THR-022 | Injection | A sender's or publisher's value runs as script or markup in a trace reader | Each such value carries a mark, readers escape it, and the demo shows it as text | TRC-013, DEM-010 |
 | THR-023 | Injection | A value from the input breaks out of a header field that hallmark generates | Design rule: a generated field holds no CR or LF except its folds, and no input value that its grammar doesn't allow | AR-001, STR-009 |

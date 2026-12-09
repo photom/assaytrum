@@ -414,10 +414,10 @@ mod tests {
     use crate::trace::{event_position, split_records};
     use crate::{HeaderLimit, Level};
 
-    /// The defaults of `comment_depth`, `mailboxes` and `address_size`.
+    /// The defaults of `comment_depth`, `mailbox_count` and `address_size`.
     const LIMITS: ListLimits = ListLimits {
         comment_depth: 16,
-        mailboxes: 64,
+        mailbox_count: 64,
         address_size: 1024,
     };
 
@@ -525,21 +525,21 @@ mod tests {
         }
     }
 
-    /// SAF-002, ADR 0075: a From field over the `mailboxes` limit doesn't parse, and a header
+    /// SAF-002, ADR 0075: a From field over the `mailbox_count` limit doesn't parse, and a header
     /// limit is a threat that names the limit, with the cases of the fields read before it
     /// (ADDR-095, and the author domain's part of FLD-056: the splitter's part comes with the
     /// evaluation).
     #[test]
     fn addr_095_and_header_limits() {
         let mut limits = LIMITS;
-        limits.mailboxes = 2;
+        limits.mailbox_count = 2;
         let values: [&[u8]; 1] = [b" a@void.test, b@void.test, c@void.test"];
         assert_eq!(
             *Author::read(&values, None, &limits).found(),
             threat("u", None)
         );
         for limit in [
-            HeaderLimit::HeaderFields,
+            HeaderLimit::HeaderFieldCount,
             HeaderLimit::HeaderFieldSize,
             HeaderLimit::HeaderSectionSize,
         ] {
@@ -550,8 +550,8 @@ mod tests {
             let several = read(&[" a@void.test", " b@other.test"], Some(limit));
             assert_eq!(several, threat("df", Some(limit)));
         }
-        let none = read(&[], Some(HeaderLimit::HeaderFields));
-        assert_eq!(none, threat("", Some(HeaderLimit::HeaderFields)));
+        let none = read(&[], Some(HeaderLimit::HeaderFieldCount));
+        assert_eq!(none, threat("", Some(HeaderLimit::HeaderFieldCount)));
     }
 
     /// DMC-002, ADS-005, ADR 0075: no From field, one with no mailbox, and one with only domain
@@ -608,8 +608,8 @@ mod tests {
         assert!(at(&trace, &[]).contains(expected), "{trace:?}");
         assert!(at(&trace, &[1]).contains(r#""local_part":{"text":"a""#));
         assert_eq!(trace.len(), 2);
-        let trace = events(&[" a@void.test"], Some(HeaderLimit::HeaderFields));
-        let expected = r#""params":{"from_fields":1,"domains":[{"text":"void.test","from":["sender"]}],"threats":["header_limit"],"limit":"header_fields"}"#;
+        let trace = events(&[" a@void.test"], Some(HeaderLimit::HeaderFieldCount));
+        let expected = r#""params":{"from_fields":1,"domains":[{"text":"void.test","from":["sender"]}],"threats":["header_limit"],"limit":"header_field_count"}"#;
         assert!(at(&trace, &[]).contains(expected), "{trace:?}");
         let trace = events(&[" a@xn--a.test"], None);
         assert!(at(&trace, &[]).contains(r#""domains":[],"threats":["no_lookup_form"]"#));

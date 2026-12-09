@@ -90,7 +90,7 @@ impl SuffixSource for NoSuffixSource {
 /// - `suffix_source`: answers each public suffix question. Needed for DMARC in
 ///   RFC 7489 mode.
 /// - `in_flight`: how many futures the driver keeps pending at once, the
-///   `driver_in_flight` of
+///   `driver_in_flight_count` of
 ///   [Limits](https://github.com/photom/hallmark/blob/main/docs/reference/design/limits.md#limits-outside-a-check-or-a-signing).
 ///
 /// # Validation
@@ -99,7 +99,7 @@ impl SuffixSource for NoSuffixSource {
 ///
 /// | ID | Input | Rule | Error code | Requirement | Scenario |
 /// |---|---|---|---|---|---|
-/// | VAL-801 | `in_flight` | From 1 to 1,024, the range of `driver_in_flight` | [`driver.in_flight_out_of_range`](DriveError::InFlightOutOfRange) | CHK-005 | API-801 |
+/// | VAL-801 | `in_flight` | From 1 to 1,024, the range of `driver_in_flight_count` | [`driver.in_flight_out_of_range`](DriveError::InFlightOutOfRange) | CHK-005 | API-801 |
 /// | VAL-802 | `suffix_source` | `Some` when the check runs DMARC in RFC 7489 mode | [`driver.suffix_source_missing`](DriveError::SuffixSourceMissing) | DMC-010, CHK-005 | API-802 |
 /// | VAL-804 | Each answer a future gives | The check takes it: the rules of VAL-120 to VAL-134 of [`Check`] | [`driver.answer_refused`](DriveError::AnswerRefused), which carries the [`CheckError`] | CHK-004 | API-804 |
 ///
@@ -130,7 +130,7 @@ pub async fn drive<R: Resolver, S: SuffixSource>(
 ///   still to come.
 /// - `signer`: signs each signing request.
 /// - `in_flight`: how many futures the driver keeps pending at once, the
-///   `driver_in_flight` of
+///   `driver_in_flight_count` of
 ///   [Limits](https://github.com/photom/hallmark/blob/main/docs/reference/design/limits.md#limits-outside-a-check-or-a-signing).
 ///
 /// # Validation
@@ -139,7 +139,7 @@ pub async fn drive<R: Resolver, S: SuffixSource>(
 ///
 /// | ID | Input | Rule | Error code | Requirement | Scenario |
 /// |---|---|---|---|---|---|
-/// | VAL-805 | `in_flight` | From 1 to 1,024, the range of `driver_in_flight` | [`driver.in_flight_out_of_range`](DriveError::InFlightOutOfRange) | CHK-005 | API-805 |
+/// | VAL-805 | `in_flight` | From 1 to 1,024, the range of `driver_in_flight_count` | [`driver.in_flight_out_of_range`](DriveError::InFlightOutOfRange) | CHK-005 | API-805 |
 ///
 /// The signing always takes a signature from a future: the driver answers
 /// only the requests that the signing gave, each once, and a signature of the

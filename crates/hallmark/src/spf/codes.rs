@@ -29,7 +29,7 @@ pub(crate) enum SpfCode {
     Target,
     /// `spf.limit.lookups`: the eleventh term that causes a DNS lookup.
     LimitLookups,
-    /// `spf.limit.void_lookups`: a void lookup over `spf_void_lookups`.
+    /// `spf.limit.void_lookups`: a void lookup over `spf_void_lookup_count`.
     LimitVoidLookups,
     /// `spf.limit.mx`: an MX answer of more than 10 records.
     LimitMx,

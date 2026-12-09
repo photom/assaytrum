@@ -96,7 +96,7 @@ impl Check {
     /// | VAL-103 | `helo` | `Some` when the kinds hold `SpfHelo`, or hold `SpfMailFrom` and `mail_from` is `<>` | [`check.envelope_incomplete`](CheckError::EnvelopeIncomplete) | ADS-023, RFC 7208 §2.4 | API-103 |
     /// | VAL-104 | `mail_from` | `Some` when the kinds hold `SpfMailFrom` or `Dkim2` | [`check.envelope_incomplete`](CheckError::EnvelopeIncomplete) | GEN-002, draft-09 §14.4 | API-104 |
     /// | VAL-105 | `rcpt_to` | At least one path when the kinds hold `Dkim2` | [`check.envelope_incomplete`](CheckError::EnvelopeIncomplete) | GEN-002, draft-09 §14.4 | API-105 |
-    /// | VAL-106 | `rcpt_to` | At most `rcpt_to` paths ([Limits](https://github.com/photom/hallmark/blob/main/docs/reference/design/limits.md#limits-of-a-check-or-a-signing)) | [`check.rcpt_to_limit`](CheckError::RcptToLimit) | SAF-004 | API-106 |
+    /// | VAL-106 | `rcpt_to` | At most `rcpt_to_count` paths ([Limits](https://github.com/photom/hallmark/blob/main/docs/reference/design/limits.md#limits-of-a-check-or-a-signing)) | [`check.rcpt_to_limit`](CheckError::RcptToLimit) | SAF-004 | API-106 |
     ///
     /// The syntax of `helo`, `mail_from` and each `rcpt_to` path isn't checked
     /// here. A malformed one gets the rule of ADS-020 to ADS-023, and the
@@ -465,7 +465,7 @@ pub enum CheckError {
         /// The part the envelope lacks.
         field: EnvelopeField,
     },
-    /// `check.rcpt_to_limit`: more RCPT TO paths than `rcpt_to`.
+    /// `check.rcpt_to_limit`: more RCPT TO paths than `rcpt_to_count`.
     RcptToLimit,
     /// `check.body_in_header_section`: an empty line inside the raw header
     /// section.

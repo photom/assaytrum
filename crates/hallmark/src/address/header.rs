@@ -46,9 +46,9 @@ pub(crate) enum AddressError {
     /// Comments nest deeper than `comment_depth` (HDR-011, SAF-002), with the offset of the `(`
     /// that crosses it.
     CommentDepth(usize),
-    /// The list holds more mailboxes than `mailboxes` (SAF-002), with the offset of the first
+    /// The list holds more mailboxes than `mailbox_count` (SAF-002), with the offset of the first
     /// mailbox past the limit.
-    Mailboxes(usize),
+    MailboxCount(usize),
     /// The address of a mailbox, its local part value, `@` and domain value, is longer than
     /// `address_size` (ADS-007, SAF-002), with the offset where its addr-spec starts.
     TooLong(usize),
@@ -59,8 +59,8 @@ pub(crate) enum AddressError {
 pub(crate) struct ListLimits {
     /// `comment_depth`.
     pub(crate) comment_depth: usize,
-    /// `mailboxes`.
-    pub(crate) mailboxes: usize,
+    /// `mailbox_count`.
+    pub(crate) mailbox_count: usize,
     /// `address_size`.
     pub(crate) address_size: usize,
 }
@@ -168,8 +168,8 @@ fn member(
         Some(b':') if named => return Err(AddressError::Syntax(Rule::Group, after)),
         _ => return Err(AddressError::Syntax(Rule::Mailbox, after)),
     };
-    if list.mailboxes.len() >= limits.mailboxes {
-        return Err(AddressError::Mailboxes(at));
+    if list.mailboxes.len() >= limits.mailbox_count {
+        return Err(AddressError::MailboxCount(at));
     }
     // The limit counts an address (the limits design): the local part and domain values, which
     // hold no display name, bracket, comment or fold, or a domain literal as written.
@@ -475,10 +475,10 @@ mod tests {
     /// The default of `comment_depth`.
     const DEPTH: usize = 16;
 
-    /// The defaults of `comment_depth`, `mailboxes` and `address_size`.
+    /// The defaults of `comment_depth`, `mailbox_count` and `address_size`.
     const LIMITS: ListLimits = ListLimits {
         comment_depth: DEPTH,
-        mailboxes: 64,
+        mailbox_count: 64,
         address_size: 1024,
     };
 
@@ -682,15 +682,18 @@ mod tests {
         assert_eq!(address_list(b"<a@void.test", &LIMITS), Err(error));
     }
 
-    /// SAF-002 and ADS-007: the `mailboxes` and `address_size` limits (ADDR-022).
+    /// SAF-002 and ADS-007: the `mailbox_count` and `address_size` limits (ADDR-022).
     #[test]
     fn addr_022_limits() {
         let two = ListLimits {
-            mailboxes: 2,
+            mailbox_count: 2,
             ..LIMITS
         };
         let input = b"a@void.test, b@void.test, c@void.test";
-        assert_eq!(address_list(input, &two), Err(AddressError::Mailboxes(26)));
+        assert_eq!(
+            address_list(input, &two),
+            Err(AddressError::MailboxCount(26))
+        );
         let at_limit = ListLimits {
             address_size: 11,
             ..LIMITS

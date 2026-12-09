@@ -96,7 +96,7 @@ The driver polls several futures from one task and starts none of its own.
 
 | Rule | Requirements |
 |---|---|
-| The driver keeps up to `driver_in_flight` futures pending at once, and starts the next when one completes | CHK-005, [Limits](limits.md) |
+| The driver keeps up to `driver_in_flight_count` futures pending at once, and starts the next when one completes | CHK-005, [Limits](limits.md) |
 | It polls its futures in turn from its own `poll`, so it needs no executor beyond the caller's | DNS-003 |
 | It hands each answer to the check or the signing as soon as its future completes, between polls | CHK-003 |
 | `drive` holds shared references to the resolver and the suffix source and a unique reference to the check, and `drive_signing` a shared reference to the signer and a unique reference to the signing | ADR 0048 |

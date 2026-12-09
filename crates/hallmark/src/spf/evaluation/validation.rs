@@ -103,7 +103,7 @@ impl Evaluation {
                     Lookup::Answer(Answer::Records(records)) => ptr_names(records),
                     // A PTR error, or no name, gives `unknown` (§7.3). An answer
                     // over a limit such as `answer_size` counts as an error,
-                    // as in `ptr`. `dns_questions` ends the check through
+                    // as in `ptr`. `dns_question_count` ends the check through
                     // `spf.limit.check` instead, but leaves an explanation
                     // unexplained, as any problem does (SAF-002, §6.2).
                     Lookup::Answer(_) | Lookup::Limited(_) => Vec::new(),

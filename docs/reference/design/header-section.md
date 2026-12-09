@@ -133,9 +133,9 @@ A bare CR or LF is an octet of the line that holds it ([ADR 0051](../../adr/0051
 
 | Limit | Counts | Effect of reaching it | Requirements |
 |---|---|---|---|
-| `header_fields` | Header fields and malformed lines | The splitter stops. DKIM gives `permerror` for the check and DKIM2 PERMERROR. DMARC gives the outcome `threat` with the case `header_limit`, since a From field may lie past the cut (DMC-002). Signing stops with `signature.header_limit`. SPF goes on, because it needs no header field | SAF-002 |
-| `header_field_size` | Octets of one field or malformed line, folds included | As `header_fields` | SAF-002 |
-| `header_section_size` | Octets of the whole header section | As `header_fields` | SAF-002 |
+| `header_field_count` | Header fields and malformed lines | The splitter stops. DKIM gives `permerror` for the check and DKIM2 PERMERROR. DMARC gives the outcome `threat` with the case `header_limit`, since a From field may lie past the cut (DMC-002). Signing stops with `signature.header_limit`. SPF goes on, because it needs no header field | SAF-002 |
+| `header_field_size` | Octets of one field or malformed line, folds included | As `header_field_count` | SAF-002 |
+| `header_section_size` | Octets of the whole header section | As `header_field_count` | SAF-002 |
 
 [Limits](limits.md#limits-of-a-check-or-a-signing) gives the defaults and ranges.
 

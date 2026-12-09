@@ -26,7 +26,7 @@ use crate::{
 pub struct Limits {
     /// The most header fields and malformed lines in the header section
     /// (SAF-002).
-    pub header_fields: u32,
+    pub header_field_count: u32,
     /// The most octets of one header field, its name and folding included
     /// (SAF-002).
     pub header_field_size: u32,
@@ -35,46 +35,46 @@ pub struct Limits {
     /// The most levels of nested comments (HDR-011).
     pub comment_depth: u32,
     /// The most mailboxes in one address list (SAF-002).
-    pub mailboxes: u32,
+    pub mailbox_count: u32,
     /// The most octets of one address or path (ADS-007).
     pub address_size: u32,
     /// The most octets of the HELO or EHLO name (ADS-022).
     pub helo_size: u32,
     /// The most RCPT TO paths, in the envelope and in DKIM2 signing (SAF-004).
-    pub rcpt_to: u32,
+    pub rcpt_to_count: u32,
     /// The most entries in one DKIM2 `rt=` tag (SAF-002).
-    pub rt_entries: u32,
+    pub rt_entry_count: u32,
     /// The most DKIM-Signature fields verified, in header order (DKV-004).
-    pub dkim_signatures: u32,
+    pub dkim_signature_count: u32,
     /// The most key records at one DKIM selector (REC-052).
-    pub key_records: u32,
+    pub key_record_count: u32,
     /// The most bits of an RSA modulus (DKV-003).
     pub rsa_key_bits: u32,
     /// The most bits of an RSA public exponent in a DKIM key (REC-051).
     pub rsa_exponent_bits: u32,
     /// The most distinct DNS questions in one check (SAF-002).
-    pub dns_questions: u32,
+    pub dns_question_count: u32,
     /// The most octets of record data and description in one DNS answer, and of
     /// the description in one public suffix answer (SAF-004).
     pub answer_size: u32,
     /// The most DKIM2-Signature fields (SAF-002).
-    pub dkim2_signatures: u32,
+    pub dkim2_signature_count: u32,
     /// The most Message-Instance fields (SAF-002).
-    pub message_instances: u32,
+    pub message_instance_count: u32,
     /// The most steps in one recipe (DK2-007).
-    pub recipe_steps: u32,
+    pub recipe_step_count: u32,
     /// The most octets of one recipe's decoded JSON (SAF-002).
     pub recipe_size: u32,
     /// The most levels of nesting in recipe JSON (PAR-005).
     pub recipe_depth: u32,
     /// The most void lookups in one SPF evaluation (SPF-006).
-    pub spf_void_lookups: u32,
+    pub spf_void_lookup_count: u32,
     /// The most octets of trace events other than the root event, written,
     /// read or not, or held back at the summary level (TRC-005).
     pub trace_size: u32,
     /// The most places listed for each kind of body change, and for bare CR and
     /// LF in the body and the header section (TRC-010).
-    pub trace_places: u32,
+    pub trace_place_count: u32,
 }
 
 impl Default for Limits {
@@ -82,29 +82,29 @@ impl Default for Limits {
     /// [Limits](https://github.com/photom/hallmark/blob/main/docs/reference/design/limits.md#limits-of-a-check-or-a-signing) gives (PAR-004).
     fn default() -> Limits {
         Limits {
-            header_fields: Limit::HeaderFields.default_value(),
+            header_field_count: Limit::HeaderFieldCount.default_value(),
             header_field_size: Limit::HeaderFieldSize.default_value(),
             header_section_size: Limit::HeaderSectionSize.default_value(),
             comment_depth: Limit::CommentDepth.default_value(),
-            mailboxes: Limit::Mailboxes.default_value(),
+            mailbox_count: Limit::MailboxCount.default_value(),
             address_size: Limit::AddressSize.default_value(),
             helo_size: Limit::HeloSize.default_value(),
-            rcpt_to: Limit::RcptTo.default_value(),
-            rt_entries: Limit::RtEntries.default_value(),
-            dkim_signatures: Limit::DkimSignatures.default_value(),
-            key_records: Limit::KeyRecords.default_value(),
+            rcpt_to_count: Limit::RcptToCount.default_value(),
+            rt_entry_count: Limit::RtEntryCount.default_value(),
+            dkim_signature_count: Limit::DkimSignatureCount.default_value(),
+            key_record_count: Limit::KeyRecordCount.default_value(),
             rsa_key_bits: Limit::RsaKeyBits.default_value(),
             rsa_exponent_bits: Limit::RsaExponentBits.default_value(),
-            dns_questions: Limit::DnsQuestions.default_value(),
+            dns_question_count: Limit::DnsQuestionCount.default_value(),
             answer_size: Limit::AnswerSize.default_value(),
-            dkim2_signatures: Limit::Dkim2Signatures.default_value(),
-            message_instances: Limit::MessageInstances.default_value(),
-            recipe_steps: Limit::RecipeSteps.default_value(),
+            dkim2_signature_count: Limit::Dkim2SignatureCount.default_value(),
+            message_instance_count: Limit::MessageInstanceCount.default_value(),
+            recipe_step_count: Limit::RecipeStepCount.default_value(),
             recipe_size: Limit::RecipeSize.default_value(),
             recipe_depth: Limit::RecipeDepth.default_value(),
-            spf_void_lookups: Limit::SpfVoidLookups.default_value(),
+            spf_void_lookup_count: Limit::SpfVoidLookupCount.default_value(),
             trace_size: Limit::TraceSize.default_value(),
-            trace_places: Limit::TracePlaces.default_value(),
+            trace_place_count: Limit::TracePlaceCount.default_value(),
         }
     }
 }
@@ -126,29 +126,29 @@ impl Limits {
     /// Requirements: PAR-004.
     pub fn validate(&self) -> Result<(), LimitsError> {
         let values = [
-            (Limit::HeaderFields, self.header_fields),
+            (Limit::HeaderFieldCount, self.header_field_count),
             (Limit::HeaderFieldSize, self.header_field_size),
             (Limit::HeaderSectionSize, self.header_section_size),
             (Limit::CommentDepth, self.comment_depth),
-            (Limit::Mailboxes, self.mailboxes),
+            (Limit::MailboxCount, self.mailbox_count),
             (Limit::AddressSize, self.address_size),
             (Limit::HeloSize, self.helo_size),
-            (Limit::RcptTo, self.rcpt_to),
-            (Limit::RtEntries, self.rt_entries),
-            (Limit::DkimSignatures, self.dkim_signatures),
-            (Limit::KeyRecords, self.key_records),
+            (Limit::RcptToCount, self.rcpt_to_count),
+            (Limit::RtEntryCount, self.rt_entry_count),
+            (Limit::DkimSignatureCount, self.dkim_signature_count),
+            (Limit::KeyRecordCount, self.key_record_count),
             (Limit::RsaKeyBits, self.rsa_key_bits),
             (Limit::RsaExponentBits, self.rsa_exponent_bits),
-            (Limit::DnsQuestions, self.dns_questions),
+            (Limit::DnsQuestionCount, self.dns_question_count),
             (Limit::AnswerSize, self.answer_size),
-            (Limit::Dkim2Signatures, self.dkim2_signatures),
-            (Limit::MessageInstances, self.message_instances),
-            (Limit::RecipeSteps, self.recipe_steps),
+            (Limit::Dkim2SignatureCount, self.dkim2_signature_count),
+            (Limit::MessageInstanceCount, self.message_instance_count),
+            (Limit::RecipeStepCount, self.recipe_step_count),
             (Limit::RecipeSize, self.recipe_size),
             (Limit::RecipeDepth, self.recipe_depth),
-            (Limit::SpfVoidLookups, self.spf_void_lookups),
+            (Limit::SpfVoidLookupCount, self.spf_void_lookup_count),
             (Limit::TraceSize, self.trace_size),
-            (Limit::TracePlaces, self.trace_places),
+            (Limit::TracePlaceCount, self.trace_place_count),
         ];
         for (limit, value) in values {
             limit.check(value)?;
@@ -227,8 +227,8 @@ impl DocumentLimits {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum HeaderLimit {
-    /// `header_fields`: header fields and malformed lines in the header section.
-    HeaderFields,
+    /// `header_field_count`: header fields and malformed lines in the header section.
+    HeaderFieldCount,
     /// `header_field_size`: octets of one header field, its name and folding included.
     HeaderFieldSize,
     /// `header_section_size`: octets of the raw header section.
@@ -236,11 +236,11 @@ pub enum HeaderLimit {
 }
 
 impl HeaderLimit {
-    /// The name that [Limits](https://github.com/photom/hallmark/blob/main/docs/reference/design/limits.md) writes, such as `header_fields`.
+    /// The name that [Limits](https://github.com/photom/hallmark/blob/main/docs/reference/design/limits.md) writes, such as `header_field_count`.
     #[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
     pub(crate) fn name(self) -> &'static str {
         match self {
-            HeaderLimit::HeaderFields => Limit::HeaderFields.name(),
+            HeaderLimit::HeaderFieldCount => Limit::HeaderFieldCount.name(),
             HeaderLimit::HeaderFieldSize => Limit::HeaderFieldSize.name(),
             HeaderLimit::HeaderSectionSize => Limit::HeaderSectionSize.name(),
         }
@@ -250,60 +250,60 @@ impl HeaderLimit {
 /// One limit, as errors and results name it (SAF-002).
 ///
 /// It has one variant for each limit of [`Limits`] and [`DocumentLimits`], and
-/// one for `driver_in_flight`, the `in_flight` parameter of [`drive`].
+/// one for `driver_in_flight_count`, the `in_flight` parameter of [`drive`].
 /// [`Limit::name`] gives the name that [Limits](https://github.com/photom/hallmark/blob/main/docs/reference/design/limits.md) writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Limit {
-    /// `header_fields`: header fields and malformed lines in the header section.
-    HeaderFields,
+    /// `header_field_count`: header fields and malformed lines in the header section.
+    HeaderFieldCount,
     /// `header_field_size`: octets of one header field, its name and folding included.
     HeaderFieldSize,
     /// `header_section_size`: octets of the raw header section.
     HeaderSectionSize,
     /// `comment_depth`: levels of nested comments.
     CommentDepth,
-    /// `mailboxes`: mailboxes in one address list.
-    Mailboxes,
+    /// `mailbox_count`: mailboxes in one address list.
+    MailboxCount,
     /// `address_size`: octets of one address or path.
     AddressSize,
     /// `helo_size`: octets of the HELO or EHLO name.
     HeloSize,
-    /// `rcpt_to`: RCPT TO paths, in the envelope and in DKIM2 signing.
-    RcptTo,
-    /// `rt_entries`: entries in one DKIM2 `rt=` tag.
-    RtEntries,
-    /// `dkim_signatures`: DKIM-Signature fields verified, in header order.
-    DkimSignatures,
-    /// `key_records`: key records at one DKIM selector.
-    KeyRecords,
+    /// `rcpt_to_count`: RCPT TO paths, in the envelope and in DKIM2 signing.
+    RcptToCount,
+    /// `rt_entry_count`: entries in one DKIM2 `rt=` tag.
+    RtEntryCount,
+    /// `dkim_signature_count`: DKIM-Signature fields verified, in header order.
+    DkimSignatureCount,
+    /// `key_record_count`: key records at one DKIM selector.
+    KeyRecordCount,
     /// `rsa_key_bits`: bits of an RSA modulus.
     RsaKeyBits,
     /// `rsa_exponent_bits`: bits of an RSA public exponent in a DKIM key.
     RsaExponentBits,
-    /// `dns_questions`: distinct DNS questions in one check.
-    DnsQuestions,
+    /// `dns_question_count`: distinct DNS questions in one check.
+    DnsQuestionCount,
     /// `answer_size`: octets of record data and description in one DNS answer,
     /// and of the description in one public suffix answer.
     AnswerSize,
-    /// `dkim2_signatures`: DKIM2-Signature fields.
-    Dkim2Signatures,
-    /// `message_instances`: Message-Instance fields.
-    MessageInstances,
-    /// `recipe_steps`: steps in one recipe.
-    RecipeSteps,
+    /// `dkim2_signature_count`: DKIM2-Signature fields.
+    Dkim2SignatureCount,
+    /// `message_instance_count`: Message-Instance fields.
+    MessageInstanceCount,
+    /// `recipe_step_count`: steps in one recipe.
+    RecipeStepCount,
     /// `recipe_size`: octets of one recipe's decoded JSON.
     RecipeSize,
     /// `recipe_depth`: levels of nesting in recipe JSON.
     RecipeDepth,
-    /// `spf_void_lookups`: void lookups in one SPF evaluation.
-    SpfVoidLookups,
+    /// `spf_void_lookup_count`: void lookups in one SPF evaluation.
+    SpfVoidLookupCount,
     /// `trace_size`: octets of trace events other than the root event,
     /// written, read or not, or held back at the summary level.
     TraceSize,
-    /// `trace_places`: places listed for each kind of body change, and for bare
+    /// `trace_place_count`: places listed for each kind of body change, and for bare
     /// CR and LF in the body and the header section.
-    TracePlaces,
+    TracePlaceCount,
     /// `pasted_records_size`: octets of pasted records.
     PastedRecordsSize,
     /// `document_size`: octets of a trace, a snapshot or a demo case.
@@ -311,44 +311,44 @@ pub enum Limit {
     /// `document_depth`: levels of nesting in a trace event, a snapshot or a
     /// demo case.
     DocumentDepth,
-    /// `driver_in_flight`: futures the driver keeps pending at once.
-    DriverInFlight,
+    /// `driver_in_flight_count`: futures the driver keeps pending at once.
+    DriverInFlightCount,
 }
 
 impl Limit {
     /// The limit's name as [Limits](https://github.com/photom/hallmark/blob/main/docs/reference/design/limits.md) writes it, such as
-    /// `header_fields`.
+    /// `header_field_count`.
     ///
     /// Requirements: SAF-002.
     pub fn name(self) -> &'static str {
         match self {
-            Limit::HeaderFields => "header_fields",
+            Limit::HeaderFieldCount => "header_field_count",
             Limit::HeaderFieldSize => "header_field_size",
             Limit::HeaderSectionSize => "header_section_size",
             Limit::CommentDepth => "comment_depth",
-            Limit::Mailboxes => "mailboxes",
+            Limit::MailboxCount => "mailbox_count",
             Limit::AddressSize => "address_size",
             Limit::HeloSize => "helo_size",
-            Limit::RcptTo => "rcpt_to",
-            Limit::RtEntries => "rt_entries",
-            Limit::DkimSignatures => "dkim_signatures",
-            Limit::KeyRecords => "key_records",
+            Limit::RcptToCount => "rcpt_to_count",
+            Limit::RtEntryCount => "rt_entry_count",
+            Limit::DkimSignatureCount => "dkim_signature_count",
+            Limit::KeyRecordCount => "key_record_count",
             Limit::RsaKeyBits => "rsa_key_bits",
             Limit::RsaExponentBits => "rsa_exponent_bits",
-            Limit::DnsQuestions => "dns_questions",
+            Limit::DnsQuestionCount => "dns_question_count",
             Limit::AnswerSize => "answer_size",
-            Limit::Dkim2Signatures => "dkim2_signatures",
-            Limit::MessageInstances => "message_instances",
-            Limit::RecipeSteps => "recipe_steps",
+            Limit::Dkim2SignatureCount => "dkim2_signature_count",
+            Limit::MessageInstanceCount => "message_instance_count",
+            Limit::RecipeStepCount => "recipe_step_count",
             Limit::RecipeSize => "recipe_size",
             Limit::RecipeDepth => "recipe_depth",
-            Limit::SpfVoidLookups => "spf_void_lookups",
+            Limit::SpfVoidLookupCount => "spf_void_lookup_count",
             Limit::TraceSize => "trace_size",
-            Limit::TracePlaces => "trace_places",
+            Limit::TracePlaceCount => "trace_place_count",
             Limit::PastedRecordsSize => "pasted_records_size",
             Limit::DocumentSize => "document_size",
             Limit::DocumentDepth => "document_depth",
-            Limit::DriverInFlight => "driver_in_flight",
+            Limit::DriverInFlightCount => "driver_in_flight_count",
         }
     }
 
@@ -357,33 +357,33 @@ impl Limit {
     /// gives them.
     fn default_and_range(self) -> (u32, RangeInclusive<u32>) {
         match self {
-            Limit::HeaderFields => (1_000, 1..=100_000),
+            Limit::HeaderFieldCount => (1_000, 1..=100_000),
             Limit::HeaderFieldSize => (65_536, 1..=16_777_216),
             Limit::HeaderSectionSize => (1_048_576, 1..=16_777_216),
             Limit::CommentDepth => (16, 1..=256),
-            Limit::Mailboxes => (64, 1..=10_000),
+            Limit::MailboxCount => (64, 1..=10_000),
             Limit::AddressSize => (1_024, 1..=65_536),
             Limit::HeloSize => (1_024, 1..=65_536),
-            Limit::RcptTo => (1_000, 1..=100_000),
-            Limit::RtEntries => (1_000, 1..=100_000),
-            Limit::DkimSignatures => (16, 1..=1_000),
-            Limit::KeyRecords => (8, 1..=100),
+            Limit::RcptToCount => (1_000, 1..=100_000),
+            Limit::RtEntryCount => (1_000, 1..=100_000),
+            Limit::DkimSignatureCount => (16, 1..=1_000),
+            Limit::KeyRecordCount => (8, 1..=100),
             Limit::RsaKeyBits => (4_096, 1_024..=16_384),
             Limit::RsaExponentBits => (32, 2..=16_384),
-            Limit::DnsQuestions => (512, 1..=100_000),
+            Limit::DnsQuestionCount => (512, 1..=100_000),
             Limit::AnswerSize => (65_535, 512..=16_777_216),
-            Limit::Dkim2Signatures => (32, 1..=1_000),
-            Limit::MessageInstances => (32, 1..=1_000),
-            Limit::RecipeSteps => (10_000, 1..=1_000_000),
+            Limit::Dkim2SignatureCount => (32, 1..=1_000),
+            Limit::MessageInstanceCount => (32, 1..=1_000),
+            Limit::RecipeStepCount => (10_000, 1..=1_000_000),
             Limit::RecipeSize => (65_536, 1..=16_777_216),
             Limit::RecipeDepth => (8, 1..=64),
-            Limit::SpfVoidLookups => (2, 0..=10),
+            Limit::SpfVoidLookupCount => (2, 0..=10),
             Limit::TraceSize => (1_048_576, 1_024..=268_435_456),
-            Limit::TracePlaces => (16, 0..=10_000),
+            Limit::TracePlaceCount => (16, 0..=10_000),
             Limit::PastedRecordsSize => (1_048_576, 1..=16_777_216),
             Limit::DocumentSize => (33_554_432, 1..=268_435_456),
             Limit::DocumentDepth => (16, 1..=64),
-            Limit::DriverInFlight => (16, 1..=1_024),
+            Limit::DriverInFlightCount => (16, 1..=1_024),
         }
     }
 
@@ -469,12 +469,12 @@ mod tests {
         assert_eq!(limits.validate(), Ok(()));
         assert!(out_of_range.to_string().contains("comment_depth"));
         let two = Limits {
-            header_fields: 0,
+            header_field_count: 0,
             comment_depth: 0,
             ..Limits::default()
         };
         let first = LimitsError::OutOfRange {
-            limit: Limit::HeaderFields,
+            limit: Limit::HeaderFieldCount,
         };
         assert_eq!(two.validate(), Err(first));
     }
@@ -506,29 +506,29 @@ mod tests {
     fn prs_006_limits_have_their_documented_defaults() {
         let limits = Limits::default();
         let defaults = [
-            (limits.header_fields, 1_000),
+            (limits.header_field_count, 1_000),
             (limits.header_field_size, 65_536),
             (limits.header_section_size, 1_048_576),
             (limits.comment_depth, 16),
-            (limits.mailboxes, 64),
+            (limits.mailbox_count, 64),
             (limits.address_size, 1_024),
             (limits.helo_size, 1_024),
-            (limits.rcpt_to, 1_000),
-            (limits.rt_entries, 1_000),
-            (limits.dkim_signatures, 16),
-            (limits.key_records, 8),
+            (limits.rcpt_to_count, 1_000),
+            (limits.rt_entry_count, 1_000),
+            (limits.dkim_signature_count, 16),
+            (limits.key_record_count, 8),
             (limits.rsa_key_bits, 4_096),
             (limits.rsa_exponent_bits, 32),
-            (limits.dns_questions, 512),
+            (limits.dns_question_count, 512),
             (limits.answer_size, 65_535),
-            (limits.dkim2_signatures, 32),
-            (limits.message_instances, 32),
-            (limits.recipe_steps, 10_000),
+            (limits.dkim2_signature_count, 32),
+            (limits.message_instance_count, 32),
+            (limits.recipe_step_count, 10_000),
             (limits.recipe_size, 65_536),
             (limits.recipe_depth, 8),
-            (limits.spf_void_lookups, 2),
+            (limits.spf_void_lookup_count, 2),
             (limits.trace_size, 1_048_576),
-            (limits.trace_places, 16),
+            (limits.trace_place_count, 16),
         ];
         for (value, default) in defaults {
             assert_eq!(value, default);
@@ -567,33 +567,33 @@ mod tests {
     #[test]
     fn prs_006_limits_have_their_documented_names() {
         let names = [
-            (Limit::HeaderFields, "header_fields"),
+            (Limit::HeaderFieldCount, "header_field_count"),
             (Limit::HeaderFieldSize, "header_field_size"),
             (Limit::HeaderSectionSize, "header_section_size"),
             (Limit::CommentDepth, "comment_depth"),
-            (Limit::Mailboxes, "mailboxes"),
+            (Limit::MailboxCount, "mailbox_count"),
             (Limit::AddressSize, "address_size"),
             (Limit::HeloSize, "helo_size"),
-            (Limit::RcptTo, "rcpt_to"),
-            (Limit::RtEntries, "rt_entries"),
-            (Limit::DkimSignatures, "dkim_signatures"),
-            (Limit::KeyRecords, "key_records"),
+            (Limit::RcptToCount, "rcpt_to_count"),
+            (Limit::RtEntryCount, "rt_entry_count"),
+            (Limit::DkimSignatureCount, "dkim_signature_count"),
+            (Limit::KeyRecordCount, "key_record_count"),
             (Limit::RsaKeyBits, "rsa_key_bits"),
             (Limit::RsaExponentBits, "rsa_exponent_bits"),
-            (Limit::DnsQuestions, "dns_questions"),
+            (Limit::DnsQuestionCount, "dns_question_count"),
             (Limit::AnswerSize, "answer_size"),
-            (Limit::Dkim2Signatures, "dkim2_signatures"),
-            (Limit::MessageInstances, "message_instances"),
-            (Limit::RecipeSteps, "recipe_steps"),
+            (Limit::Dkim2SignatureCount, "dkim2_signature_count"),
+            (Limit::MessageInstanceCount, "message_instance_count"),
+            (Limit::RecipeStepCount, "recipe_step_count"),
             (Limit::RecipeSize, "recipe_size"),
             (Limit::RecipeDepth, "recipe_depth"),
-            (Limit::SpfVoidLookups, "spf_void_lookups"),
+            (Limit::SpfVoidLookupCount, "spf_void_lookup_count"),
             (Limit::TraceSize, "trace_size"),
-            (Limit::TracePlaces, "trace_places"),
+            (Limit::TracePlaceCount, "trace_place_count"),
             (Limit::PastedRecordsSize, "pasted_records_size"),
             (Limit::DocumentSize, "document_size"),
             (Limit::DocumentDepth, "document_depth"),
-            (Limit::DriverInFlight, "driver_in_flight"),
+            (Limit::DriverInFlightCount, "driver_in_flight_count"),
         ];
         for (limit, name) in names {
             assert_eq!(limit.name(), name);

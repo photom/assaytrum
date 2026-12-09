@@ -130,7 +130,7 @@ pub enum SigningOptionsError {
     /// Reverse-path or a Forward-path.
     PathInvalid,
     /// `signing_options.rcpt_to_limit`: more outgoing RCPT TO paths than
-    /// `rcpt_to`.
+    /// `rcpt_to_count`.
     RcptToLimit,
     /// `signing_options.nonce_invalid`: an `n=` over 64 characters, or with a
     /// character outside printable ASCII or a `;`.

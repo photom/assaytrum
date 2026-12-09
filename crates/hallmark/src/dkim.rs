@@ -60,7 +60,7 @@ pub struct DkimResult {
     /// reason, in ascending order of the record's octets, so the order of the
     /// records in the answer changes nothing. Empty when no record was tried:
     /// the selector has no key record, or more records than the limit
-    /// `key_records` (REC-052,
+    /// `key_record_count` (REC-052,
     /// [ADR 0025](https://github.com/photom/hallmark/blob/main/docs/adr/0025-a-dkim-selector-with-several-key-records-passes-if-any-of-them-verifies-the-signature.md)).
     pub key_records: Vec<DkimKeyRecord>,
     /// Body octets after the `l=` cut (DKV-006).
@@ -137,8 +137,8 @@ pub enum DkimReason {
         /// The trace step that verified the signature.
         step: Position,
     },
-    /// The signature reached a limit, such as `dkim_signatures` or
-    /// `key_records`, for `Permfail` (SAF-002).
+    /// The signature reached a limit, such as `dkim_signature_count` or
+    /// `key_record_count`, for `Permfail` (SAF-002).
     Limit(Limit),
     /// The key question failed, for `Tempfail` (GEN-005, DNS-009).
     KeyTemporaryFailure {

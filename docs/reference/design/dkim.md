@@ -19,7 +19,7 @@ The steps of DKIM verification and signing (RFC 6376): each signature from its f
 | Rule | Requirements |
 |---|---|
 | Each DKIM-Signature field is verified on its own, in header order, and gets its own result | DKV-004 |
-| Fields after the first `dkim_signatures` get PERMFAIL with a reason that names the limit | DKV-004, SAF-002 |
+| Fields after the first `dkim_signature_count` get PERMFAIL with a reason that names the limit | DKV-004, SAF-002 |
 | A header limit that stops the splitter gives the whole DKIM check `permerror` | SAF-002 |
 | The key questions of all signatures go out when the header section ends, and the body hashes run while the body arrives | DNS-005, STR-001 |
 | Two signatures with the same `s=` and `d=` share one key question | DNS-007 |
@@ -68,7 +68,7 @@ A field check is one check of a DKIM-Signature field before its key is looked up
 | Check | Fails with | Requirements |
 |---|---|---|
 | A record whose first tag is `v=` with another value than `DKIM1`, as written, is dropped before its other values are read, also when the rest of it doesn't parse as a DKIM1 tag list | The next record, or no key | REC-050 |
-| More than `key_records` records | PERMFAIL before any is tried | REC-052, SAF-002 |
+| More than `key_record_count` records | PERMFAIL before any is tried | REC-052, SAF-002 |
 | The tag list parses, `v=` is the first tag if it appears, and then each tag of RFC 6376 §3.6.1 decodes under its rule, in the order of the record, before the service check. `p=` is present | PERMFAIL, key syntax error | REC-050, RFC 6376 §6.1.2 |
 | `s=` lists `*` or `email`, checked once every value decoded, so a record not for email never reaches the checks below | The record is dropped | REC-050 |
 | `h=` lists the hash of `a=`, if the record has `h=` | PERMFAIL, inappropriate hash algorithm | REC-051, RFC 6376 §6.1.2 |
