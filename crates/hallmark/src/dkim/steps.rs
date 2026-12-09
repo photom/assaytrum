@@ -263,7 +263,7 @@ fn time_params(
 }
 
 /// A fact step of the `dkim` area.
-fn step<'a>(
+pub(super) fn step<'a>(
     position: &'a [u64],
     code: &'static DkimCode,
     outcome: Option<&'static str>,
@@ -291,17 +291,17 @@ fn written<'a>(field: &'a [u8], range: &core::ops::Range<usize>) -> &'a [u8] {
 }
 
 /// A keyword value.
-fn keyword(text: &str) -> Value {
+pub(super) fn keyword(text: &str) -> Value {
     Value::Keyword(text.to_owned())
 }
 
 /// A count value.
-fn count(value: usize) -> Value {
+pub(super) fn count(value: usize) -> Value {
     Value::Count(wide(value))
 }
 
 /// The keyword of a rule of the tag-list grammar (RFC 6376 §3.2).
-fn list_rule(rule: Rule) -> &'static str {
+pub(super) fn list_rule(rule: Rule) -> &'static str {
     match rule {
         Rule::List => "tag-list",
         Rule::Spec => "tag-spec",

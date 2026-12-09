@@ -22,6 +22,8 @@ pub(crate) enum DkimCode {
     Expiration,
     /// `dkim.timestamp`: `t=` against the verification time.
     Timestamp,
+    /// `dkim.key_record`: one key record at the selector.
+    KeyRecord,
 }
 
 impl Code for DkimCode {
@@ -32,6 +34,7 @@ impl Code for DkimCode {
             DkimCode::Fields => "dkim.fields",
             DkimCode::Expiration => "dkim.expiration",
             DkimCode::Timestamp => "dkim.timestamp",
+            DkimCode::KeyRecord => "dkim.key_record",
         }
     }
 }
