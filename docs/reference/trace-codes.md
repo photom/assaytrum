@@ -302,7 +302,7 @@ An answer that several steps read sits under each of them (TRC-008).
 |---|---|
 | Kind | `fact` |
 | Position | The last child of the term whose answer went over the limit |
-| Parameters | `term`: position, the term; `count`: count, the void lookups; `limit`: count, the value of `spf_void_lookups` |
+| Parameters | `term`: position, the term; `count`: count, the void lookups; `limit`: count, the value of `spf_void_lookup_count` |
 | Outcomes | `permerror` |
 | Cites | `RFC 7208 §4.6.4` |
 | English | "This is void lookup {count}, over the limit of {limit}." |
@@ -326,7 +326,7 @@ An answer that several steps read sits under each of them (TRC-008).
 |---|---|
 | Kind | `fact` |
 | Position | A child of the term that reached the limit, where the limit stopped it |
-| Parameters | `term`: position, the term; `limit`: keyword, the limit reached, such as `dns_questions` ([Limits](design/limits.md)) |
+| Parameters | `term`: position, the term; `limit`: keyword, the limit reached, such as `dns_question_count` ([Limits](design/limits.md)) |
 | Outcomes | `permerror` |
 | Cites | none |
 | English | "The term reached the limit {limit}." |
@@ -413,7 +413,7 @@ flowchart TD
 |---|---|
 | Kind | `fact` |
 | Position | `[3]` |
-| Parameters | `signatures`: count, when the outcome is `checked`, the DKIM-Signature fields in the header section; `limit`: keyword, when the outcome is `permerror`, the `HeaderLimit` that stopped DKIM: `header_fields`, `header_field_size` or `header_section_size` |
+| Parameters | `signatures`: count, when the outcome is `checked`, the DKIM-Signature fields in the header section; `limit`: keyword, when the outcome is `permerror`, the `HeaderLimit` that stopped DKIM: `header_field_count`, `header_field_size` or `header_section_size` |
 | Outcomes | `checked`, `permerror` |
 | Cites | `RFC 6376 §6` |
 | English | "DKIM verification of {signatures} signatures." or "A header limit ({limit}) stopped DKIM before any signature." |
@@ -425,7 +425,7 @@ flowchart TD
 |---|---|
 | Kind | `fact` |
 | Position | Child k of `dkim.verify`, for the k-th DKIM-Signature field |
-| Parameters | `domain`: data, from the sender, `d=` when the field gives a valid one; `selector`: data, from the sender, `s=`; `algorithm`: data, from the sender, `a=` as written; `limit`: keyword, `dkim_signatures`, when the field comes after the limit and isn't checked |
+| Parameters | `domain`: data, from the sender, `d=` when the field gives a valid one; `selector`: data, from the sender, `s=`; `algorithm`: data, from the sender, `a=` as written; `limit`: keyword, `dkim_signature_count`, when the field comes after the limit and isn't checked |
 | Outcomes | `success`, `permfail`, `tempfail` |
 | Cites | `RFC 6376 §6.1` |
 | English | "The signature by {domain} with the selector {selector}: {outcome}." |
@@ -496,7 +496,7 @@ A `t=` or `x=` of more than 12 digits counts as infinite (HDR-013), and the para
 |---|---|
 | Kind | `fact` |
 | Position | Child 5 of `dkim.signature` |
-| Parameters | `selected`: count, the records left after hallmark dropped those that don't apply; `limit`: keyword, `key_records`, when there are more records than the limit |
+| Parameters | `selected`: count, the records left after hallmark dropped those that don't apply; `limit`: keyword, `key_record_count`, when there are more records than the limit |
 | Outcomes | `found`, `no_key`, `tempfail`, `permfail` |
 | Cites | `RFC 6376 §3.6.2.2`, `RFC 6376 §6.1.2` |
 | English | "The key lookup: {outcome}, with {selected} records." When the limit stopped it: "The selector has more records than the limit {limit}." |
@@ -698,7 +698,7 @@ An answer that several steps read sits under each of them (TRC-008). In RFC 9989
 |---|---|
 | Kind | `fact` |
 | Position | Child 1 of `dmarc` |
-| Parameters | `from_fields`: count, the From fields of the message, or after a header limit those that the splitter read before it stopped; `unparsable`: list of counts, the From fields that don't parse, from 1 in the order of the header section, when there are any; `domains`: list of data, from the sender, the distinct domains that have a lookup form, in that form and in the order of the From fields. Domains that differ only in ASCII case count as one, written as the first mailbox writes it. A domain with no lookup form is left out, and its `dmarc.mailbox` step records it as written with the outcome `invalid`; `case`: keyword, when the outcome is `none`: `no_from`, `no_mailbox` or `domain_literal`; `threats`: list of keywords, when the outcome is `threat`, each case the From fields show: `several_domains`, `several_from_fields`, `domain_literal`, `no_lookup_form`, `from_unparsable` and `header_limit`; `limit`: keyword, when `threats` holds `header_limit`, the `HeaderLimit` that stopped the splitter: `header_fields`, `header_field_size` or `header_section_size` |
+| Parameters | `from_fields`: count, the From fields of the message, or after a header limit those that the splitter read before it stopped; `unparsable`: list of counts, the From fields that don't parse, from 1 in the order of the header section, when there are any; `domains`: list of data, from the sender, the distinct domains that have a lookup form, in that form and in the order of the From fields. Domains that differ only in ASCII case count as one, written as the first mailbox writes it. A domain with no lookup form is left out, and its `dmarc.mailbox` step records it as written with the outcome `invalid`; `case`: keyword, when the outcome is `none`: `no_from`, `no_mailbox` or `domain_literal`; `threats`: list of keywords, when the outcome is `threat`, each case the From fields show: `several_domains`, `several_from_fields`, `domain_literal`, `no_lookup_form`, `from_unparsable` and `header_limit`; `limit`: keyword, when `threats` holds `header_limit`, the `HeaderLimit` that stopped the splitter: `header_field_count`, `header_field_size` or `header_section_size` |
 | Outcomes | `one`; `threat`, for From fields that give no single readable domain or a header section that reached a header limit; `none` |
 | Cites | `RFC 9989 §5.3.1`, `RFC 7489 §6.6.1`, and `RFC 9989 §11.5` for `threat` |
 | English | "{from_fields} From fields give the domains {domains}: {outcome}." |
@@ -722,7 +722,7 @@ An answer that several steps read sits under each of them (TRC-008). In RFC 9989
 |---|---|
 | Kind | `fact` |
 | Position | Child 2 of `dmarc` |
-| Parameters | `domain`: data, from the sender, the author domain in lookup form, absent when there is none; `reason`: keyword, the case of `DmarcReason`: `aligned_pass`, `no_aligned_pass`, `no_record`, `temporary_failure`, `suffix_unavailable`, `limit` or `from_threat`, and for `not_applied` the case of `NotApplied`: `no_from`, `no_mailbox`, `domain_literal`, `several_records` or `no_valid_policy`; `identifier`: position, for `aligned_pass`, the SPF or DKIM result of the first identifier that aligned; `limit`: keyword, for `limit`, the limit reached, such as `dns_questions` ([Limits](design/limits.md)); `testing_keys`: boolean, for `pass`, true when the pass rests only on DKIM keys with `t=y` (DMC-008) |
+| Parameters | `domain`: data, from the sender, the author domain in lookup form, absent when there is none; `reason`: keyword, the case of `DmarcReason`: `aligned_pass`, `no_aligned_pass`, `no_record`, `temporary_failure`, `suffix_unavailable`, `limit` or `from_threat`, and for `not_applied` the case of `NotApplied`: `no_from`, `no_mailbox`, `domain_literal`, `several_records` or `no_valid_policy`; `identifier`: position, for `aligned_pass`, the SPF or DKIM result of the first identifier that aligned; `limit`: keyword, for `limit`, the limit reached, such as `dns_question_count` ([Limits](design/limits.md)); `testing_keys`: boolean, for `pass`, true when the pass rests only on DKIM keys with `t=y` (DMC-008) |
 | Outcomes | `pass`, `fail`, `none`, `temperror`, `permerror`, `threat`, `not_applied` |
 | Cites | `RFC 9989 §5.3.5`, `RFC 7489 §6.6.2`, `RFC 9989 §5.3.6` for `temperror`, and `RFC 9989 §11.5` for `threat` |
 | English | "DMARC for {domain}: {outcome}, {reason}." |
@@ -886,7 +886,7 @@ The steps of DKIM signing (RFC 6376 §5), as [DKIM](design/dkim.md#signing) desc
 |---|---|
 | Kind | `fact` |
 | Position | `[6]` |
-| Parameters | `signatures`: count, the `DkimSigning` entries; `error`: keyword, when the outcome is `stopped`, the code of the `SignatureError` that stopped signing, such as `signature.signer_failed`; `limit`: keyword, when `error` is `signature.header_limit`, the `HeaderLimit` that stopped the splitter: `header_fields`, `header_field_size` or `header_section_size` |
+| Parameters | `signatures`: count, the `DkimSigning` entries; `error`: keyword, when the outcome is `stopped`, the code of the `SignatureError` that stopped signing, such as `signature.signer_failed`; `limit`: keyword, when `error` is `signature.header_limit`, the `HeaderLimit` that stopped the splitter: `header_field_count`, `header_field_size` or `header_section_size` |
 | Outcomes | `written`, `stopped` |
 | Cites | `RFC 6376 §5` |
 | English | "DKIM signing with {signatures} signatures: {outcome}." |
@@ -983,7 +983,7 @@ The steps of the header section that the checks or the signings of a call read, 
 |---|---|
 | Kind | `fact` |
 | Position | `[8]` |
-| Parameters | `input`: keyword, `whole_message`, `header_section` or `header_field`, the call that gave it; `fields`: count, the header fields; `malformed`: count, the malformed lines; `limit`: keyword, when the outcome is `permerror`, the `HeaderLimit` that stopped the splitter: `header_fields`, `header_field_size` or `header_section_size` |
+| Parameters | `input`: keyword, `whole_message`, `header_section` or `header_field`, the call that gave it; `fields`: count, the header fields; `malformed`: count, the malformed lines; `limit`: keyword, when the outcome is `permerror`, the `HeaderLimit` that stopped the splitter: `header_field_count`, `header_field_size` or `header_section_size` |
 | Outcomes | `split`, `permerror` |
 | Cites | `RFC 5322 §2.2` |
 | English | "The header section holds {fields} fields and {malformed} malformed lines." or "The header section reached the limit {limit}." |
@@ -995,7 +995,7 @@ The steps of the header section that the checks or the signings of a call read, 
 |---|---|
 | Kind | `caution` |
 | Position | Child 1 of `header.section`, when the header section holds a bare CR or LF |
-| Parameters | `cr`: count; `lf`: count; `places`: list of places in the raw header section, the first ones up to `trace_places`; `cut_short`: boolean |
+| Parameters | `cr`: count; `lf`: count; `places`: list of places in the raw header section, the first ones up to `trace_place_count`; `cut_short`: boolean |
 | Outcomes | none |
 | Cites | `RFC 5322 §2.2`, `RFC 5321 §2.3.8`, and also `RFC 6376 §5.3` when DKIM signing runs in the call, and `draft-ietf-dkim-dkim2-spec-09 §17` when DKIM2 signing runs |
 | English | "The header section holds {cr} bare CR and {lf} bare LF octets, which stay octets of the lines that hold them." |
@@ -1039,7 +1039,7 @@ The steps of the header section that the checks or the signings of a call read, 
 
 ## Body
 
-The steps that describe a body under a body hash step (TRC-010, [ADR 0041](../adr/0041-the-trace-records-places-in-the-body-and-a-separate-api-streams-the-canonical-body.md)). They hold places, counts and hashes, never body content. A place has the members of [The body](trace-format.md#the-body). Lists of places stop at the limit `trace_places`, and `cut_short` says when they did (TRC-005).
+The steps that describe a body under a body hash step (TRC-010, [ADR 0041](../adr/0041-the-trace-records-places-in-the-body-and-a-separate-api-streams-the-canonical-body.md)). They hold places, counts and hashes, never body content. A place has the members of [The body](trace-format.md#the-body). Lists of places stop at the limit `trace_place_count`, and `cut_short` says when they did (TRC-005).
 
 ### `body.cut`
 

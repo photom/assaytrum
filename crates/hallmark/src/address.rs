@@ -91,10 +91,10 @@ mod tests {
         sender: true,
     };
 
-    /// The defaults of `comment_depth`, `mailboxes` and `address_size`.
+    /// The defaults of `comment_depth`, `mailbox_count` and `address_size`.
     const LIMITS: ListLimits = ListLimits {
         comment_depth: 16,
-        mailboxes: 64,
+        mailbox_count: 64,
         address_size: 1024,
     };
 

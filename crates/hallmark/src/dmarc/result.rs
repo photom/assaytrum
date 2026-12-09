@@ -540,7 +540,7 @@ mod tests {
     fn author(value: &str) -> Result<DmarcResult, (Vec<u8>, String)> {
         let limits = ListLimits {
             comment_depth: 16,
-            mailboxes: 64,
+            mailbox_count: 64,
             address_size: 1024,
         };
         let found = Author::read(&[value.as_bytes()], None, &limits);

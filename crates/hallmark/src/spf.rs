@@ -106,7 +106,7 @@ pub enum SpfReason {
         /// The term that went over the limit.
         term: Position,
     },
-    /// The term at `term` went over `spf_void_lookups`, for `Permerror`
+    /// The term at `term` went over `spf_void_lookup_count`, for `Permerror`
     /// (SPF-006).
     VoidLookupLimit {
         /// The term that went over the limit.
@@ -119,7 +119,7 @@ pub enum SpfReason {
         term: Position,
     },
     /// The term at `term` reached a limit of the check, such as
-    /// `dns_questions`, for `Permerror` (SAF-002).
+    /// `dns_question_count`, for `Permerror` (SAF-002).
     CheckLimit {
         /// The limit reached.
         limit: Limit,

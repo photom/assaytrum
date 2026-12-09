@@ -236,7 +236,7 @@ stateDiagram-v2
 | `Check`, `Signing` | The caller | The caller | When the caller drops it | [Limits](limits.md) |
 | Body chunk | The caller | The caller | When the call that passed it returns | None. No chunk is copied (STR-007) |
 | Header section | The check or the signing, from the input | The check or the signing | With it | `header_section_size` |
-| Question and its answer | A step that needs it, and the verifying caller's answer | The check. The verifying caller gets a copy of the question | With the check | `dns_questions`, `answer_size` |
+| Question and its answer | A step that needs it, and the verifying caller's answer | The check. The verifying caller gets a copy of the question | With the check | `dns_question_count`, `answer_size` |
 | Signing request data | The signing, at the end of the message | The signing. The signing caller gets a copy | With the signing | `header_section_size` (SGN-002) |
 | Trace bytes not yet read | The recorder | The check or the signing | When the caller reads them | `trace_size` |
 | `CheckResults`, `SigningResults` | The check or the signing, when it finishes | The caller | When the caller drops them | The limits of the value that made them |

@@ -138,7 +138,7 @@ pub enum DmarcReason {
         /// left it out (SAF-004).
         limit: Option<Limit>,
     },
-    /// A step of DMARC reached a limit, such as `dns_questions`, for
+    /// A step of DMARC reached a limit, such as `dns_question_count`, for
     /// `Permerror` (SAF-002). A header limit gives [`DmarcReason::Threat`]
     /// instead.
     Limit(Limit),
@@ -165,7 +165,7 @@ pub struct FromThreat {
     /// A domain has no lookup form (ADS-002).
     pub no_lookup_form: bool,
     /// A From field doesn't parse (FLD-055), including one over the
-    /// `comment_depth`, `mailboxes` or `address_size` limit.
+    /// `comment_depth`, `mailbox_count` or `address_size` limit.
     pub from_unparsable: bool,
     /// The header section reached this header limit, so a From field may lie
     /// past it (SAF-002).

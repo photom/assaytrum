@@ -547,7 +547,7 @@ mod tests {
         let mut recorder = Recorder::new(level, None, 1 << 20);
         let limits = ListLimits {
             comment_depth: 16,
-            mailboxes: 64,
+            mailbox_count: 64,
             address_size: 1024,
         };
         let values: [&[u8]; 1] = [value.as_bytes()];

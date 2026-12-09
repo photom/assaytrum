@@ -41,7 +41,7 @@ The key questions go out when the header section ends, and the body hashes and r
 
 | Step | Rule | Outcome when it fails | Requirements |
 |---|---|---|---|
-| Fields valid | Each Message-Instance and DKIM2-Signature field parses as a tag list with ASCII values and holds its required tags. No `m=` or `i=` is missing or repeated, no Message-Instance has an `m=` above every signature's, and no hash algorithm or selector repeats. Recipes are valid JSON within the recipe limits and in order, and none is null. `i=1` has no `exploded` flag. The counts stay within `message_instances` and `dkim2_signatures` | PERMERROR, with the string of draft-09 §14.2 | DK2-003, DK2-007, HDR-006, draft-09 §14.2 |
+| Fields valid | Each Message-Instance and DKIM2-Signature field parses as a tag list with ASCII values and holds its required tags. No `m=` or `i=` is missing or repeated, no Message-Instance has an `m=` above every signature's, and no hash algorithm or selector repeats. Recipes are valid JSON within the recipe limits and in order, and none is null. `i=1` has no `exploded` flag. The counts stay within `message_instance_count` and `dkim2_signature_count` | PERMERROR, with the string of draft-09 §14.2 | DK2-003, DK2-007, HDR-006, draft-09 §14.2 |
 | Timestamps | Each `t=` lies from 14 days before to 1 day after the verification time | FAIL, unless time checks are off | TIM-002, draft-09 §14.3 |
 | Chain of custody | The decoded `mf=` and `rt=` of the highest signature match MAIL FROM and RCPT TO. Domains compare in lookup form without regard to case, and local parts as written | FAIL | ADS-024, draft-09 §14.4 |
 | Keys | Each selector's key record follows dns-03 §4 | The text of REC-053: TEMPERROR or PERMERROR | DK2-011, REC-053 |

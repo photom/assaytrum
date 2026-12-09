@@ -106,10 +106,10 @@ Each frame holds its domain, its parsed record and the index of the next term, a
 | Counter | Limit | Effect of reaching it | Requirements |
 |---|---|---|---|
 | Terms that cause DNS lookups: `include`, `a`, `mx`, `ptr`, `exists`, `redirect`. A term whose target holds `%{p}` still counts once | 10 | `permerror`, and the trace names the term | SPF-006, RFC 7208 §4.6.4 |
-| Void lookups: answers with no name or no records. For `mx` and `ptr`, only the MX or PTR answer counts, never the address answers of the names in it. The lookups of `%{p}` never count | `spf_void_lookups`, 2 by default | `permerror` | SPF-006 |
+| Void lookups: answers with no name or no records. For `mx` and `ptr`, only the MX or PTR answer counts, never the address answers of the names in it. The lookups of `%{p}` never count | `spf_void_lookup_count`, 2 by default | `permerror` | SPF-006 |
 | MX records for one `mx` | 10 | `permerror` | REC-017 |
 | PTR names validated | The first 10 | The rest are ignored | REC-017 |
-| Distinct questions in the check | `dns_questions` | `permerror`, except during the explanation of a `fail`, where it leaves the `fail` without one, with the reason `dns_error` (RFC 7208 §6.2) | SAF-002 |
+| Distinct questions in the check | `dns_question_count` | `permerror`, except during the explanation of a `fail`, where it leaves the `fail` without one, with the reason `dns_error` (RFC 7208 §6.2) | SAF-002 |
 
 A question asked twice is answered once and counts once for each term that asks it (DNS-007).
 

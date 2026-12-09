@@ -121,9 +121,9 @@ The trace gives each place as an offset and a line in the body the caller passed
 | The `l=` cut | Its offset | TRC-010 |
 | The empty lines at the end | The offset of the first one | TRC-010 |
 | The CRLF added at the end | Whether it was added | TRC-010 |
-| A run of WSP made one SP | The count and the first places, up to `trace_places` | TRC-010, STEP-062 |
-| WSP removed at the end of a line | The count and the first places, up to `trace_places` | TRC-010 |
-| A bare CR or LF | A caution with the count and the first places, up to `trace_places` | STR-011, STEP-065 |
+| A run of WSP made one SP | The count and the first places, up to `trace_place_count` | TRC-010, STEP-062 |
+| WSP removed at the end of a line | The count and the first places, up to `trace_place_count` | TRC-010 |
+| A bare CR or LF | A caution with the count and the first places, up to `trace_place_count` | STR-011, STEP-065 |
 
 ## Header fields
 

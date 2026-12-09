@@ -49,7 +49,7 @@ pub(crate) struct Identity {
     pub(crate) receiver: Option<Vec<u8>>,
     /// The verification time in seconds since 1970, for `%{t}` (TIM-001).
     pub(crate) time: u64,
-    /// The limit `spf_void_lookups` (SPF-006).
+    /// The limit `spf_void_lookup_count` (SPF-006).
     pub(crate) void_limit: u32,
 }
 
@@ -363,7 +363,7 @@ impl Evaluation {
     /// The reason of a `check_host()` whose TXT question found no record. The
     /// TXT query of an include or a redirect is that term's DNS query, so a
     /// void answer there is a void lookup, which the limit stops past
-    /// `spf_void_lookups` (RFC 7208 §4.6.4).
+    /// `spf_void_lookup_count` (RFC 7208 §4.6.4).
     fn void_record(&mut self, recorder: &mut Recorder) -> SpfReason {
         let Some(outer) = self.outer.last() else {
             return SpfReason::NoRecord;
