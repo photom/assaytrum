@@ -497,7 +497,7 @@ A `t=` or `x=` of more than 12 digits counts as infinite (HDR-013), and the para
 | Kind | `fact` |
 | Position | Child 5 of `dkim.signature` |
 | Parameters | `selected`: count, the records left after hallmark dropped those that don't apply; `limit`: keyword, `key_record_count`, when there are more records than the limit |
-| Outcomes | `found`, `no_key`, `tempfail`, `permfail` |
+| Outcomes | `found`: at least one record passed its key checks; `no_key`: no record is left, because the name has none or every record was dropped; `tempfail`: the key question failed; `permfail`: the answer has more records than `key_record_count`, or records are left and every one failed its key checks |
 | Cites | `RFC 6376 §3.6.2.2`, `RFC 6376 §6.1.2` |
 | English | "The key lookup: {outcome}, with {selected} records." When the limit stopped it: "The selector has more records than the limit {limit}." |
 | Requirement | DKV-005, REC-050, REC-052, SAF-002 |
@@ -622,7 +622,7 @@ A caution never changes the result (TRC-003). The first three fire only on a sig
 | `dkim.caution.short_key` | Child 4 of `dkim.verification` | `bits`: count | `RFC 8301 §3.2` | "The signature passed with a {bits}-bit RSA key." | DKV-010 |
 | `dkim.caution.l_tag` | Child 8 of `dkim.body_hash` | `unsigned`: count | `RFC 6376 §8.2` | "The signature passed with l=, and {unsigned} octets of the body are unsigned." | DKV-010 |
 | `dkim.caution.from_not_oversigned` | Child m + 2 of `dkim.header_hash` | none | `RFC 6376 §5.4`, `RFC 6376 §8.15` | "h= names From only as many times as the message has From fields, so a From field added later leaves the signature valid." | DKV-010 |
-| `dkim.caution.several_key_records` | Child 2 + r of `dkim.key` | `records`: count | `RFC 6376 §3.6.2.2`, `draft-ietf-dkim-dkim2-dns-03 §3` | "The selector has {records} key records." | REC-052 |
+| `dkim.caution.several_key_records` | Child 2 + r of `dkim.key`, when more than one record is left after the drops | `records`: count, the records left | `RFC 6376 §3.6.2.2`, `draft-ietf-dkim-dkim2-dns-03 §3` | "The selector has {records} key records." | REC-052 |
 | `dkim.caution.own_field` | Child 1 of `dkim.h_name` | none | `RFC 6376 §3.5`, `RFC 6376 §3.7`, `RFC 6376 §5.4` | "The signer broke the MUST NOT of RFC 6376, unless a DKIM-Signature field below this one was removed or moved after signing." | HCN-004 |
 
 Each caution has the kind `caution` and no outcomes.
