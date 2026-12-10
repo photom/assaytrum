@@ -8,6 +8,7 @@ pub(crate) mod key;
 pub(crate) mod key_check;
 pub(crate) mod key_lookup;
 pub(crate) mod key_steps;
+pub(crate) mod lookup_steps;
 pub(crate) mod steps;
 pub(crate) mod time;
 pub(crate) mod values;

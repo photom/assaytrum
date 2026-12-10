@@ -496,10 +496,10 @@ A `t=` or `x=` of more than 12 digits counts as infinite (HDR-013), and the para
 |---|---|
 | Kind | `fact` |
 | Position | Child 5 of `dkim.signature` |
-| Parameters | `selected`: count, the records left after hallmark dropped those that don't apply; `limit`: keyword, `key_record_count`, when there are more records than the limit |
+| Parameters | `selected`: count, the records left after hallmark dropped those that don't apply, unless the key question failed or the answer has more records than the limit; `limit`: keyword, `key_record_count`, when there are more records than the limit |
 | Outcomes | `found`: at least one record passed its key checks; `no_key`: no record is left, because the name has none or every record was dropped; `tempfail`: the key question failed; `permfail`: the answer has more records than `key_record_count`, or records are left and every one failed its key checks |
 | Cites | `RFC 6376 §3.6.2.2`, `RFC 6376 §6.1.2` |
-| English | "The key lookup: {outcome}, with {selected} records." When the limit stopped it: "The selector has more records than the limit {limit}." |
+| English | "The key lookup: {outcome}, with {selected} records." When the key question failed: "The key question failed." When the limit stopped it: "The selector has more records than the limit {limit}." |
 | Requirement | DKV-005, REC-050, REC-052, SAF-002 |
 
 ### `dkim.key_record`
