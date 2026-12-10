@@ -150,7 +150,7 @@ fn emptied_field(input: &[u8], line: &HeaderLine, b_tag: &Tag) -> Option<Vec<u8>
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::Pick::{Field, NoneLeft, OwnField};
     use super::{Pick, Signature, hash_input};
     use crate::base64;
@@ -284,15 +284,28 @@ mod tests {
         "Message-ID: <20030712040037.46341.5F8J@football.example.com>\r\n",
     );
 
+    /// The `b=` value of the RSA signature of RFC 8463 Appendix A.3.
+    pub(crate) const RFC_8463_RSA_B: &str = concat!(
+        "F45dVWDfMbQDGHJFlXUNB2HKfbCeLRyhDXgFpEL8GwpsRe0IeIixNTe3",
+        "DhCVlUrSjV4BwcVcOF6+FF3Zo9Rpo1tFOeS9mPYQTnGdaSGsgeefOsk2Jz",
+        "dA+L10TeYt9BgDfQNZtKdN1WO//KgIqXP7OdEFE4LjFYNcUxZQ4FADY+8=",
+    );
+
+    /// The SHA-256 hash of the header hash input of the signature on line `own` of the header
+    /// section of RFC 8463 Appendix A.3.
+    pub(crate) fn rfc_8463_digest(own: usize) -> [u8; 32] {
+        let mut input = Vec::new();
+        run(RFC_8463.as_bytes(), own, RFC_8463.len(), &mut input).unwrap();
+        let mut state = HashState::new(HashAlgorithm::Sha256);
+        state.update(&input);
+        state.finish().as_bytes().try_into().unwrap()
+    }
+
     /// RFC 8463 §3 and Appendix A: the Ed25519 signature of A.3 is the signature of the
     /// SHA-256 hash of its header hash input, under the public key of A.2.
     #[test]
     fn key_037_the_ed25519_signature_of_rfc_8463_verifies() {
-        let mut input = Vec::new();
-        run(RFC_8463.as_bytes(), 0, RFC_8463.len(), &mut input).unwrap();
-        let mut state = HashState::new(HashAlgorithm::Sha256);
-        state.update(&input);
-        let digest = state.finish();
+        let digest = rfc_8463_digest(0);
         let public = base64::decode(b"11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=").unwrap();
         let key = PublicKey::from_bytes(&public).unwrap();
         let b_value = concat!(
@@ -300,7 +313,7 @@ mod tests {
             "Fa3bT3FY5OsU7ZbnKELq+eXdp1Q1Dw==",
         );
         let signature = base64::decode(b_value.as_bytes()).unwrap();
-        assert!(key.verify(digest.as_bytes(), &signature));
+        assert!(key.verify(&digest, &signature));
     }
 
     /// RFC 6376 §3.3.1, RFC 8017 §8.2.2 and RFC 8463 Appendix A: the RSA signature of A.3 is
@@ -308,19 +321,10 @@ mod tests {
     /// RSA key of A.2. No signature with a bit of one octet changed, or cut short, verifies.
     #[test]
     fn key_048_the_rsa_signature_of_rfc_8463_verifies() {
-        let mut input = Vec::new();
-        run(RFC_8463.as_bytes(), 1, RFC_8463.len(), &mut input).unwrap();
-        let mut state = HashState::new(HashAlgorithm::Sha256);
-        state.update(&input);
-        let digest: [u8; 32] = state.finish().as_bytes().try_into().unwrap();
+        let digest = rfc_8463_digest(1);
         let der = base64::decode(rsa::tests::RFC_8463.as_bytes()).unwrap();
         let key = rsa::PublicKey::new(&rsa::KeyData::decode(&der).unwrap()).unwrap();
-        let b_value = concat!(
-            "F45dVWDfMbQDGHJFlXUNB2HKfbCeLRyhDXgFpEL8GwpsRe0IeIixNTe3",
-            "DhCVlUrSjV4BwcVcOF6+FF3Zo9Rpo1tFOeS9mPYQTnGdaSGsgeefOsk2Jz",
-            "dA+L10TeYt9BgDfQNZtKdN1WO//KgIqXP7OdEFE4LjFYNcUxZQ4FADY+8=",
-        );
-        let signature = base64::decode(b_value.as_bytes()).unwrap();
+        let signature = base64::decode(RFC_8463_RSA_B.as_bytes()).unwrap();
         assert!(key.verify_sha256(&digest, &signature));
         for at in 0..signature.len() {
             let mut changed = signature.clone();
