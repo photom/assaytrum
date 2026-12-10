@@ -5,7 +5,8 @@ use crate::{
     SigningRequest, SnapshotResolver, SuffixAnswer, SuffixQuestion,
 };
 
-/// Resolves the DNS questions of a check for [`drive`] (DNS-001, DNS-003).
+/// Resolves the DNS questions of a check for [`drive_check`] (DNS-001,
+/// DNS-003).
 ///
 /// The trait requires `Send` and `Sync`, and its method returns a future that
 /// is `Send`, so the driver can hold a shared reference across an await and
@@ -22,7 +23,8 @@ pub trait Resolver: Send + Sync {
     fn resolve(&self, question: Question) -> impl Future<Output = Answer> + Send;
 }
 
-/// Answers the public suffix questions of a check for [`drive`] (DMC-010).
+/// Answers the public suffix questions of a check for [`drive_check`]
+/// (DMC-010).
 ///
 /// A check asks them only in RFC 7489 mode. The trait requires `Send` and
 /// `Sync`, and its method returns a future that is `Send` (ADR 0048).
@@ -55,7 +57,7 @@ pub trait Signer: Send + Sync {
 }
 
 /// A [`SuffixSource`] that has no value, for a verifying caller that passes no
-/// suffix source to [`drive`] (CHK-005).
+/// suffix source to [`drive_check`] (CHK-005).
 ///
 /// The verifying caller names the type in `None::<&NoSuffixSource>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -70,8 +72,8 @@ impl SuffixSource for NoSuffixSource {
 /// Runs a check with a resolver, and when it needs one, a suffix source, until
 /// the check has no open question (CHK-005, DNS-003).
 ///
-/// The check is then Finished if its input was complete. `drive` depends on no
-/// async runtime, and its future is `Send`.
+/// The check is then Finished if its input was complete. `drive_check`
+/// depends on no async runtime, and its future is `Send`.
 /// [Lifecycle](https://github.com/photom/hallmark/blob/main/docs/reference/design/lifecycle.md#driver)
 /// gives the driver's states, and
 /// [Concurrency](https://github.com/photom/hallmark/blob/main/docs/reference/design/concurrency.md#the-driver)
@@ -79,8 +81,8 @@ impl SuffixSource for NoSuffixSource {
 ///
 /// | Rule | Requirements |
 /// |---|---|
-/// | `drive` hands each answer to the check as its future completes | CHK-003 |
-/// | `drive` reads no clock. The resolver applies its own time limits | DNS-009 |
+/// | `drive_check` hands each answer to the check as its future completes | CHK-003 |
+/// | `drive_check` reads no clock. The resolver applies its own time limits | DNS-009 |
 ///
 /// # Parameters
 ///
@@ -89,26 +91,26 @@ impl SuffixSource for NoSuffixSource {
 /// - `resolver`: resolves each DNS question.
 /// - `suffix_source`: answers each public suffix question. Needed for DMARC in
 ///   RFC 7489 mode.
-/// - `in_flight`: how many futures the driver keeps pending at once, the
+/// - `in_flight_count`: how many futures the driver keeps pending at once, the
 ///   `driver_in_flight_count` of
 ///   [Limits](https://github.com/photom/hallmark/blob/main/docs/reference/design/limits.md#limits-outside-a-check-or-a-signing).
 ///
 /// # Validation
 ///
-/// `drive` checks VAL-801 and VAL-802 before it takes any request.
+/// `drive_check` checks VAL-801 and VAL-802 before it takes any request.
 ///
 /// | ID | Input | Rule | Error code | Requirement | Scenario |
 /// |---|---|---|---|---|---|
-/// | VAL-801 | `in_flight` | From 1 to 1,024, the range of `driver_in_flight_count` | [`driver.in_flight_out_of_range`](DriveError::InFlightOutOfRange) | CHK-005 | API-801 |
+/// | VAL-801 | `in_flight_count` | From 1 to 1,024, the range of `driver_in_flight_count` | [`driver.in_flight_count_out_of_range`](DriveError::InFlightCountOutOfRange) | CHK-005 | API-801 |
 /// | VAL-802 | `suffix_source` | `Some` when the check runs DMARC in RFC 7489 mode | [`driver.suffix_source_missing`](DriveError::SuffixSourceMissing) | DMC-010, CHK-005 | API-802 |
 /// | VAL-804 | Each answer a future gives | The check takes it: the rules of VAL-120 to VAL-134 of [`Check`] | [`driver.answer_refused`](DriveError::AnswerRefused), which carries the [`CheckError`] | CHK-004 | API-804 |
 ///
 /// Requirements: CHK-005, DNS-003.
-pub async fn drive<R: Resolver, S: SuffixSource>(
+pub async fn drive_check<R: Resolver, S: SuffixSource>(
     check: &mut Check,
     resolver: &R,
     suffix_source: Option<&S>,
-    in_flight: u32,
+    in_flight_count: u32,
 ) -> Result<(), DriveError> {
     unimplemented!()
 }
@@ -129,7 +131,7 @@ pub async fn drive<R: Resolver, S: SuffixSource>(
 /// - `signing`: the signing to run. Its message input may be complete or
 ///   still to come.
 /// - `signer`: signs each signing request.
-/// - `in_flight`: how many futures the driver keeps pending at once, the
+/// - `in_flight_count`: how many futures the driver keeps pending at once, the
 ///   `driver_in_flight_count` of
 ///   [Limits](https://github.com/photom/hallmark/blob/main/docs/reference/design/limits.md#limits-outside-a-check-or-a-signing).
 ///
@@ -139,7 +141,7 @@ pub async fn drive<R: Resolver, S: SuffixSource>(
 ///
 /// | ID | Input | Rule | Error code | Requirement | Scenario |
 /// |---|---|---|---|---|---|
-/// | VAL-805 | `in_flight` | From 1 to 1,024, the range of `driver_in_flight_count` | [`driver.in_flight_out_of_range`](DriveError::InFlightOutOfRange) | CHK-005 | API-805 |
+/// | VAL-805 | `in_flight_count` | From 1 to 1,024, the range of `driver_in_flight_count` | [`driver.in_flight_count_out_of_range`](DriveError::InFlightCountOutOfRange) | CHK-005 | API-805 |
 ///
 /// The signing always takes a signature from a future: the driver answers
 /// only the requests that the signing gave, each once, and a signature of the
@@ -150,24 +152,24 @@ pub async fn drive<R: Resolver, S: SuffixSource>(
 pub async fn drive_signing<G: Signer>(
     signing: &mut Signing,
     signer: &G,
-    in_flight: u32,
+    in_flight_count: u32,
 ) -> Result<(), DriveError> {
     unimplemented!()
 }
 
-/// The error of [`drive`] and [`drive_signing`] (CHK-005).
+/// The error of [`drive_check`] and [`drive_signing`] (CHK-005).
 ///
 /// | Code | Variant | Given by | Rules | Requirements |
 /// |---|---|---|---|---|
-/// | `driver.in_flight_out_of_range` | [`InFlightOutOfRange`](Self::InFlightOutOfRange) | [`drive`], [`drive_signing`] | VAL-801, VAL-805 | CHK-005 |
-/// | `driver.suffix_source_missing` | [`SuffixSourceMissing`](Self::SuffixSourceMissing) | [`drive`] | VAL-802 | DMC-010 |
-/// | `driver.answer_refused` | [`AnswerRefused`](Self::AnswerRefused) | [`drive`] | VAL-804 | CHK-004 |
+/// | `driver.in_flight_count_out_of_range` | [`InFlightCountOutOfRange`](Self::InFlightCountOutOfRange) | [`drive_check`], [`drive_signing`] | VAL-801, VAL-805 | CHK-005 |
+/// | `driver.suffix_source_missing` | [`SuffixSourceMissing`](Self::SuffixSourceMissing) | [`drive_check`] | VAL-802 | DMC-010 |
+/// | `driver.answer_refused` | [`AnswerRefused`](Self::AnswerRefused) | [`drive_check`] | VAL-804 | CHK-004 |
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DriveError {
-    /// `driver.in_flight_out_of_range`: a count of pending futures outside 1
-    /// to 1,024.
-    InFlightOutOfRange,
+    /// `driver.in_flight_count_out_of_range`: a count of pending futures
+    /// outside 1 to 1,024.
+    InFlightCountOutOfRange,
     /// `driver.suffix_source_missing`: no suffix source for DMARC in RFC 7489
     /// mode.
     SuffixSourceMissing,

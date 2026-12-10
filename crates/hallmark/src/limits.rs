@@ -6,7 +6,7 @@ use core::ops::RangeInclusive;
 #[cfg(doc)]
 use crate::{
     AuthenticationResults, Canonicalizer, CheckOptions, Event, PastedRecords, SigningOptions,
-    Snapshot, drive, sort_trace,
+    Snapshot, drive_check, sort_trace,
 };
 
 /// The limits of one check or one signing (SAF-002, PAR-004).
@@ -250,7 +250,8 @@ impl HeaderLimit {
 /// One limit, as errors and results name it (SAF-002).
 ///
 /// It has one variant for each limit of [`Limits`] and [`DocumentLimits`], and
-/// one for `driver_in_flight_count`, the `in_flight` parameter of [`drive`].
+/// one for `driver_in_flight_count`, the `in_flight_count` parameter of
+/// [`drive_check`].
 /// [`Limit::name`] gives the name that [Limits](https://github.com/photom/hallmark/blob/main/docs/reference/design/limits.md) writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]

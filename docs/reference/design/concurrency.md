@@ -36,7 +36,7 @@ hallmark starts no threads. A check or a signing is a state machine that its cal
 | `Canonicalizer` | Yes | Yes | It owns its state |
 | `Snapshot`, `SnapshotResolver` | Yes | Yes | Read only after creation |
 | `MemorySigner` | Yes | Yes | Its keys are read only after creation and zeroed on drop (SEC-001) |
-| The future of `drive` or `drive_signing` | Yes | | The traits require `Send` futures and `Send + Sync` implementers (ADR 0048) |
+| The future of `drive_check` or `drive_signing` | Yes | | The traits require `Send` futures and `Send + Sync` implementers (ADR 0048) |
 
 A test asserts each row at compile time, so a change that breaks one fails the build.
 
@@ -99,7 +99,7 @@ The driver polls several futures from one task and starts none of its own.
 | The driver keeps up to `driver_in_flight_count` futures pending at once, and starts the next when one completes | CHK-005, [Limits](limits.md) |
 | It polls its futures in turn from its own `poll`, so it needs no executor beyond the caller's | DNS-003 |
 | It hands each answer to the check or the signing as soon as its future completes, between polls | CHK-003 |
-| `drive` holds shared references to the resolver and the suffix source and a unique reference to the check, and `drive_signing` a shared reference to the signer and a unique reference to the signing | ADR 0048 |
+| `drive_check` holds shared references to the resolver and the suffix source and a unique reference to the check, and `drive_signing` a shared reference to the signer and a unique reference to the signing | ADR 0048 |
 
 ## WebAssembly and blocking callers
 
@@ -107,7 +107,7 @@ The driver polls several futures from one task and starts none of its own.
 |---|---|---|
 | `hallmark-wasm` | Its own loop on the browser's one thread: take the requests, resolve them through `fetch`, hand back the answers. The library's `MemorySigner` signs synchronously in the same loop | WSM-002, ADR 0048 |
 | Blocking code | Its own loop: take a request, resolve it, hand back the answer. The adapters of STR-004 read the message from a standard reader and write the trace to a standard writer | STR-004 |
-| Async code with `Send` futures | `drive` or `drive_signing`, on any runtime | CHK-005 |
+| Async code with `Send` futures | `drive_check` or `drive_signing`, on any runtime | CHK-005 |
 
 ## Cancellation
 

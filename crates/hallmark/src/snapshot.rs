@@ -14,7 +14,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 mod pasted;
 // The doc comments and the items not implemented yet use these.
 #[cfg(doc)]
-use crate::{Resolver, SuffixSource, drive};
+use crate::{Resolver, SuffixSource, drive_check};
 
 /// The key of an answer: its name in ASCII lowercase and its type keyword, in VAL-907's order.
 type AnswerKey = (Vec<u8>, &'static str);
@@ -292,8 +292,8 @@ impl Snapshot {
 /// (DNS-004).
 ///
 /// It answers through its own methods, for a verifying caller's own loop, or
-/// through [`Resolver`] and [`SuffixSource`] for [`drive`]. Every question gets
-/// an answer, so its methods have no rule to check (RES-022, RES-041).
+/// through [`Resolver`] and [`SuffixSource`] for [`drive_check`]. Every question
+/// gets an answer, so its methods have no rule to check (RES-022, RES-041).
 ///
 /// | Rule | Requirements |
 /// |---|---|

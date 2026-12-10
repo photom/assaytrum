@@ -208,7 +208,7 @@ A body chunk after the end of the body gives an error. The output doesn't depend
 
 ## Driver
 
-`drive` runs a check, and `drive_signing` a signing, until no request is open (CHK-005).
+`drive_check` runs a check, and `drive_signing` a signing, until no request is open (CHK-005).
 
 ```mermaid
 stateDiagram-v2
