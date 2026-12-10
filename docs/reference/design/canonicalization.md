@@ -114,7 +114,7 @@ flowchart LR
 
 ## Places in the body
 
-The trace gives each place as an offset and a line in the body the caller passed, and an offset in the canonical body where the hash depends on it (TRC-010).
+The trace gives each place as an offset and a line in the body the caller passed, and an offset in the canonical body where the hash depends on it (TRC-010). Only the `l=` cut has a canonical offset. Changes past the cut are listed too, and comparing their offsets with the cut shows which ones the hash read.
 
 | Place | Recorded | Requirements |
 |---|---|---|
