@@ -10,7 +10,7 @@
 
 use core::ops::Range;
 
-use super::values::{Canon, Decimal, Values};
+use super::values::{Canon, Decimal, Encoded, Values};
 use crate::DkimFieldCheck;
 use crate::address::dkim::Identity;
 use crate::address::parts::DomainName;
@@ -34,7 +34,7 @@ pub(crate) struct Field {
     /// `b=`.
     pub(crate) signature: Vec<u8>,
     /// `bh=`.
-    pub(crate) body_hash: Vec<u8>,
+    pub(crate) body_hash: Encoded,
     /// `c=`.
     pub(crate) canonicalization: Canonicalization,
     /// `d=`, whose ranges count from the start of its value.

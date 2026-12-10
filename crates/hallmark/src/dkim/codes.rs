@@ -45,6 +45,14 @@ pub(crate) enum DkimCode {
     /// `dkim.caution.from_not_oversigned`: `h=` names From only as many times as the message
     /// has From fields.
     FromNotOversigned,
+    /// `dkim.body_hash`: the body hash against `bh=`.
+    BodyHash,
+    /// `dkim.l_exceeds`: `l=` exceeds the canonical body.
+    LExceeds,
+    /// `dkim.caution.l_tag`: the signature passed with `l=`.
+    LTag,
+    /// `dkim.hint.body_changed`: a mediator may have changed the body.
+    BodyChanged,
 }
 
 impl Code for DkimCode {
@@ -66,6 +74,10 @@ impl Code for DkimCode {
             DkimCode::SignatureField => "dkim.signature_field",
             DkimCode::OwnField => "dkim.caution.own_field",
             DkimCode::FromNotOversigned => "dkim.caution.from_not_oversigned",
+            DkimCode::BodyHash => "dkim.body_hash",
+            DkimCode::LExceeds => "dkim.l_exceeds",
+            DkimCode::LTag => "dkim.caution.l_tag",
+            DkimCode::BodyChanged => "dkim.hint.body_changed",
         }
     }
 }
