@@ -107,7 +107,7 @@ flowchart LR
 
 | Outcome | Reasons | Requirements |
 |---|---|---|
-| `success` | The signature verified, with the testing flag of the key and the octets after any `l=` cut | DKV-006, DKV-009 |
+| `success` | The signature verified, with the testing flag, set when a key that verified it has `t=y`, and the octets after any `l=` cut | DKV-006, DKV-009, REC-052 |
 | `permfail` | The field check (`DkimFieldCheck`), key check (`DkimKeyCheck`), body hash or signature that failed, or the limit | GEN-004, RFC 6376 §3.9 |
 | `tempfail` | The key question failed, with the resolver's description | GEN-005, DNS-009 |
 | `permerror` for the check | A header limit stopped the splitter | SAF-002 |
