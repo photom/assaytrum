@@ -3,6 +3,7 @@
 //! (STR-001).
 
 pub(crate) mod body;
+pub(crate) mod codes;
 pub(crate) mod header;
 pub(crate) mod pipeline;
 pub(crate) mod places;

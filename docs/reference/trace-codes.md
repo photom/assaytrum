@@ -1039,7 +1039,7 @@ The steps of the header section that the checks or the signings of a call read, 
 
 ## Body
 
-The steps that describe a body under a body hash step (TRC-010, [ADR 0041](../adr/0041-the-trace-records-places-in-the-body-and-a-separate-api-streams-the-canonical-body.md)). They hold places, counts and hashes, never body content. A place has the members of [The body](trace-format.md#the-body). Lists of places stop at the limit `trace_place_count`, and `cut_short` says when they did (TRC-005).
+The steps that describe a body under a body hash step (TRC-010, [ADR 0041](../adr/0041-the-trace-records-places-in-the-body-and-a-separate-api-streams-the-canonical-body.md)). They hold places, counts and flags, never body content. A place has the members of [The body](trace-format.md#the-body). Lists of places stop at the limit `trace_place_count`, and `cut_short` says when they did (TRC-005).
 
 ### `body.cut`
 
