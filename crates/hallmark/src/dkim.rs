@@ -13,6 +13,7 @@ pub(crate) mod steps;
 pub(crate) mod time;
 pub(crate) mod values;
 pub(crate) mod verify;
+pub(crate) mod verify_steps;
 
 // The public items wait for verification and stay in the docs until then.
 #[cfg(doc)]

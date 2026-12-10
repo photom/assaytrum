@@ -132,7 +132,7 @@ fn record_records(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::record_key_lookup;
     use crate::Limit;
     use crate::crypto::rsa::tests::key;
@@ -149,7 +149,7 @@ mod tests {
     use crate::{Level, Limits, base64};
 
     /// The events of a trace, with their positions.
-    type Events = Vec<(Vec<u64>, String)>;
+    pub(crate) type Events = Vec<(Vec<u64>, String)>;
 
     /// The tags of an `rsa-sha256` signature that passes every field check.
     const RSA: &str = "v=1; a=rsa-sha256; d=void.test; s=sel; h=from; bh=YWJj; b=YWJj";
@@ -162,7 +162,7 @@ mod tests {
     }
 
     /// A key record with a 2048-bit RSA key whose modulus starts with `first`.
-    fn rsa_record(first: u8) -> String {
+    pub(crate) fn rsa_record(first: u8) -> String {
         let mut modulus = vec![0xff_u8; 256];
         modulus[0] = first;
         modulus[255] |= 1;
@@ -200,7 +200,7 @@ mod tests {
     }
 
     /// The answer of the TXT records `texts`, each one string.
-    fn records(texts: &[&str]) -> Answer {
+    pub(crate) fn records(texts: &[&str]) -> Answer {
         let mut records = Vec::new();
         for text in texts {
             records.push(Record::Txt(vec![text.as_bytes().to_vec()]));
@@ -209,7 +209,7 @@ mod tests {
     }
 
     /// The event at `position`, if there is one.
-    fn at<'a>(events: &'a Events, position: &[u64]) -> Option<&'a str> {
+    pub(crate) fn at<'a>(events: &'a Events, position: &[u64]) -> Option<&'a str> {
         for (found, text) in events {
             if found == position {
                 return Some(text);
@@ -219,7 +219,7 @@ mod tests {
     }
 
     /// Checks that the event at `position` holds each of `parts`.
-    fn holds(events: &Events, position: &[u64], parts: &[&str]) {
+    pub(crate) fn holds(events: &Events, position: &[u64], parts: &[&str]) {
         let Some(event) = at(events, position) else {
             panic!("no event at {position:?}: {events:?}");
         };

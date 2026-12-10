@@ -28,6 +28,12 @@ pub(crate) enum DkimCode {
     Key,
     /// `dkim.caution.several_key_records`: more than one record left at the selector.
     SeveralKeyRecords,
+    /// `dkim.verification`: the signature over the header hash.
+    Verification,
+    /// `dkim.header_changed`: the body hash matched and the signature failed.
+    HeaderChanged,
+    /// `dkim.caution.short_key`: the signature passed with an RSA key under 2048 bits.
+    ShortKey,
 }
 
 impl Code for DkimCode {
@@ -41,6 +47,9 @@ impl Code for DkimCode {
             DkimCode::KeyRecord => "dkim.key_record",
             DkimCode::Key => "dkim.key",
             DkimCode::SeveralKeyRecords => "dkim.caution.several_key_records",
+            DkimCode::Verification => "dkim.verification",
+            DkimCode::HeaderChanged => "dkim.header_changed",
+            DkimCode::ShortKey => "dkim.caution.short_key",
         }
     }
 }
