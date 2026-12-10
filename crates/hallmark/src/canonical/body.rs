@@ -1,6 +1,8 @@
 //! The body state machine (RFC 6376 §3.4.3, §3.4.4, draft-09 §6.1) and the `l=` cut (§3.5).
 //! The caller pushes input chunks and pulls output (STR-003). Between calls it holds counts,
-//! flags and at most one octet of output, and no reference to a chunk (STR-007).
+//! flags and at most one octet of output, and no reference to a chunk (STR-007). When the
+//! trace asks for places, it also holds up to the limit of them for each kind of change
+//! (TRC-005).
 
 #![cfg_attr(
     not(test),
@@ -12,6 +14,8 @@ const CR: u8 = b'\r';
 const LF: u8 = b'\n';
 const SP: u8 = b' ';
 const HTAB: u8 = b'\t';
+
+use super::places::{BodyFacts, Note, Tracker};
 
 /// A body canonicalization. The DKIM2 body input is `Simple` (draft-09 §6.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,6 +137,8 @@ pub(crate) struct BodyCanonicalizer {
     held_cr: bool,
     /// Whether the body has content, which decides the CRLF at the end in `relaxed`.
     content: bool,
+    /// The places of the changes, when the trace asks for them (TRC-010).
+    tracker: Option<Tracker>,
 }
 
 impl BodyCanonicalizer {
@@ -154,6 +160,20 @@ impl BodyCanonicalizer {
             held_space: false,
             held_cr: false,
             content: false,
+            tracker: None,
+        }
+    }
+
+    /// A canonicalizer like [`new`](Self::new) that also keeps the first `place_count` places
+    /// of each kind of change for the trace (TRC-010).
+    pub(crate) fn with_place_count(
+        mode: BodyMode,
+        length: Option<u64>,
+        place_count: usize,
+    ) -> Self {
+        Self {
+            tracker: Some(Tracker::new(place_count)),
+            ..Self::new(mode, length)
         }
     }
 
@@ -182,12 +202,17 @@ impl BodyCanonicalizer {
     /// Ends the body. The tail writes what waits and the CRLF at the end.
     pub(crate) fn finish(mut self) -> BodyTail {
         if self.held_cr {
+            self.note(Note::BareCr);
             self.commit(CR);
         }
         // RFC 6376 §3.4.3 and §3.4.4: an empty body gets a CRLF in `simple` only.
         self.writer.end = self.mode == BodyMode::Simple || self.content;
         BodyTail {
             writer: self.writer,
+            facts: match self.tracker {
+                Some(tracker) => Some(tracker.finish()),
+                None => None,
+            },
         }
     }
 
@@ -200,29 +225,51 @@ impl BodyCanonicalizer {
                 self.held_line_endings += 1;
                 // RFC 6376 §3.4.4: WSP at the end of a line is removed.
                 self.held_space = false;
+                self.note(Note::LineEnding);
                 return true;
             }
             // STR-011: a bare CR is an octet of the body.
+            self.note(Note::BareCr);
             self.commit(CR);
             return false;
         }
         match octet {
-            CR => self.held_cr = true,
-            SP | HTAB if self.mode == BodyMode::Relaxed => self.held_space = true,
-            _ => self.commit(octet),
+            CR => {
+                self.note(Note::HoldCr);
+                self.held_cr = true;
+            }
+            SP | HTAB if self.mode == BodyMode::Relaxed => {
+                self.note(Note::Wsp(octet));
+                self.held_space = true;
+            }
+            _ => {
+                if octet == LF {
+                    self.note(Note::BareLf);
+                }
+                self.commit(octet);
+            }
         }
+        self.note(Note::Read);
         true
     }
 
     /// Writes a data octet after the held line endings and the held SP. Nothing waits when
     /// this runs, because `update` steps only then and a held CR means nothing waits.
     fn commit(&mut self, octet: u8) {
+        self.note(Note::Commit);
         self.writer.line_endings = self.held_line_endings;
         self.held_line_endings = 0;
         self.writer.space = self.held_space;
         self.held_space = false;
         self.writer.octet = Some(octet);
         self.content = true;
+    }
+
+    /// Passes `note` to the tracker, when the trace asks for places.
+    fn note(&mut self, note: Note) {
+        if let Some(tracker) = &mut self.tracker {
+            tracker.note(note);
+        }
     }
 }
 
@@ -231,6 +278,8 @@ impl BodyCanonicalizer {
 pub(crate) struct BodyTail {
     /// The output that waits for room.
     writer: Writer,
+    /// What canonicalization changed in the body, when the trace asked for it.
+    facts: Option<BodyFacts>,
 }
 
 impl BodyTail {
@@ -241,6 +290,12 @@ impl BodyTail {
             written,
             complete: self.writer.is_empty(),
         }
+    }
+
+    /// What canonicalization changed in the body, when the canonicalizer kept places
+    /// (TRC-010).
+    pub(crate) fn facts(&self) -> Option<&BodyFacts> {
+        self.facts.as_ref()
     }
 
     /// The canonical length so far, octets past the cut included. Once the body is complete,

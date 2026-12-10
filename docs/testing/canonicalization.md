@@ -13,6 +13,7 @@ Body scenarios feed the body to the canonicalizer and check the canonical bytes,
 - [Chunk boundaries](#chunk-boundaries)
 - [Memory](#memory)
 - [Body length (`l=`)](#body-length-l)
+- [Places in the body](#places-in-the-body)
 - [DKIM simple header fields](#dkim-simple-header-fields)
 - [DKIM relaxed header fields](#dkim-relaxed-header-fields)
 - [DKIM header hash input](#dkim-header-hash-input)
@@ -100,6 +101,16 @@ Body scenarios feed the body to the canonicalizer and check the canonical bytes,
 | CAN-120 | unit | The body of RFC 6376's canonicalization example and `l=5` | the body is canonicalized with `relaxed` | the hash covers the first 5 canonical octets, ` C\r\nD`, and is `lXbMuizzz61KKfSrf4wavTUrzVz/yI6aAWKyhRpIQiM=`, and the result reports 4 canonical octets left unsigned | [DKV-006](../reference/requirements.md#dkim-verification), [RFC 6376 §3.5](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.5) |
 | CAN-121 | unit | The body `A\r\n`, with `l=10` and the `bh=` of a signer that hashed `A\r\n` | the body hash is checked with `simple` | the hash covers all 3 canonical octets and matches `bh=` (`Jv/ViGJTkGo2p+oPbiYFb8NkcmJstIlLyxAKNNxp0ds=`), and the trace records that `l=` is 7 octets larger than the canonical body | [DKV-008](../reference/requirements.md#dkim-verification), [RFC 6376 §3.5](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.5), [RFC 6376 §3.7](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.7), [ADR 0009](../adr/0009-a-dkim-l-tag-larger-than-the-body-gets-no-special-rule.md) |
 | CAN-122 | unit | The body `A\r\n`, with `l=6` and the `bh=` of a signer that hashed `A\r\nB\r\n` (`ezWbUow9BnIDjUkzjpmIcGNQYA7F9lFM7Vd4TVv6a9o=`): the body was cut short after signing | the body hash is checked with `simple` | the hash of the 3 octets that remain does not match `bh=`, and the trace records that `l=` is 3 octets larger than the canonical body | [DKV-008](../reference/requirements.md#dkim-verification), [RFC 6376 §3.7](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.7), [ADR 0009](../adr/0009-a-dkim-l-tag-larger-than-the-body-gets-no-special-rule.md) |
+
+## Places in the body
+
+What canonicalization did to a body, for the trace (TRC-010, [ADR 0041](../adr/0041-the-trace-records-places-in-the-body-and-a-separate-api-streams-the-canonical-body.md)). A place gives the offset and the line in the body as passed.
+
+| ID | Level | Given | When | Then | Spec |
+|----|-------|-------|------|------|------|
+| CAN-130 | unit | Each body of CAN-132 and CAN-133, and the bodies of STEP-062, STEP-065, STEP-067 and STEP-110, in one chunk, in two chunks split at each point, and one octet per chunk | the body is canonicalized | the places and counts are the same for every split | [TRC-010](../reference/requirements.md#trace-and-reasoning), [STR-005](../reference/requirements.md#streaming) |
+| CAN-132 | unit | With `relaxed`, the body `A\r\n \r\n\t\r\n`, then `A  ` | each body is canonicalized | the first has WSP removed at the end of 2 lines, at offset 3 on line 2 and offset 6 on line 3: a line that holds only WSP loses it like any other. The second has WSP removed at the end of 1 line, at offset 1, since the end of the body ends its last line | [TRC-010](../reference/requirements.md#trace-and-reasoning), [RFC 6376 §3.4.4](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.4.4) |
+| CAN-133 | unit | With `relaxed`, the body `a b\tc  d\r\n` | it is canonicalized | 2 runs of WSP turned into one SP, at offset 3 and offset 5 on line 1. The single SP at offset 1 changes no byte, so it isn't counted | [TRC-010](../reference/requirements.md#trace-and-reasoning), [RFC 6376 §3.4.4](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.4.4) |
 
 ## DKIM simple header fields
 
