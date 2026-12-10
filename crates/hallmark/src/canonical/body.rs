@@ -75,6 +75,12 @@ impl Writer {
         !matches!(self.length, Some(length) if self.canonical >= length)
     }
 
+    /// How many octets wait before the CRLF at the end.
+    fn pending(&self) -> u64 {
+        let line_endings = u64::from(self.lf_next) + 2 * self.line_endings;
+        line_endings + u64::from(self.space) + u64::from(self.octet.is_some())
+    }
+
     /// Takes the next waiting octet.
     fn take(&mut self) -> Option<u8> {
         if self.lf_next {
@@ -172,7 +178,7 @@ impl BodyCanonicalizer {
         place_count: usize,
     ) -> Self {
         Self {
-            tracker: Some(Tracker::new(place_count)),
+            tracker: Some(Tracker::new(place_count, length)),
             ..Self::new(mode, length)
         }
     }
@@ -207,10 +213,15 @@ impl BodyCanonicalizer {
         }
         // RFC 6376 §3.4.3 and §3.4.4: an empty body gets a CRLF in `simple` only.
         self.writer.end = self.mode == BodyMode::Simple || self.content;
+        let end = match self.writer.end {
+            true => Some(self.writer.canonical + self.writer.pending()),
+            false => None,
+        };
+        let held = (self.held_line_endings, self.content);
         BodyTail {
             writer: self.writer,
             facts: match self.tracker {
-                Some(tracker) => Some(tracker.finish()),
+                Some(tracker) => Some(tracker.finish(held, end)),
                 None => None,
             },
         }
@@ -222,10 +233,12 @@ impl BodyCanonicalizer {
         if self.held_cr {
             self.held_cr = false;
             if octet == LF {
+                let held = self.held_line_endings;
+                let written = self.writer.canonical;
+                self.note(Note::LineEnding { held, written });
                 self.held_line_endings += 1;
                 // RFC 6376 §3.4.4: WSP at the end of a line is removed.
                 self.held_space = false;
-                self.note(Note::LineEnding);
                 return true;
             }
             // STR-011: a bare CR is an octet of the body.
@@ -256,7 +269,11 @@ impl BodyCanonicalizer {
     /// Writes a data octet after the held line endings and the held SP. Nothing waits when
     /// this runs, because `update` steps only then and a held CR means nothing waits.
     fn commit(&mut self, octet: u8) {
-        self.note(Note::Commit);
+        self.note(Note::Commit {
+            held: self.held_line_endings,
+            space: self.held_space,
+            written: self.writer.canonical,
+        });
         self.writer.line_endings = self.held_line_endings;
         self.held_line_endings = 0;
         self.writer.space = self.held_space;
@@ -278,7 +295,7 @@ impl BodyCanonicalizer {
 pub(crate) struct BodyTail {
     /// The output that waits for room.
     writer: Writer,
-    /// What canonicalization changed in the body, when the trace asked for it.
+    /// What canonicalization did to the body, when the trace asked for it.
     facts: Option<BodyFacts>,
 }
 
@@ -292,7 +309,7 @@ impl BodyTail {
         }
     }
 
-    /// What canonicalization changed in the body, when the canonicalizer kept places
+    /// What canonicalization did to the body, when the canonicalizer kept places
     /// (TRC-010).
     pub(crate) fn facts(&self) -> Option<&BodyFacts> {
         self.facts.as_ref()
