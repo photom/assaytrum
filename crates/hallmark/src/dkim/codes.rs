@@ -34,6 +34,17 @@ pub(crate) enum DkimCode {
     HeaderChanged,
     /// `dkim.caution.short_key`: the signature passed with an RSA key under 2048 bits.
     ShortKey,
+    /// `dkim.header_hash`: the header hash and its canonicalization.
+    HeaderHash,
+    /// `dkim.h_name`: what one name in `h=` selected.
+    HName,
+    /// `dkim.signature_field`: the signature field as hashed.
+    SignatureField,
+    /// `dkim.caution.own_field`: a name in `h=` selected the signature's own field.
+    OwnField,
+    /// `dkim.caution.from_not_oversigned`: `h=` names From only as many times as the message
+    /// has From fields.
+    FromNotOversigned,
 }
 
 impl Code for DkimCode {
@@ -50,6 +61,11 @@ impl Code for DkimCode {
             DkimCode::Verification => "dkim.verification",
             DkimCode::HeaderChanged => "dkim.header_changed",
             DkimCode::ShortKey => "dkim.caution.short_key",
+            DkimCode::HeaderHash => "dkim.header_hash",
+            DkimCode::HName => "dkim.h_name",
+            DkimCode::SignatureField => "dkim.signature_field",
+            DkimCode::OwnField => "dkim.caution.own_field",
+            DkimCode::FromNotOversigned => "dkim.caution.from_not_oversigned",
         }
     }
 }
