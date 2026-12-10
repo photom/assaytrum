@@ -2,7 +2,7 @@
 
 // The doc comments link to items of other modules.
 #[cfg(doc)]
-use crate::{Check, Request, Snapshot, drive};
+use crate::{Check, Request, Snapshot, drive_check};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 pub(crate) mod codes;
@@ -67,9 +67,9 @@ pub enum QuestionType {
 /// The answer to a DNS question, which the verifying caller builds (DNS-002).
 ///
 /// [`Check::answer`] checks it when the verifying caller hands it back (VAL-120
-/// to VAL-125). [`drive`] hands a resolver's answers to the check in the same
-/// way (VAL-804), and [`Snapshot::parse`] checks the answers that a snapshot
-/// holds (VAL-901 to VAL-908).
+/// to VAL-125). [`drive_check`] hands a resolver's answers to the check in the
+/// same way (VAL-804), and [`Snapshot::parse`] checks the answers that a
+/// snapshot holds (VAL-901 to VAL-908).
 ///
 /// The resolver needs to know no protocol rule: the check joins TXT strings
 /// itself (DNS-006), and a name in a record that doesn't parse gets the rule

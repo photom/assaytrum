@@ -113,7 +113,7 @@ flowchart TB
 | `authres` | Application | Authentication-Results | Yes | `AuthservId`, the generator, the parser, `AuthenticationResults` and `AuthResError` | AR-001 to AR-006, HDR-009 |
 | `canonicalizer` | Application | Message | Yes | `Canonicalizer`, `CanonicalizerMode`, `Rebuild`, `Progress`, `Finish` and `CanonicalizerError`, which join `canonical` with the recipe reading of `dkim2` | STR-012 |
 | `render` | Application | Trace | Yes | `Event::render_english`, which reads the English templates of every code owner ([ADR 0061](../../adr/0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md)) | TRC-011 |
-| `driver` | Adapters | Exchange | Yes | `Resolver`, `SuffixSource`, `Signer`, `NoSuffixSource`, `drive`, `drive_signing` and `DriveError` | CHK-005, DNS-003 |
+| `driver` | Adapters | Exchange | Yes | `Resolver`, `SuffixSource`, `Signer`, `NoSuffixSource`, `drive_check`, `drive_signing` and `DriveError` | CHK-005, DNS-003 |
 | `io` | Adapters | Check, Signing | Yes | `read_message`, `read_message_to_sign`, `write_trace` and `write_signing_trace` for a standard blocking reader and writer, and `StreamError` | STR-004 |
 | `snapshot` | Adapters | Exchange | Yes | `Snapshot`, `SnapshotResolver`, `PastedRecords`, `DocumentError`, extraction from a trace, demo cases | DNS-004, DNS-010, DEM-004 |
 | `keys` | Adapters | Exchange | Yes | `MemorySigner`, `RandomSource`, `RandomFailure`, `RsaPrimeWidth` and `KeyError`. The private key types inside the signer are crate-private | SGN-005, SEC-001 to SEC-003 |
