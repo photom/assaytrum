@@ -24,6 +24,10 @@ pub(crate) enum DkimCode {
     Timestamp,
     /// `dkim.key_record`: one key record at the selector.
     KeyRecord,
+    /// `dkim.key`: the key lookup of a signature.
+    Key,
+    /// `dkim.caution.several_key_records`: more than one record left at the selector.
+    SeveralKeyRecords,
 }
 
 impl Code for DkimCode {
@@ -35,6 +39,8 @@ impl Code for DkimCode {
             DkimCode::Expiration => "dkim.expiration",
             DkimCode::Timestamp => "dkim.timestamp",
             DkimCode::KeyRecord => "dkim.key_record",
+            DkimCode::Key => "dkim.key",
+            DkimCode::SeveralKeyRecords => "dkim.caution.several_key_records",
         }
     }
 }
@@ -48,8 +54,13 @@ const FROM_SENDER: Parties = Parties {
 
 /// Bytes that the sender controls, as a data value.
 pub(super) fn sender_data(bytes: &[u8]) -> Value {
-    Value::Data(Data {
+    Value::Data(sender(bytes))
+}
+
+/// Bytes that the sender controls, such as a name built from `d=` and `s=`.
+pub(super) fn sender(bytes: &[u8]) -> Data {
+    Data {
         bytes: bytes.to_vec(),
         from: FROM_SENDER,
-    })
+    }
 }
