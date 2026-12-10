@@ -276,8 +276,10 @@ mod tests {
         assert!(!key.verifies(&DIGEST, &signature[1..]));
     }
 
-    /// RFC 6376 §3.3.1, RFC 8463 Appendix A: an RSA key verifies the RSASSA-PKCS1-v1_5
-    /// signature of A.3 over the SHA-256 hash of its header hash input, and no other (KEY-048).
+    /// RFC 6376 §3.3.1, RFC 8463 Appendix A: `VerifyingKey::verifies` hands an RSA key to
+    /// RSASSA-PKCS1-v1_5, so the key verifies the signature of A.3 over the SHA-256 hash of its
+    /// header hash input, and not over another. The header hash tests check that signature
+    /// itself (KEY-048).
     #[test]
     fn key_048_an_rsa_key_verifies_the_signature_of_rfc_8463() {
         let der = base64::decode(rsa::tests::RFC_8463.as_bytes()).unwrap();
