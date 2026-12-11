@@ -80,6 +80,14 @@ pub(crate) struct PipelineEnd {
     room: [u8; ROOM],
 }
 
+impl FormId {
+    /// The form's place among the distinct forms, from 0, which a caller can use to keep one
+    /// state for each form, such as a hash.
+    pub(crate) fn place(self) -> usize {
+        self.0
+    }
+}
+
 impl Forms {
     /// No forms.
     pub(crate) fn new() -> Self {

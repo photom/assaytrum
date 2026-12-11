@@ -534,7 +534,7 @@ Key data that doesn't decode to its form also gives `syntax`, with no rule: the 
 | Field | Value |
 |---|---|
 | Kind | `fact` |
-| Position | Child 6 of `dkim.signature`, or child 3 of `dkim.sign.signature` |
+| Position | Child 6 of `dkim.signature`, when a key record passed its key checks, or child 3 of `dkim.sign.signature` |
 | Parameters | `canonicalization`: keyword, `simple` or `relaxed`; `hash`: hash, the SHA-256 hash of the header hash input |
 | Outcomes | none |
 | Cites | `RFC 6376 §3.7` |
@@ -570,7 +570,7 @@ Key data that doesn't decode to its form also gives `syntax`, with no rule: the 
 | Field | Value |
 |---|---|
 | Kind | `fact` |
-| Position | Child 7 of `dkim.signature` |
+| Position | Child 7 of `dkim.signature`, when a key record passed its key checks |
 | Parameters | `canonicalization`: keyword, `simple` or `relaxed`; `computed`: hash; `stated`: data, from the sender, `bh=` as written; `octets`: count, the canonical octets hashed; `l`: number, `l=` as written, when the field has one; `unsigned`: count, the canonical octets after the `l=` cut, when the field has `l=` |
 | Outcomes | `match`, `mismatch` |
 | Cites | `RFC 6376 §3.4.3`, `RFC 6376 §3.4.4`, `RFC 6376 §6.1.3` |

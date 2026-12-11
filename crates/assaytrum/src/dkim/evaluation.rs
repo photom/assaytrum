@@ -10,11 +10,21 @@
 
 use super::codes::DkimCode;
 use super::field::{Field, check_field};
-use super::result::{Properties, UNREAD, field_failed, over_limit, properties, record_signature};
+use super::key_lookup::{KeyLookup, look_up_key};
+use super::lookup_steps::record_key_lookup;
+use super::result::{
+    Properties, UNREAD, field_failed, key_failed, over_limit, properties, record_signature,
+};
 use super::steps::{Read, count, keyword, record_fields, record_tags, record_times, step};
 use super::time::check_times;
-use super::values::decode_values;
+use super::values::{Decimal, decode_values};
+use crate::canonical::body::BodyMode;
+use crate::canonical::pipeline::{BodyPipeline, Form, FormId, Forms, Output, PipelineEnd};
+use crate::crypto::{Digest, HashAlgorithm, HashState};
+use crate::dns::codes::Lookup;
 use crate::header::section::{HeaderLine, HeaderSection, LineKind};
+use crate::tags::canon::Algorithm;
+use crate::tags::number::Number;
 use crate::tags::{Grammar, TagList};
 use crate::trace::recorder::Recorder;
 use crate::{DkimFieldCheck, DkimResult, DkimResults, HeaderLimit, Limits, VerificationTime};
@@ -52,6 +62,46 @@ struct Pending {
     shown: Properties,
     /// Its key question, by its place in the questions of the evaluation.
     question: usize,
+    /// Its body form in the pipeline of the evaluation.
+    form: FormId,
+    /// Its key.
+    key: Key,
+}
+
+/// The key of a waiting signature.
+enum Key {
+    /// Its key question has no answer yet.
+    Asking,
+    /// The lookup found a record that passed its key checks.
+    Found(KeyLookup),
+}
+
+/// One key question (DNS-007).
+struct Question {
+    /// The key name, in lookup form.
+    name: String,
+    /// Whether its answer came.
+    answered: bool,
+}
+
+/// The body, which hashes as it arrives, once for each form the waiting signatures need
+/// (STR-010).
+enum Body {
+    /// Chunks pass through the pipeline, and each form's output goes to its hash.
+    Reading {
+        pipeline: BodyPipeline,
+        /// One SHA-256 state for each form, by its place.
+        hashes: Vec<HashState>,
+    },
+    /// The body ended.
+    Ended {
+        /// The end of the pipeline, with the places and canonical length of each form.
+        end: PipelineEnd,
+        /// The digest of each form, by its place.
+        digests: Vec<Digest>,
+    },
+    /// Only while the body moves from reading to ended.
+    Moving,
 }
 
 /// Where one signature stands.
@@ -66,10 +116,12 @@ enum Signature {
 pub(crate) struct Evaluation {
     /// Each DKIM-Signature field, in header order.
     signatures: Vec<Signature>,
-    /// The distinct key names, in lookup form, in the order the signatures first need them.
-    questions: Vec<String>,
+    /// The distinct key names, in the order the signatures first need them.
+    questions: Vec<Question>,
     /// The header limit that stopped DKIM before any signature (SAF-002).
     stopped: Option<HeaderLimit>,
+    /// The body.
+    body: Body,
 }
 
 impl Evaluation {
@@ -83,10 +135,13 @@ impl Evaluation {
         (limits, time, time_checks): (&Limits, VerificationTime, bool),
         recorder: &mut Recorder,
     ) -> Evaluation {
-        let mut evaluation = Evaluation {
-            signatures: Vec::new(),
-            questions: Vec::new(),
-            stopped: header_limit,
+        let mut signatures = Vec::new();
+        let mut questions = Vec::new();
+        let mut forms = Forms::new();
+        // The body steps need the places only when the trace records (TRC-010).
+        let place_count = match recorder.records() {
+            true => usize::try_from(limits.trace_place_count).ok(),
+            false => None,
         };
         if let Some(limit) = header_limit {
             let params = [("limit", keyword(limit.name()))];
@@ -99,7 +154,12 @@ impl Evaluation {
                 true,
             );
             recorder.record(&verify);
-            return evaluation;
+            return Evaluation {
+                signatures,
+                questions,
+                stopped: header_limit,
+                body: reading(&forms, place_count),
+            };
         }
         let mut fields = 0;
         for (index, line) in section.lines.iter().enumerate() {
@@ -113,11 +173,13 @@ impl Evaluation {
                 record_signature(recorder, &result);
                 Signature::Done(Box::new(result))
             } else {
-                evaluation.read((value, index), position, (time, time_checks), recorder)
+                let time = (time, time_checks);
+                let open = (&mut questions, &mut forms, &mut *recorder);
+                Evaluation::read((value, index), position, time, open)
             };
-            evaluation.signatures.push(signature);
+            signatures.push(signature);
         }
-        let params = [("signatures", count(evaluation.signatures.len()))];
+        let params = [("signatures", count(signatures.len()))];
         let verify = step(
             &[SLOT],
             &DkimCode::Verify,
@@ -127,12 +189,94 @@ impl Evaluation {
             true,
         );
         recorder.record(&verify);
-        evaluation
+        Evaluation {
+            signatures,
+            questions,
+            stopped: None,
+            body: reading(&forms, place_count),
+        }
     }
 
-    /// The key names that the signatures ask about, each once, in lookup form (DNS-007).
-    pub(crate) fn questions(&self) -> &[String] {
-        &self.questions
+    /// The key names, in lookup form, that the signatures ask about and that have no answer
+    /// yet, each once (DNS-007).
+    pub(crate) fn questions(&self) -> Vec<&str> {
+        let mut open = Vec::new();
+        for question in &self.questions {
+            if !question.answered {
+                open.push(question.name.as_str());
+            }
+        }
+        open
+    }
+
+    /// Takes `lookup`, the answer to the key question `name`, under `limits` (DNS-007). Each
+    /// signature that asks about it gets its key lookup and the steps of `dkim.key`. One with
+    /// no key gets its result and no hash step (RFC 6376 §6.1.2); one with a key waits for the
+    /// body. An answer to a name that wasn't asked, or that has its answer, changes nothing.
+    pub(crate) fn answer(
+        &mut self,
+        name: &str,
+        lookup: &Lookup<'_>,
+        limits: &Limits,
+        recorder: &mut Recorder,
+    ) {
+        let Some(place) = self.open_question(name) else {
+            return;
+        };
+        for signature in &mut self.signatures {
+            let Signature::Waiting(pending) = signature else {
+                continue;
+            };
+            if pending.question != place {
+                continue;
+            }
+            let found = look_up_key(lookup, &pending.field, limits);
+            record_key_lookup(
+                recorder,
+                &pending.position,
+                (&pending.field, lookup),
+                &found,
+            );
+            match key_failed(&pending.shown, &pending.position, &found) {
+                Some(result) => {
+                    record_signature(recorder, &result);
+                    *signature = Signature::Done(Box::new(result));
+                }
+                None => pending.key = Key::Found(found),
+            }
+        }
+    }
+
+    /// Takes the next chunk of the body.
+    pub(crate) fn body(&mut self, chunk: &[u8]) {
+        let Body::Reading { pipeline, hashes } = &mut self.body else {
+            return;
+        };
+        let mut pass = pipeline.pass(chunk);
+        while let Some(output) = pass.output() {
+            hash(hashes, &output);
+        }
+    }
+
+    /// Ends the body: each form's hash takes what the pipeline held back, and finishes.
+    pub(crate) fn end_body(&mut self) {
+        self.body = match core::mem::replace(&mut self.body, Body::Moving) {
+            Body::Reading {
+                pipeline,
+                mut hashes,
+            } => {
+                let mut end = pipeline.finish();
+                while let Some(output) = end.drain() {
+                    hash(&mut hashes, &output);
+                }
+                let mut digests = Vec::with_capacity(hashes.len());
+                for state in hashes {
+                    digests.push(state.finish());
+                }
+                Body::Ended { end, digests }
+            }
+            other => other,
+        };
     }
 
     /// The results, once no signature waits.
@@ -153,13 +297,12 @@ impl Evaluation {
     /// Reads the field at `position`, on the line at `index`, whose value `text` starts at
     /// `base` in the raw field. It records the steps up to the key question, and gives where the
     /// signature stands. The time checks run at `time`, when `time_checks` is on (TIM-002,
-    /// TIM-005).
+    /// TIM-005). A signature that waits gets its place among `questions` and `forms`.
     fn read(
-        &mut self,
         ((text, base), index): ((&[u8], usize), usize),
         position: Vec<u64>,
         (time, time_checks): (VerificationTime, bool),
-        recorder: &mut Recorder,
+        (questions, forms, recorder): (&mut Vec<Question>, &mut Forms, &mut Recorder),
     ) -> Signature {
         let list = match TagList::parse(text, GRAMMAR) {
             Ok(list) => list,
@@ -195,7 +338,8 @@ impl Evaluation {
         if let Some(check) = times.failure() {
             return failed(recorder, (shown, &position), check);
         }
-        let question = self.question(&field.key_name);
+        let question = Evaluation::question(questions, &field.key_name);
+        let form = forms.add(form(&field));
         Signature::Waiting(Box::new(Pending {
             position,
             line: index,
@@ -203,19 +347,76 @@ impl Evaluation {
             field,
             shown,
             question,
+            form,
+            key: Key::Asking,
         }))
     }
 
-    /// The place of the key question for `key_name`, which it adds the first time (DNS-007).
-    fn question(&mut self, key_name: &str) -> usize {
-        for (place, asked) in self.questions.iter().enumerate() {
-            if asked == key_name {
+    /// The place among `questions` of the key question for `key_name`, which it adds the first
+    /// time (DNS-007). Key names compare without regard to ASCII case (ADS-003, RFC 4343).
+    fn question(questions: &mut Vec<Question>, key_name: &str) -> usize {
+        for (place, asked) in questions.iter().enumerate() {
+            if asked.name.eq_ignore_ascii_case(key_name) {
                 return place;
             }
         }
-        self.questions.push(key_name.to_owned());
-        self.questions.len() - 1
+        questions.push(Question {
+            name: key_name.to_owned(),
+            answered: false,
+        });
+        questions.len() - 1
     }
+
+    /// The place of the key question `name` while it has no answer, which it marks answered.
+    /// Names compare without regard to ASCII case (ADS-003, RFC 4343).
+    fn open_question(&mut self, name: &str) -> Option<usize> {
+        for (place, question) in self.questions.iter_mut().enumerate() {
+            if !question.answered && question.name.eq_ignore_ascii_case(name) {
+                question.answered = true;
+                return Some(place);
+            }
+        }
+        None
+    }
+}
+
+/// A body that starts reading through a pipeline of `forms`, which keeps `place_count` places
+/// when given, with a SHA-256 state for each form (RFC 6376 §3.7).
+fn reading(forms: &Forms, place_count: Option<usize>) -> Body {
+    let pipeline = match place_count {
+        Some(count) => BodyPipeline::with_place_count(forms, count),
+        None => BodyPipeline::new(forms),
+    };
+    let mut hashes = Vec::with_capacity(forms.len());
+    for _ in 0..forms.len() {
+        hashes.push(HashState::new(HashAlgorithm::Sha256));
+    }
+    Body::Reading { pipeline, hashes }
+}
+
+/// Adds `output` to the hash of its form.
+fn hash(hashes: &mut [HashState], output: &Output<'_>) {
+    if let Some(state) = hashes.get_mut(output.form.place()) {
+        state.update(output.bytes);
+    }
+}
+
+/// The body form of `field`: its body canonicalization, and the canonical octets that `l=`
+/// covers, every octet when it has none or one too large for 64 bits, which exceeds any body
+/// (RFC 6376 §3.4, §3.5).
+fn form(field: &Field) -> Form {
+    let mode = match field.canonicalization.body {
+        Algorithm::Simple => BodyMode::Simple,
+        Algorithm::Relaxed => BodyMode::Relaxed,
+    };
+    let length = match &field.length {
+        Some(Decimal {
+            value: Number::Finite(octets),
+            ..
+        }) => Some(*octets),
+        Some(_) | None => None,
+    };
+    Form { mode, length }
 }
 
 /// The value of the field on `line` of `input`, and where it starts in the raw field, when the
@@ -246,13 +447,16 @@ fn failed(
 
 #[cfg(test)]
 mod tests {
-    use super::{Evaluation, Signature};
-    use crate::dkim::lookup_steps::tests::{Events, at, holds};
+    use super::{Body, Evaluation, Key, Signature};
+    use crate::crypto::{HashAlgorithm, HashState};
+    use crate::dkim::key_lookup::LookupOutcome;
+    use crate::dkim::lookup_steps::tests::{Events, at, holds, records, rsa_record};
+    use crate::dns::codes::Lookup;
     use crate::header::section::split;
     use crate::trace::recorder::Recorder;
     use crate::trace::{event_position, split_records};
     use crate::{
-        DkimFieldCheck, DkimOutcome, DkimReason, HeaderLimit, Level, Limits, Position,
+        Answer, DkimFieldCheck, DkimOutcome, DkimReason, HeaderLimit, Level, Limits, Position,
         VerificationTime,
     };
 
@@ -273,12 +477,12 @@ mod tests {
     }
 
     /// Starts the evaluation of `text` at `level` under `limits`, with time checks on and the
-    /// header limit `stopped`, and gives it with the events it recorded.
-    fn start(
+    /// header limit `stopped`, and gives it with the recorder that holds its steps.
+    fn begin(
         text: &str,
         (level, limits): (Level, &Limits),
         stopped: Option<HeaderLimit>,
-    ) -> (Evaluation, Events) {
+    ) -> (Evaluation, Recorder) {
         let section = split(text.as_bytes());
         let time = VerificationTime::from_unix_seconds(NOW).unwrap();
         let mut recorder = Recorder::new(level, None, 1 << 20);
@@ -288,6 +492,11 @@ mod tests {
             (limits, time, true),
             &mut recorder,
         );
+        (evaluation, recorder)
+    }
+
+    /// The events that `recorder` holds, once it finishes.
+    fn events(mut recorder: Recorder) -> Events {
         recorder.finish();
         let mut buffer = vec![0_u8; 1 << 16];
         let length = recorder.read(&mut buffer);
@@ -296,7 +505,17 @@ mod tests {
             let position = event_position(event, offset, 16).unwrap().path;
             events.push((position, String::from_utf8(event.to_vec()).unwrap()));
         }
-        (evaluation, events)
+        events
+    }
+
+    /// Starts the evaluation of `text` as [`begin`] does, and gives it with its events.
+    fn start(
+        text: &str,
+        (level, limits): (Level, &Limits),
+        stopped: Option<HeaderLimit>,
+    ) -> (Evaluation, Events) {
+        let (evaluation, recorder) = begin(text, (level, limits), stopped);
+        (evaluation, events(recorder))
     }
 
     /// Starts the evaluation of `tags` at the full level with the default limits.
@@ -401,19 +620,20 @@ mod tests {
         assert_eq!(results.stopped, stopped);
     }
 
-    /// DNS-007: two signatures with the same `s=` and `d=` share one key question, and another
-    /// selector asks its own; field names compare without regard to case (the evaluation part of
-    /// RUN-009).
+    /// DNS-007, ADS-003: two signatures with the same `s=` and `d=` share one key question, also
+    /// when the case of `s=` differs, and another selector asks its own; field names compare
+    /// without regard to case (the evaluation part of RUN-009).
     #[test]
     fn run_009_signatures_share_a_key_question() {
         let again = RSA.replace("h=from", "h=from:to");
         let other = RSA.replace("s=sel", "s=other");
-        let mut text = header(&[RSA, &again]);
+        let upper = RSA.replace("s=sel", "s=SEL");
+        let mut text = header(&[RSA, &again, &upper]);
         // The empty line that ends the header section goes after the third field.
         text.truncate(text.len() - 2);
         text.push_str(&format!("dkim-signature: {other}\r\n\r\n"));
         let (evaluation, events) = start(&text, (Level::Full, &Limits::default()), None);
-        holds(&events, &[3], &[r#""params":{"signatures":3}"#]);
+        holds(&events, &[3], &[r#""params":{"signatures":4}"#]);
         let names = ["sel._domainkey.void.test", "other._domainkey.void.test"];
         assert_eq!(evaluation.questions(), names);
         let mut places = Vec::new();
@@ -422,7 +642,7 @@ mod tests {
                 places.push(pending.question);
             }
         }
-        assert_eq!(places, [0, 0, 1]);
+        assert_eq!(places, [0, 0, 0, 1]);
     }
 
     /// RFC 6532 §3, RFC 8616 §5: a field that holds UTF-8 is read with the grammar of
@@ -449,5 +669,122 @@ mod tests {
         for left in [&[3_u64, 1][..], &[3, 1, 1], &[3, 1, 2]] {
             assert!(at(&events, left).is_none(), "{left:?}: {events:?}");
         }
+    }
+
+    /// Answers the key question `name` of `evaluation` with `answer`, under the default limits.
+    fn answer(
+        evaluation: &mut Evaluation,
+        (name, answer): (&str, &Answer),
+        recorder: &mut Recorder,
+    ) {
+        let lookup = Lookup::Answer(answer);
+        evaluation.answer(name, &lookup, &Limits::default(), recorder);
+    }
+
+    /// TRC-008, RFC 6376 §6.1.2: a signature whose key lookup gives no key gets `dkim.key` and
+    /// its result, PERMFAIL with no record and TEMPFAIL when the question failed, and no hash
+    /// step (STEP-116).
+    #[test]
+    fn step_116_a_signature_that_stops_at_its_key() {
+        let missing = Answer::NameNotFound;
+        let failed = Answer::TemporaryFailure(Some(b"timeout".to_vec()));
+        let cases = [
+            (&missing, "no_key", "permfail"),
+            (&failed, "tempfail", "tempfail"),
+        ];
+        for (given, key, outcome) in cases {
+            let text = header(&[RSA]);
+            let (mut evaluation, mut recorder) =
+                begin(&text, (Level::Full, &Limits::default()), None);
+            answer(
+                &mut evaluation,
+                ("sel._domainkey.void.test", given),
+                &mut recorder,
+            );
+            let events = events(recorder);
+            let key = format!(r#""code":"dkim.key","outcome":"{key}""#);
+            holds(&events, &[3, 1, 5], &[&key]);
+            holds(&events, &[3, 1, 5, 1], &[r#""code":"dns.txt""#]);
+            let signature = format!(r#""code":"dkim.signature","outcome":"{outcome}""#);
+            holds(&events, &[3, 1], &[&signature]);
+            for left in [[3_u64, 1, 6], [3, 1, 7], [3, 1, 8]] {
+                assert!(at(&events, &left).is_none(), "{left:?}: {events:?}");
+            }
+            assert!(evaluation.questions().is_empty());
+            assert!(evaluation.results().is_some());
+        }
+    }
+
+    /// DNS-007: one answer serves every signature that asks about its key name, and a key that
+    /// passes its key checks leaves them waiting for the body; the question is no longer open,
+    /// and an answer to a name never asked changes nothing (the evaluation part of RUN-009).
+    #[test]
+    fn run_009_one_answer_for_two_signatures() {
+        let again = RSA.replace("h=from", "h=from:to");
+        let other = RSA.replace("s=sel", "s=other");
+        let text = header(&[RSA, &again, &other]);
+        let (mut evaluation, mut recorder) = begin(&text, (Level::Full, &Limits::default()), None);
+        let key = records(&[&rsa_record(0xc0)]);
+        // DNS names compare without regard to case, so an answer under any case reaches the
+        // question.
+        let name = "SEL._domainkey.Void.TEST";
+        answer(&mut evaluation, (name, &key), &mut recorder);
+        answer(&mut evaluation, ("never.asked.test", &key), &mut recorder);
+        let events = events(recorder);
+        for signature in [1_u64, 2] {
+            let found = r#""code":"dkim.key","outcome":"found""#;
+            holds(&events, &[3, signature, 5], &[found]);
+        }
+        assert!(at(&events, &[3, 3, 5]).is_none(), "{events:?}");
+        assert_eq!(evaluation.questions(), ["other._domainkey.void.test"]);
+        let mut found = 0;
+        for signature in &evaluation.signatures {
+            if let Signature::Waiting(pending) = signature
+                && let Key::Found(lookup) = &pending.key
+            {
+                assert_eq!(lookup.outcome(), LookupOutcome::Found);
+                found += 1;
+            }
+        }
+        assert_eq!(found, 2);
+        assert_eq!(evaluation.results(), None);
+    }
+
+    /// STR-010, RFC 6376 §3.4.5: the body passes once through one canonicalizer for each form
+    /// that the waiting signatures need, and each form gets the SHA-256 of its canonical body
+    /// (VER-024).
+    #[test]
+    fn ver_024_one_body_hash_for_each_form() {
+        let relaxed = format!("{RSA}; c=relaxed/relaxed");
+        let simple = format!("{RSA}; c=simple/simple");
+        let again = relaxed.replace("h=from", "h=from:to");
+        let (mut evaluation, _) = start(
+            &header(&[&relaxed, &again, &simple]),
+            (Level::Full, &Limits::default()),
+            None,
+        );
+        let body = b" C \r\nD \t E\r\n\r\n\r\n";
+        for chunk in body.chunks(1) {
+            evaluation.body(chunk);
+        }
+        evaluation.end_body();
+        let Body::Ended { end, digests } = &evaluation.body else {
+            panic!("the body hasn't ended");
+        };
+        // Each signature reads the canonical length of its own form.
+        let mut lengths = Vec::new();
+        for signature in &evaluation.signatures {
+            if let Signature::Waiting(pending) = signature {
+                lengths.push(end.canonical_len(pending.form));
+            }
+        }
+        assert_eq!(lengths, [Some(9), Some(9), Some(12)]);
+        let mut expected = Vec::new();
+        for canonical in [&b" C\r\nD E\r\n"[..], b" C \r\nD \t E\r\n"] {
+            let mut state = HashState::new(HashAlgorithm::Sha256);
+            state.update(canonical);
+            expected.push(state.finish());
+        }
+        assert_eq!(digests, &expected);
     }
 }
