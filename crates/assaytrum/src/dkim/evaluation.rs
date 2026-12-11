@@ -980,12 +980,21 @@ mod tests {
     const RFC_8463_BODY: &str =
         "Hi.\r\n\r\nWe lost the game.  Are you hungry yet?\r\n\r\nJoe.\r\n\r\n";
 
-    /// Verifies the message of RFC 8463 Appendix A.3, whose header section is `header`, with
-    /// `body` and the key records of A.2, answered before the body when `answers_first`, and
-    /// gives the evaluation with its events in order of position.
+    /// Verifies the message of RFC 8463 Appendix A.3 at the full level, as [`rfc_8463_at`] does.
     fn rfc_8463(header: &str, body: &str, answers_first: bool) -> (Evaluation, Events) {
+        rfc_8463_at(Level::Full, (header, body), answers_first)
+    }
+
+    /// Verifies the message of RFC 8463 Appendix A.3 at `level`, whose header section is
+    /// `header`, with `body` and the key records of A.2, answered before the body when
+    /// `answers_first`, and gives the evaluation with its events in the order they came.
+    fn rfc_8463_at(
+        level: Level,
+        (header, body): (&str, &str),
+        answers_first: bool,
+    ) -> (Evaluation, Events) {
         let text = format!("{header}\r\n");
-        let (mut evaluation, mut recorder) = begin(&text, (Level::Full, &Limits::default()), None);
+        let (mut evaluation, mut recorder) = begin(&text, (level, &Limits::default()), None);
         if answers_first {
             rfc_8463_keys(&mut evaluation, &mut recorder);
         }
@@ -996,9 +1005,7 @@ mod tests {
         if !answers_first {
             rfc_8463_keys(&mut evaluation, &mut recorder);
         }
-        let mut events = events(recorder);
-        events.sort();
-        (evaluation, events)
+        (evaluation, events(recorder))
     }
 
     /// Answers the two key questions of RFC 8463 Appendix A.3 with the records of A.2.
@@ -1016,8 +1023,11 @@ mod tests {
     /// caution (VER-025).
     #[test]
     fn ver_025_the_signatures_of_rfc_8463_pass() {
-        let (evaluation, first) = rfc_8463(RFC_8463, RFC_8463_BODY, true);
-        let (_, second) = rfc_8463(RFC_8463, RFC_8463_BODY, false);
+        let (evaluation, mut first) = rfc_8463(RFC_8463, RFC_8463_BODY, true);
+        let (_, mut second) = rfc_8463(RFC_8463, RFC_8463_BODY, false);
+        // At the full level, events come in the order of the answers and the body.
+        first.sort();
+        second.sort();
         assert_eq!(first, second);
         for signature in [1_u64, 2] {
             let success = r#""code":"dkim.signature","outcome":"success""#;
@@ -1123,5 +1133,91 @@ mod tests {
         let verification =
             r#""code":"dkim.verification","outcome":"failed","params":{"key":[3,1,5,2]}"#;
         holds(&events, &[3, 1, 8], &[verification]);
+    }
+
+    /// The positions of `events`, in their order.
+    fn positions(events: &Events) -> Vec<Vec<u64>> {
+        let mut list = Vec::new();
+        for (position, _) in events {
+            list.push(position.clone());
+        }
+        list
+    }
+
+    /// TRC-004, RFC 6376 §6.1.3: at the summary level, a signature whose body hash didn't match
+    /// keeps the top step, its signature step and its body hash step, and leaves out the key
+    /// lookup and the header hash, which the full level holds (STEP-001 and STEP-002).
+    #[test]
+    fn step_001_002_the_summary_of_a_body_hash_mismatch() {
+        let body = RFC_8463_BODY.replace("Joe.", "Jim.");
+        // The message of RFC 8463 Appendix A.3 with its Ed25519 signature alone.
+        let (ed25519, rest) = RFC_8463
+            .split_once("DKIM-Signature: v=1; a=rsa-sha256")
+            .unwrap();
+        let (_, fields) = rest.split_once("From: ").unwrap();
+        let only = format!("{ed25519}From: {fields}");
+        let (_, summary) = rfc_8463_at(Level::Summary, (&only, &body), true);
+        // The root event comes first in every trace.
+        let kept = [vec![], vec![3], vec![3, 1], vec![3, 1, 7]];
+        assert_eq!(positions(&summary), kept, "{summary:?}");
+        holds(
+            &summary,
+            &[3, 1],
+            &[r#""code":"dkim.signature","outcome":"permfail""#],
+        );
+        holds(
+            &summary,
+            &[3, 1, 7],
+            &[r#""code":"dkim.body_hash","outcome":"mismatch""#],
+        );
+        let (_, full) = rfc_8463_at(Level::Full, (&only, &body), true);
+        let steps = [
+            (&[3_u64, 1, 5][..], "dkim.key"),
+            (&[3, 1, 5, 1], "dns.txt"),
+            (&[3, 1, 6], "dkim.header_hash"),
+            (&[3, 1, 7], "dkim.body_hash"),
+        ];
+        for (step, code) in steps {
+            holds(&full, step, &[&format!(r#""code":"{code}""#)]);
+        }
+    }
+
+    /// TRC-004, DKV-010, RFC 6376 §6.1.3: the summary of a message whose signatures pass keeps
+    /// each signature step and its signature check, and the caution of the 1,024-bit RSA key, in
+    /// position order (STEP-117).
+    #[test]
+    fn step_117_the_summary_of_two_passes() {
+        let (_, summary) = rfc_8463_at(Level::Summary, (RFC_8463, RFC_8463_BODY), true);
+        let kept = [
+            vec![],
+            vec![3],
+            vec![3, 1],
+            vec![3, 1, 8],
+            vec![3, 2],
+            vec![3, 2, 8],
+            vec![3, 2, 8, 4],
+        ];
+        assert_eq!(positions(&summary), kept, "{summary:?}");
+    }
+
+    /// TRC-004, REC-050, RFC 6376 §6.1.2: the summary of a signature whose key name doesn't exist
+    /// keeps the key lookup and the DNS answer that decided it (STEP-118).
+    #[test]
+    fn step_118_the_summary_of_a_missing_key() {
+        let text = header(&[RSA]);
+        let (mut evaluation, mut recorder) =
+            begin(&text, (Level::Summary, &Limits::default()), None);
+        let name = "sel._domainkey.void.test";
+        answer(
+            &mut evaluation,
+            (name, &Answer::NameNotFound),
+            &mut recorder,
+        );
+        evaluation.end_body(&mut recorder);
+        let summary = events(recorder);
+        let kept = [vec![], vec![3], vec![3, 1], vec![3, 1, 5], vec![3, 1, 5, 1]];
+        assert_eq!(positions(&summary), kept, "{summary:?}");
+        holds(&summary, &[3, 1, 5], &[r#""outcome":"no_key""#]);
+        holds(&summary, &[3, 1, 5, 1], &[r#""outcome":"nxdomain""#]);
     }
 }
