@@ -5,8 +5,8 @@
 //! an answer (PAR-005). Within one call, the limit of 10 terms that cause
 //! lookups bounds how deep the frames that need no answer can go (§4.6.4).
 
-use super::terms::{Terms, outcome_of, range, record_term};
-use super::{Evaluation, State, outcome_keyword, step};
+use super::terms::{INNER_CHECK_HOST, Terms, outcome_of, range, record_term};
+use super::{Evaluation, State, outcome_keyword, step, wide};
 use crate::dns::codes::dns_data;
 use crate::spf::codes::SpfCode;
 use crate::spf::{SpfOutcome, SpfReason};
@@ -56,6 +56,40 @@ pub(super) enum Waits {
     Redirect { text: Vec<u8> },
 }
 
+// The children of `spf.check_host`, which `record_check_host` records for every frame and
+// `Subject::finish` for the outermost.
+
+/// `spf.domain_invalid`, child 1 of `spf.check_host` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-spf-tree)).
+pub(super) const DOMAIN_INVALID: u64 = 1;
+
+/// `dns.txt`, the record lookup, child 2 of `spf.check_host` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-spf-tree)).
+pub(super) const RECORD_LOOKUP: u64 = 2;
+
+/// `spf.records`, child 3 of `spf.check_host` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-spf-tree)).
+pub(super) const RECORDS: u64 = 3;
+
+/// `spf.parse`, child 4 of `spf.check_host` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-spf-tree)).
+pub(super) const PARSE: u64 = 4;
+
+/// The base of `spf.term`, child 4 + i of `spf.check_host` for the i-th term of the record,
+/// counted from 1 ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-spf-tree)).
+const TERM_BASE: u64 = 4;
+
+/// The base of `spf.default`, child 5 + n of `spf.check_host`, where the record has n terms
+/// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-spf-tree)).
+pub(super) const DEFAULT_BASE: u64 = 5;
+
+/// The base of `spf.explanation`, child 6 + n of `spf.check_host`, where the record has n terms
+/// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-spf-tree)).
+pub(super) const EXPLANATION_BASE: u64 = 6;
+
+/// The child of `spf.check_host` that holds the `spf.term` of the term at `index`, counted from
+/// 0 among the terms of the record: 4 + i, with i = index + 1.
+pub(super) fn term_child(index: usize) -> u64 {
+    let i = wide(index) + 1;
+    TERM_BASE + i
+}
+
 impl Evaluation {
     /// Starts the inner `check_host()` of the `include` at `directive`, for
     /// the target `name` in lookup form, and suspends the outer one (RFC 7208
@@ -96,7 +130,7 @@ impl Evaluation {
             Err(_) => domain,
         };
         let inner = Frame {
-            base: [position, &[2]].concat(),
+            base: [position, &[INNER_CHECK_HOST]].concat(),
             domain,
             exp: None,
         };
@@ -121,7 +155,7 @@ impl Evaluation {
     fn domain_invalid(&mut self, rule: &'static str, recorder: &mut Recorder) {
         if recorder.records() {
             let params = [("rule", Value::Keyword(rule.to_owned()))];
-            let position = self.frame.at(&[1]);
+            let position = self.frame.at(&[DOMAIN_INVALID]);
             let cite = ["RFC 7208 §4.3"];
             let invalid = step(&position, &SpfCode::DomainInvalid, "none", &params, &cite);
             recorder.record(&Step {

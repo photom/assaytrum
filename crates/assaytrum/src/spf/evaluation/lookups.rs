@@ -5,10 +5,13 @@
 //! frames `frames` runs. A target that holds `%{p}` waits for the lookups
 //! that `validation` runs before it expands.
 
-use super::frames::Waits;
-use super::terms::{Terms, in_ip4, in_ip6, outcome_of, range, record_term};
+use super::frames::{Waits, term_child};
+use super::terms::{
+    TERM_LIMIT, TERM_LOOKUP, TERM_TARGET, Terms, VOID_LIMIT, in_ip4, in_ip6, outcome_of, range,
+    record_term,
+};
 use super::validation::Resume;
-use super::{Evaluation, State, step, wide};
+use super::{Evaluation, State, step};
 use crate::dns::codes::{Lookup, record_lookup};
 use crate::dns::{Answer, QuestionType, Record};
 use crate::spf::codes::SpfCode;
@@ -91,6 +94,11 @@ pub(super) enum Target {
     Broken,
 }
 
+/// The first lookup that `%{p}` in a target makes, `dns.ptr`, child 1 of `spf.target`, and the base
+/// of the address lookups of its names, at this child + j for the j-th name, counted from 1 in the
+/// order of the answer ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-spf-tree)).
+pub(super) const FIRST_P_LOOKUP: u64 = 1;
+
 impl Evaluation {
     /// Starts the directive at `index`, which asks DNS questions: counts it
     /// toward the limit of 10 (RFC 7208 §4.6.4), then expands its target and
@@ -111,7 +119,7 @@ impl Evaluation {
         };
         self.counters.lookups += 1;
         if self.counters.lookups > LOOKUP_LIMIT {
-            let child = [position, &[1]].concat();
+            let child = [position, &[TERM_LIMIT]].concat();
             self.record_limit(&child, position, recorder);
             let text = range(&terms.text, &found.term);
             let counters = self.counters;
@@ -167,7 +175,7 @@ impl Evaluation {
             None => Vec::new(),
         };
         let text = range(&terms.text, &found.term);
-        let child = [position, &[1]].concat();
+        let child = [position, &[TERM_TARGET]].concat();
         let record_type = question_type(test, self.subject.client);
         let default = written.is_none();
         match (
@@ -230,11 +238,11 @@ impl Evaluation {
             self.state = State::Terms(terms);
             return;
         };
-        let position = self.frame.at(&[5 + wide(index)]);
+        let position = self.frame.at(&[term_child(index)]);
         self.counters.lookups += 1;
         if self.counters.lookups > LOOKUP_LIMIT {
             let text = range(&terms.text, &span);
-            let child = [position.as_slice(), &[1]].concat();
+            let child = [position.as_slice(), &[TERM_LIMIT]].concat();
             self.record_limit(&child, &position, recorder);
             self.record_redirect(&position, text, "permerror", recorder);
             let term = Position { path: position };
@@ -262,11 +270,11 @@ impl Evaluation {
             self.state = State::Terms(terms);
             return;
         };
-        let position = self.frame.at(&[5 + wide(index)]);
+        let position = self.frame.at(&[term_child(index)]);
         let text = range(&terms.text, &span).to_vec();
         let spec = range(&terms.text, &value);
         let letters = macro_letters(spec);
-        let child = [position.as_slice(), &[1]].concat();
+        let child = [position.as_slice(), &[TERM_TARGET]].concat();
         let target = self.target(spec, false, &letters, &child, validated, recorder);
         let (target, domain) = match target {
             Target::Valid(name, asked) => (Ok(name), asked),
@@ -442,7 +450,7 @@ impl Evaluation {
             return self.run_terms(terms, recorder);
         };
         let position = pending.position.as_slice();
-        let child = [position, &[2]].concat();
+        let child = [position, &[TERM_LOOKUP]].concat();
         let term = Position {
             path: position.to_vec(),
         };
@@ -530,7 +538,7 @@ impl Evaluation {
             ("count", Value::Count(self.counters.void_lookups)),
             ("limit", Value::Count(limit)),
         ];
-        let last = [term, &[3]].concat();
+        let last = [term, &[VOID_LIMIT]].concat();
         let limit = step(
             &last,
             &SpfCode::LimitVoidLookups,
