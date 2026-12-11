@@ -229,7 +229,6 @@ pub use check::{
     Envelope, EnvelopeField, ExpectedInput, Kind, Request, SpfSource, TraceRead, Waiting,
 };
 pub use dkim::{DkimFieldCheck, DkimKeyCheck};
-#[cfg(doc)]
 pub use dkim::{DkimKeyRecord, DkimOutcome, DkimReason, DkimResult, DkimResults};
 pub use dmarc::{
     Alignment, AlignmentMode, AlignmentStatus, DmarcOutcome, DmarcReason, DmarcResult, FromThreat,

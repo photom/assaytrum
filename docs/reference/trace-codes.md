@@ -425,7 +425,7 @@ flowchart TD
 |---|---|
 | Kind | `fact` |
 | Position | Child k of `dkim.verify`, for the k-th DKIM-Signature field |
-| Parameters | `domain`: data, from the sender, `d=` when the field gives a valid one; `selector`: data, from the sender, `s=`; `algorithm`: data, from the sender, `a=` as written; `limit`: keyword, `dkim_signature_count`, when the field comes after the limit and isn't checked |
+| Parameters | `domain`: data, from the sender, `d=` as written, when its value keeps its rule; `selector`: data, from the sender, `s=`; `algorithm`: data, from the sender, `a=` as written; `limit`: keyword, `dkim_signature_count`, when the field comes after the limit and isn't checked |
 | Outcomes | `success`, `permfail`, `tempfail` |
 | Cites | `RFC 6376 §6.1` |
 | English | "The signature by {domain} with the selector {selector}: {outcome}." |

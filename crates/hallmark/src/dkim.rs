@@ -11,21 +11,21 @@ pub(crate) mod key_check;
 pub(crate) mod key_lookup;
 pub(crate) mod key_steps;
 pub(crate) mod lookup_steps;
+pub(crate) mod result;
 pub(crate) mod steps;
 pub(crate) mod time;
 pub(crate) mod values;
 pub(crate) mod verify;
 pub(crate) mod verify_steps;
 
-// The public items wait for verification and stay in the docs until then.
 #[cfg(doc)]
-use crate::{CheckResults, Data, Domain, HeaderLimit, Limit, Position};
+use crate::CheckResults;
+use crate::{Data, Domain, HeaderLimit, Limit, Position};
 
 /// The results of DKIM verification (DKV-001).
 ///
 /// [`CheckResults::dkim`] holds them. hallmark builds them, and the verifying
 /// caller reads their fields.
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DkimResults {
@@ -40,11 +40,12 @@ pub struct DkimResults {
 ///
 /// `domain`, `selector` and `algorithm` are optional, because a field that
 /// lacks them still gets PERMFAIL (RFC 6376 §6.1.1).
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DkimResult {
-    /// `d=`, or `None` when the field gives no valid `d=` (DKV-001).
+    /// `d=`, or `None` when the field has no `d=` or its value breaks its
+    /// rule (DKV-001). A `d=` whose labels don't fit has no lookup form
+    /// (ADS-004).
     pub domain: Option<Domain>,
     /// `i=` (RFC 6376 §3.5).
     pub identity: Option<Data>,
@@ -80,7 +81,6 @@ pub struct DkimResult {
 /// A selector can publish several records. The signature passes if any of
 /// them verifies it, and [`DkimResult::key_records`] lists each one with its
 /// own reason.
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DkimKeyRecord {
@@ -98,7 +98,6 @@ pub struct DkimKeyRecord {
 }
 
 /// The result of one DKIM signature, RFC 6376 §3.9.
-#[cfg(doc)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DkimOutcome {
     /// SUCCESS.
@@ -110,7 +109,6 @@ pub enum DkimOutcome {
 }
 
 /// Why a DKIM signature got its outcome (GEN-004).
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DkimReason {
@@ -150,6 +148,10 @@ pub enum DkimReason {
     KeyTemporaryFailure {
         /// The resolver's description.
         description: Option<Vec<u8>>,
+        /// The limit the answer went over, such as `answer_size`, when a
+        /// limit made it a temporary failure rather than the resolver
+        /// (SAF-004).
+        limit: Option<Limit>,
     },
 }
 
