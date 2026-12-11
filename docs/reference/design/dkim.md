@@ -23,6 +23,7 @@ The steps of DKIM verification and signing (RFC 6376): each signature from its f
 | A header limit that stops the splitter gives the whole DKIM check `permerror` | SAF-002 |
 | The key questions of all signatures go out when the header section ends, and the body hashes run while the body arrives | DNS-005, STR-001 |
 | Two signatures with the same `s=` and `d=` share one key question | DNS-007 |
+| Every DKIM-Signature field is read with the grammar of internationalized header fields: a field that holds UTF-8 is itself one (RFC 6532 §3), so its values may hold UTF-8 as RFC 8616 §5 allows, with no input that says the message is internationalized | HDR-006 |
 
 ## One signature
 

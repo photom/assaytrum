@@ -3,6 +3,7 @@
 
 pub(crate) mod body_steps;
 pub(crate) mod codes;
+pub(crate) mod evaluation;
 pub(crate) mod field;
 pub(crate) mod header_hash;
 pub(crate) mod header_steps;

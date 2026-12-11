@@ -243,7 +243,7 @@ mod tests {
         check_field(field.as_bytes(), values)
     }
 
-    /// The field checks of `field` in a message without internationalized header fields.
+    /// The field checks of `field`, read with ASCII values.
     fn check(field: &str) -> Result<Field, FieldFailure> {
         check_in(field, Grammar::Dkim)
     }

@@ -15,7 +15,7 @@ The parse of a tag=value list and the decoding of its values: where tag lists ap
 
 | Source | Specification | UTF-8 in values | Requirements |
 |---|---|---|---|
-| DKIM-Signature field | RFC 6376 §3.5 | In a message with internationalized header fields | HDR-006, RFC 8616 §5 |
+| DKIM-Signature field | RFC 6376 §3.5 | Yes: a field that holds UTF-8 is itself an internationalized header field (RFC 6532 §3) | HDR-006, RFC 8616 §5 |
 | DKIM key record | RFC 6376 §3.6.1 | No | REC-050 |
 | Message-Instance field | draft-09 §9 | No | HDR-006 |
 | DKIM2-Signature field | draft-09 §10 | No | HDR-006 |

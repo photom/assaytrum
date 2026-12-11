@@ -149,8 +149,8 @@ mod tests {
         }
     }
 
-    /// RFC 6376 §3.5, RFC 8616 §5, RFC 6532 §3.2: a local part beyond ASCII is an error
-    /// without internationalized header fields and a value with them (ADDR-047). Octets that
+    /// RFC 6376 §3.5, RFC 8616 §5, RFC 6532 §3.2: a local part beyond ASCII is an error with
+    /// ASCII values and a value with UTF-8 values (ADDR-047). Octets that
     /// aren't UTF-8, which `=XX` can decode to, break the rule of the part that holds them.
     #[test]
     fn addr_047_identity_beyond_ascii() {

@@ -119,7 +119,7 @@ pub(crate) enum ValueRule {
 }
 
 /// Decodes the values of `field`, the value of a DKIM-Signature field whose tag list `list`
-/// is, under `grammar`, which says whether the message has internationalized header fields.
+/// is, under `grammar`, which says whether its values may hold UTF-8 (HDR-006).
 pub(crate) fn decode_values(
     field: &[u8],
     list: &TagList,
@@ -580,7 +580,7 @@ mod tests {
         kept.join("; ")
     }
 
-    /// The values of `field` in a message without internationalized header fields.
+    /// The values of `field`, read with ASCII values.
     fn values(field: &str) -> Result<Values, ValueError> {
         values_in(field, Grammar::Dkim)
     }
@@ -733,9 +733,9 @@ mod tests {
         assert_eq!(decoded.canonicalization, Canon::Unrecognized(9..14));
     }
 
-    /// RFC 8616 §5, HDR-006: `d=`, `s=` and `i=` may hold U-labels in a message with
-    /// internationalized header fields, and not in others: a raw `ü` breaks the tag list, and an
-    /// encoded one the local part (ADDR-047, and the reading of `d=` in DOM-016).
+    /// RFC 8616 §5, HDR-006: `d=`, `s=` and `i=` may hold U-labels with UTF-8 values, and not
+    /// with ASCII values: a raw `ü` breaks the tag list, and an encoded one the local part
+    /// (ADDR-047, and the reading of `d=` in DOM-016).
     #[test]
     fn addr_047_values_beyond_ascii() {
         let field = "d=例え.test; s=セレクタ; i=ü@例え.test";
