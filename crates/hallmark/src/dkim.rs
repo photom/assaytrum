@@ -58,7 +58,9 @@ pub struct DkimResult {
     /// Why the signature got that outcome (GEN-004). When the selector has
     /// several key records and none verifies the signature, this is the
     /// reason of the first record tried that passed its key checks, or of the
-    /// first record tried if none did (REC-052).
+    /// first record tried if none did (REC-052). A body hash or signature
+    /// that failed names the step of the whole signature, `dkim.body_hash`
+    /// or `dkim.verification`, which summary traces keep.
     pub reason: DkimReason,
     /// The signature counts as testing: a key record that verified it has
     /// `t=y` (DKV-009, REC-052).
@@ -127,7 +129,8 @@ pub enum DkimReason {
     Key {
         /// The check that failed.
         check: DkimKeyCheck,
-        /// The trace step that failed.
+        /// The trace step that failed: the record's `dkim.key_record`, or
+        /// `dkim.key` when no record is left.
         step: Position,
     },
     /// The body hash didn't match `bh=`, for `Permfail` (RFC 6376 §6.1.3).
@@ -138,7 +141,9 @@ pub enum DkimReason {
     /// The signature didn't verify over the header hash, for `Permfail`
     /// (RFC 6376 §6.1.3).
     Signature {
-        /// The trace step that verified the signature.
+        /// The trace step that verified the signature: `dkim.verification`
+        /// in [`DkimResult::reason`], and the record's `dkim.key_record` in
+        /// [`DkimKeyRecord::reason`].
         step: Position,
     },
     /// The signature reached a limit, such as `dkim_signature_count` or
