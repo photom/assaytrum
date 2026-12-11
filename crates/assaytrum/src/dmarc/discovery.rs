@@ -244,7 +244,9 @@ impl TreeWalk {
             let Some(domain) = self.names.get(place) else {
                 continue;
             };
-            let position = self.at(&[2 + crate::trace::wide(place)]);
+            // The name at `place`, counted from 0, is the j-th asked, with j = place + 1.
+            let j = crate::trace::wide(place) + 1;
+            let position = self.at(&[QUERY_BASE + j]);
             let deciding = deciding(domain, asked, ended);
             record_query(
                 recorder,
@@ -315,6 +317,21 @@ pub(super) fn deciding(domain: &str, asked: &Asked, ended: &Discovered) -> bool 
     }
 }
 
+/// `dmarc.suffix`, child 1 of `dmarc.discovery` and of `dmarc.org_domain`, in RFC 7489 mode,
+/// when the step needed the organizational domain ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
+pub(super) const SUFFIX: u64 = 1;
+
+/// The base of `dmarc.query`, child 1 + j of `dmarc.discovery` and of `dmarc.org_domain` for the
+/// j-th name asked, counted from 1 ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
+pub(super) const QUERY_BASE: u64 = 1;
+
+/// `dns.txt`, child 1 of `dmarc.query` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
+const QUERY_LOOKUP: u64 = 1;
+
+/// The base of `dmarc.txt_record`, child 1 + i of `dmarc.query` for the i-th TXT record, counted
+/// from 1 in the order of the answer ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
+const TXT_RECORD_BASE: u64 = 1;
+
 /// Records the steps of the name `domain` asked, with its answer and outcome
 /// in `asked`, at `position`: its `dns.txt`, a `dmarc.txt_record` for each
 /// TXT record, and its `dmarc.query`, on the decided path when `deciding`.
@@ -329,7 +346,7 @@ pub(super) fn record_query(
         bytes: format!("_dmarc.{domain}").into_bytes(),
         from: FROM_SENDER,
     };
-    let txt = [position, &[1]].concat();
+    let txt = [position, &[QUERY_LOOKUP]].concat();
     let lookup = match &asked.answer {
         Stored::Answer(answer) => Lookup::Answer(answer),
         Stored::Limited(limit) => Lookup::Limited(*limit),
@@ -528,7 +545,7 @@ pub(super) fn record_txt_records(
                 "not_dmarc"
             }
         };
-        let position = [query, &[1 + place]].concat();
+        let position = [query, &[TXT_RECORD_BASE + place]].concat();
         let cite = [cite];
         let decided = deciding && outcome == "dmarc";
         let code = &DmarcCode::TxtRecord;

@@ -571,6 +571,10 @@ fn tag_of(text: &[u8], range: Range<usize>) -> Option<(Range<usize>, Range<usize
     Some((name, value))
 }
 
+/// The first `dmarc.tag` under `dmarc.record`, one for each tag in the order of the record, `v`
+/// first: the tag at index i, counted from 0, is at this child plus i ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
+const FIRST_TAG: u64 = 1;
+
 /// Records the `dmarc.record` step of `record`, read from `text` in `mode`,
 /// at `position`, and a `dmarc.tag` step for the leading `v` and for each
 /// piece after it that holds text (REC-031 to REC-033, PAR-002).
@@ -601,7 +605,7 @@ pub(crate) fn record_steps(
     // The leading `v` is child 1, and the pieces after it follow.
     let version = (Some(b"v".as_slice()), &record.version, "valid");
     if let Some(params) = tag_params(text, version, mode) {
-        let child = [position, &[1]].concat();
+        let child = [position, &[FIRST_TAG]].concat();
         let tag = step(&child, &DmarcCode::Tag, "valid", &params, &cite, false);
         recorder.record(&tag);
     }
@@ -615,7 +619,8 @@ pub(crate) fn record_steps(
             Read::Malformed(value) => (None, value, "malformed"),
         };
         if let Some(params) = tag_params(text, (name, value, outcome), mode) {
-            let child = [position, &[2 + crate::trace::wide(index)]].concat();
+            // The tags after `v`, at index + 1 among all the tags.
+            let child = [position, &[FIRST_TAG + 1 + crate::trace::wide(index)]].concat();
             let tag = step(&child, &DmarcCode::Tag, outcome, &params, &cite, false);
             recorder.record(&tag);
         }

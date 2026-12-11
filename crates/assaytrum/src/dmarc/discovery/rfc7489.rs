@@ -7,8 +7,8 @@
 //! domain, and a `dmarc.query` for each name asked.
 
 use super::{
-    Asked, Cites, Discovered, FROM_SENDER, Query, deciding, dmarc_records, failure, last_labels,
-    record_discovery, record_query, remember,
+    Asked, Cites, Discovered, FROM_SENDER, QUERY_BASE, Query, SUFFIX, deciding, dmarc_records,
+    failure, last_labels, record_discovery, record_query, remember,
 };
 use crate::dmarc::codes::{DmarcCode, step};
 use crate::dmarc::record::Mode;
@@ -234,7 +234,7 @@ impl Discovery {
     /// Records the `dmarc.suffix` step at child 1 (RFC 7489 §3.2).
     fn record_suffix(&self, recorder: &mut Recorder) {
         if let Organizational::Answered(suffix) = &self.organizational {
-            let position = [self.position.as_slice(), &[1]].concat();
+            let position = [self.position.as_slice(), &[SUFFIX]].concat();
             record_suffix(recorder, &position, &self.author, suffix, true);
         }
     }
@@ -249,7 +249,9 @@ impl Discovery {
                     continue;
                 }
             };
-            let position = [self.position.as_slice(), &[2 + crate::trace::wide(place)]].concat();
+            // The name at `place`, counted from 0, is the j-th asked, with j = place + 1.
+            let j = crate::trace::wide(place) + 1;
+            let position = [self.position.as_slice(), &[QUERY_BASE + j]].concat();
             let deciding = deciding(domain, asked, ended);
             record_query(
                 recorder,
