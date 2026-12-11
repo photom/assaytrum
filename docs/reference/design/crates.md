@@ -1,6 +1,6 @@
 # Crates
 
-The external side of the module design: the crates of the workspace, the public interface of the `hallmark` crate, the traits that a caller implements, the features, and the outside crates. Within a major version, the public interface and the traits change only by adding (STB-001), except the DKIM2 items (DK2-005). [Modules](modules.md) gives the inside of the `hallmark` crate.
+The external side of the module design: the crates of the workspace, the public interface of the `assaytrum` crate, the traits that a caller implements, the features, and the outside crates. Within a major version, the public interface and the traits change only by adding (STB-001), except the DKIM2 items (DK2-005). [Modules](modules.md) gives the inside of the `assaytrum` crate.
 
 ## Contents
 
@@ -14,20 +14,20 @@ The external side of the module design: the crates of the workspace, the public 
 
 ```mermaid
 flowchart LR
-    milter["hallmark-milter, another repository"] -->|"crates.io"| core["hallmark"]
-    wasm["hallmark-wasm"] --> core
-    conformance["hallmark-conformance"] -->|"tests only"| core
+    milter["assaytrum-milter, another repository"] -->|"crates.io"| core["assaytrum"]
+    wasm["assaytrum-wasm"] --> core
+    conformance["assaytrum-conformance"] -->|"tests only"| core
     conformance -->|"tests only"| tables
-    tables["hallmark-tables"] -->|"writes the IDNA tables into"| core
+    tables["assaytrum-tables"] -->|"writes the IDNA tables into"| core
     demo["demo/"] -->|"WebAssembly"| wasm
 ```
 
 | Crate | Role | Depends on | Published | Requirements |
 |---|---|---|---|---|
-| `hallmark` | The core, the drivers, the snapshot resolver, the signer for keys in memory and the blocking adapters | The crates of [Outside crates](#outside-crates) | crates.io | REP-001, STB-001 |
-| `hallmark-wasm` | `wasm-bindgen` bindings, a DNS-over-HTTPS resolver, the Public Suffix List parser of the demo, and its own loop over the requests of a check or a signing ([ADR 0048](../../adr/0048-the-resolver-the-suffix-source-and-the-signer-return-futures-that-are-send.md)) | `hallmark` | Not at first | WSM-002, DEM-009 |
-| `hallmark-conformance` | Tests that run published conformance data, with the data and its license files | `hallmark`, and `hallmark-tables` for the comparison with the IANA registry (DOM-032) | Never | TST-002 |
-| `hallmark-tables` | The generator of the IDNA tables and the Unicode data files it reads | Nothing | Never | ADS-002, STB-002 |
+| `assaytrum` | The core, the drivers, the snapshot resolver, the signer for keys in memory and the blocking adapters | The crates of [Outside crates](#outside-crates) | crates.io | REP-001, STB-001 |
+| `assaytrum-wasm` | `wasm-bindgen` bindings, a DNS-over-HTTPS resolver, the Public Suffix List parser of the demo, and its own loop over the requests of a check or a signing ([ADR 0048](../../adr/0048-the-resolver-the-suffix-source-and-the-signer-return-futures-that-are-send.md)) | `assaytrum` | Not at first | WSM-002, DEM-009 |
+| `assaytrum-conformance` | Tests that run published conformance data, with the data and its license files | `assaytrum`, and `assaytrum-tables` for the comparison with the IANA registry (DOM-032) | Never | TST-002 |
+| `assaytrum-tables` | The generator of the IDNA tables and the Unicode data files it reads | Nothing | Never | ADS-002, STB-002 |
 
 Fuzz targets (SAF-003) live in `fuzz/`, outside the workspace members, as `cargo fuzz` expects.
 
@@ -36,7 +36,7 @@ Fuzz targets (SAF-003) live in `fuzz/`, outside the workspace members, as `cargo
 | Part | Where a caller finds it | Rule | Requirement or ADR |
 |---|---|---|---|
 | Entry types | `Check` with `CheckOptions` and `CheckResults` for a verifying caller, and `Signing` with `SigningOptions` and `SigningResults` for a signing caller | Each type takes only its own settings and input, hands out only its own requests, and has its own errors | CHK-006, [ADR 0062](../../adr/0062-verification-and-signing-have-separate-entry-types.md) |
-| Public types and functions | At the crate root, except the blocking adapters in `io`, the only public module. No other module shows in a path, apart from the hidden `fuzz` module that the `fuzzing` feature builds for the fuzz targets alone | The conventions of ADR 0065: how a caller builds and reads values, which enums are `#[non_exhaustive]`, and what a doc comment holds | [ADR 0065](../../adr/0065-the-public-api-follows-one-set-of-conventions-and-each-api-checks-the-limits-it-takes.md), [ADR 0059](../../adr/0059-the-modules-of-the-hallmark-crate-are-bounded-contexts-in-five-layers.md) |
+| Public types and functions | At the crate root, except the blocking adapters in `io`, the only public module. No other module shows in a path, apart from the hidden `fuzz` module that the `fuzzing` feature builds for the fuzz targets alone | The conventions of ADR 0065: how a caller builds and reads values, which enums are `#[non_exhaustive]`, and what a doc comment holds | [ADR 0065](../../adr/0065-the-public-api-follows-one-set-of-conventions-and-each-api-checks-the-limits-it-takes.md), [ADR 0059](../../adr/0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md) |
 | The API reference | The rustdoc on GitHub Pages, with the validation rules and error codes of each method | Every link from the documents to it is checked against the rustdoc that CI builds | REP-004, [ADR 0052](../../adr/0052-the-api-reference-is-rustdoc-published-on-github-pages.md) |
 | Error codes | The error table of the crate's front page, with one prefix for each error type | A code keeps its meaning within a major version, and a minor version can add codes | STB-001 |
 | The trace format | [Trace format](../trace-format.md) and [Trace codes](../trace-codes.md) | It has a major and a minor version of its own, separate from the crate's | TRC-007, STB-001 |
@@ -63,11 +63,11 @@ The caller extends the core through these traits without changing it. The core c
 | `unstable-dkim2` | Off | DKIM2 verification and signing, ML-DSA-44 and SHA-512, the DKIM2 kinds of check, the DKIM2 mode of the canonicalizer, and the `dkim2` method of Authentication-Results | DK2-001, DK2-005 |
 | `fuzzing` | Off | The hidden entry points that the fuzz targets in `fuzz/` call. No caller uses it, and it stays out of the documentation and the semantic versioning promise ([ADR 0069](../../adr/0069-fuzz-targets-run-with-cargo-fuzz-and-reach-the-internal-parsers-through-a-hidden-fuzzing-feature.md)) | SAF-003, TST-005 |
 
-hallmark has no other feature. It needs `std`, which `wasm32-unknown-unknown` provides.
+assaytrum has no other feature. It needs `std`, which `wasm32-unknown-unknown` provides.
 
 ## Outside crates
 
-[ADR 0049](../../adr/0049-hallmark-depends-on-cryptography-crates-zeroize-and-thiserror-and-writes-everything-else-itself.md) lists the crates that `hallmark` depends on and why. Their licenses must be compatible with hallmark's, and CI checks them (STB-002).
+[ADR 0049](../../adr/0049-assaytrum-depends-on-cryptography-crates-zeroize-and-thiserror-and-writes-everything-else-itself.md) lists the crates that `assaytrum` depends on and why. Their licenses must be compatible with assaytrum's, and CI checks them (STB-002).
 
 | Crate | Needed for |
 |---|---|

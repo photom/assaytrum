@@ -1,6 +1,6 @@
 # Trace format
 
-The format of the trace that hallmark writes, version 1.0, and of the two documents built on its rules: DNS snapshots and demo cases. [ADR 0031](../adr/0031-the-code-that-decides-writes-the-trace-as-events-with-tree-positions.md), [ADR 0033](../adr/0033-trace-events-are-i-json-texts-in-a-json-text-sequence.md), [ADR 0035](../adr/0035-dns-snapshots-and-demo-cases-are-documents-in-the-trace-formats-conventions.md) and [ADR 0041](../adr/0041-the-trace-records-places-in-the-body-and-a-separate-api-streams-the-canonical-body.md) record the decisions behind it, and [Trace codes](trace-codes.md) lists the codes that events carry. The requirements are TRC-001 to TRC-014 in [requirements.md](requirements.md#trace-and-reasoning).
+The format of the trace that assaytrum writes, version 1.0, and of the two documents built on its rules: DNS snapshots and demo cases. [ADR 0031](../adr/0031-the-code-that-decides-writes-the-trace-as-events-with-tree-positions.md), [ADR 0033](../adr/0033-trace-events-are-i-json-texts-in-a-json-text-sequence.md), [ADR 0035](../adr/0035-dns-snapshots-and-demo-cases-are-documents-in-the-trace-formats-conventions.md) and [ADR 0041](../adr/0041-the-trace-records-places-in-the-body-and-a-separate-api-streams-the-canonical-body.md) record the decisions behind it, and [Trace codes](trace-codes.md) lists the codes that events carry. The requirements are TRC-001 to TRC-014 in [requirements.md](requirements.md#trace-and-reasoning).
 
 ## Contents
 
@@ -20,7 +20,7 @@ The format of the trace that hallmark writes, version 1.0, and of the two docume
 
 A trace is a JSON text sequence (RFC 7464). Each record is the byte RS (0x1E), one I-JSON text (RFC 7493) that holds one event as a JSON object, and the byte LF (0x0A). The media type is `application/json-seq` (RFC 7464 §4).
 
-hallmark hands the records to the caller in chunks of bounded size (STR-002), and a chunk can end inside a record. A reader splits the stream at each RS. No record holds an LF before its last byte, because strings escape control characters and no white space separates tokens, so a reader can also split at each LF.
+assaytrum hands the records to the caller in chunks of bounded size (STR-002), and a chunk can end inside a record. A reader splits the stream at each RS. No record holds an LF before its last byte, because strings escape control characters and no white space separates tokens, so a reader can also split at each LF.
 
 ## Events
 
@@ -54,7 +54,7 @@ To sort events, compare their positions element by element as integers. The firs
 | keyword | string from a fixed list | Kinds, codes, outcomes, and the parameters that a code lists as keywords |
 | boolean | `true` or `false` | Flags |
 | position | list of counts | A step in the same trace, or the step in the same slot of another call's trace, such as the SPF or DKIM result that a DMARC alignment step used (DMC-005) |
-| hash | string in base64 (RFC 4648 §4) | Hashes that hallmark computed |
+| hash | string in base64 (RFC 4648 §4) | Hashes that assaytrum computed |
 | address | string | An IPv4 address as a dotted quad, or an IPv6 address in the text form of RFC 5952 §4, or in the mixed notation of RFC 5952 §5 for an IPv4-mapped address |
 | place | object | A place in the body or the header section ([The body](#the-body)) |
 | data | object | Bytes from the message, the envelope, DNS or the caller, and values made from them |
@@ -66,13 +66,13 @@ A data value has these members, in this order:
 |---|---|---|
 | `text` | when the bytes are UTF-8 with no noncharacters (RFC 3629, RFC 7493 §2.1) | The bytes, as a string |
 | `base64url` | otherwise | The bytes in base64url (RFC 4648 §5), without padding (RFC 4648 §3.2) |
-| `from` | always | The parties that control the bytes (TRC-013): one or more of `caller`, `dns` and `sender`, in that order, such as `["sender"]` or `["dns","sender"]`. `caller` covers the values that the caller of hallmark gave, such as the signing domain and selector, `dns` covers whoever publishes the records, and `sender` covers the message and the envelope that the SMTP client gave |
+| `from` | always | The parties that control the bytes (TRC-013): one or more of `caller`, `dns` and `sender`, in that order, such as `["sender"]` or `["dns","sender"]`. `caller` covers the values that the caller of assaytrum gave, such as the signing domain and selector, `dns` covers whoever publishes the records, and `sender` covers the message and the envelope that the SMTP client gave |
 
 Header field values, header fields in canonical form, addresses, domain names in both forms, DNS record contents, SPF macro expansions and recipe content are data values. A reader escapes `text` for wherever it shows it (TRC-013), and shows the SPF explanation as text from a third party (RFC 7208 §6.2).
 
 ## Bytes
 
-hallmark writes every event, snapshot and case in one fixed form, so the same content always gives the same bytes:
+assaytrum writes every event, snapshot and case in one fixed form, so the same content always gives the same bytes:
 
 - No white space between tokens.
 - Members in the order that this page lists them, and parameters in the order that their code's entry lists them.

@@ -1,6 +1,6 @@
 # Internal architecture
 
-How hallmark meets the rules of its [external architecture](external-architecture.md): how the code is divided, and how the core streams, parses and records. A caller can't rely on anything here, which can change in any release as long as the external rules hold. [Modules](../reference/design/modules.md) gives the modules and their dependency rules.
+How assaytrum meets the rules of its [external architecture](external-architecture.md): how the code is divided, and how the core streams, parses and records. A caller can't rely on anything here, which can change in any release as long as the external rules hold. [Modules](../reference/design/modules.md) gives the modules and their dependency rules.
 
 ## Contents
 
@@ -17,7 +17,7 @@ How hallmark meets the rules of its [external architecture](external-architectur
 
 ## How the code is divided
 
-The code follows the specifications. SPF, DKIM, DKIM2 and DMARC each have a module tree of their own, with the words of their specification, and no protocol uses another. A new DKIM2 draft or a DMARC erratum then changes one tree. What several protocols share, such as the header section, tag lists, addresses and cryptography, sits below the protocols, and the trace recorder, the limits and a few helpers sit below everything. The check and the signing sit above the protocols and drive them, and the drivers, the blocking adapters, snapshots and the memory signer sit above them. Dependencies point only downward ([ADR 0059](../adr/0059-the-modules-of-the-hallmark-crate-are-bounded-contexts-in-five-layers.md)).
+The code follows the specifications. SPF, DKIM, DKIM2 and DMARC each have a module tree of their own, with the words of their specification, and no protocol uses another. A new DKIM2 draft or a DMARC erratum then changes one tree. What several protocols share, such as the header section, tag lists, addresses and cryptography, sits below the protocols, and the trace recorder, the limits and a few helpers sit below everything. The check and the signing sit above the protocols and drive them, and the drivers, the blocking adapters, snapshots and the memory signer sit above them. Dependencies point only downward ([ADR 0059](../adr/0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md)).
 
 ```mermaid
 flowchart TB
@@ -65,7 +65,7 @@ Header fields arrive whole, so they need no carry-over. The core keeps all heade
 
 ## Reading header fields
 
-Each kind of field has its own grammar. hallmark keeps the raw header section and parses it in two layers ([ADR 0010](../adr/0010-header-parsers-follow-the-abnf-and-never-repair-input.md)).
+Each kind of field has its own grammar. assaytrum keeps the raw header section and parses it in two layers ([ADR 0010](../adr/0010-header-parsers-follow-the-abnf-and-never-repair-input.md)).
 
 ```mermaid
 flowchart LR
@@ -78,7 +78,7 @@ flowchart LR
     env["MAIL FROM, RCPT TO, decoded mf= and rt="] --> addr
 ```
 
-For fields that arrive one at a time from a milter, hallmark first rebuilds those bytes from each name and value (STR-008). The field splitter finds where each field starts and ends. A field is a pair of positions in the raw bytes, so splitting copies nothing, and `simple` canonicalization hashes those bytes unchanged. A parser that needs the unfolded value of a folded field builds it from the same bytes. The parser for each kind of field works on those positions and returns decoded values along with positions back into the raw bytes, so the trace can point at the exact text a decision came from. [External architecture](external-architecture.md#header-fields) gives what happens to a field that doesn't parse.
+For fields that arrive one at a time from a milter, assaytrum first rebuilds those bytes from each name and value (STR-008). The field splitter finds where each field starts and ends. A field is a pair of positions in the raw bytes, so splitting copies nothing, and `simple` canonicalization hashes those bytes unchanged. A parser that needs the unfolded value of a folded field builds it from the same bytes. The parser for each kind of field works on those positions and returns decoded values along with positions back into the raw bytes, so the trace can point at the exact text a decision came from. [External architecture](external-architecture.md#header-fields) gives what happens to a field that doesn't parse.
 
 ## Hashing header fields
 
@@ -88,7 +88,7 @@ The hash inputs differ in the fields they take. DKIM takes the fields that the s
 
 ## Reading addresses
 
-hallmark has one parser per grammar, and both return the same parts, so a check can compare an envelope domain with a header domain.
+assaytrum has one parser per grammar, and both return the same parts, so a check can compare an envelope domain with a header domain.
 
 ```mermaid
 flowchart LR
@@ -102,11 +102,11 @@ flowchart LR
     lookup --> spf["SPF sender, domain and macros"]
 ```
 
-Each part keeps the text it had in the input, because the trace shows it and because some checks compare it exactly. A local part also carries its value with the quoting removed. A domain name carries its lookup form, and domain names outside addresses, such as DKIM `d=` and the domains SPF reaches, get the same form. hallmark does the conversion to A-labels itself, with tables for one fixed Unicode version, and maps nothing ([ADR 0012](../adr/0012-hallmark-converts-domain-names-to-a-labels-with-its-own-rfc-5891-code.md)). [External architecture](external-architecture.md#addresses) gives which grammar applies where, and the readings of open cases.
+Each part keeps the text it had in the input, because the trace shows it and because some checks compare it exactly. A local part also carries its value with the quoting removed. A domain name carries its lookup form, and domain names outside addresses, such as DKIM `d=` and the domains SPF reaches, get the same form. assaytrum does the conversion to A-labels itself, with tables for one fixed Unicode version, and maps nothing ([ADR 0012](../adr/0012-assaytrum-converts-domain-names-to-a-labels-with-its-own-rfc-5891-code.md)). [External architecture](external-architecture.md#addresses) gives which grammar applies where, and the readings of open cases.
 
 ## Reading DNS records
 
-Each check reads the records it fetches with a parser of its own, written from its specification's grammar. The core joins the strings of each TXT record before the check selects records, and keeps the strings too, so the trace can show the record both as published and as read. A parsed record keeps the byte range of each value, so a step can point at the text it read. [External architecture](external-architecture.md#dns-records) gives how hallmark treats a record and the readings of open cases.
+Each check reads the records it fetches with a parser of its own, written from its specification's grammar. The core joins the strings of each TXT record before the check selects records, and keeps the strings too, so the trace can show the record both as published and as read. A parsed record keeps the byte range of each value, so a step can point at the text it read. [External architecture](external-architecture.md#dns-records) gives how assaytrum treats a record and the readings of open cases.
 
 ## DKIM2 chains in one pass
 

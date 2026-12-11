@@ -10,7 +10,7 @@ Rust code can branch and loop in two styles. One uses `match`, `if let`, and `fo
 
 Code passed around as a value hides which code runs in the same way. A closure stored as `Box<dyn Fn>`, or a function pointer in a table, puts the code behind a field or an index.
 
-hallmark's parsers and canonicalizers read hostile input, and reviewers need to see every branch.
+assaytrum's parsers and canonicalizers read hostile input, and reviewers need to see every branch.
 
 ## Options considered
 
@@ -24,7 +24,7 @@ Option (c).
 
 - Code branches with `match`, `if let`, and `let ... else`, returns errors with `?`, and repeats with `for`, `while`, and `loop`.
 - Code calls no method that takes a function as an argument: the `Option` and `Result` combinators, `bool::then`, the `Iterator` adapters and consumers that take a closure, `iter::from_fn`, `repeat_with`, and `successors`, and the `retain`, `dedup_by`, and `Entry` methods of the collections. `clippy.toml` lists them under `disallowed-methods`, and CI runs Clippy with `-D warnings`. Methods that take no function stay allowed, alone or chained.
-- Code writes no closures. No external API that hallmark uses requires one yet. When one does, a new ADR names it as the exception.
+- Code writes no closures. No external API that assaytrum uses requires one yet. When one does, a new ADR names it as the exception.
 - Code writes no bound on `Fn`, `FnMut`, `FnOnce`, or the `AsyncFn` traits, stores no closure as `Box<dyn Fn>`, and uses no function pointer type. A table of code becomes an enum with a `match`.
 - No source file allows or expects `clippy::disallowed_methods`.
 - The workspace allows the Clippy lints whose fix uses a method with a closure: `manual_filter`, `manual_filter_map`, `manual_find`, `manual_find_map`, `manual_map`, `manual_retain`, and `map_entry`.
@@ -44,4 +44,4 @@ Negative:
 ## References
 
 - [procedural-rust skill](../../.claude/skills/procedural-rust/SKILL.md)
-- [ADR 0004](0004-no-input-makes-hallmark-panic.md), the panic rule checked by the same Clippy run
+- [ADR 0004](0004-no-input-makes-assaytrum-panic.md), the panic rule checked by the same Clippy run

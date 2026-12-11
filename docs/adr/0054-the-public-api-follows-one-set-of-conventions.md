@@ -2,7 +2,7 @@
 
 - Status: Superseded by ADR 0065
 - Date: 2026-11-19
-- Affects: every public item of the `hallmark` crate, its doc comments, `docs/reference/design/modules.md`, `docs/reference/design/domain-model.md` and `docs/testing/api.md`
+- Affects: every public item of the `assaytrum` crate, its doc comments, `docs/reference/design/modules.md`, `docs/reference/design/domain-model.md` and `docs/testing/api.md`
 
 ## Context
 
@@ -26,7 +26,7 @@ Building and reading values:
 |---|---|
 | A type that the caller builds has public fields, is `#[non_exhaustive]`, and has a `new` function or implements `Default`. The caller starts from that value and sets the fields | `Options`, `Envelope`, `DkimSigning` |
 | A type whose values have rules checks them when it is built or changed, and keeps its fields private | `Limits` and its setters, `VerificationTime`, `AuthservId` |
-| A type that hallmark builds has public fields and is `#[non_exhaustive]`, so the caller reads it and can't build it | Results, requests, `Event` |
+| A type that assaytrum builds has public fields and is `#[non_exhaustive]`, so the caller reads it and can't build it | Results, requests, `Event` |
 | An enum whose values a specification fixes is exhaustive. A reason enum or an error enum is `#[non_exhaustive]` | `SpfOutcome`; `SpfReason`, `CheckError` |
 | An enum with a variant behind `unstable-dkim2` is `#[non_exhaustive]`, because another crate in the build can turn the feature on | `Kind`, `Algorithm` |
 | A field avoids a Rust keyword by naming its role | `Question::record_type` |

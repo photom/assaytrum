@@ -3,6 +3,36 @@
 version = 4
 
 [[package]]
+name = "assaytrum"
+version = "0.1.0"
+dependencies = [
+ "crypto-bigint",
+ "ed25519-dalek",
+ "ml-dsa",
+ "rsa",
+ "sha2",
+ "zeroize",
+]
+
+[[package]]
+name = "assaytrum-conformance"
+version = "0.1.0"
+dependencies = [
+ "assaytrum-tables",
+]
+
+[[package]]
+name = "assaytrum-tables"
+version = "0.1.0"
+
+[[package]]
+name = "assaytrum-wasm"
+version = "0.1.0"
+dependencies = [
+ "assaytrum",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -184,36 +214,6 @@ name = "fiat-crypto"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
-
-[[package]]
-name = "hallmark"
-version = "0.1.0"
-dependencies = [
- "crypto-bigint",
- "ed25519-dalek",
- "ml-dsa",
- "rsa",
- "sha2",
- "zeroize",
-]
-
-[[package]]
-name = "hallmark-conformance"
-version = "0.1.0"
-dependencies = [
- "hallmark-tables",
-]
-
-[[package]]
-name = "hallmark-tables"
-version = "0.1.0"
-
-[[package]]
-name = "hallmark-wasm"
-version = "0.1.0"
-dependencies = [
- "hallmark",
-]
 
 [[package]]
 name = "hmac"

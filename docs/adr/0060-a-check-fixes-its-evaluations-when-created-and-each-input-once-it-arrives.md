@@ -33,7 +33,7 @@ Option (a).
 | An entry of the question table | A write-once slot for its answer | A second answer is the slot's error, and the first answer stays (INV-003). Public suffix questions and signing requests follow the same rule |
 
 - An evaluation that the caller asked for exists from the start. If it still waits for input, such as DKIM before the end of the header fields, it is in the first state of its own state machine. It is never `None` for that reason.
-- An input value that hallmark builds, such as the parsed envelope or the header section, has private fields, a constructor that checks it, and only methods that take `&self`. It has no method that takes `&mut self`, not even inside its own module. A value that the caller built, such as `Envelope`, is reached only through the `&` that its slot gives.
+- An input value that assaytrum builds, such as the parsed envelope or the header section, has private fields, a constructor that checks it, and only methods that take `&self`. It has no method that takes `&mut self`, not even inside its own module. A value that the caller built, such as `Envelope`, is reached only through the `&` that its slot gives.
 - A protocol reads inputs through shared references, such as `&HeaderSection` and `&Answer`. It never owns or changes one.
 - A body chunk is borrowed for one call and never stored (STR-007, INV-004).
 - A protocol asks for a DNS record by its question type and lookup name, and never sees a `QuestionId`. The question table turns those needs into requests and numbers them (INV-001, INV-002), and passes each answer to the evaluations that asked for it.
@@ -52,12 +52,12 @@ Positive:
 
 Negative:
 - A new protocol means a new field in `Evaluations` or `Signings`, a line in `new`, an accessor and a case in each input method that it reads. The compiler doesn't point at the input methods, because each one names only the fields it calls.
-- `WriteOnce` is a type of hallmark's own. `std::cell::OnceCell` is close, but its `take` and `get_mut` change a value that is already set.
+- `WriteOnce` is a type of assaytrum's own. `std::cell::OnceCell` is close, but its `take` and `get_mut` change a value that is already set.
 
 ## References
 
 - [ADR 0003](0003-rust-code-is-written-in-a-procedural-style.md), the procedural style
 - [ADR 0047](0047-one-check-type-runs-any-set-of-checks-and-shares-their-dns-answers.md), one check type for any set of checks
 - [ADR 0054](0054-the-public-api-follows-one-set-of-conventions.md), the public API conventions
-- [ADR 0059](0059-the-modules-of-the-hallmark-crate-are-bounded-contexts-in-five-layers.md), the layers and contexts
+- [ADR 0059](0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md), the layers and contexts
 - [requirements.md: Running a check](../reference/requirements.md#running-a-check)

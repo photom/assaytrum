@@ -2,13 +2,13 @@
 
 - Status: Superseded by ADR 0031
 - Date: 2026-11-12
-- Affects: every check in `crates/hallmark`, the result types, the demo, and the Authentication-Results output
+- Affects: every check in `crates/assaytrum`, the result types, the demo, and the Authentication-Results output
 
 ## Context
 
-hallmark's main feature is a trace that explains each verification step by step: which SPF mechanism matched, which DNS answer ended a lookup, why a body hash differed, which domain aligned for DMARC. Operators today get one word, such as `fail`, and work out the reason by hand.
+assaytrum's main feature is a trace that explains each verification step by step: which SPF mechanism matched, which DNS answer ended a lookup, why a body hash differed, which domain aligned for DMARC. Operators today get one word, such as `fail`, and work out the reason by hand.
 
-A trace that disagrees with the result is worse than no trace. If a trace grows with hostile input, it is a denial-of-service risk. Message content in a trace raises privacy questions for a milter that handles other people's mail. hallmark-milter also checks mail all day, so tracing must cost nothing when it is off.
+A trace that disagrees with the result is worse than no trace. If a trace grows with hostile input, it is a denial-of-service risk. Message content in a trace raises privacy questions for a milter that handles other people's mail. assaytrum-milter also checks mail all day, so tracing must cost nothing when it is off.
 
 ## Options considered
 
@@ -34,7 +34,7 @@ Option (c).
 Positive:
 - The trace and the result come from the same code path, so they can't disagree.
 - Tests can assert on the path a check took, such as "permerror at the eleventh lookup, on this term", which catches more than a result-only test (TRC-009).
-- The demo and hallmark-milter read one format.
+- The demo and assaytrum-milter read one format.
 
 Negative:
 - Every decision point carries recording code, which makes the checks longer.

@@ -1,9 +1,9 @@
 [workspace]
 members = [
-    "crates/hallmark",
-    "crates/hallmark-conformance",
-    "crates/hallmark-tables",
-    "crates/hallmark-wasm",
+    "crates/assaytrum",
+    "crates/assaytrum-conformance",
+    "crates/assaytrum-tables",
+    "crates/assaytrum-wasm",
 ]
 resolver = "3"
 
@@ -11,7 +11,7 @@ resolver = "3"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/photom/hallmark"
+repository = "https://github.com/photom/assaytrum"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -21,7 +21,7 @@ missing_docs = "warn"
 # The Clippy lints are denied, so cargo clippy fails on any of them without
 # -D warnings. Clippy lints don't run in cargo build or cargo test (ADR 0064).
 all = { level = "deny", priority = -1 }
-# No message, DNS answer, or record may make hallmark panic. clippy.toml
+# No message, DNS answer, or record may make assaytrum panic. clippy.toml
 # allows these in tests.
 expect_used = "deny"
 indexing_slicing = "deny"
@@ -57,7 +57,7 @@ too_many_lines = "deny"
 # threshold.
 min_ident_chars = "deny"
 # These lints suggest a method that takes a closure, such as map, filter,
-# find, retain, or entry().or_insert_with(). hallmark writes the match or
+# find, retain, or entry().or_insert_with(). assaytrum writes the match or
 # the loop instead (ADR 0064).
 manual_filter = "allow"
 manual_filter_map = "allow"

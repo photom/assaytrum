@@ -49,8 +49,8 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # The core must build for the browser with every feature (WSM-001).
-      - run: cargo clippy -p hallmark -p hallmark-wasm --target wasm32-unknown-unknown --all-features -- -D warnings
-      - run: cargo build -p hallmark -p hallmark-wasm --target wasm32-unknown-unknown --all-features
+      - run: cargo clippy -p assaytrum -p assaytrum-wasm --target wasm32-unknown-unknown --all-features -- -D warnings
+      - run: cargo build -p assaytrum -p assaytrum-wasm --target wasm32-unknown-unknown --all-features
 
   # The tests run on Rocky Linux 9 and Debian 13, in containers on the hosted
   # runner (TST-007, ADR 0053). The other jobs check tools and run on the
@@ -112,10 +112,10 @@ jobs:
         with:
           toolchain: "1.88"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      # The MSRV covers the hallmark library (STB-003, ADR 0036). The tests and
-      # hallmark-wasm may need a newer Rust, so this job checks the library alone.
-      - run: cargo +1.88 check -p hallmark --lib --all-features
-      - run: cargo +1.88 check -p hallmark --lib --no-default-features
+      # The MSRV covers the assaytrum library (STB-003, ADR 0036). The tests and
+      # assaytrum-wasm may need a newer Rust, so this job checks the library alone.
+      - run: cargo +1.88 check -p assaytrum --lib --all-features
+      - run: cargo +1.88 check -p assaytrum --lib --no-default-features
 
   docs:
     name: Rustdoc

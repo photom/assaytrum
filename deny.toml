@@ -11,7 +11,7 @@ yanked = "deny"
 
 [licenses]
 version = 2
-# Licenses compatible with distributing hallmark under MIT.
+# Licenses compatible with distributing assaytrum under MIT.
 allow = [
     "MIT",
     "Apache-2.0",
@@ -32,7 +32,7 @@ exceptions = [
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
-# hallmark-wasm and the fuzz crate depend on hallmark by path.
+# assaytrum-wasm and the fuzz crate depend on assaytrum by path.
 allow-wildcard-paths = true
 
 [sources]

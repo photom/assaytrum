@@ -12,7 +12,7 @@
 
 - [ ] `cargo fmt --all --check`
 - [ ] `cargo clippy --workspace --all-targets --all-features -- -D warnings`
-- [ ] `cargo clippy -p hallmark -p hallmark-wasm --target wasm32-unknown-unknown --all-features -- -D warnings`
+- [ ] `cargo clippy -p assaytrum -p assaytrum-wasm --target wasm32-unknown-unknown --all-features -- -D warnings`
 - [ ] `cargo test --workspace --all-features`
 - [ ] `cargo deny --all-features check`
 

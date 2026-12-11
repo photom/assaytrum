@@ -1,6 +1,6 @@
 # Canonicalization
 
-The steps that turn the body and the header fields into the bytes hallmark hashes: the body pipeline, one streaming state machine for the body, the `l=` cut, the places the trace records, and the three header forms of DKIM and DKIM2. The public `Canonicalizer` runs the same body code (STR-012, [Canonicalizer](https://photom.github.io/hallmark/api/hallmark/struct.Canonicalizer.html)).
+The steps that turn the body and the header fields into the bytes assaytrum hashes: the body pipeline, one streaming state machine for the body, the `l=` cut, the places the trace records, and the three header forms of DKIM and DKIM2. The public `Canonicalizer` runs the same body code (STR-012, [Canonicalizer](https://photom.github.io/assaytrum/api/assaytrum/struct.Canonicalizer.html)).
 
 ## Contents
 
@@ -36,7 +36,7 @@ flowchart LR
 
 | Rule | Requirements |
 |---|---|
-| The pipeline has one canonicalizer for each distinct mode and `l=` that the signatures need, and hands out each one's canonical bytes. DKIM and DKIM2 keep one hash state for each hash algorithm on each output, because `canonical` doesn't use `crypto` ([ADR 0059](../../adr/0059-the-modules-of-the-hallmark-crate-are-bounded-contexts-in-five-layers.md)) | STR-001, INV-005 |
+| The pipeline has one canonicalizer for each distinct mode and `l=` that the signatures need, and hands out each one's canonical bytes. DKIM and DKIM2 keep one hash state for each hash algorithm on each output, because `canonical` doesn't use `crypto` ([ADR 0059](../../adr/0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md)) | STR-001, INV-005 |
 | Every chunk passes through every canonicalizer once, so no check reads the body twice | STR-010 |
 | When the trace records, each canonicalizer keeps the places of [Places in the body](#places-in-the-body), up to the limit `trace_place_count`, and the end of the body gives them for each form | TRC-005, TRC-010 |
 | DKIM2 rebuilds each earlier version that a recipe describes in the same pass | DK2-006 |

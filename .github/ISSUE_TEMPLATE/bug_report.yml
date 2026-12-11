@@ -1,5 +1,5 @@
 name: Bug report
-description: hallmark gives a wrong result, panics, or does not build.
+description: assaytrum gives a wrong result, panics, or does not build.
 labels: [bug]
 body:
   - type: markdown
@@ -29,7 +29,7 @@ body:
     id: what-happened
     attributes:
       label: What happened
-      description: The result hallmark gave, including the trace or the error.
+      description: The result assaytrum gave, including the trace or the error.
     validations:
       required: true
   - type: textarea
@@ -49,7 +49,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: hallmark version
+      label: assaytrum version
       placeholder: 0.1.0, or a commit SHA
     validations:
       required: true

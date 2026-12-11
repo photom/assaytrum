@@ -1,6 +1,6 @@
 # Authentication-Results
 
-How hallmark writes an Authentication-Results header field from the results of a check (RFC 8601): the order of the results, the result value and properties of each method, the `reason` and comment texts, and how values are quoted and folded. [ADR 0056](../../adr/0056-authentication-results-map-each-typed-reason-to-one-result-value.md) records the mappings. Parsing and the authserv-id check follow HDR-009 and AR-005, and [`AuthenticationResults`](https://photom.github.io/hallmark/api/hallmark/struct.AuthenticationResults.html) gives the API.
+How assaytrum writes an Authentication-Results header field from the results of a check (RFC 8601): the order of the results, the result value and properties of each method, the `reason` and comment texts, and how values are quoted and folded. [ADR 0056](../../adr/0056-authentication-results-map-each-typed-reason-to-one-result-value.md) records the mappings. Parsing and the authserv-id check follow HDR-009 and AR-005, and [`AuthenticationResults`](https://photom.github.io/assaytrum/api/assaytrum/struct.AuthenticationResults.html) gives the API.
 
 ## Contents
 
@@ -26,10 +26,10 @@ flowchart TD
 
 | Rule | Requirements |
 |---|---|
-| hallmark writes one field with every result of the check, in the order of the diagram. A kind that didn't run has no result | AR-001, RFC 8601 §4 |
+| assaytrum writes one field with every result of the check, in the order of the diagram. A kind that didn't run has no result | AR-001, RFC 8601 §4 |
 | The field holds no version after the authserv-id, which means version 1 | RFC 8601 §2.2 |
 | Each result has a `reason`, a fixed phrase that the typed reason selects, and never a value from the message, the envelope or DNS | AR-002 |
-| hallmark never writes the `policy` result or the `policy` ptype, because it applies no local policy | GEN-006, RFC 8601 §2.4 |
+| assaytrum never writes the `policy` result or the `policy` ptype, because it applies no local policy | GEN-006, RFC 8601 §2.4 |
 | The explanation of an SPF `fail` (`exp=`) never enters the field. It is text from a third party, and the result carries it | REC-016, TRC-013 |
 
 ## SPF
@@ -45,7 +45,7 @@ One result for each identity that SPF checked: HELO first, then MAIL FROM.
 | `smtp.helo` | The HELO name, for the HELO identity | RFC 8601 §2.7.2 |
 | `smtp.mailfrom` | The domain of MAIL FROM, for the MAIL FROM identity. With a null MAIL FROM, SPF checks `postmaster@` the HELO name as that identity, and the value is the HELO name | RFC 8601 §2.7.2, RFC 7208 §2.4 |
 
-The value never holds the local part, because hallmark can't tell whether a record provides for authenticating it (RFC 8601 §2.7.2). Reported erratum 6027 against RFC 8601 reads `smtp.mailfrom` as a mailbox, and a new ADR replaces ADR 0056 if the erratum is verified.
+The value never holds the local part, because assaytrum can't tell whether a record provides for authenticating it (RFC 8601 §2.7.2). Reported erratum 6027 against RFC 8601 reads `smtp.mailfrom` as a mailbox, and a new ADR replaces ADR 0056 if the erratum is verified.
 
 | `SpfReason` | `reason` |
 |---|---|
@@ -129,7 +129,7 @@ RFC 9989 §9.2 and RFC 7489 §11.2 register no result for a message that DMARC c
 |---|---|---|---|
 | `header.from` | The author domain as written in the From field | The result has an author domain | RFC 9989 §9.1, RFC 7489 §11.1 |
 
-hallmark never writes `policy.dmarc`: RFC 9989 §9.1 defines it as the policy applied after policy options, and the verifying caller decides that (GEN-006).
+assaytrum never writes `policy.dmarc`: RFC 9989 §9.1 defines it as the policy applied after policy options, and the verifying caller decides that (GEN-006).
 
 ## DKIM2
 

@@ -22,7 +22,7 @@ draft-09 §14.8 lists the outcomes of the From check. Among them are `TEMPERROR:
 
 Option (a).
 
-- A Domain Policy Record is malformed if it begins with `v=DKIM1` and then breaks the tag=value rules of draft-09 §8 (HDR-006), or if its `f=` value doesn't match the ABNF of dns-03 §5.2. A flag hallmark doesn't know is not an error, because §5.2 says "Unrecognized flags are ignored."
+- A Domain Policy Record is malformed if it begins with `v=DKIM1` and then breaks the tag=value rules of draft-09 §8 (HDR-006), or if its `f=` value doesn't match the ABNF of dns-03 §5.2. A flag assaytrum doesn't know is not an error, because §5.2 says "Unrecognized flags are ignored."
 - A malformed record gives PERMERROR for the signature whose From check fetched it.
 - draft-09 §14.8 gives no text for this case, so the result carries none (DK2-013). The trace records the rule the record broke and that the draft has no text for it.
 - An open item asks the ietf-dkim working group which outcome the draft intends.
@@ -42,5 +42,5 @@ Negative:
 
 - [draft-ietf-dkim-dkim2-dns-03 §2.4](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-2.4), [§5](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-5) and [§5.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-5.2)
 - [draft-ietf-dkim-dkim2-spec-09 §7](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-7), [§8](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-8), [§14.5](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-14.5) and [§14.8](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-14.8)
-- [ADR 0006](0006-dkim2-targets-draft-09-behind-an-unstable-feature.md), the drafts hallmark targets
+- [ADR 0006](0006-dkim2-targets-draft-09-behind-an-unstable-feature.md), the drafts assaytrum targets
 - [requirements.md: DKIM2, DNS records](../reference/requirements.md#dns-records)

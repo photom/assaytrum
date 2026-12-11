@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-25
-- Affects: the base64 decoder in `crates/hallmark`, and every DKIM and DKIM2 tag whose value is base64, such as `b=`, `bh=` and the `p=` of a key record
+- Affects: the base64 decoder in `crates/assaytrum`, and every DKIM and DKIM2 tag whose value is base64, such as `b=`, `bh=` and the `p=` of a key record
 
 ## Context
 
@@ -35,7 +35,7 @@ Option (a).
 - The decoder checks the symbols and the FWS first, then the padding, then the pad bits. The first check that fails gives the error, with the offset of the first octet that broke its rule (PAR-001). The check then applies its protocol's rule for a malformed value, such as PERMFAIL (signature syntax error) for a DKIM `b=` or `bh=`, PERMFAIL (key syntax error) for a key record's `p=`, or PERMERROR for a DKIM2 field.
 - A value holds at least one symbol, so an empty value is a syntax error. An empty `p=` means that the key has been revoked (RFC 6376 §3.6.1, dns-03 §4.3), and the check reads that case before it decodes.
 - This decision covers tag values only. DKIM2 recipe strings (draft-09 §5) follow the same padding rules but allow no FWS, and trace documents write hashes as base64 inside JSON strings (RFC 4648 §4). Their readers decide how they hold these rules when they arrive.
-- hallmark's signer writes padding and zero pad bits, so its output meets RFC 2045 and RFC 4648 alike. The trace format writes data as base64url without padding (RFC 4648 §5, TRC-007), a separate form that this decision doesn't cover.
+- assaytrum's signer writes padding and zero pad bits, so its output meets RFC 2045 and RFC 4648 alike. The trace format writes data as base64url without padding (RFC 4648 §5, TRC-007), a separate form that this decision doesn't cover.
 
 Draft-09 §2.14 wants padding and zero pad bits so that two base64strings can be compared without decoding them. With one canonical form, two values that decode to the same octets are the same string once their FWS is removed. A DKIM value that lacks its padding or sets a pad bit matches the ABNF of RFC 6376 §2.10, but no encoder that follows RFC 2045 §6.8 writes it, and rejecting it gives DKIM and DKIM2 one rule. Option (c) would give one decoder two rules for the same bytes, and option (b) would let two strings stand for one value.
 

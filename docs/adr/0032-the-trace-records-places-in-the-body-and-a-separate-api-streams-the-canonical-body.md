@@ -2,15 +2,15 @@
 
 - Status: Superseded by ADR 0041
 - Date: 2026-11-15
-- Affects: the trace, body canonicalization, the public API of `crates/hallmark`, and the demo
+- Affects: the trace, body canonicalization, the public API of `crates/assaytrum`, and the demo
 
 ## Context
 
 The trace records the body as hashes, byte counts and line counts. Until now, TRC-010 also let a caller ask for the body content itself, which streamed out through the trace as the body passed.
 
-Body content has no upper size: it grows with the message, while every other part of the trace stays within the limits of TRC-005. It is also the part of a message that most needs privacy (TRC-006), and hallmark-milter, which checks other people's mail all day, has no reason to put it in a log.
+Body content has no upper size: it grows with the message, while every other part of the trace stays within the limits of TRC-005. It is also the part of a message that most needs privacy (TRC-006), and assaytrum-milter, which checks other people's mail all day, has no reason to put it in a log.
 
-The callers that want to see the body are the ones that look into a body hash that doesn't match, such as the demo. Those callers already hold the whole message. They need hallmark to tell them where the body was cut or changed, and to give them the exact bytes that a check hashed.
+The callers that want to see the body are the ones that look into a body hash that doesn't match, such as the demo. Those callers already hold the whole message. They need assaytrum to tell them where the body was cut or changed, and to give them the exact bytes that a check hashed.
 
 ## Options considered
 

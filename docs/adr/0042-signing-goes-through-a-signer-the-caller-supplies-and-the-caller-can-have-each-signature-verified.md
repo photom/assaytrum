@@ -3,11 +3,11 @@
 - Status: Superseded by ADR 0071
 - Date: 2026-11-16
 - Supersedes: [ADR 0018](0018-signing-goes-through-a-signer-the-caller-supplies.md)
-- Affects: DKIM and DKIM2 signing in `crates/hallmark`, the private key types, hallmark-milter, and the demo
+- Affects: DKIM and DKIM2 signing in `crates/assaytrum`, the private key types, assaytrum-milter, and the demo
 
 ## Context
 
-hallmark signs with DKIM (RFC 6376, RFC 8463) and DKIM2 (`draft-ietf-dkim-dkim2-spec-09`). Each signature needs a private key. Operators often keep signing keys in a hardware security module or a remote key service, where the key never leaves the device, and those services answer asynchronously. hallmark is a library and does no I/O ([ADR 0017](0017-the-core-does-no-io-and-the-caller-drives-it.md)), so it can't call such a service itself.
+assaytrum signs with DKIM (RFC 6376, RFC 8463) and DKIM2 (`draft-ietf-dkim-dkim2-spec-09`). Each signature needs a private key. Operators often keep signing keys in a hardware security module or a remote key service, where the key never leaves the device, and those services answer asynchronously. assaytrum is a library and does no I/O ([ADR 0017](0017-the-core-does-no-io-and-the-caller-drives-it.md)), so it can't call such a service itself.
 
 The algorithms sign different data:
 - `rsa-sha256` signs a SHA-256 hash with RSASSA-PKCS1-v1_5 (RFC 6376 §3.3.2, draft-09 §3.2, RFC 8017 §8.2).
@@ -16,7 +16,7 @@ The algorithms sign different data:
 
 Tests and the demo still need to sign with a key held in memory (DEM-006).
 
-ADR 0018 settled all of the above. It had the core check only the size of each signature that comes back. A signer states its public key before signing, but the core can't tell whether the private key it then uses matches that public key. A key service set up with the wrong key ID, or a key changed in the signer but not in DNS, gives signatures that every receiver fails. A faulty signing device can also return a wrong signature. Some callers want hallmark to catch such signatures before they leave, at the cost of one verification per signature. A milter runs for a long time and shouldn't need a restart to start or stop checking.
+ADR 0018 settled all of the above. It had the core check only the size of each signature that comes back. A signer states its public key before signing, but the core can't tell whether the private key it then uses matches that public key. A key service set up with the wrong key ID, or a key changed in the signer but not in DNS, gives signatures that every receiver fails. A faulty signing device can also return a wrong signature. Some callers want assaytrum to catch such signatures before they leave, at the cost of one verification per signature. A milter runs for a long time and shouldn't need a restart to start or stop checking.
 
 ## Options considered
 
@@ -39,7 +39,7 @@ Options (b) and (e).
 - Before signing, a signer states its algorithm and public key. The core refuses an RSA key under 1024 bits (RFC 8301 §3.2), and for DKIM2 an RSA key whose public exponent isn't 65537 (draft-09 §3.2).
 - The core checks that each signature it gets back has the size that its algorithm and key give. A signer error, or a signature of the wrong size, stops signing with an error that names the signer. It never turns into a protocol result.
 - The caller can turn on verification for a call. With it on, the core verifies each signature it gets back with the public key that the signer stated, before it writes the header field. A signature that doesn't verify stops signing with an error that names the signer, as a signature of the wrong size does, and no header field comes out. Verification is off by default.
-- The option belongs to each call, and hallmark keeps no state from one call to the next. A caller that runs for a long time, such as a milter, can turn verification on or off for the next message without a restart.
+- The option belongs to each call, and assaytrum keeps no state from one call to the next. A caller that runs for a long time, such as a milter, can turn verification on or off for the next message without a restart.
 - The library ships a signer for keys held in memory. Its key types follow SEC-001 to SEC-003. It signs ML-DSA-44 with the hedged variant and takes a random value from the caller for each signature, so it draws no random numbers itself. Tests check its signatures, and it doesn't verify them at run time.
 - The driver of ADR 0017 accepts a signer, as it accepts a resolver.
 
@@ -48,7 +48,7 @@ Option (a) puts every key into the core's memory and leaves keys in a hardware s
 ## Consequences
 
 Positive:
-- A key in a hardware security module or a key service works without any change to the core, and the key never enters hallmark's memory.
+- A key in a hardware security module or a key service works without any change to the core, and the key never enters assaytrum's memory.
 - One signing path serves every kind of key, so tests of the built-in signer exercise the same core code that an outside signer uses.
 - The core holds no private key, so the trace and errors have no key to leak (SEC-002).
 - A caller that wants to know its signatures are good turns verification on, and turns it off again, without stopping.
@@ -56,7 +56,7 @@ Positive:
 Negative:
 - An ML-DSA-44 signer receives the whole signing input. The header field limits (SAF-002) bound its size, but it can be several kilobytes.
 - Signing has one more round trip, from the core to the signer and back.
-- With verification off, a signature made with the wrong key leaves hallmark, and receivers fail it.
+- With verification off, a signature made with the wrong key leaves assaytrum, and receivers fail it.
 - With verification on, each signature costs one verification more.
 
 ## References

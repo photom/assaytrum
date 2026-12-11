@@ -27,8 +27,8 @@ Senders control several macro values: `%{s}`, `%{l}` and `%{o}` come from MAIL F
 
 Option (a).
 
-- After expansion and the cut to 253 characters, hallmark checks the target name against the label limits of ADS-004. If the name breaks them, `a`, `mx`, `ptr` and `exists` match nothing, and evaluation goes on with the next term. The trace records the name, the rule it broke, and the macros that produced it.
-- The term still counts toward the limit of 10 terms that cause DNS lookups (§4.6.4). hallmark sends no question for it, so it doesn't count as a void lookup.
+- After expansion and the cut to 253 characters, assaytrum checks the target name against the label limits of ADS-004. If the name breaks them, `a`, `mx`, `ptr` and `exists` match nothing, and evaluation goes on with the next term. The trace records the name, the rule it broke, and the macros that produced it.
+- The term still counts toward the limit of 10 terms that cause DNS lookups (§4.6.4). assaytrum sends no question for it, so it doesn't count as a void lookup.
 - `include` and `redirect` give `permerror`, and `exp` goes on as if the record had no `exp=`.
 
 ## Consequences

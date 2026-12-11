@@ -11,9 +11,9 @@ Under [ADR 0067](0067-dkim-value-keywords-match-only-as-written.md), a `c=` name
 - §3.4: "Verifiers MUST ignore any signatures that use unrecognized canonicalization algorithms."
 - §6.1.1: "any inconsistency or unexpected values MUST cause the header field to be completely ignored and the Verifier to return PERMFAIL (signature syntax error)."
 
-Neither settles the outcome alone. §6.1 says that returning PERMFAIL means the verifier stops processing the signature and ignores it completely, and most rules of §6.1.1 pair "ignore" with a PERMFAIL. §3.9 lets the output include "PERMFAILed or otherwise ignored signatures", so an ignored signature need not be a PERMFAIL. hallmark reports a result for each signature (DKV-004), and the status that RFC 6376 gives a signature it can't use is PERMFAIL, which §6.1.1 also gives for unexpected values. RFC 6376 names no reason for an unrecognized algorithm, so the question is which reason the result reports.
+Neither settles the outcome alone. §6.1 says that returning PERMFAIL means the verifier stops processing the signature and ignores it completely, and most rules of §6.1.1 pair "ignore" with a PERMFAIL. §3.9 lets the output include "PERMFAILed or otherwise ignored signatures", so an ignored signature need not be a PERMFAIL. assaytrum reports a result for each signature (DKV-004), and the status that RFC 6376 gives a signature it can't use is PERMFAIL, which §6.1.1 also gives for unexpected values. RFC 6376 names no reason for an unrecognized algorithm, so the question is which reason the result reports.
 
-§3.3.4 uses the same wording for signing algorithms: "Verifiers MUST ignore any signatures using algorithms that they do not implement." hallmark gives an unknown `a=` the field check `Algorithm`, which Authentication-Results reports as `neutral` with the reason `unsupported algorithm` ([ADR 0056](0056-authentication-results-map-each-typed-reason-to-one-result-value.md)).
+§3.3.4 uses the same wording for signing algorithms: "Verifiers MUST ignore any signatures using algorithms that they do not implement." assaytrum gives an unknown `a=` the field check `Algorithm`, which Authentication-Results reports as `neutral` with the reason `unsupported algorithm` ([ADR 0056](0056-authentication-results-map-each-typed-reason-to-one-result-value.md)).
 
 ## Options considered
 

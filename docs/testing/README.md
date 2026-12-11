@@ -1,6 +1,6 @@
 # Test scenarios
 
-The test scenarios for hallmark, written before the code as the Canon TDD test list. Like the [architecture decision records](../adr/README.md), these documents sit outside the Diátaxis structure of the rest of `docs/`. Each scenario links to a [requirement](../reference/requirements.md) and, where one applies, to the section of the RFC or draft it checks (TST-001).
+The test scenarios for assaytrum, written before the code as the Canon TDD test list. Like the [architecture decision records](../adr/README.md), these documents sit outside the Diátaxis structure of the rest of `docs/`. Each scenario links to a [requirement](../reference/requirements.md) and, where one applies, to the section of the RFC or draft it checks (TST-001).
 
 ## Contents
 
@@ -62,7 +62,7 @@ Byte strings in the tables use `\r`, `\n`, and `\t` for CR, LF, and HTAB. Hashes
 5. When a requirement changes, the scenarios that link to it are updated in the same change.
 6. A scenario whose expected result depends on an open decision is marked "open" in its Then column and links to the question.
 7. A scenario that turns out to be impossible is withdrawn, not deleted: it keeps its row and ID, its Then column starts with "Withdrawn:" and gives the reason, and it has no test.
-8. Tests make no network calls. hallmark's own test domains are under `.test` ([ADR 0058](../adr/0058-test-names-are-under-test.md)), and their DNS answers come from snapshots. A test that runs third-party test data keeps the data's names and answers DNS from the data's records.
+8. Tests make no network calls. assaytrum's own test domains are under `.test` ([ADR 0058](../adr/0058-test-names-are-under-test.md)), and their DNS answers come from snapshots. A test that runs third-party test data keeps the data's names and answers DNS from the data's records.
 9. A test that gives the library's signer a `RandomSource` uses one whose output varies, such as a counter or a generator started from a fixed seed, never a constant value. RSA blinding draws until a value works, so a constant source can keep a signature from finishing ([ADR 0071](../adr/0071-signing-goes-through-a-signer-the-caller-supplies-the-caller-can-have-each-signature-verified-and-the-memory-signer-takes-random-values-from-the-caller.md)).
 
 ## Requirements checked outside tests
@@ -71,7 +71,7 @@ These requirements govern the repository, CI, the dependencies or how the code i
 
 | Requirement | Checked by |
 |------|------|
-| [REP-001](../reference/requirements.md#repository-and-deliverables) | The layout: `demo/` sits outside `crates/hallmark`, the directory that the package is built from |
+| [REP-001](../reference/requirements.md#repository-and-deliverables) | The layout: `demo/` sits outside `crates/assaytrum`, the directory that the package is built from |
 | [REP-002](../reference/requirements.md#repository-and-deliverables) | The Pages workflow, once the demo exists |
 | [REP-003](../reference/requirements.md#repository-and-deliverables) | Review of the demo's dependencies |
 | [REP-004](../reference/requirements.md#repository-and-deliverables) | The Pages workflow, and the link check in it and in the Rustdoc job |
@@ -85,7 +85,7 @@ These requirements govern the repository, CI, the dependencies or how the code i
 | [TST-006](../reference/requirements.md#quality-and-process) | Review of the code |
 | [TST-007](../reference/requirements.md#quality-and-process) | The test job, whose matrix holds both systems |
 | [WSM-001](../reference/requirements.md#webassembly) | The WebAssembly build job |
-| [WSM-002](../reference/requirements.md#webassembly) | Review of the manifest of `hallmark` |
+| [WSM-002](../reference/requirements.md#webassembly) | Review of the manifest of `assaytrum` |
 | [WSM-003](../reference/requirements.md#webassembly) | The WebAssembly build job |
 | [TIM-006](../reference/requirements.md#verification-time) | The WebAssembly build job, which builds the same `CheckOptions` and `SigningOptions` that the native tests use |
 | [IO-002](../reference/requirements.md#io-only-through-the-caller) | Review of the API reference |
@@ -94,7 +94,7 @@ These requirements govern the repository, CI, the dependencies or how the code i
 
 ## Third-party test data
 
-hallmark's tests run this published conformance data (TST-002, [ADR 0039](../adr/0039-the-openspf-test-suite-is-copied-unchanged-into-a-test-crate-that-is-never-published.md)). Each copy matches the listed version byte for byte and sits next to its license file in a crate that is never published: the conformance suites in `crates/hallmark-conformance`, and the Unicode files in `crates/hallmark-tables`.
+assaytrum's tests run this published conformance data (TST-002, [ADR 0039](../adr/0039-the-openspf-test-suite-is-copied-unchanged-into-a-test-crate-that-is-never-published.md)). Each copy matches the listed version byte for byte and sits next to its license file in a crate that is never published: the conformance suites in `crates/assaytrum-conformance`, and the Unicode files in `crates/assaytrum-tables`.
 
 | Data | Source | Version | Files | License |
 |------|--------|---------|-------|---------|
@@ -103,7 +103,7 @@ hallmark's tests run this published conformance data (TST-002, [ADR 0039](../adr
 
 The openspf files come into the repository with the first test of the SPF check.
 
-The table generator in `crates/hallmark-tables` reads the Unicode files of Unicode 12.0.0 ([ADR 0045](../adr/0045-the-hallmark-package-is-licensed-mit-and-unicode-3-0-and-its-source-data-stays-outside-it.md), [ADR 0055](../adr/0055-the-idna-tables-use-unicode-12-0-0.md)), and its tests run the normalization tests of that release. All of them sit in `ucd/12.0.0` with the Unicode License v3 in `LICENSE`.
+The table generator in `crates/assaytrum-tables` reads the Unicode files of Unicode 12.0.0 ([ADR 0045](../adr/0045-the-assaytrum-package-is-licensed-mit-and-unicode-3-0-and-its-source-data-stays-outside-it.md), [ADR 0055](../adr/0055-the-idna-tables-use-unicode-12-0-0.md)), and its tests run the normalization tests of that release. All of them sit in `ucd/12.0.0` with the Unicode License v3 in `LICENSE`.
 
 | Data | Source | Version | Files | License |
 |------|--------|---------|-------|---------|

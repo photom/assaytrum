@@ -1,0 +1,12 @@
+[package]
+name = "assaytrum-tables"
+description = "The generator of assaytrum's IDNA tables and the Unicode data files it reads"
+version.workspace = true
+edition.workspace = true
+# The crate holds the Unicode Character Database files under ucd/ (ADR 0045).
+license = "MIT AND Unicode-3.0"
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

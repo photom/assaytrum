@@ -8,7 +8,7 @@
 
 A DKIM signature's `l=` tag gives the number of canonicalized body octets that the body hash covers. RFC 6376 §3.5 says the value "MUST NOT be larger than the actual number of octets in the canonicalized message body", which constrains signers. For verifiers, §3.7 hashes the canonicalized body "truncated to the length specified in the "l=" tag". When the body is shorter than `l=`, that truncation changes nothing.
 
-`l=` is a contested tag. RFC 6376 §8.2 explains how it lets an intermediary append content to a signed message, says signers "should be extremely wary of using this tag", and says assessors might ignore signatures that use it. hallmark never sets it when signing (DKS-004).
+`l=` is a contested tag. RFC 6376 §8.2 explains how it lets an intermediary append content to a signed message, says signers "should be extremely wary of using this tag", and says assessors might ignore signatures that use it. assaytrum never sets it when signing (DKS-004).
 
 A verifier that finds a body shorter than `l=` can't tell which of two things happened:
 - The signer set `l=` larger than the body, and the body arrived whole.
@@ -32,7 +32,7 @@ Option (a).
 ## Consequences
 
 Positive:
-- hallmark adds no rule of its own and no extra code path for a contested tag.
+- assaytrum adds no rule of its own and no extra code path for a contested tag.
 - A body cut short after signing fails, as it would without `l=`, because its hash differs from the one the signer computed.
 - A signature passes only when the whole body it covers arrived intact, so no unsigned content is accepted.
 

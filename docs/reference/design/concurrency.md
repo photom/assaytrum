@@ -1,10 +1,10 @@
 # Concurrency
 
-hallmark starts no threads. A check or a signing is a state machine that its caller drives one call at a time ([ADR 0017](../../adr/0017-the-core-does-no-io-and-the-caller-drives-it.md)), and the driver only polls futures ([ADR 0048](../../adr/0048-the-resolver-the-suffix-source-and-the-signer-return-futures-that-are-send.md)). This page covers what the library does and doesn't do with threads, which types move between threads, how a caller runs checks and signings in parallel, and how cancellation and memory work. [Lifecycle](lifecycle.md) gives the states.
+assaytrum starts no threads. A check or a signing is a state machine that its caller drives one call at a time ([ADR 0017](../../adr/0017-the-core-does-no-io-and-the-caller-drives-it.md)), and the driver only polls futures ([ADR 0048](../../adr/0048-the-resolver-the-suffix-source-and-the-signer-return-futures-that-are-send.md)). This page covers what the library does and doesn't do with threads, which types move between threads, how a caller runs checks and signings in parallel, and how cancellation and memory work. [Lifecycle](lifecycle.md) gives the states.
 
 ## Contents
 
-- [What hallmark never does](#what-hallmark-never-does)
+- [What assaytrum never does](#what-assaytrum-never-does)
 - [Send and Sync](#send-and-sync)
 - [Checks and signings in parallel](#checks-and-signings-in-parallel)
 - [Inside one check](#inside-one-check)
@@ -13,9 +13,9 @@ hallmark starts no threads. A check or a signing is a state machine that its cal
 - [Cancellation](#cancellation)
 - [Memory](#memory)
 
-## What hallmark never does
+## What assaytrum never does
 
-| hallmark never | So | Requirements |
+| assaytrum never | So | Requirements |
 |---|---|---|
 | Starts a thread or a task | The caller decides where each check or signing runs | DNS-003 |
 | Takes a lock, or uses atomics or interior mutability | A check or a signing has no shared state to protect | |
@@ -44,7 +44,7 @@ A test asserts each row at compile time, so a change that breaks one fails the b
 
 ```mermaid
 flowchart LR
-    subgraph caller["Caller, such as hallmark-milter on Tokio"]
+    subgraph caller["Caller, such as assaytrum-milter on Tokio"]
         t1["Task for message 1"]
         t2["Task for message 2"]
         t3["Task for message 3"]
@@ -105,7 +105,7 @@ The driver polls several futures from one task and starts none of its own.
 
 | Caller | How it drives a check or a signing | Requirements |
 |---|---|---|
-| `hallmark-wasm` | Its own loop on the browser's one thread: take the requests, resolve them through `fetch`, hand back the answers. The library's `MemorySigner` signs synchronously in the same loop | WSM-002, ADR 0048 |
+| `assaytrum-wasm` | Its own loop on the browser's one thread: take the requests, resolve them through `fetch`, hand back the answers. The library's `MemorySigner` signs synchronously in the same loop | WSM-002, ADR 0048 |
 | Blocking code | Its own loop: take a request, resolve it, hand back the answer. The adapters of STR-004 read the message from a standard reader and write the trace to a standard writer | STR-004 |
 | Async code with `Send` futures | `drive_check` or `drive_signing`, on any runtime | CHK-005 |
 

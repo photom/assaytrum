@@ -5,5 +5,5 @@
 #![no_main]
 
 libfuzzer_sys::fuzz_target!(|input: &[u8]| {
-    assert!(hallmark::fuzz::rsa_key_data(input));
+    assert!(assaytrum::fuzz::rsa_key_data(input));
 });

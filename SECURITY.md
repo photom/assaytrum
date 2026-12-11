@@ -8,14 +8,14 @@
 
 ## Reporting a vulnerability
 
-Report vulnerabilities privately through [GitHub's private vulnerability reporting](https://github.com/photom/hallmark/security/advisories/new). Do not open a public issue, pull request, or discussion for them.
+Report vulnerabilities privately through [GitHub's private vulnerability reporting](https://github.com/photom/assaytrum/security/advisories/new). Do not open a public issue, pull request, or discussion for them.
 
-Include the hallmark version or commit, the check involved (SPF, DKIM, DKIM2, DMARC, or the trace), and the smallest input that shows the problem: the message, the DNS records, the verification time, and the options. Replace real addresses and domains with names under `void.test`, and never send a private key that is in use.
+Include the assaytrum version or commit, the check involved (SPF, DKIM, DKIM2, DMARC, or the trace), and the smallest input that shows the problem: the message, the DNS records, the verification time, and the options. Replace real addresses and domains with names under `void.test`, and never send a private key that is in use.
 
 ## What counts as a vulnerability
 
-hallmark reads messages and DNS answers from strangers, so these are vulnerabilities:
-- an input that makes hallmark panic, loop without end, or use memory beyond its configured limits
+assaytrum reads messages and DNS answers from strangers, so these are vulnerabilities:
+- an input that makes assaytrum panic, loop without end, or use memory beyond its configured limits
 - a result of `pass` that the specification does not allow, such as a DKIM signature accepted over changed content
 - private key material in a trace, an error, a log, `Debug` output, a DNS snapshot, or a saved demo case
 - a timing difference in signing that leaks information about a private key
@@ -26,4 +26,4 @@ A result that differs from the specification in the other direction, such as a v
 
 ## Supported versions
 
-hallmark has no release yet. Fixes go to the `main` branch.
+assaytrum has no release yet. Fixes go to the `main` branch.

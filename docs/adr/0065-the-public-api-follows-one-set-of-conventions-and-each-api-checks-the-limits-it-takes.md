@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-23
-- Affects: every public item of the `hallmark` crate, its doc comments, `docs/reference/design/modules.md`, `docs/reference/design/domain-model.md`, `docs/reference/design/limits.md` and `docs/testing/api.md`
+- Affects: every public item of the `assaytrum` crate, its doc comments, `docs/reference/design/modules.md`, `docs/reference/design/domain-model.md`, `docs/reference/design/limits.md` and `docs/testing/api.md`
 
 ## Context
 
@@ -36,7 +36,7 @@ Building and reading values:
 | Such a type checks nothing while the caller sets its fields. The API that takes it checks every rule at once, in the order of its validation table, before it reads any input. The order in which the caller set the fields never changes the result | `Check::new`, `Signing::new`, every API that takes `Limits` or `DocumentLimits` |
 | A limits type has a `validate` method that runs the checks of the APIs that take it, for a caller that wants them before it calls one | `Limits::validate`, `DocumentLimits::validate` |
 | A type whose value has rules of its own, with no field that constrains another, checks them when it is built and keeps its fields private | `VerificationTime`, `AuthservId` |
-| A type that hallmark builds has public fields and is `#[non_exhaustive]`, so the caller reads it and can't build it | Results, requests, `Event` |
+| A type that assaytrum builds has public fields and is `#[non_exhaustive]`, so the caller reads it and can't build it | Results, requests, `Event` |
 | An enum whose values a specification fixes is exhaustive. A reason enum or an error enum is `#[non_exhaustive]` | `SpfOutcome`; `SpfReason`, `CheckError` |
 | An enum with a variant behind `unstable-dkim2` is `#[non_exhaustive]`, because another crate in the build can turn the feature on | `Kind`, `Algorithm` |
 | A field avoids a Rust keyword by naming its role | `Question::record_type` |

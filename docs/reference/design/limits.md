@@ -1,6 +1,6 @@
 # Limits
 
-Every limit in hallmark: the limits a caller can set for each call (SAF-002, PAR-004), the limits of the other APIs, and the limits that the specifications fix. Each row gives the default, the range a caller may choose from, where hallmark checks it, and what happens when input reaches it.
+Every limit in assaytrum: the limits a caller can set for each call (SAF-002, PAR-004), the limits of the other APIs, and the limits that the specifications fix. Each row gives the default, the range a caller may choose from, where assaytrum checks it, and what happens when input reaches it.
 
 Each limit's name ends in what it measures: `_count` for a number of items, such as `Limits.key_record_count`, `_size` for octets, such as `Limits.answer_size`, `_bits` for bits, such as `Limits.rsa_key_bits`, and `_depth` for levels of nesting, such as `Limits.comment_depth`.
 
@@ -25,7 +25,7 @@ flowchart TD
     kind -->|"on the trace"| cut["The trace is cut short. Results stay the same"]
 ```
 
-A limit never makes hallmark panic (SAF-001), and every trace step for a limit names the limit.
+A limit never makes assaytrum panic (SAF-001), and every trace step for a limit names the limit.
 
 ## Limits of a check or a signing
 
@@ -43,7 +43,7 @@ The caller sets these in `Limits`, part of the options of each check and each si
 | `rcpt_to_count` | 1,000 | 1 to 100,000 | RCPT TO paths in the envelope | Envelope input | Error to the verifying caller | RFC 5321 §4.5.3.1.8 requires a server to buffer at least 100 | SAF-004 |
 | `rt_entry_count` | 1,000 | 1 to 100,000 | Entries in one DKIM2 `rt=` tag | DKIM2 | PERMERROR | As `rcpt_to_count` | SAF-002 |
 | `dkim_signature_count` | 16 | 1 to 1,000 | DKIM-Signature fields verified, in header order | DKIM | Each signature after the limit gets PERMFAIL with a reason that names the limit | RFC 6376 §6.1 lets a verifier limit them | DKV-004 |
-| `key_record_count` | 8 | 1 to 100 | Key records at one DKIM selector | DKIM | PERMFAIL before hallmark tries any record | RFC 6376 §3.6.2.2 leaves several records at one selector undefined | REC-052 |
+| `key_record_count` | 8 | 1 to 100 | Key records at one DKIM selector | DKIM | PERMFAIL before assaytrum tries any record | RFC 6376 §3.6.2.2 leaves several records at one selector undefined | REC-052 |
 | `rsa_key_bits` | 4,096 | 1,024 to 16,384 | Bits of an RSA modulus | Key decoding, signer statements | DKIM PERMFAIL, DKIM2 PERMERROR. A signer statement over the limit gives an error when the signing is created | RFC 8301 §3.2 requires verifiers to handle keys up to 4,096 bits | DKV-003 |
 | `rsa_exponent_bits` | 32 | 2 to 16,384 | Bits of an RSA public exponent in a DKIM key | Key decoding | PERMFAIL with a step that cites RFC 6376 §8.13 | Holds 65537 and any common exponent | REC-051, [ADR 0043](../../adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md) |
 | `dns_question_count` | 512 | 1 to 100,000 | Distinct questions in one check | Question table | The kind that needed the question gives its permanent error: SPF `permerror`, PERMFAIL for the DKIM signature, DKIM2 PERMERROR, DMARC `permerror` | Above the most that mail within every other limit needs: two SPF evaluations of about 120 questions each, 16 DKIM keys, the keys and policies of DKIM2, and the DMARC walks | SAF-002 |

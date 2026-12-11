@@ -3,17 +3,17 @@
 - Status: Accepted
 - Date: 2026-11-14
 - Supersedes: [ADR 0001](0001-the-core-does-no-io-and-the-caller-drives-it.md)
-- Affects: the public API of `crates/hallmark`, `crates/hallmark-wasm`, and every caller, including hallmark-milter
+- Affects: the public API of `crates/assaytrum`, `crates/assaytrum-wasm`, and every caller, including assaytrum-milter
 
 ## Context
 
-hallmark is a library. It runs in two different hosts. hallmark-milter runs on Tokio inside a mail server. The browser demo runs in WebAssembly, where DNS over HTTPS goes through `fetch` and its promises. The two hosts share no async runtime, and the browser has no sockets.
+assaytrum is a library. It runs in two different hosts. assaytrum-milter runs on Tokio inside a mail server. The browser demo runs in WebAssembly, where DNS over HTTPS goes through `fetch` and its promises. The two hosts share no async runtime, and the browser has no sockets.
 
 Every check needs data from outside: DNS records, the time the message was received, and the message itself. Signing needs a private key, and many operators keep keys in a hardware security module or a remote key service that the library can't reach. DKIM2's ML-DSA-44 signing also needs a random value for the hedged variant that `draft-ietf-dkim-dkim2-spec-09` §3.4 recommends. Messages can be large, and a milter receives the body in chunks of up to 65,535 bytes, cut at arbitrary points.
 
-ADR 0001 also took a random value from the caller for RFC 7489 `pct` sampling. hallmark now samples nothing: `pct=0` sets test mode, and the caller decides what test mode means ([ADR 0020](0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md)).
+ADR 0001 also took a random value from the caller for RFC 7489 `pct` sampling. assaytrum now samples nothing: `pct=0` sets test mode, and the caller decides what test mode means ([ADR 0020](0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md)).
 
-The trace, hallmark's main feature, is only worth something if a check can be replayed: the same message, DNS answers and time must give the same result and the same trace, in a test, in the demo, and in a bug report.
+The trace, assaytrum's main feature, is only worth something if a check can be replayed: the same message, DNS answers and time must give the same result and the same trace, in a test, in the demo, and in a bug report.
 
 A milter also wants to start DNS lookups early. It knows the DKIM selectors and the DMARC domain once the header fields are complete, while the body is still arriving, and SPF needs only the envelope.
 

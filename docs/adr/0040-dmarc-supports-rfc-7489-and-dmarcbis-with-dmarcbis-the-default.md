@@ -30,9 +30,9 @@ Option (c).
 - A caller picks RFC 9989 or RFC 7489 for each DMARC evaluation. RFC 9989 is the default.
 - The record parser reads the tags of the mode in use and ignores unknown tags, so `pct`, `rf` and `ri` are unknown in RFC 9989 mode, and `np`, `psd` and `t` are unknown in RFC 7489 mode (REC-031).
 - In RFC 7489 mode, the organizational domain comes from the public suffix that the caller gives for each domain, from the list of its choice ([ADR 0038](0038-in-rfc-7489-mode-the-caller-answers-public-suffix-questions.md)). In RFC 9989 mode, it comes from the DNS tree walk, with the query limit that RFC 9989 sets.
-- Test mode comes from `t=y` in RFC 9989 mode and from `pct=0` in RFC 7489 mode, and the result reports it as [ADR 0020](0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md) says. hallmark takes no random value.
+- Test mode comes from `t=y` in RFC 9989 mode and from `pct=0` in RFC 7489 mode, and the result reports it as [ADR 0020](0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md) says. assaytrum takes no random value.
 - The trace records which specification applied and each step of policy discovery.
-- hallmark parses `rua` and `ruf` but sends no reports.
+- assaytrum parses `rua` and `ruf` but sends no reports.
 
 ## Consequences
 

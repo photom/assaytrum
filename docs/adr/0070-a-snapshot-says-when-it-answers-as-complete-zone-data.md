@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-01
-- Affects: the snapshot format in [Trace format](../reference/trace-format.md#snapshots), and `Snapshot` and `SnapshotResolver` in `crates/hallmark`
+- Affects: the snapshot format in [Trace format](../reference/trace-format.md#snapshots), and `Snapshot` and `SnapshotResolver` in `crates/assaytrum`
 
 ## Context
 
@@ -22,7 +22,7 @@ The snapshot format has no member that says which of the two rules applies. A sn
 
 Option (a).
 
-- A snapshot has the member `zone`, a boolean, after `type`. hallmark writes it only when it is true, and reads `"zone":false` as a snapshot without the member.
+- A snapshot has the member `zone`, a boolean, after `type`. assaytrum writes it only when it is true, and reads `"zone":false` as a snapshot without the member.
 - In a snapshot whose `zone` is true, every answer has the result `records`. Pasted records hold only records, and an answer that a name doesn't exist, has no records or failed would contradict the rules that the snapshot answers by. A snapshot that breaks this gives `document.member_invalid` naming `result`.
 - The snapshot resolver answers a question that such a snapshot holds with its records. It answers a question that the snapshot lacks with no records of that type if the name holds records of another type or a name below it holds records, and otherwise with the answer that the name doesn't exist. Names match without regard to ASCII case (RFC 4343 §2), as for any snapshot.
 - A snapshot whose `zone` is true answers public suffix questions as any other snapshot does. Pasted records hold no public suffixes.

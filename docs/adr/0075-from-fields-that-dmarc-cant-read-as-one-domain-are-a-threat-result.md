@@ -18,7 +18,7 @@ Six kinds of message give DMARC no single readable domain:
 - a domain literal next to a readable domain;
 - a domain with no lookup form;
 - a From field that doesn't parse;
-- a header section that reaches `header_fields`, `header_field_size` or `header_section_size` (SAF-002). The header section splitter stops there, so hallmark can't rule out a second From field past the cut.
+- a header section that reaches `header_fields`, `header_field_size` or `header_section_size` (SAF-002). The header section splitter stops there, so assaytrum can't rule out a second From field past the cut.
 
 The sender controls every one of them, the size of the header section included. An attacker can pad the header section next to a spoofed From field until it reaches a header limit.
 
@@ -28,8 +28,8 @@ A mail reader can show a domain for each of these messages. A reader may show `F
 
 ## Options considered
 
-- (A) A distinct DMARC result marks such a message as a §11.5 threat, and hallmark evaluates no policy for it. The verifying caller decides what to do, and the docs recommend rejecting it, the first way of §11.5.
-- (B) hallmark evaluates every readable domain, applies the strictest failing policy, and records in the trace which mailboxes it couldn't evaluate and that the evaluation is incomplete, the second way of §11.5.
+- (A) A distinct DMARC result marks such a message as a §11.5 threat, and assaytrum evaluates no policy for it. The verifying caller decides what to do, and the docs recommend rejecting it, the first way of §11.5.
+- (B) assaytrum evaluates every readable domain, applies the strictest failing policy, and records in the trace which mailboxes it couldn't evaluate and that the evaluation is incomplete, the second way of §11.5.
 
 ## Decision
 
@@ -42,13 +42,13 @@ Option (A).
   - a mailbox whose domain has no lookup form, alone or next to others;
   - a From field that doesn't parse, alone or next to others, including a field over the `comment_depth`, `mailboxes` or `address_size` limit;
   - a header section that reaches a header limit, with the limit named.
-- The reason lists every case the From fields show. After a header limit, it also lists the cases of the From fields that the splitter read before it stopped. hallmark evaluates no policy, asks no DNS question for DMARC, and gives no author domain.
+- The reason lists every case the From fields show. After a header limit, it also lists the cases of the From fields that the splitter read before it stopped. assaytrum evaluates no policy, asks no DNS question for DMARC, and gives no author domain.
 - Three cases keep "not applied", since none of them shows a domain that a domain owner could protect:
   - no From field, with the reason `NoFrom`;
   - one From field with no mailbox, such as an empty group (RFC 6854), with the reason `NoMailbox`;
   - one From field that holds only domain literals, with the reason `DomainLiteral`.
 - Two From fields of only domain literals get `threat` on the ground of RFC 5322 §3.6 alone, which allows exactly one From field. They show no domain that could be spoofed.
-- hallmark has no opt-in for evaluating several author domains and no limit on their number. `CheckResults::dmarc` holds at most one result, as an `Option`.
+- assaytrum has no opt-in for evaluating several author domains and no limit on their number. `CheckResults::dmarc` holds at most one result, as an `Option`.
 - A DMARC `permerror` with the reason `Limit` comes only from a limit that DMARC's own steps reach, such as `dns_questions`.
 - Authentication-Results writes `dmarc=permerror reason="From field threat"` without `header.from`. RFC 9989 §9.2 and RFC 7489 §11.2 register no result for this case, and `permerror` is the registered result for an error that a later attempt won't fix.
 - The trace records which From fields don't parse, every case the `dmarc.author` step found, the header limit when one stopped the splitter, and each mailbox with its domain as written, including a domain with no lookup form. The `dmarc.result` step has the outcome `threat` and cites RFC 9989 §11.5.
@@ -56,8 +56,8 @@ Option (A).
 
 Option (B) leaves three problems:
 
-- A From field that doesn't parse still escapes. §11.5 offers the per-domain approach for "a syntactically valid multi-valued RFC5322.From field", and hallmark can't name the domain a reader sees in a field that doesn't parse.
-- §11.5 warns that evaluating many domains "will expose the Mail Receiver to a form of denial-of-service attack", and says that limiting the number of Author Domains avoids it. Once a limit exists, an attacker can put enough domains ahead of the spoofed one that hallmark never evaluates it, and "the DMARC evaluation is incomplete". The verifying caller would then need to reject an incomplete result as well.
+- A From field that doesn't parse still escapes. §11.5 offers the per-domain approach for "a syntactically valid multi-valued RFC5322.From field", and assaytrum can't name the domain a reader sees in a field that doesn't parse.
+- §11.5 warns that evaluating many domains "will expose the Mail Receiver to a form of denial-of-service attack", and says that limiting the number of Author Domains avoids it. Once a limit exists, an attacker can put enough domains ahead of the spoofed one that assaytrum never evaluates it, and "the DMARC evaluation is incomplete". The verifying caller would then need to reject an incomplete result as well.
 - It adds an opt-in, a limit, an incomplete result and their tests.
 
 Option (A) gives the verifying caller one result to reject, whatever the attacker put in the From field or the header section. A header limit that ended DMARC as `permerror` would let a caller that rejects only `threat` pass a padded message, so a header limit is a threat case.
@@ -68,7 +68,7 @@ Positive:
 
 - No From field that a reader can read as a protected domain ends as plain "not applied".
 - The verifying caller rejects these messages by one outcome, as §11.5's first way describes, without parsing the From field itself.
-- The check asks no DNS question for these messages, so a From field with many domains costs nothing, and hallmark needs no limit on the number of author domains.
+- The check asks no DNS question for these messages, so a From field with many domains costs nothing, and assaytrum needs no limit on the number of author domains.
 - Padding the header section until it reaches a header limit gives `threat`, not an error a caller might let through.
 
 Negative:
@@ -77,7 +77,7 @@ Negative:
 - A message with two From fields that name one domain gets `threat`, though DMARC could evaluate that domain. RFC 5322 §3.6 allows exactly one From field.
 - A U-label with an uppercase letter, such as `Bücher.test`, has no lookup form (ADS-002, DOM-004), so a From field that holds one gives `threat`.
 - A legitimate message whose header section reaches a header limit gives `threat` too. A verifying caller avoids that by raising the header limits.
-- hallmark offers no evaluation of each domain, the second way of §11.5.
+- assaytrum offers no evaluation of each domain, the second way of §11.5.
 
 ## References
 

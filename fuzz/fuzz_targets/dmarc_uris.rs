@@ -5,5 +5,5 @@
 #![no_main]
 
 libfuzzer_sys::fuzz_target!(|input: &[u8]| {
-    assert!(hallmark::fuzz::dmarc_uris(input));
+    assert!(assaytrum::fuzz::dmarc_uris(input));
 });

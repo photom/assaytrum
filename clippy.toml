@@ -18,7 +18,7 @@ excessive-nesting-threshold = 4
 min-ident-chars-threshold = 1
 
 # Most of the disallowed methods below take a function as an argument.
-# hallmark is written in a procedural style instead: match, if let, let-else,
+# assaytrum is written in a procedural style instead: match, if let, let-else,
 # ?, and for loops. The unwrap_or methods replace a missing value with a
 # default; a match states the default instead, with the section of the
 # specification that gives it (ADR 0064).

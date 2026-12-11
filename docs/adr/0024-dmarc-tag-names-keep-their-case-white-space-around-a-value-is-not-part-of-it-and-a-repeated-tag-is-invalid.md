@@ -31,9 +31,9 @@ Option (a) in each case.
 - Keyword values ignore ASCII case: `p`, `sp`, `np`, `adkim`, `aspf`, `t`, `psd` and `fo`. The value of `v` must be exactly `DMARC1`.
 - White space at either end of a value is not part of it, and a record may end with white space. White space inside a value stays.
 - An empty value is invalid, because the ABNF asks for at least one character.
-- If a tag appears more than once, every copy is invalid, and the tag counts as invalid. For `p`, `sp` and `np`, that starts the rule of ADR 0023. Other tags take their defaults. A second `v` tag doesn't change the version check of the first tag, and hallmark ignores it.
+- If a tag appears more than once, every copy is invalid, and the tag counts as invalid. For `p`, `sp` and `np`, that starts the rule of ADR 0023. Other tags take their defaults. A second `v` tag doesn't change the version check of the first tag, and assaytrum ignores it.
 - In RFC 7489 mode, `p` may appear anywhere after `v`.
-- The trace records each tag as published, with its byte range (PAR-002), and says why hallmark ignored or rejected it.
+- The trace records each tag as published, with its byte range (PAR-002), and says why assaytrum ignored or rejected it.
 
 ## Consequences
 
@@ -43,9 +43,9 @@ Positive:
 - No copy of a repeated tag wins by its position.
 
 Negative:
-- A verifier that matches tag names without regard to case reads `P=reject` as `reject`, while hallmark finds no `p`.
-- A verifier that lets the first or last copy of a repeated tag win reads a policy where hallmark finds an invalid tag.
-- In RFC 7489 mode, hallmark accepts a record whose `p` isn't the second tag, which the §6.4 ABNF doesn't allow.
+- A verifier that matches tag names without regard to case reads `P=reject` as `reject`, while assaytrum finds no `p`.
+- A verifier that lets the first or last copy of a repeated tag win reads a policy where assaytrum finds an invalid tag.
+- In RFC 7489 mode, assaytrum accepts a record whose `p` isn't the second tag, which the §6.4 ABNF doesn't allow.
 
 ## References
 

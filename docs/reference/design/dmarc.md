@@ -63,7 +63,7 @@ The policy questions go out when the header section ends, so they resolve while 
 | One From field with no mailbox, such as an empty group | Not applied | `NoMailbox` | No domain shows | DMC-002, RFC 6854, [ADR 0075](../../adr/0075-from-fields-that-dmarc-cant-read-as-one-domain-are-a-threat-result.md) |
 | One From field with only domain literals | Not applied | `DomainLiteral` | No domain that a domain owner could protect shows | DMC-002, ADS-005, [ADR 0075](../../adr/0075-from-fields-that-dmarc-cant-read-as-one-domain-are-a-threat-result.md) |
 
-A readable domain is a domain with a lookup form, one that DMARC can look up. The case `domain_literal` holds when a domain literal sits next to any domain that isn't a literal, with or without a lookup form, since a mail reader shows that domain either way. A `threat` result names in `FromThreat` every case the From fields show: two From fields that name two domains set `several_from_fields` and `several_domains`. The `dmarc.author` step writes the reasons in snake case, such as `no_from` ([trace codes](../trace-codes.md#dmarcauthor)). hallmark evaluates no policy for it and asks no DNS question, and the verifying caller decides what to do with the message. [Handle DMARC threats](../../how-to/handle-dmarc-threats.md) shows how to reject it, as RFC 9989 §11.5 allows.
+A readable domain is a domain with a lookup form, one that DMARC can look up. The case `domain_literal` holds when a domain literal sits next to any domain that isn't a literal, with or without a lookup form, since a mail reader shows that domain either way. A `threat` result names in `FromThreat` every case the From fields show: two From fields that name two domains set `several_from_fields` and `several_domains`. The `dmarc.author` step writes the reasons in snake case, such as `no_from` ([trace codes](../trace-codes.md#dmarcauthor)). assaytrum evaluates no policy for it and asks no DNS question, and the verifying caller decides what to do with the message. [Handle DMARC threats](../../how-to/handle-dmarc-threats.md) shows how to reject it, as RFC 9989 §11.5 allows.
 
 ## Policy discovery
 
@@ -155,10 +155,10 @@ flowchart TD
 | The result names the policy tag that applied with its published value, and lists every policy tag as published. Each identifier checked shows whether it aligned, or that its organizational domain is unknown | DMC-005, DMC-006, REC-032 |
 | A missing or invalid policy tag follows RFC 9989 §4.10.1: `none` if `rua` holds a valid URI, with the policy tag `InvalidTag`, otherwise not applied | REC-032, REC-033, ADR 0023 |
 | The A question goes out only when `np` can change the policy, as soon as the record is found | REC-032, [ADR 0076](../../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md) |
-| When the A question fails and an organizational domain that relaxed alignment needed is unknown, hallmark can't tell whether the message fails, so the result doesn't rest on the A answer. The result is `temperror` with alignment's reason, and the policy tag is undetermined | RFC 9989 §5.3.6, [ADR 0076](../../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md) |
+| When the A question fails and an organizational domain that relaxed alignment needed is unknown, assaytrum can't tell whether the message fails, so the result doesn't rest on the A answer. The result is `temperror` with alignment's reason, and the policy tag is undetermined | RFC 9989 §5.3.6, [ADR 0076](../../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md) |
 | When DMARC isn't applied under RFC 9989 §4.10.1, the result lists the policy tags as published, and has no test mode and no alignment | REC-032, DMC-006, DMC-007 |
-| Test mode comes from `t=y`, or from `pct=0` in RFC 7489 mode. hallmark samples nothing | DMC-007, [ADR 0020](../../adr/0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md) |
-| hallmark computes no other policy. The verifying caller decides what to do with the message | DMC-006, GEN-006 |
+| Test mode comes from `t=y`, or from `pct=0` in RFC 7489 mode. assaytrum samples nothing | DMC-007, [ADR 0020](../../adr/0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md) |
+| assaytrum computes no other policy. The verifying caller decides what to do with the message | DMC-006, GEN-006 |
 
 ## Results
 
@@ -181,7 +181,7 @@ Each result carries a `DmarcReason` that names the case of this table: the ident
 | Author domain | `dmarc.author`, with a `dmarc.mailbox` for each mailbox | The From fields, each mailbox and its domain in both forms, the domains found and the case that applied | DMC-002, ADS-030 |
 | The result | `dmarc.result` | The outcome and the reason | DMC-006, GEN-004 |
 | Policy discovery | `dmarc.discovery`, with `dmarc.suffix`, `dmarc.query`, `dns.txt` and `dmarc.txt_record` | Each question and answer, each public suffix question and answer, the records kept and dropped | TRC-008, DMC-011 |
-| The record | `dmarc.record` and `dmarc.tag` | Each tag as published, with its byte range, and why hallmark ignored or rejected it | REC-031, REC-032, REC-033 |
+| The record | `dmarc.record` and `dmarc.tag` | Each tag as published, with its byte range, and why assaytrum ignored or rejected it | REC-031, REC-032, REC-033 |
 | Alignment | `dmarc.alignment`, with `dmarc.org_domain` and `dmarc.identifier` | Each identifier, its mode, its organizational domain and the result it came from | DMC-005 |
 | Policy | `dmarc.policy`, with `dns.a` and `dmarc.pct_ignored` | The tag that applied, the existence question, test mode, an ignored `pct` | DMC-006, DMC-007 |
 | Hints | `dmarc.hint.forwarded` | The forwarding hint of DMC-009 | DMC-009 |

@@ -3,13 +3,13 @@
 - Status: Accepted
 - Date: 2026-11-22
 - Supersedes: ADR 0047
-- Affects: the public API of `crates/hallmark`, the drivers, the `io` adapters, `crates/hallmark-wasm`, and every caller
+- Affects: the public API of `crates/assaytrum`, the drivers, the `io` adapters, `crates/assaytrum-wasm`, and every caller
 
 ## Context
 
 A verifying caller runs SPF, DKIM, DKIM2 and DMARC, each on its own or several in one call that feeds the SPF and DKIM results into DMARC (GEN-001). Within one call, the core asks each DNS name and type once, and every step that needs the answer reads the same one (DNS-007). The trace gives each kind of check a fixed slot under its root, so a position names the same step in every call, and a DMARC alignment step can point at an SPF or DKIM result from another call (DMC-005, [Trace codes](../reference/trace-codes.md#slots-under-the-root)).
 
-A signing caller adds DKIM and DKIM2 signatures. Signing takes the header fields and the body but no envelope: DKIM2 takes `mf=` and `rt=` from its own options (draft-09 §10.5, §10.6). It asks no DNS question. It hands signing requests to a signer that the signing caller supplies (SGN-001), and it has settings that verification never reads: the signatures to add, their keys and header lists, and whether hallmark checks the signer's output (SGN-006). Verification has settings that signing never reads, such as time checks and the DMARC sources. The two sides share only the time, the trace level, the message ID, the limits and the form of header field values.
+A signing caller adds DKIM and DKIM2 signatures. Signing takes the header fields and the body but no envelope: DKIM2 takes `mf=` and `rt=` from its own options (draft-09 §10.5, §10.6). It asks no DNS question. It hands signing requests to a signer that the signing caller supplies (SGN-001), and it has settings that verification never reads: the signatures to add, their keys and header lists, and whether assaytrum checks the signer's output (SGN-006). Verification has settings that signing never reads, such as time checks and the DMARC sources. The two sides share only the time, the trace level, the message ID, the limits and the form of header field values.
 
 A DKIM2 forwarder verifies the message it received and signs the message it sends, so even a caller that does both works on two different bodies.
 

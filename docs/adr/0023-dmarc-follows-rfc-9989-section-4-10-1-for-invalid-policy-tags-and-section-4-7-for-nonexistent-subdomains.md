@@ -34,7 +34,7 @@ For a nonexistent subdomain with no `np`:
 Option (a) for both. §4.10.1 names the three policy tags, so it is the more specific rule, and §4.7 states the order for nonexistent subdomains with a MUST.
 
 - A missing `p`, a `p` with an invalid value, or an `sp` or `np` with an invalid value starts the §4.10.1 rule. ADR 0024 says which values are invalid.
-- A "syntactically valid reporting URI" is an entry of `rua` that matches `dmarc-uri` or `obs-dmarc-uri` in §4.8: an RFC 3986 URI in which commas and exclamation marks are percent-encoded, optionally followed by an obsolete size. hallmark checks the syntax only and sends no reports.
+- A "syntactically valid reporting URI" is an entry of `rua` that matches `dmarc-uri` or `obs-dmarc-uri` in §4.8: an RFC 3986 URI in which commas and exclamation marks are percent-encoded, optionally followed by an obsolete size. assaytrum checks the syntax only and sends no reports.
 - If `rua` holds at least one such URI, the policy that applies is `none`, whichever of `p`, `sp` and `np` would have applied. The record's other valid tags keep their values, so `adkim`, `aspf`, `t` and `psd` still count. If `rua` holds none, the result says that DMARC was not applied and why.
 - For a nonexistent subdomain, the policy comes from `np`, or from `sp` if `np` is absent, or from `p` if both are absent.
 - The result lists every policy tag as published, invalid text included, and names the rule that set the policy (DMC-006).
@@ -45,12 +45,12 @@ Option (a) for both. §4.10.1 names the three policy tags, so it is the more spe
 
 Positive:
 - One rule covers all three policy tags, in both modes.
-- The result and the trace show the published values, so a caller that reads the record another way can see why hallmark chose its policy.
+- The result and the trace show the published values, so a caller that reads the record another way can see why assaytrum chose its policy.
 
 Negative:
-- For `v=DMARC1; p=reject; sp=bogus`, hallmark applies no DMARC without `rua`, and `none` with it, though the domain owner published `reject`. A verifier that follows §4.8 applies `reject`.
+- For `v=DMARC1; p=reject; sp=bogus`, assaytrum applies no DMARC without `rua`, and `none` with it, though the domain owner published `reject`. A verifier that follows §4.8 applies `reject`.
 - A record that is only `v=DMARC1` gives no DMARC result, while §4.7 alone would apply `p=none`.
-- hallmark needs an RFC 3986 URI parser, though it sends no reports.
+- assaytrum needs an RFC 3986 URI parser, though it sends no reports.
 
 ## References
 
