@@ -25,12 +25,12 @@ const ANY_FOLDS: usize = usize::MAX;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Grammar {
     /// RFC 6376 §3.2 as erratum 5070 corrects it, with ASCII values: a DKIM
-    /// key record, or a DKIM-Signature field of a message without
-    /// internationalized header fields.
+    /// key record.
     Dkim,
     /// The grammar of [`Grammar::Dkim`], whose values may also hold
-    /// well-formed UTF-8 (RFC 3629 §4): a DKIM-Signature field of a message
-    /// with internationalized header fields (RFC 8616 §5).
+    /// well-formed UTF-8 (RFC 3629 §4): every DKIM-Signature field. A field
+    /// that holds UTF-8 is itself an internationalized header field (RFC 6532
+    /// §3), whose values RFC 8616 §5 lets hold UTF-8 (HDR-006).
     DkimUtf8,
     /// draft-09 §8, with ASCII values: Message-Instance and DKIM2-Signature
     /// fields, DKIM2 key records and Domain Policy Records (dns-03 §2.4).
