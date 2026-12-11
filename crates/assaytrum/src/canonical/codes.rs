@@ -55,6 +55,25 @@ impl Code for BodyCode {
     }
 }
 
+/// `body.cut`, child 1 of the body hash step, `dkim.body_hash` or `dkim.sign.body_hash`
+/// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+const CUT: u64 = 1;
+
+/// `body.empty_lines`, child 2 of the body hash step ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+const EMPTY_LINES: u64 = 2;
+
+/// `body.crlf_added`, child 3 of the body hash step ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+const CRLF_ADDED: u64 = 3;
+
+/// `body.wsp_runs`, child 4 of the body hash step ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+const WSP_RUNS: u64 = 4;
+
+/// `body.wsp_trailing`, child 5 of the body hash step ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+const WSP_TRAILING: u64 = 5;
+
+/// `body.bare_cr_lf`, child 6 of the body hash step ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+const BARE_CR_LF: u64 = 6;
+
 /// Records the steps of `facts` under the body hash step at `parent`, at its children 1 to 6.
 pub(crate) fn record_body_facts(recorder: &mut Recorder, parent: &[u64], facts: &BodyFacts) {
     if !recorder.records() {
@@ -63,7 +82,7 @@ pub(crate) fn record_body_facts(recorder: &mut Recorder, parent: &[u64], facts: 
     if let Some(cut) = facts.cut {
         let params = [("place", Value::Place(cut))];
         let step = (EventKind::Fact, &BodyCode::Cut);
-        record_child(recorder, (parent, 1), step, (&params, CUT_CITES));
+        record_child(recorder, (parent, CUT), step, (&params, CUT_CITES));
     }
     if let Some((start, lines)) = facts.empty_lines {
         let params = [
@@ -71,15 +90,15 @@ pub(crate) fn record_body_facts(recorder: &mut Recorder, parent: &[u64], facts: 
             ("lines", Value::Count(lines)),
         ];
         let step = (EventKind::Fact, &BodyCode::EmptyLines);
-        record_child(recorder, (parent, 2), step, (&params, END_CITES));
+        record_child(recorder, (parent, EMPTY_LINES), step, (&params, END_CITES));
     }
     if facts.crlf_added {
         let step = (EventKind::Fact, &BodyCode::CrlfAdded);
-        record_child(recorder, (parent, 3), step, (&[], END_CITES));
+        record_child(recorder, (parent, CRLF_ADDED), step, (&[], END_CITES));
     }
     for (child, code, places) in [
-        (4, &BodyCode::WspRuns, &facts.wsp_runs),
-        (5, &BodyCode::WspTrailing, &facts.wsp_trailing),
+        (WSP_RUNS, &BodyCode::WspRuns, &facts.wsp_runs),
+        (WSP_TRAILING, &BodyCode::WspTrailing, &facts.wsp_trailing),
     ] {
         if places.count > 0 {
             let params = [
@@ -99,7 +118,7 @@ pub(crate) fn record_body_facts(recorder: &mut Recorder, parent: &[u64], facts: 
             ("cut_short", Value::Boolean(facts.bare.cut_short())),
         ];
         let step = (EventKind::Caution, &BodyCode::BareCrLf);
-        record_child(recorder, (parent, 6), step, (&params, BARE_CITES));
+        record_child(recorder, (parent, BARE_CR_LF), step, (&params, BARE_CITES));
     }
 }
 

@@ -14,11 +14,12 @@ use super::field::Field;
 use super::key_check::VerifyingKey;
 use super::key_lookup::{Answered, Checked, KeyLookup};
 use super::key_steps::{RecordOutcome, Unverified, record_key_record};
+use super::lookup_steps::key_record_child;
+use super::result::{KEY, VERIFICATION};
 use super::steps::{keyword, record_at, step, written};
 use super::verify::{SignatureOutcome, Verdict, Verification};
 use crate::tags::canon::Algorithm;
 use crate::trace::recorder::Recorder;
-use crate::trace::wide;
 use crate::{EventKind, Position, Value};
 
 /// The cites of `dkim.verification` and `dkim.header_changed`.
@@ -32,6 +33,19 @@ const SIMPLE_CITES: &[&str] = &["RFC 6376 §3.4", "RFC 7960 §2.3", "RFC 7960 §
 
 /// The cites of `dkim.caution.short_key`.
 const SHORT_KEY_CITES: &[&str] = &["RFC 8301 §3.2"];
+
+/// `dkim.header_changed`, child 1 of `dkim.verification` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+const HEADER_CHANGED: u64 = 1;
+
+/// `dkim.hint.list_header_change`, child 2 of `dkim.verification` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+const LIST_HEADER_CHANGE: u64 = 2;
+
+/// `dkim.hint.simple_header_change`, child 3 of `dkim.verification`
+/// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+const SIMPLE_HEADER_CHANGE: u64 = 3;
+
+/// `dkim.caution.short_key`, child 4 of `dkim.verification` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+const SHORT_KEY: u64 = 4;
 
 /// The header fields that mailing lists commonly change, in the order that `fields` of
 /// `dkim.hint.list_header_change` lists them (RFC 6377 §3.3, RFC 7960 §3.2.3).
@@ -58,7 +72,7 @@ pub(crate) fn record_verification(
         KeyLookup::Records(records) => records.as_slice(),
         KeyLookup::Unavailable(_) | KeyLookup::TooMany => &[],
     };
-    let key = [signature, &[5]].concat();
+    let key = [signature, &[KEY]].concat();
     let (decider, why) = match checked.outcome {
         SignatureOutcome::Verified { index, .. } => (index, None),
         SignatureOutcome::Failed { index, why } => (index, Some(why)),
@@ -75,13 +89,12 @@ pub(crate) fn record_verification(
             Verdict::Verified => RecordOutcome::Verified(record, verifying),
             Verdict::Failed(why) => RecordOutcome::Failed(record, verifying, *why),
         };
-        // The record at child 1 + j of `dkim.key`, j counted from 1 in the order of the octets.
         position.truncate(key.len());
-        position.push(2 + wide(*index));
+        position.push(key_record_child(*index));
         let raw = (answered.text.as_slice(), field);
         record_key_record(recorder, &position, raw, outcome, *index == decider);
     }
-    let verification = [signature, &[8]].concat();
+    let verification = [signature, &[VERIFICATION]].concat();
     let outcome = match why {
         // With a body hash that didn't match, no key checked the signature (RFC 6376 §6.1.3).
         Some(Unverified::BodyHash) => return,
@@ -96,14 +109,14 @@ pub(crate) fn record_verification(
             "verified"
         }
         Some(Unverified::Signature) => {
-            let changed = [verification.as_slice(), &[1]].concat();
+            let changed = [verification.as_slice(), &[HEADER_CHANGED]].concat();
             let code = &DkimCode::HeaderChanged;
             recorder.record(&step(&changed, code, None, &[], VERIFICATION_CITES, true));
             record_header_hints(recorder, &verification, (text, field));
             "failed"
         }
     };
-    let path = [key.as_slice(), &[2 + wide(decider)]].concat();
+    let path = [key.as_slice(), &[key_record_child(decider)]].concat();
     let params = [("key", Value::Position(Position { path }))];
     recorder.record(&step(
         &verification,
@@ -141,13 +154,13 @@ fn record_header_hints(
         }
     }
     if !fields.is_empty() {
-        let hint = [verification, &[2]].concat();
+        let hint = [verification, &[LIST_HEADER_CHANGE]].concat();
         let params = [("fields", Value::List(fields))];
         let code = (EventKind::Hint, &DkimCode::ListHeaderChange);
         record_at(recorder, &hint, code, (&params, LIST_CITES));
     }
     if field.canonicalization.header == Algorithm::Simple {
-        let hint = [verification, &[3]].concat();
+        let hint = [verification, &[SIMPLE_HEADER_CHANGE]].concat();
         let code = (EventKind::Hint, &DkimCode::SimpleHeaderChange);
         record_at(recorder, &hint, code, (&[], SIMPLE_CITES));
     }
@@ -162,7 +175,7 @@ fn record_short_key(recorder: &mut Recorder, verification: &[u64], verifying: &V
     if facts.bits >= RSA_ENOUGH_BITS {
         return;
     }
-    let caution = [verification, &[4]].concat();
+    let caution = [verification, &[SHORT_KEY]].concat();
     let params = [("bits", Value::Count(facts.bits))];
     let code = (EventKind::Caution, &DkimCode::ShortKey);
     record_at(recorder, &caution, code, (&params, SHORT_KEY_CITES));

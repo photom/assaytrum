@@ -246,6 +246,7 @@ Each code belongs to the module that owns its area, which declares it in a crate
 | The recorder takes any value that implements the kernel's crate-private `Code` trait | The kernel depends on no context |
 | A context's code enum is visible only inside its module tree | A context records only its own codes |
 | Each owner gives the crate a function that returns the English template of one of its codes, and `render` picks the owner from the first part of the code | `render_english` renders any event, including one read back from trace bytes |
+| A context names its slot under the root in a constant, `SLOT`. Each child number of a step, and the base `b` of each computed child "b + i", is a constant named after the child step, with a doc comment that cites its row in [Trace codes](../trace-codes.md), defined once next to the code of the parent step, or, for steps that one area writes under several parents such as the `body.*` steps, next to the code that writes them, and used everywhere that writes or reads the child. A child with no fixed number, such as a child of `spf.term`, is a constant for the place the step takes on one path, and its doc comment names the path. Tests write positions as plain numbers and never use these constants | Positions belong to the trace format, which changes only with its version ([Trace format](../trace-format.md#versions)), so each place is written once in the code. Tests that write the numbers themselves catch a constant that drifts from the format |
 
 ## Dependency rules
 

@@ -10,6 +10,7 @@
 
 use super::codes::{DkimCode, sender_data};
 use super::field::FieldFailure;
+use super::result::{EXPIRATION, FIELDS, TAGS, TIMESTAMP};
 use super::time::{TimeCheck, TimeChecks, TimeOutcome, Would};
 use super::values::{ValueError, ValueRule};
 use crate::DkimFieldCheck;
@@ -19,6 +20,10 @@ use crate::trace::recorder::Recorder;
 use crate::trace::wide;
 use crate::trace::writer::Step;
 use crate::{EventKind, Value, VerificationTime};
+
+/// The first `dkim.tag` under `dkim.tags`, one for each tag in the order of the field: the tag
+/// at index i, counted from 0, is at this child plus i ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+const FIRST_TAG: u64 = 1;
 
 /// What reading the tags of a field gave.
 #[derive(Debug, Clone, Copy)]
@@ -40,7 +45,7 @@ pub(crate) fn record_tags(
     if !recorder.records() {
         return;
     }
-    let position = [signature, &[1]].concat();
+    let position = [signature, &[TAGS]].concat();
     let mut params = Vec::new();
     let mut cite = vec!["RFC 6376 §3.2", "RFC 6376 §6.1.1"];
     match read {
@@ -105,7 +110,7 @@ fn record_tag_steps(
             ("end", count(base + tag.value.end)),
         ];
         position.truncate(tags.len());
-        position.push(1 + wide(index));
+        position.push(FIRST_TAG + wide(index));
         recorder.record(&step(&position, &DkimCode::Tag, None, &params, &[], false));
     }
 }
@@ -120,7 +125,7 @@ pub(crate) fn record_fields(
     if !recorder.records() {
         return;
     }
-    let position = [signature, &[2]].concat();
+    let position = [signature, &[FIELDS]].concat();
     let mut cite = vec!["RFC 6376 §6.1.1"];
     let Some(failure) = failure else {
         recorder.record(&step(
@@ -187,13 +192,13 @@ pub(crate) fn record_times(
         return;
     }
     let expiration = TimeStep {
-        child: 3,
+        child: EXPIRATION,
         code: &DkimCode::Expiration,
         name: "x",
         cite: &["RFC 6376 §3.5", "RFC 6376 §6.1.1"],
     };
     let timestamp = TimeStep {
-        child: 4,
+        child: TIMESTAMP,
         code: &DkimCode::Timestamp,
         name: "t",
         cite: &["RFC 6376 §3.5"],

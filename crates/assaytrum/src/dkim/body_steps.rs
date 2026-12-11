@@ -13,6 +13,7 @@ use core::ops::Range;
 
 use super::codes::{DkimCode, sender_data};
 use super::field::Field;
+use super::result::BODY_HASH;
 use super::steps::{keyword, record_at, step, written};
 use super::verify::BodyHash;
 use crate::canonical::codes::record_body_facts;
@@ -34,6 +35,16 @@ const L_TAG_CITES: &[&str] = &["RFC 6376 §8.2"];
 /// The cites of `dkim.hint.body_changed`.
 const BODY_CHANGED_CITES: &[&str] = &["RFC 6377 §3.3", "RFC 7960 §3.1.2.1", "RFC 7960 §3.2.3"];
 
+/// `dkim.l_exceeds`, child 7 of `dkim.body_hash`, after the six `body.*` steps
+/// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+const L_EXCEEDS: u64 = 7;
+
+/// `dkim.caution.l_tag`, child 8 of `dkim.body_hash` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+const L_TAG: u64 = 8;
+
+/// `dkim.hint.body_changed`, child 9 of `dkim.body_hash` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+const BODY_CHANGED: u64 = 9;
+
 /// Records the steps of the body hash of the signature `field`, written as `text`, at
 /// `signature`. `facts` and `canonical_len` describe its canonical body, `computed` is the
 /// hash of the part that `l=` leaves, and `body` says whether it equals `bh=`.
@@ -47,7 +58,7 @@ pub(crate) fn record_body_hash(
     if !recorder.records() {
         return;
     }
-    let body_hash = [signature, &[7]].concat();
+    let body_hash = [signature, &[BODY_HASH]].concat();
     record_body_facts(recorder, &body_hash, facts);
     let canonicalization = match field.canonicalization.body {
         Algorithm::Simple => "simple",
@@ -80,14 +91,14 @@ pub(crate) fn record_body_hash(
             if let Number::Finite(value) = length.value {
                 exceeds.push(("excess", Value::Count(value - canonical_len)));
             }
-            let position = [body_hash.as_slice(), &[7]].concat();
+            let position = [body_hash.as_slice(), &[L_EXCEEDS]].concat();
             let step = (EventKind::Fact, &DkimCode::LExceeds);
             record_at(recorder, &position, step, (&exceeds, L_EXCEEDS_CITES));
         }
     }
     let mismatched = body == BodyHash::Mismatched;
     if mismatched {
-        let position = [body_hash.as_slice(), &[9]].concat();
+        let position = [body_hash.as_slice(), &[BODY_CHANGED]].concat();
         let step = (EventKind::Hint, &DkimCode::BodyChanged);
         record_at(recorder, &position, step, (&[], BODY_CHANGED_CITES));
     }
@@ -120,7 +131,7 @@ pub(crate) fn record_l_tag(
     }
     let unsigned = canonical_len - hashed_octets(field, canonical_len);
     let params = [("unsigned", Value::Count(unsigned))];
-    let position = [signature, &[7, 8]].concat();
+    let position = [signature, &[BODY_HASH, L_TAG]].concat();
     let step = (EventKind::Caution, &DkimCode::LTag);
     record_at(recorder, &position, step, (&params, L_TAG_CITES));
 }
