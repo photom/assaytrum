@@ -42,9 +42,4 @@ MIT, see [LICENSE](LICENSE). The IDNA table generated from the Unicode Character
 
 ## The name
 
-assaytrum is made of two parts:
-
-- *assay*: testing a metal to find what it holds. A hallmark is the mark that an assay office strikes on gold or silver once the metal has passed the assay; the word hallmark comes from Goldsmiths' Hall in London, where the assaying and the marking took place.
-- *-trum*: the Latin suffix that forms the nouns of instruments, as in *aratrum*, a plough, from *arare*, to plough. New Latin still uses it to coin names for tools.
-
-So assaytrum reads as "the instrument that runs the assay". The project was first called hallmark, after the mark; the new name points at the test behind it, which is what the library does to a message.
+assaytrum joins *assay*, testing a metal to find what it holds, and *-trum*, the Latin suffix that forms the names of instruments, as in *aratrum*, a plough. It reads as "the instrument that runs the assay". The library tests a message as an assay office tests gold before the office strikes a hallmark.
