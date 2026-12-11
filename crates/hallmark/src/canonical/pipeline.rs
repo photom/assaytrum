@@ -8,6 +8,7 @@
 )]
 
 use super::body::{BodyCanonicalizer, BodyMode, BodyTail};
+use super::places::BodyFacts;
 
 /// Octets of output that one call hands out at most.
 const ROOM: usize = 4096;
@@ -106,9 +107,25 @@ impl Forms {
 impl BodyPipeline {
     /// A pipeline with a canonicalizer for each of `forms`.
     pub(crate) fn new(forms: &Forms) -> Self {
+        Self::build(forms, None)
+    }
+
+    /// A pipeline like [`new`](Self::new) whose canonicalizers also keep the first
+    /// `place_count` places of each kind of change for the trace (TRC-010).
+    pub(crate) fn with_place_count(forms: &Forms, place_count: usize) -> Self {
+        Self::build(forms, Some(place_count))
+    }
+
+    /// A pipeline with a canonicalizer for each of `forms`, which keeps places when
+    /// `place_count` is given.
+    fn build(forms: &Forms, place_count: Option<usize>) -> Self {
         let mut canonicalizers = Vec::with_capacity(forms.forms.len());
         for form in &forms.forms {
-            canonicalizers.push(BodyCanonicalizer::new(form.mode, form.length));
+            let canonicalizer = match place_count {
+                Some(count) => BodyCanonicalizer::with_place_count(form.mode, form.length, count),
+                None => BodyCanonicalizer::new(form.mode, form.length),
+            };
+            canonicalizers.push(canonicalizer);
         }
         Self {
             canonicalizers,
@@ -180,6 +197,12 @@ impl PipelineEnd {
         }
     }
 
+    /// What canonicalization did to the body in `form`, when the pipeline kept places
+    /// (TRC-010).
+    pub(crate) fn facts(&self, form: FormId) -> Option<&BodyFacts> {
+        self.tails.get(form.0)?.facts()
+    }
+
     /// The canonical length of `form`, octets past its `l=` included (DKV-006). Complete once
     /// [`PipelineEnd::drain`] gives `None`.
     pub(crate) fn canonical_len(&self, form: FormId) -> Option<u64> {
@@ -197,8 +220,9 @@ fn output(room: &[u8], form: FormId, written: usize) -> Option<Output<'_>> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::body::BodyCanonicalizer;
     use super::super::body::BodyMode::{Relaxed, Simple};
-    use super::{BodyPipeline, Form, FormId, Forms};
+    use super::{BodyPipeline, Form, FormId, Forms, PipelineEnd};
 
     /// RFC 6376 §3.4.5's example body.
     const EXAMPLE: &[u8] = b" C \r\nD \t E\r\n\r\n\r\n";
@@ -306,5 +330,56 @@ mod tests {
         let mut end = pipeline.finish();
         assert_eq!(end.drain(), None);
         assert_eq!(end.canonical_len(FormId(0)), None);
+    }
+
+    /// Passes `body` through `pipeline` one octet at a time, and ends it.
+    fn octet_by_octet(mut pipeline: BodyPipeline, body: &[u8]) -> PipelineEnd {
+        for chunk in body.chunks(1) {
+            let mut pass = pipeline.pass(chunk);
+            while pass.output().is_some() {}
+        }
+        let mut end = pipeline.finish();
+        while end.drain().is_some() {}
+        end
+    }
+
+    /// TRC-010, TRC-005: each form of a pipeline keeps the places that a canonicalizer of that
+    /// form keeps alone, up to the place count, and a pipeline built with no place count keeps
+    /// none (CAN-324).
+    #[test]
+    fn can_324_each_form_keeps_its_places() {
+        let body = b"a  b  c  d\r\nc\nd \r\n\r\n";
+        let pair = [
+            Form {
+                mode: Relaxed,
+                length: None,
+            },
+            Form {
+                mode: Simple,
+                length: Some(3),
+            },
+        ];
+        let mut forms = Forms::new();
+        let mut ids = Vec::new();
+        for form in pair {
+            ids.push(forms.add(form));
+        }
+        let end = octet_by_octet(BodyPipeline::with_place_count(&forms, 2), body);
+        for (form, id) in pair.iter().zip(&ids) {
+            let mut alone = BodyCanonicalizer::with_place_count(form.mode, form.length, 2);
+            let mut room = [0_u8; 64];
+            assert_eq!(alone.update(body, &mut room).read, body.len());
+            let tail = alone.finish();
+            assert!(tail.facts().is_some());
+            assert_eq!(end.facts(*id), tail.facts(), "{form:?}");
+        }
+        // Three runs of two spaces, of which `relaxed` lists the first two.
+        let runs = &end.facts(ids[0]).unwrap().wsp_runs;
+        assert_eq!((runs.count, runs.first.len()), (3, 2));
+        assert!(runs.cut_short());
+        let plain = octet_by_octet(BodyPipeline::new(&forms), body);
+        for id in &ids {
+            assert_eq!(plain.facts(*id), None);
+        }
     }
 }
