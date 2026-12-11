@@ -586,7 +586,7 @@ Key data that doesn't decode to its form also gives `syntax`, with no rule: the 
 | Parameters | `l`: number, `l=` as written; `octets`: count, the canonical body's length; `excess`: count, how many octets `l=` exceeds it by, left out when `l=` is too large to hold (HDR-013) |
 | Outcomes | none |
 | Cites | `RFC 6376 §3.5` |
-| English | "l= exceeds the canonical body by {excess} octets, which RFC 6376 §3.5 forbids signers to do." |
+| English | "l= exceeds the canonical body by {excess} octets, which RFC 6376 §3.5 forbids signers to do." or, with no `excess`, "l= exceeds the canonical body, which RFC 6376 §3.5 forbids signers to do." |
 | Requirement | DKV-008, [ADR 0009](../adr/0009-a-dkim-l-tag-larger-than-the-body-gets-no-special-rule.md) |
 
 ### `dkim.verification`

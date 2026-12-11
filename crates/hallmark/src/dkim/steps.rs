@@ -283,7 +283,7 @@ pub(super) fn step<'a>(
 }
 
 /// The bytes of `field` at `range`, which the parser took from it.
-fn written<'a>(field: &'a [u8], range: &core::ops::Range<usize>) -> &'a [u8] {
+pub(super) fn written<'a>(field: &'a [u8], range: &core::ops::Range<usize>) -> &'a [u8] {
     match field.get(range.clone()) {
         Some(bytes) => bytes,
         None => &[],

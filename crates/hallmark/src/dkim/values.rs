@@ -29,7 +29,7 @@ pub(crate) struct Values {
     /// `b=`, the signature.
     pub(crate) signature: Option<Vec<u8>>,
     /// `bh=`, the body hash.
-    pub(crate) body_hash: Option<Vec<u8>>,
+    pub(crate) body_hash: Option<Encoded>,
     /// `c=`, which RFC 6376 §3.5 makes `simple/simple` when the field leaves it out.
     pub(crate) canonicalization: Canon,
     /// `d=`, whose ranges count from the start of its value.
@@ -47,6 +47,15 @@ pub(crate) struct Values {
     pub(crate) timestamp: Option<Decimal>,
     /// `x=`.
     pub(crate) expiration: Option<Decimal>,
+}
+
+/// A base64 value with its range in the field, which the trace shows as written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Encoded {
+    /// The value as written, folds included, as a range of the field.
+    pub(crate) written: Range<usize>,
+    /// The decoded octets.
+    pub(crate) octets: Vec<u8>,
 }
 
 /// A decimal value with the range of its digits in the field, which the trace shows as written
@@ -203,7 +212,13 @@ fn decode_tag(
             values.algorithm = Some(range);
         }
         "b" => values.signature = Some(base64_value(value)?),
-        "bh" => values.body_hash = Some(base64_value(value)?),
+        "bh" => {
+            let octets = base64_value(value)?;
+            values.body_hash = Some(Encoded {
+                written: range,
+                octets,
+            });
+        }
         "c" => values.canonicalization = canon(value, start)?,
         "d" => values.domain = Some(address(signing_domain(value, octets))?),
         "h" => values.headers = Some(header_names(value, start)?),
@@ -577,7 +592,7 @@ mod tests {
         assert_eq!(decoded.version, Some(2..3));
         assert_eq!(field.get(decoded.algorithm.unwrap()), Some("rsa-sha256"));
         assert_eq!(decoded.signature.unwrap(), b"abc");
-        assert_eq!(decoded.body_hash.unwrap(), b"abc");
+        assert_eq!(decoded.body_hash.unwrap().octets, b"abc");
         let Canon::Known(canon) = decoded.canonicalization else {
             panic!("{field}");
         };

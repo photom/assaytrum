@@ -1,6 +1,7 @@
 //! The results of DKIM verification. DKIM-Signature fields, key records,
 //! verification and signing stay crate-private.
 
+pub(crate) mod body_steps;
 pub(crate) mod codes;
 pub(crate) mod field;
 pub(crate) mod header_hash;
