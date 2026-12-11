@@ -8,8 +8,9 @@
 //! explanation, after its `dns.txt` step.
 
 use super::exchanges::{Exchange, keep, ptr_names, questions_of, validates, waits, within};
-use super::lookups::{FROM_DNS, FROM_SENDER, reverse_name};
-use super::terms::Terms;
+use super::explanation::{EXPLANATION_TARGET, TEXT_P_LOOKUP};
+use super::lookups::{FIRST_P_LOOKUP, FROM_DNS, FROM_SENDER, reverse_name};
+use super::terms::{TERM_TARGET, Terms};
 use super::{Evaluation, State};
 use crate::Data;
 use crate::dns::codes::{Lookup, record_lookup};
@@ -199,8 +200,15 @@ impl Evaluation {
 /// `spf.target` from child 1 for a target.
 fn steps(resume: &Resume, position: &[u64]) -> (Vec<u64>, u64) {
     match resume {
-        Resume::Text(..) => (position.to_vec(), 3),
-        _ => ([position, &[1]].concat(), 1),
+        Resume::Text(..) => (position.to_vec(), TEXT_P_LOOKUP),
+        Resume::Explanation(..) => {
+            let target = [position, &[EXPLANATION_TARGET]].concat();
+            (target, FIRST_P_LOOKUP)
+        }
+        Resume::Directive(..) | Resume::Redirect(..) => {
+            let target = [position, &[TERM_TARGET]].concat();
+            (target, FIRST_P_LOOKUP)
+        }
     }
 }
 
@@ -229,7 +237,8 @@ fn record_names(
         let Some(stored) = &exchange.answer else {
             continue;
         };
-        let child = [parent, &[first + 1 + exchange.index]].concat();
+        let j = exchange.index + 1;
+        let child = [parent, &[first + j]].concat();
         let asked = Data {
             bytes: exchange.name.as_bytes().to_vec(),
             from: FROM_DNS,

@@ -6,7 +6,10 @@
 //! the order in which they arrive (TRC-012).
 
 use super::lookups::Pending;
-use super::terms::{Terms, in_ip4, in_ip6, outcome_of, range, record_term};
+use super::terms::{
+    EXCHANGE_BASE, EXCHANGE_LIMIT, TERM_LOOKUP, Terms, in_ip4, in_ip6, outcome_of, range,
+    record_term,
+};
 use super::{Evaluation, State, step};
 use crate::dns::codes::{Lookup, record_lookup};
 use crate::dns::{Answer, QuestionType, Record};
@@ -177,7 +180,7 @@ impl Evaluation {
     ) {
         let (ip4, ip6) = lengths;
         let position = pending.position;
-        let child = [position.as_slice(), &[2]].concat();
+        let child = [position.as_slice(), &[TERM_LOOKUP]].concat();
         let mut count = 0;
         let mut names = Vec::new();
         for record in records {
@@ -211,7 +214,7 @@ impl Evaluation {
             if recorder.records() {
                 let count = Value::Count(crate::trace::wide(count));
                 let params = [("term", Value::Position(term.clone())), ("count", count)];
-                let after = [position.as_slice(), &[3]].concat();
+                let after = [position.as_slice(), &[EXCHANGE_LIMIT]].concat();
                 let cite = ["RFC 7208 §4.6.4"];
                 let limit = step(&after, &SpfCode::LimitMx, "permerror", &params, &cite);
                 recorder.record(&Step {
@@ -249,7 +252,7 @@ impl Evaluation {
         recorder: &mut Recorder,
     ) {
         let position = pending.position;
-        let child = [position.as_slice(), &[2]].concat();
+        let child = [position.as_slice(), &[TERM_LOOKUP]].concat();
         let record_type = QuestionType::Ptr;
         record_lookup(recorder, &child, record_type, &pending.asked, lookup, false);
         let names = ptr_names(records);
@@ -388,7 +391,8 @@ fn record_exchanges(exchanges: &Exchanges, deciding: Option<usize>, recorder: &m
         let Some(stored) = &exchange.answer else {
             continue;
         };
-        let child = [position, &[3 + exchange.index]].concat();
+        let j = exchange.index + 1;
+        let child = [position, &[EXCHANGE_BASE + j]].concat();
         let asked = Data {
             bytes: exchange.name.as_bytes().to_vec(),
             from: FROM_DNS,

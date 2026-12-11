@@ -3,7 +3,7 @@
 //! target's. Any problem leaves none. The step is child 6 + n of that
 //! record's `spf.check_host`, for a record of n terms.
 
-use super::frames::Frame;
+use super::frames::{EXPLANATION_BASE, Frame};
 use super::lookups::{Target, envelope, macro_letters};
 use super::validation::Resume;
 use super::{Evaluation, State, step};
@@ -47,7 +47,7 @@ impl Evaluation {
             domain,
             exp: None,
         };
-        let position = self.frame.at(&[6 + terms]);
+        let position = self.frame.at(&[EXPLANATION_BASE + terms]);
         if macro_letters(&spec).contains(&b'p') {
             return self.start_validation(Resume::Explanation(reason, spec), &position);
         }
@@ -65,7 +65,7 @@ impl Evaluation {
         recorder: &mut Recorder,
     ) {
         let letters = macro_letters(spec);
-        let child = [position, &[1]].concat();
+        let child = [position, &[EXPLANATION_TARGET]].concat();
         match self.target(spec, false, &letters, &child, validated, recorder) {
             Target::Valid(name, asked) => {
                 let explaining = Explaining {
@@ -91,7 +91,7 @@ impl Evaluation {
         recorder: &mut Recorder,
     ) {
         let position = explaining.position.as_slice();
-        let child = [position, &[2]].concat();
+        let child = [position, &[EXPLANATION_LOOKUP]].concat();
         let asked = &explaining.asked;
         record_lookup(recorder, &child, QuestionType::Txt, asked, lookup, false);
         let fetched = match lookup {
@@ -168,6 +168,18 @@ fn fetched(records: &[Record]) -> Result<Vec<u8>, (Option<Vec<u8>>, &'static str
     }
     Ok(text)
 }
+
+/// `spf.target`, child 1 of `spf.explanation` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-spf-tree)).
+pub(super) const EXPLANATION_TARGET: u64 = 1;
+
+/// `dns.txt`, the TXT lookup, child 2 of `spf.explanation` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-spf-tree)).
+const EXPLANATION_LOOKUP: u64 = 2;
+
+/// The first lookup that `%{p}` in the fetched text makes, `dns.ptr`, child 3 of
+/// `spf.explanation` after `spf.target` and `dns.txt`, and the base of the address lookups of its
+/// names, at this child + j for the j-th name, counted from 1 in the order of the answer ([Trace
+/// codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-spf-tree)).
+pub(super) const TEXT_P_LOOKUP: u64 = 3;
 
 /// Records `spf.explanation` at `position`: the text as fetched, and the
 /// explanation or why there is none.

@@ -3,6 +3,7 @@
 //! ignores, `redirect` after the mechanisms (§6.1), and the default result
 //! (§4.7). `lookups` runs the mechanisms that ask DNS questions.
 
+use super::frames::{DEFAULT_BASE, term_child};
 use super::lookups::Start;
 use super::validation::Resume;
 use super::{Evaluation, State, step, wide};
@@ -133,7 +134,7 @@ impl Evaluation {
         while let Some(term) = terms.order.get(terms.next).copied() {
             let index = terms.next;
             terms.next += 1;
-            let position = self.frame.at(&[5 + wide(index)]);
+            let position = self.frame.at(&[term_child(index)]);
             let start = match run_term(&terms, term, &position, client, self.counters, recorder) {
                 Flow::Next => Start::Next,
                 Flow::Dns(directive) => self.start_lookup(&terms, directive, &position, recorder),
@@ -149,7 +150,8 @@ impl Evaluation {
         if terms.record.redirect.is_some() && !terms.has_all() {
             return self.start_redirect(terms, recorder);
         }
-        let position = self.frame.at(&[5 + wide(terms.order.len())]);
+        let n = wide(terms.order.len());
+        let position = self.frame.at(&[DEFAULT_BASE + n]);
         let default = step(
             &position,
             &SpfCode::Default,
@@ -279,6 +281,52 @@ fn run_directive(
     };
     Flow::End(outcome_of(found.qualifier), SpfReason::Matched { term })
 }
+
+/// `spf.limit.lookups` of a term that went over the limit of 10 terms that cause DNS lookups: child
+/// 1, before any question. This is its place on this path, not a slot of every term ([Trace
+/// codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-spf-tree),
+/// the `spf.term` row).
+pub(super) const TERM_LIMIT: u64 = 1;
+
+/// `spf.target` of an `a`, `mx`, `ptr`, `exists`, `include` or `redirect` term: child 1, since a
+/// term that the limit stopped records no target. This is its place on this path, not a slot of
+/// every term ([Trace
+/// codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-spf-tree),
+/// the `spf.term` row).
+pub(super) const TERM_TARGET: u64 = 1;
+
+/// The `dns.a`, `dns.aaaa`, `dns.mx` or `dns.ptr` step of an `a`, `mx`, `ptr` or `exists` term:
+/// child 2, after `spf.target`. This is its place on this path, not a slot of every term ([Trace
+/// codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-spf-tree),
+/// the `spf.term` row).
+pub(super) const TERM_LOOKUP: u64 = 2;
+
+/// The inner `spf.check_host` of an `include` or `redirect` term: child 2, after `spf.target`. This
+/// is its place on this path, not a slot of every term ([Trace
+/// codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-spf-tree),
+/// the `spf.term` row).
+pub(super) const INNER_CHECK_HOST: u64 = 2;
+
+/// `spf.limit.void_lookups` of a term whose void answer went over the limit: child 3, after
+/// `spf.target` and the lookup of an `a`, `mx`, `ptr` or `exists` term, or the inner
+/// `spf.check_host` of an `include` or `redirect` term. This is its place on this path, not a slot
+/// of every term ([Trace
+/// codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-spf-tree),
+/// the `spf.term` row).
+pub(super) const VOID_LIMIT: u64 = 3;
+
+/// `spf.limit.mx` of an `mx` term whose MX answer holds more than 10 records: child 3, after
+/// `spf.target` and `dns.mx`. This is its place on this path, not a slot of every term ([Trace
+/// codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-spf-tree),
+/// the `spf.term` row).
+pub(super) const EXCHANGE_LIMIT: u64 = 3;
+
+/// The base of the `dns.a` or `dns.aaaa` steps of an `mx` or `ptr` term: child 2 + j for the j-th
+/// name of the MX or PTR answer, counted from 1 in the order of the answer, after `spf.target` and
+/// `dns.mx` or `dns.ptr`. This is its place on this path, not a slot of every term ([Trace
+/// codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-spf-tree),
+/// the `spf.term` row).
+pub(super) const EXCHANGE_BASE: u64 = 2;
 
 /// Records the `spf.term` step of a mechanism with `outcome`: `match` or
 /// `no_match`, or the `temperror` or `permerror` that stopped the evaluation.

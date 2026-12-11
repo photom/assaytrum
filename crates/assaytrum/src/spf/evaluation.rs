@@ -18,7 +18,7 @@ use crate::trace::writer::Step;
 use crate::{Data, Domain, EventKind, ParseError, Position, Value};
 use exchanges::Exchanges;
 use explanation::Explaining;
-use frames::{Frame, Suspended};
+use frames::{DOMAIN_INVALID, Frame, PARSE, RECORD_LOOKUP, RECORDS, Suspended};
 use lookups::Pending;
 use std::net::IpAddr;
 use terms::{Counters, Terms};
@@ -153,7 +153,7 @@ impl Evaluation {
             void_lookups: 0,
         };
         let frame = Frame {
-            base: vec![subject.slot(), 1],
+            base: vec![subject.slot(), CHECK_HOST],
             domain: subject.domain_data(),
             exp: None,
         };
@@ -242,7 +242,7 @@ impl Evaluation {
             bytes: asked.as_bytes().to_vec(),
             from: self.frame.domain.from,
         };
-        let txt = self.frame.at(&[2]);
+        let txt = self.frame.at(&[RECORD_LOOKUP]);
         let records = match lookup {
             Lookup::Answer(Answer::Records(records)) => records,
             Lookup::Answer(Answer::NameNotFound | Answer::NoRecords) => {
@@ -293,7 +293,7 @@ impl Evaluation {
         if recorder.records() {
             let mut selected = 0;
             for (index, text) in joined.iter().enumerate() {
-                let position = self.frame.at(&[3, wide(index) + 1]);
+                let position = self.frame.at(&[RECORDS, FIRST_RECORD + wide(index)]);
                 let spf = record::is_spf(text);
                 selected += u64::from(spf);
                 // A record decided the selection when it left no SPF record, or
@@ -306,7 +306,7 @@ impl Evaluation {
                 record_step(recorder, &position, text, spf, decided);
             }
             let params = [("selected", Value::Count(selected))];
-            let position = self.frame.at(&[3]);
+            let position = self.frame.at(&[RECORDS]);
             let cite = ["RFC 7208 §4.5"];
             let records_step = step(&position, &SpfCode::Records, outcome, &params, &cite);
             recorder.record(&Step {
@@ -326,7 +326,7 @@ impl Evaluation {
     /// Parses the SPF record: a syntax error anywhere gives `permerror`
     /// (RFC 7208 §4.6, REC-010).
     fn parse(&mut self, text: &[u8], recorder: &mut Recorder) {
-        let position = self.frame.at(&[4]);
+        let position = self.frame.at(&[PARSE]);
         match Record::parse(text) {
             Ok(parsed) => {
                 let cite = ["RFC 7208 §4.6"];
@@ -406,6 +406,16 @@ impl Evaluation {
     }
 }
 
+/// The slot of `spf.helo` under the root ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#slots-under-the-root)).
+const HELO_SLOT: u64 = 1;
+
+/// The slot of `spf.mail_from` under the root ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#slots-under-the-root)).
+const MAIL_FROM_SLOT: u64 = 2;
+
+/// `spf.check_host`, the outermost, child 1 of `spf.helo` and of `spf.mail_from` ([Trace
+/// codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-spf-tree)).
+const CHECK_HOST: u64 = 1;
+
 impl Subject {
     /// Ends with `none` for a `<domain>` that fails initial processing: the
     /// rule it broke, or `single_label` (RFC 7208 §4.3, ADS-004), which cites
@@ -429,7 +439,7 @@ impl Subject {
                 }
             }
         }
-        let position = [self.slot(), 1, 1];
+        let position = [self.slot(), CHECK_HOST, DOMAIN_INVALID];
         let invalid_step = step(&position, &SpfCode::DomainInvalid, "none", &params, &cites);
         recorder.record(&Step {
             decided: true,
@@ -445,7 +455,7 @@ impl Subject {
         let keyword = outcome_keyword(outcome);
         if recorder.records() {
             let params = [("domain", Value::Data(self.domain_data()))];
-            let position = [slot, 1];
+            let position = [slot, CHECK_HOST];
             let cite = ["RFC 7208 §4"];
             let check_host = step(&position, &SpfCode::CheckHost, keyword, &params, &cite);
             recorder.record(&Step {
@@ -498,8 +508,8 @@ impl Subject {
     /// The identity's slot under the root (Trace codes, Slots under the root).
     fn slot(&self) -> u64 {
         match self.kind {
-            SpfIdentity::Helo => 1,
-            SpfIdentity::MailFrom => 2,
+            SpfIdentity::Helo => HELO_SLOT,
+            SpfIdentity::MailFrom => MAIL_FROM_SLOT,
         }
     }
 }
@@ -522,6 +532,10 @@ fn step<'a>(
         decided: false,
     }
 }
+
+/// The first `spf.record`, child 1 of `spf.records`; the record at `index` in the order of the
+/// answer, counted from 0, is child 1 + index ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#spfrecord)).
+const FIRST_RECORD: u64 = 1;
 
 /// The `spf.record` step of one TXT record: the record joined, and its version
 /// as published, up to the first space (RFC 7208 §4.5).
