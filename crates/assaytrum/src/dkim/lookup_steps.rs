@@ -14,6 +14,7 @@ use super::codes::{DkimCode, sender};
 use super::field::Field;
 use super::key_lookup::{Answered, Checked, KeyLookup, LookupFailure, LookupOutcome};
 use super::key_steps::{RecordOutcome, record_key_record};
+use super::result::KEY;
 use super::steps::{count, keyword, step};
 use crate::EventKind;
 use crate::dns::QuestionType;
@@ -28,6 +29,24 @@ const KEY_CITES: &[&str] = &["RFC 6376 §3.6.2.2", "RFC 6376 §6.1.2"];
 /// The cites of `dkim.caution.several_key_records`.
 const SEVERAL_CITES: &[&str] = &["RFC 6376 §3.6.2.2", "draft-ietf-dkim-dkim2-dns-03 §3"];
 
+/// `dns.txt`, the key lookup, child 1 of `dkim.key` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+const KEY_LOOKUP: u64 = 1;
+
+/// The base of `dkim.key_record`, child 1 + j of `dkim.key` for the j-th record, counted from 1
+/// in ascending order of the record's octets ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+const KEY_RECORD_BASE: u64 = 1;
+
+/// The base of `dkim.caution.several_key_records`, child 2 + r of `dkim.key`, where the answer
+/// has r records ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+const SEVERAL_KEY_RECORDS_BASE: u64 = 2;
+
+/// The child of `dkim.key` that holds the `dkim.key_record` of the record at `index`, counted
+/// from 0 among all the records of the answer: 1 + j, with j = index + 1.
+pub(super) fn key_record_child(index: usize) -> u64 {
+    let j = wide(index) + 1;
+    KEY_RECORD_BASE + j
+}
+
 /// Records the steps of `found`, the key lookup of `field` in `lookup`, for the signature at
 /// `signature`.
 pub(crate) fn record_key_lookup(
@@ -39,11 +58,11 @@ pub(crate) fn record_key_lookup(
     if !recorder.records() {
         return;
     }
-    let key = [signature, &[5]].concat();
+    let key = [signature, &[KEY]].concat();
     let outcome = found.outcome();
     // The key name is built from d= and s=, which the sender controls (DNS-008).
     let name = sender(field.key_name.as_bytes());
-    let txt = [key.as_slice(), &[1]].concat();
+    let txt = [key.as_slice(), &[KEY_LOOKUP]].concat();
     // The answer decides the lookup when the question failed, the name has no records, or the
     // records are too many, so the summary keeps it.
     let answer_decides = match found {
@@ -67,8 +86,8 @@ pub(crate) fn record_key_lookup(
             params.push(("selected", count(selected)));
             record_records(recorder, (&key, field), records, found.failure());
             if selected > 1 {
-                // The caution follows the r records of the answer, at child 2 + r.
-                let caution = [key.as_slice(), &[2 + wide(records.len())]].concat();
+                let child = SEVERAL_KEY_RECORDS_BASE + wide(records.len());
+                let caution = [key.as_slice(), &[child]].concat();
                 let records = [("records", count(selected))];
                 recorder.record(&Step {
                     position: &caution,
@@ -125,7 +144,7 @@ fn record_records(
             _ => false,
         };
         position.truncate(key.len());
-        position.push(2 + wide(index));
+        position.push(key_record_child(index));
         let raw = (answered.text.as_slice(), field);
         record_key_record(recorder, &position, raw, outcome, decided);
     }

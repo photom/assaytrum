@@ -11,13 +11,13 @@
 use super::codes::{DkimCode, FROM_SENDER, sender};
 use super::key_lookup::{Checked, KeyLookup, LookupFailure, Unavailable};
 use super::key_steps::Unverified;
+use super::lookup_steps::key_record_child;
 use super::steps::{keyword, step};
 use super::values::{decode_domain, decode_identity};
 use super::verify::{SignatureOutcome, Verdict, Verification};
 use crate::dns::codes::dns;
 use crate::tags::{Grammar, TagList};
 use crate::trace::recorder::Recorder;
-use crate::trace::wide;
 use crate::{
     Data, DkimFieldCheck, DkimKeyCheck, DkimKeyRecord, DkimOutcome, DkimReason, DkimResult, Domain,
     Limit, Position, Value,
@@ -25,6 +25,31 @@ use crate::{
 
 /// The cites of `dkim.signature`.
 const SIGNATURE_CITES: &[&str] = &["RFC 6376 §6.1"];
+
+/// `dkim.tags`, child 1 of `dkim.signature` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+pub(super) const TAGS: u64 = 1;
+
+/// `dkim.fields`, child 2 of `dkim.signature` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+pub(super) const FIELDS: u64 = 2;
+
+/// `dkim.expiration`, child 3 of `dkim.signature` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+pub(super) const EXPIRATION: u64 = 3;
+
+/// `dkim.timestamp`, child 4 of `dkim.signature` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+pub(super) const TIMESTAMP: u64 = 4;
+
+/// `dkim.key`, child 5 of `dkim.signature` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+pub(super) const KEY: u64 = 5;
+
+/// `dkim.header_hash`, child 6 of `dkim.signature`; signing puts it at child 3 of
+/// `dkim.sign.signature` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+pub(super) const HEADER_HASH: u64 = 6;
+
+/// `dkim.body_hash`, child 7 of `dkim.signature` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+pub(super) const BODY_HASH: u64 = 7;
+
+/// `dkim.verification`, child 8 of `dkim.signature` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+pub(super) const VERIFICATION: u64 = 8;
 
 /// The tags of a DKIM-Signature field that its result shows, whatever its outcome (RFC 8601
 /// §2.7.1).
@@ -99,7 +124,7 @@ pub(crate) fn field_failed(
     check: DkimFieldCheck,
 ) -> DkimResult {
     let child = match check {
-        DkimFieldCheck::Syntax => 1,
+        DkimFieldCheck::Syntax => TAGS,
         DkimFieldCheck::MissingTag
         | DkimFieldCheck::Version
         | DkimFieldCheck::Algorithm
@@ -107,9 +132,9 @@ pub(crate) fn field_failed(
         | DkimFieldCheck::DomainMismatch
         | DkimFieldCheck::FromNotSigned
         | DkimFieldCheck::TimeOrder
-        | DkimFieldCheck::Name => 2,
-        DkimFieldCheck::Expired => 3,
-        DkimFieldCheck::FutureTimestamp => 4,
+        | DkimFieldCheck::Name => FIELDS,
+        DkimFieldCheck::Expired => EXPIRATION,
+        DkimFieldCheck::FutureTimestamp => TIMESTAMP,
     };
     let step = child_of(signature, child);
     let reason = DkimReason::Field { check, step };
@@ -134,7 +159,7 @@ pub(crate) fn key_failed(
     found: &KeyLookup,
 ) -> Option<DkimResult> {
     let failure = found.failure()?;
-    let key = [signature, &[5]].concat();
+    let key = [signature, &[KEY]].concat();
     let (outcome, reason) = match failure {
         LookupFailure::Unavailable(Unavailable::Failed(description)) => {
             let reason = DkimReason::KeyTemporaryFailure {
@@ -201,10 +226,10 @@ pub(crate) fn signature_checked(
 fn unverified(signature: &[u64], why: Unverified) -> DkimReason {
     match why {
         Unverified::BodyHash => DkimReason::BodyHash {
-            step: child_of(signature, 7),
+            step: child_of(signature, BODY_HASH),
         },
         Unverified::Signature => DkimReason::Signature {
-            step: child_of(signature, 8),
+            step: child_of(signature, VERIFICATION),
         },
     }
 }
@@ -222,7 +247,7 @@ fn key_records(
     let KeyLookup::Records(records) = found else {
         return Vec::new();
     };
-    let key = [signature, &[5]].concat();
+    let key = [signature, &[KEY]].concat();
     let mut tried = Vec::new();
     for (index, answered) in records.iter().enumerate() {
         let position = record_step(&key, index);
@@ -281,9 +306,9 @@ fn verdict_reason(
 }
 
 /// The position of the `dkim.key_record` of the record at `index` under `key`, the position
-/// of `dkim.key`: child 1 + j, with j counted from 1 (REC-052).
+/// of `dkim.key` (REC-052).
 fn record_step(key: &[u64], index: usize) -> Position {
-    child_of(key, 2 + wide(index))
+    child_of(key, key_record_child(index))
 }
 
 /// The position of child `child` of the step at `parent`.

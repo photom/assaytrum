@@ -16,6 +16,7 @@ use super::header_steps::{record_from_not_oversigned, record_header_hash};
 use super::key_lookup::{Checked, KeyLookup, look_up_key};
 use super::key_steps::Unverified;
 use super::lookup_steps::record_key_lookup;
+use super::result::HEADER_HASH;
 use super::result::{
     Properties, UNREAD, field_failed, key_failed, over_limit, properties, record_signature,
     signature_checked,
@@ -510,9 +511,10 @@ fn check(
     };
     let checked = verify_signature(found, body, &digest, &field.signature)?;
     let lines = (header.input.as_slice(), header.lines.as_slice());
+    let header_hash = [position.as_slice(), &[HEADER_HASH]].concat();
     record_header_hash(
         recorder,
-        position,
+        &header_hash,
         lines,
         (&signed, &picks),
         (&hashed, &digest),
@@ -523,7 +525,7 @@ fn check(
     }
     record_verification(recorder, position, (text, field), found, &checked);
     if let SignatureOutcome::Verified { .. } = checked.outcome {
-        record_from_not_oversigned(recorder, position, (&signed, &picks));
+        record_from_not_oversigned(recorder, &header_hash, (&signed, &picks));
         record_l_tag(recorder, position, (field, canonical_len));
     }
     let unsigned = unsigned_body(field, canonical_len);

@@ -22,6 +22,21 @@ use crate::trace::wide;
 use crate::trace::writer::Step;
 use crate::{EventKind, Value};
 
+/// The first `dkim.h_name` under `dkim.header_hash`, one for each name in `h=`, in order: the
+/// name at index i, counted from 0, is at this child plus i ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+const FIRST_H_NAME: u64 = 1;
+
+/// The base of `dkim.signature_field`, child m + 1 of `dkim.header_hash`, where `h=` has m
+/// names ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+const SIGNATURE_FIELD_BASE: u64 = 1;
+
+/// The base of `dkim.caution.from_not_oversigned`, child m + 2 of `dkim.header_hash`, where
+/// `h=` has m names ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+const FROM_NOT_OVERSIGNED_BASE: u64 = 2;
+
+/// `dkim.caution.own_field`, child 1 of `dkim.h_name` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
+const OWN_FIELD: u64 = 1;
+
 /// The cites of `dkim.h_name` for a name that selected a field.
 const NAME_CITES: &[&str] = &["RFC 6376 §5.4"];
 
@@ -37,14 +52,14 @@ const OWN_FIELD_CITES: &[&str] = &["RFC 6376 §3.5", "RFC 6376 §3.7", "RFC 6376
 /// The cites of `dkim.caution.from_not_oversigned`.
 const FROM_CITES: &[&str] = &["RFC 6376 §5.4", "RFC 6376 §8.15"];
 
-/// Records the steps of the header hash of the signature at `signature`: `signed` is its
-/// field, `picks` what each name in its `h=` selected, `hashed` the header hash input that
+/// Records the steps of the header hash at `header_hash`, the position of its
+/// `dkim.header_hash` step under the signature: `signed` is its field, `picks` what each name in its `h=` selected, `hashed` the header hash input that
 /// `hash_input` built from `input` and its `lines`, and `digest` the SHA-256 hash of it.
 /// Records nothing more once the inputs disagree with what `hash_input` gave: `picks` of
 /// another length than the names, or a selected field that doesn't write.
 pub(crate) fn record_header_hash(
     recorder: &mut Recorder,
-    signature: &[u64],
+    header_hash: &[u64],
     (input, lines): (&[u8], &[HeaderLine]),
     (signed, picks): (&Signature<'_>, &[Pick]),
     (hashed, digest): (&[u8], &[u8; 32]),
@@ -52,19 +67,18 @@ pub(crate) fn record_header_hash(
     if !recorder.records() || signed.names.len() != picks.len() {
         return;
     }
-    let header_hash = [signature, &[6]].concat();
     let (mode, canonicalization) = match signed.header {
         Algorithm::Simple => (HeaderMode::Simple, "simple"),
         Algorithm::Relaxed => (HeaderMode::Relaxed, "relaxed"),
     };
-    let mut position = header_hash.clone();
+    let mut position = header_hash.to_vec();
     // The octets of `hashed` that the selected fields took, which the signature field follows.
     let mut taken = 0;
     let mut form = Vec::new();
     let mut params = Vec::new();
     for (index, (name, pick)) in signed.names.iter().zip(picks).enumerate() {
         position.truncate(header_hash.len());
-        position.push(1 + wide(index));
+        position.push(FIRST_H_NAME + wide(index));
         params.clear();
         params.push(("name", sender_data(name)));
         let line = match pick {
@@ -89,15 +103,15 @@ pub(crate) fn record_header_hash(
             Pick::NoneLeft => ("none", NONE_CITES),
         };
         if *pick == Pick::OwnField {
-            let caution = [position.as_slice(), &[1]].concat();
+            let caution = [position.as_slice(), &[OWN_FIELD]].concat();
             record_caution(recorder, &caution, &DkimCode::OwnField, OWN_FIELD_CITES);
         }
         let code = &DkimCode::HName;
         recorder.record(&step(&position, code, Some(outcome), &params, cite, false));
     }
-    // The signature field comes after the fields in the input (RFC 6376 §3.7), at child m + 1.
+    // The signature field comes after the fields in the input (RFC 6376 §3.7).
     position.truncate(header_hash.len());
-    position.push(1 + wide(signed.names.len()));
+    position.push(SIGNATURE_FIELD_BASE + wide(signed.names.len()));
     if let Some(field) = hashed.get(taken..) {
         let params = [("field", sender_data(field))];
         let code = &DkimCode::SignatureField;
@@ -108,14 +122,15 @@ pub(crate) fn record_header_hash(
         ("hash", Value::Hash(digest.to_vec())),
     ];
     let code = &DkimCode::HeaderHash;
-    recorder.record(&step(&header_hash, code, None, &params, HASH_CITES, false));
+    recorder.record(&step(header_hash, code, None, &params, HASH_CITES, false));
 }
 
-/// Records `dkim.caution.from_not_oversigned` for the signature at `signature`, which passed,
-/// when the `h=` of `signed` names `from` and every `from` selected a field, as `picks` say.
+/// Records `dkim.caution.from_not_oversigned` under `header_hash`, the position of the
+/// `dkim.header_hash` step of a signature that passed, when the `h=` of `signed` names `from`
+/// and every `from` selected a field, as `picks` say.
 pub(crate) fn record_from_not_oversigned(
     recorder: &mut Recorder,
-    signature: &[u64],
+    header_hash: &[u64],
     (signed, picks): (&Signature<'_>, &[Pick]),
 ) {
     if !recorder.records() || signed.names.len() != picks.len() {
@@ -133,7 +148,8 @@ pub(crate) fn record_from_not_oversigned(
         }
     }
     if named {
-        let caution = [signature, &[6, 2 + wide(signed.names.len())]].concat();
+        let child = FROM_NOT_OVERSIGNED_BASE + wide(signed.names.len());
+        let caution = [header_hash, &[child]].concat();
         record_caution(recorder, &caution, &DkimCode::FromNotOversigned, FROM_CITES);
     }
 }
@@ -178,10 +194,21 @@ mod tests {
     use crate::dkim::lookup_steps::tests::{Events, at, holds};
     use crate::header::section::{LineKind, split};
     use crate::tags::canon::canonicalization;
-    use crate::tags::fields::names;
+    use crate::tags::fields::names as name_ranges;
     use crate::tags::{Grammar, TagList};
     use crate::trace::recorder::Recorder;
     use crate::trace::{event_position, split_records};
+
+    /// The position of `dkim.header_hash` under the first signature, child 6 of `[3,1]`. The
+    /// tests write positions as numbers rather than with the constants of the code, since the
+    /// positions pin the trace format and match the scenarios; m + 1 and m + 2 follow the rows
+    /// of trace-codes.md.
+    const HEADER_HASH_STEP: [u64; 3] = [3, 1, 6];
+
+    /// The position of child `child` of `parent`.
+    fn child(parent: &[u64], child: u64) -> Vec<u64> {
+        [parent, &[child]].concat()
+    }
 
     /// The DKIM-Signature field of CAN-180 up to `h=`.
     const HEAD: &str = "DKIM-Signature: v=1; a=ed25519-sha256; c=relaxed; d=void.test; s=s;\r\n h=";
@@ -215,7 +242,7 @@ mod tests {
         }
         let h_value = h_value.unwrap();
         let mut selected = Vec::new();
-        for range in names(h_value).unwrap() {
+        for range in name_ranges(h_value).unwrap() {
             selected.push(&h_value[range]);
         }
         let signed = Signature {
@@ -233,13 +260,14 @@ mod tests {
         let built = (hashed.as_slice(), &digest);
         record_header_hash(
             &mut recorder,
-            &[3, 1],
+            &HEADER_HASH_STEP,
             (input, &lines),
             (&signed, &picks),
             built,
         );
         if passed {
-            record_from_not_oversigned(&mut recorder, &[3, 1], (&signed, &picks));
+            let read = (&signed, &picks[..]);
+            record_from_not_oversigned(&mut recorder, &HEADER_HASH_STEP, read);
         }
         recorder.finish();
         let mut buffer = vec![0_u8; 1 << 16];
@@ -263,7 +291,7 @@ mod tests {
         );
         let events = steps(&header, false);
         let hash = r#""code":"dkim.header_hash","params":{"canonicalization":"relaxed","hash":"w4hua3XgOJtCawwuWXVZDypIn8m7jqhEeG/EgD2y/OI="},"cite":["RFC 6376 §3.7"]"#;
-        holds(&events, &[3, 1, 6], &[hash]);
+        holds(&events, &HEADER_HASH_STEP, &[hash]);
     }
 
     /// DKV-011, HCN-009, RFC 6376 §5.4 and §3.5: each name in `h=` gets a `dkim.h_name` with
@@ -273,23 +301,25 @@ mod tests {
     /// STEP-034).
     #[test]
     fn step_034_108_the_names_of_h_and_the_signature_field() {
-        let header = message("from:subject:to", "From: a@void.test\r\nSubject: Hi\r\n");
+        let (h_tag, names) = ("from:subject:to", 3);
+        let header = message(h_tag, "From: a@void.test\r\nSubject: Hi\r\n");
         let events = steps(&header, false);
         let from = r#""code":"dkim.h_name","outcome":"selected","params":{"name":{"text":"from","from":["sender"]},"instance":1,"field":{"text":"from:a@void.test\r\n","from":["sender"]}},"cite":["RFC 6376 §5.4"]"#;
-        holds(&events, &[3, 1, 6, 1], &[from]);
+        holds(&events, &child(&HEADER_HASH_STEP, 1), &[from]);
         let subject = r#""outcome":"selected","params":{"name":{"text":"subject","#;
-        holds(&events, &[3, 1, 6, 2], &[subject]);
+        holds(&events, &child(&HEADER_HASH_STEP, 2), &[subject]);
         let to = r#""outcome":"none","params":{"name":{"text":"to","from":["sender"]}},"cite":["RFC 6376 §5.4","RFC 6376 §3.5"]"#;
-        holds(&events, &[3, 1, 6, 3], &[to]);
+        holds(&events, &child(&HEADER_HASH_STEP, 3), &[to]);
         let field = [
             r#""code":"dkim.signature_field","params":{"field":{"text":"dkim-signature:v=1; a=ed25519-sha256;"#,
             r#" h=from:subject:to; bh=frcCV1k9oG9oKj3dpUqdJg1PxRT2RSN/XKdLCPjaYaY=; b=","from":["sender"]}},"cite":["RFC 6376 §3.7"]"#,
         ];
-        holds(&events, &[3, 1, 6, 4], &field);
+        let signature_field = child(&HEADER_HASH_STEP, names + 1);
+        holds(&events, &signature_field, &field);
         let header = message("from:reply-to", "From: a@void.test\r\n");
         let events = steps(&header, false);
         let reply_to = r#""outcome":"none","params":{"name":{"text":"reply-to","#;
-        holds(&events, &[3, 1, 6, 2], &[reply_to]);
+        holds(&events, &child(&HEADER_HASH_STEP, 2), &[reply_to]);
     }
 
     /// HCN-004, ADR 0028, RFC 6376 §3.5, §3.7 and §5.4: a name that selected the signature's
@@ -302,20 +332,18 @@ mod tests {
         let rest = [older, "From: a@void.test\r\n"].concat();
         let header = message("from:dkim-signature:dkim-signature", &rest);
         let events = steps(&header, false);
-        holds(
-            &events,
-            &[3, 1, 6, 2],
-            &[r#""outcome":"selected""#, r#""instance":1"#],
-        );
+        let selected = [r#""outcome":"selected""#, r#""instance":1"#];
+        holds(&events, &child(&HEADER_HASH_STEP, 2), &selected);
         let own = [
             r#""outcome":"own_field""#,
             r#""instance":2,"field":{"text":"dkim-signature:v=1; a=ed25519-sha256;"#,
             r#"b=AAAA\r\n","from":["sender"]}"#,
         ];
-        holds(&events, &[3, 1, 6, 3], &own);
+        holds(&events, &child(&HEADER_HASH_STEP, 3), &own);
         let caution = r#""kind":"caution","code":"dkim.caution.own_field","cite":["RFC 6376 §3.5","RFC 6376 §3.7","RFC 6376 §5.4"]"#;
-        holds(&events, &[3, 1, 6, 3, 1], &[caution]);
-        assert!(at(&events, &[3, 1, 6, 2, 1]).is_none(), "{events:?}");
+        holds(&events, &child(&child(&HEADER_HASH_STEP, 3), 1), &[caution]);
+        let none = child(&child(&HEADER_HASH_STEP, 2), 1);
+        assert!(at(&events, &none).is_none(), "{events:?}");
     }
 
     /// DKV-010, RFC 6376 §5.4 and §8.15: a signature that passed with `h=` naming From only as
@@ -323,12 +351,14 @@ mod tests {
     /// didn't pass gets none (the trace part of STEP-030).
     #[test]
     fn step_030_from_not_oversigned() {
-        let header = message("from:to:subject", "From: a@void.test\r\n");
+        let (h_tag, names) = ("from:to:subject", 3);
+        let header = message(h_tag, "From: a@void.test\r\n");
         let events = steps(&header, true);
         let caution = r#""kind":"caution","code":"dkim.caution.from_not_oversigned","cite":["RFC 6376 §5.4","RFC 6376 §8.15"]"#;
-        holds(&events, &[3, 1, 6, 5], &[caution]);
+        let position = child(&HEADER_HASH_STEP, names + 2);
+        holds(&events, &position, &[caution]);
         let events = steps(&header, false);
-        assert!(at(&events, &[3, 1, 6, 5]).is_none(), "{events:?}");
+        assert!(at(&events, &position).is_none(), "{events:?}");
     }
 
     /// DKV-010, DKV-011, RFC 6376 §5.4: with `h=` naming `from` once more than the message has
@@ -336,9 +366,12 @@ mod tests {
     /// caution (the trace part of STEP-031).
     #[test]
     fn step_031_an_oversigned_from_gets_no_caution() {
-        let header = message("from:from:to:subject", "From: a@void.test\r\n");
+        let (h_tag, names) = ("from:from:to:subject", 4);
+        let header = message(h_tag, "From: a@void.test\r\n");
         let events = steps(&header, true);
-        holds(&events, &[3, 1, 6, 2], &[r#""outcome":"none""#]);
-        assert!(at(&events, &[3, 1, 6, 6]).is_none(), "{events:?}");
+        let second = child(&HEADER_HASH_STEP, 2);
+        holds(&events, &second, &[r#""outcome":"none""#]);
+        let caution = child(&HEADER_HASH_STEP, names + 2);
+        assert!(at(&events, &caution).is_none(), "{events:?}");
     }
 }
