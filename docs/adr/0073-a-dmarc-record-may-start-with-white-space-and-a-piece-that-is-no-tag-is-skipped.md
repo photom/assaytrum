@@ -34,13 +34,13 @@ Positive:
 
 Negative:
 
-- A verifier that follows the ABNF ignores a record with a leading space, while hallmark applies it.
-- A verifier that discards a whole record with a broken piece finds no policy where hallmark finds one.
+- A verifier that follows the ABNF ignores a record with a leading space, while assaytrum applies it.
+- A verifier that discards a whole record with a broken piece finds no policy where assaytrum finds one.
 
 ## References
 
 - [RFC 9989 §4.7](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.7) and [§4.8](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.8)
 - [RFC 7489 §6.3](https://www.rfc-editor.org/rfc/rfc7489.html#section-6.3) and [§6.4](https://www.rfc-editor.org/rfc/rfc7489.html#section-6.4)
 - [RFC 6376 §3.2](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.2) and [erratum 5070](https://www.rfc-editor.org/errata/eid5070)
-- [Issue #123](https://github.com/photom/hallmark/issues/123), white space before the first tag
+- [Issue #123](https://github.com/photom/assaytrum/issues/123), white space before the first tag
 - [requirements.md: DMARC, DNS records](../reference/requirements.md#dns-records)

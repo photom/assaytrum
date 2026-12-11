@@ -45,7 +45,7 @@ The key questions go out when the header section ends, and the body hashes and r
 | Timestamps | Each `t=` lies from 14 days before to 1 day after the verification time | FAIL, unless time checks are off | TIM-002, draft-09 §14.3 |
 | Chain of custody | The decoded `mf=` and `rt=` of the highest signature match MAIL FROM and RCPT TO. Domains compare in lookup form without regard to case, and local parts as written | FAIL | ADS-024, draft-09 §14.4 |
 | Keys | Each selector's key record follows dns-03 §4 | The text of REC-053: TEMPERROR or PERMERROR | DK2-011, REC-053 |
-| Signatures | Each signature verifies over the signing input. Groups combine by `sig-all` and `sig-any`. An algorithm hallmark doesn't implement, or a key it treats as too short, gives a PERMERROR intermediate result | FAIL or PERMERROR | DK2-009, DK2-010, HCN-007, draft-09 §14.6 |
+| Signatures | Each signature verifies over the signing input. Groups combine by `sig-all` and `sig-any`. An algorithm assaytrum doesn't implement, or a key it treats as too short, gives a PERMERROR intermediate result | FAIL or PERMERROR | DK2-009, DK2-010, HCN-007, draft-09 §14.6 |
 | Hashes | The body and header hashes of each Message-Instance match the message, or the earlier version its recipes rebuild. Hash sets combine by `hash-all` and `hash-any` | FAIL | DK2-006, DK2-010, HCN-005, draft-09 §14.7 |
 | Authentic From | Each From field present since the first signature matches a signing domain by the relaxed domain match, in both directions, with domains in lookup form. A From field with more than one address, a domain literal, a field that doesn't parse or a domain with no lookup form never matches. A subdomain match fetches the Domain Policy Record, and its `strict` flag cancels the match | FAIL, or PERMERROR for a malformed policy record | DK2-012, REC-054, ADS-003, draft-09 §14.8 |
 
@@ -72,7 +72,7 @@ stateDiagram-v2
 | Line numbers count the raw body, before draft-09 §6.1 drops empty lines at the end. A recipe that copies one of those lines gets a trace note | DK2-008, [ADR 0008](../../adr/0008-dkim2-recipe-line-numbers-count-the-raw-body.md) |
 | A recipe that breaks the order is hostile input, and gives PERMERROR with the string of draft-09 §14.2 that names it | DK2-007 |
 | A null body recipe gives PERMERROR, and the result and the trace say so, because the earlier body can't be rebuilt | DK2-007, draft-09 §14.2 |
-| Whether a `c` step that copies a last line without CRLF adds one is the [open item](../requirements.md#open-items) of hallmark#1 | DK2-008 |
+| Whether a `c` step that copies a last line without CRLF adds one is the [open item](../requirements.md#open-items) of assaytrum#1 | DK2-008 |
 
 ## Output states
 
@@ -105,8 +105,8 @@ sequenceDiagram
 
 | Rule | Requirements |
 |---|---|
-| A Reviser describes its changes, and hallmark writes the recipes from that description without comparing two bodies | DK2-014 |
-| hallmark rebuilds the earlier version from the recipes it wrote, and signing stops if the hashes differ from the highest Message-Instance | DK2-014, SIGN-022 |
+| A Reviser describes its changes, and assaytrum writes the recipes from that description without comparing two bodies | DK2-014 |
+| assaytrum rebuilds the earlier version from the recipes it wrote, and signing stops if the hashes differ from the highest Message-Instance | DK2-014, SIGN-022 |
 | `mf=` and `rt=` record the outgoing envelope, or `nd=` replaces them | draft-09 §10.5 to §10.7, VAL-237 |
 | `exploded` on a message with no DKIM2-Signature yet stops signing | draft-09 §12.5, SIGN-026 |
 | `i=` is one more than the highest DKIM2-Signature, and `m=` names the highest Message-Instance | draft-09 §10.1, §10.2 |

@@ -1,6 +1,6 @@
 # Domain model
 
-The bounded contexts of hallmark, the entities and value objects of each, and the invariants that hold between them. The type names are the Ubiquitous Language. The [API reference](https://photom.github.io/hallmark/api/hallmark/) gives each public type's exact fields and variants.
+The bounded contexts of assaytrum, the entities and value objects of each, and the invariants that hold between them. The type names are the Ubiquitous Language. The [API reference](https://photom.github.io/assaytrum/api/assaytrum/) gives each public type's exact fields and variants.
 
 ## Contents
 
@@ -61,7 +61,7 @@ flowchart LR
 | Authentication-Results | authserv-id, method, result, reason, property | `authres` | Reads results |
 | Trace | Step, event, position, slot, fact, caution, hint, code, data value | `trace`, `render` | Shared kernel that every context records into, each with its own codes ([ADR 0061](../../adr/0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md)) |
 
-[Modules](modules.md#layers) places each context in its layer ([ADR 0059](../../adr/0059-the-modules-of-the-hallmark-crate-are-bounded-contexts-in-five-layers.md)).
+[Modules](modules.md#layers) places each context in its layer ([ADR 0059](../../adr/0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md)).
 
 ## The check
 
@@ -527,4 +527,4 @@ This table gives each term's type, role and context. [Glossary](../glossary.md) 
 | INV-014 | Signing writes a header field only after the signature has the size its algorithm gives and, if `verify` is on, verifies | The signing states ([lifecycle.md](lifecycle.md#signing)) | SGN-004, SGN-006 |
 | INV-015 | Options don't change after the check or the signing is created | `Check` and `Signing` take them by value and expose no setter | SGN-006 |
 | INV-016 | The kinds that a check or a signing runs don't change after it is created | `Evaluations::new` and `Signings::new` alone fill their fields, and no method gives `&mut Option<T>` ([ADR 0063](../../adr/0063-checks-and-signings-fix-their-evaluations-when-created-and-each-input-once-it-arrives.md)) | GEN-001, CHK-006 |
-| INV-017 | An input doesn't change once the check or the signing holds it | The write-once slots of `Inputs` and `SigningInputs`, input values that hallmark builds with only `&self` methods, and evaluations that read inputs by shared reference ([ADR 0063](../../adr/0063-checks-and-signings-fix-their-evaluations-when-created-and-each-input-once-it-arrives.md)) | CHK-003, CHK-004 |
+| INV-017 | An input doesn't change once the check or the signing holds it | The write-once slots of `Inputs` and `SigningInputs`, input values that assaytrum builds with only `&self` methods, and evaluations that read inputs by shared reference ([ADR 0063](../../adr/0063-checks-and-signings-fix-their-evaluations-when-created-and-each-input-once-it-arrives.md)) | CHK-003, CHK-004 |

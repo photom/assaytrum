@@ -1,23 +1,23 @@
 # Architecture decision records
 
-Decisions that shape hallmark's design and specification, with their context and consequences. These records sit outside the Diátaxis structure of the rest of `docs/`: each one is a dated record of a decision, kept as it was made.
+Decisions that shape assaytrum's design and specification, with their context and consequences. These records sit outside the Diátaxis structure of the rest of `docs/`: each one is a dated record of a decision, kept as it was made.
 
 | ADR | Title | Status |
 |-----|-------|--------|
 | [0001](0001-the-core-does-no-io-and-the-caller-drives-it.md) | The core does no I/O, and the caller drives it | Superseded by ADR 0017 |
 | [0002](0002-the-code-that-decides-writes-the-trace.md) | The code that decides writes the trace | Superseded by ADR 0031 |
 | [0003](0003-rust-code-is-written-in-a-procedural-style.md) | Rust code is written in a procedural style | Superseded by ADR 0064 |
-| [0004](0004-no-input-makes-hallmark-panic.md) | No input makes hallmark panic | Accepted |
+| [0004](0004-no-input-makes-assaytrum-panic.md) | No input makes assaytrum panic | Accepted |
 | [0005](0005-the-demo-lives-in-the-library-workspace.md) | The demo lives in the library's workspace | Accepted |
 | [0006](0006-dkim2-targets-draft-09-behind-an-unstable-feature.md) | DKIM2 targets draft-09 behind an unstable feature | Accepted |
 | [0007](0007-dmarc-supports-rfc-7489-and-dmarcbis-with-dmarcbis-the-default.md) | DMARC supports RFC 7489 and DMARCbis, with DMARCbis the default | Superseded by ADR 0019 |
 | [0008](0008-dkim2-recipe-line-numbers-count-the-raw-body.md) | DKIM2 recipe line numbers count the raw body | Accepted |
 | [0009](0009-a-dkim-l-tag-larger-than-the-body-gets-no-special-rule.md) | A DKIM `l=` larger than the body gets no special rule | Accepted |
 | [0010](0010-header-parsers-follow-the-abnf-and-never-repair-input.md) | Header parsers follow the ABNF and never repair input | Accepted |
-| [0011](0011-hallmark-reads-no-mime-structure.md) | hallmark reads no MIME structure | Accepted |
-| [0012](0012-hallmark-converts-domain-names-to-a-labels-with-its-own-rfc-5891-code.md) | hallmark converts domain names to A-labels with its own RFC 5891 code | Accepted |
+| [0011](0011-assaytrum-reads-no-mime-structure.md) | assaytrum reads no MIME structure | Accepted |
+| [0012](0012-assaytrum-converts-domain-names-to-a-labels-with-its-own-rfc-5891-code.md) | assaytrum converts domain names to A-labels with its own RFC 5891 code | Accepted |
 | [0013](0013-a-from-domain-literal-gives-dmarc-no-author-domain.md) | A From domain literal gives DMARC no author domain | Superseded by ADR 0074 |
-| [0014](0014-hallmark-looks-up-header-domains-as-written-whatever-ascii-they-hold.md) | hallmark looks up header domains as written, whatever ASCII they hold | Accepted |
+| [0014](0014-assaytrum-looks-up-header-domains-as-written-whatever-ascii-they-hold.md) | assaytrum looks up header domains as written, whatever ASCII they hold | Accepted |
 | [0015](0015-spf-macros-expand-the-local-part-as-written.md) | SPF macros expand the local part as written | Accepted |
 | [0016](0016-dkim2-compares-local-parts-as-written-and-ignores-source-routes.md) | DKIM2 compares local parts as written and ignores source routes | Accepted |
 | [0017](0017-the-core-does-no-io-and-the-caller-drives-it.md) | The core does no I/O, and the caller drives it | Accepted |
@@ -48,11 +48,11 @@ Decisions that shape hallmark's design and specification, with their context and
 | [0042](0042-signing-goes-through-a-signer-the-caller-supplies-and-the-caller-can-have-each-signature-verified.md) | Signing goes through a signer the caller supplies, and the caller can have each signature verified | Superseded by ADR 0071 |
 | [0043](0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md) | RSA public exponents have a size limit in DKIM and must be 65537 in DKIM2 | Accepted |
 | [0044](0044-a-dkim-signature-that-breaks-the-s-flag-of-its-key-gets-permfail-domain-mismatch.md) | A DKIM signature that breaks the `s` flag of its key gets PERMFAIL (domain mismatch) | Accepted |
-| [0045](0045-the-hallmark-package-is-licensed-mit-and-unicode-3-0-and-its-source-data-stays-outside-it.md) | The hallmark package is licensed MIT AND Unicode-3.0, and its source data stays outside it | Accepted |
+| [0045](0045-the-assaytrum-package-is-licensed-mit-and-unicode-3-0-and-its-source-data-stays-outside-it.md) | The assaytrum package is licensed MIT AND Unicode-3.0, and its source data stays outside it | Accepted |
 | [0046](0046-dmarc-asks-whether-the-author-domain-exists-only-when-np-can-change-the-policy.md) | DMARC asks whether the author domain exists only when `np` can change the policy | Superseded by ADR 0050 |
 | [0047](0047-one-check-type-runs-any-set-of-checks-and-shares-their-dns-answers.md) | One check type runs any set of checks and shares their DNS answers | Superseded by ADR 0062 |
 | [0048](0048-the-resolver-the-suffix-source-and-the-signer-return-futures-that-are-send.md) | The resolver, the suffix source and the signer return futures that are `Send` | Accepted |
-| [0049](0049-hallmark-depends-on-cryptography-crates-zeroize-and-thiserror-and-writes-everything-else-itself.md) | hallmark depends on cryptography crates, `zeroize` and `thiserror`, and writes everything else itself | Accepted |
+| [0049](0049-assaytrum-depends-on-cryptography-crates-zeroize-and-thiserror-and-writes-everything-else-itself.md) | assaytrum depends on cryptography crates, `zeroize` and `thiserror`, and writes everything else itself | Accepted |
 | [0050](0050-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-for-a-message-that-fails.md) | DMARC asks whether the author domain exists when `np` can change the policy, and needs the answer only for a message that fails | Superseded by ADR 0076 |
 | [0051](0051-a-bare-cr-or-lf-in-the-header-section-is-an-octet-of-the-line-that-holds-it.md) | A bare CR or LF in the header section is an octet of the line that holds it | Accepted |
 | [0052](0052-the-api-reference-is-rustdoc-published-on-github-pages.md) | The API reference is rustdoc, published on GitHub Pages | Accepted |
@@ -62,7 +62,7 @@ Decisions that shape hallmark's design and specification, with their context and
 | [0056](0056-authentication-results-map-each-typed-reason-to-one-result-value.md) | Authentication-Results map each typed reason to one result value | Accepted |
 | [0057](0057-the-conversion-to-a-labels-runs-the-contexto-rules.md) | The conversion to A-labels runs the CONTEXTO rules | Accepted |
 | [0058](0058-test-names-are-under-test.md) | Test names are under `.test` | Accepted |
-| [0059](0059-the-modules-of-the-hallmark-crate-are-bounded-contexts-in-five-layers.md) | The modules of the hallmark crate are bounded contexts in five layers | Accepted |
+| [0059](0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md) | The modules of the assaytrum crate are bounded contexts in five layers | Accepted |
 | [0060](0060-a-check-fixes-its-evaluations-when-created-and-each-input-once-it-arrives.md) | A check fixes its evaluations when created, and each input once it arrives | Superseded by ADR 0063 |
 | [0061](0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md) | Each context owns its trace codes, and the English renderer sits in the application layer | Accepted |
 | [0062](0062-verification-and-signing-have-separate-entry-types.md) | Verification and signing have separate entry types | Accepted |

@@ -25,8 +25,8 @@ A mail reader can show a domain for each of these messages. A reader may show `F
 
 ## Options considered
 
-- (A) A distinct DMARC result marks such a message as a §11.5 threat, and hallmark evaluates no policy for it. The verifying caller decides what to do, and the docs recommend rejecting it, the first way of §11.5.
-- (B) hallmark evaluates every readable domain, applies the strictest failing policy, and records in the trace which mailboxes it couldn't evaluate and that the evaluation is incomplete, the second way of §11.5.
+- (A) A distinct DMARC result marks such a message as a §11.5 threat, and assaytrum evaluates no policy for it. The verifying caller decides what to do, and the docs recommend rejecting it, the first way of §11.5.
+- (B) assaytrum evaluates every readable domain, applies the strictest failing policy, and records in the trace which mailboxes it couldn't evaluate and that the evaluation is incomplete, the second way of §11.5.
 
 ## Decision
 
@@ -38,7 +38,7 @@ Option (A).
   - a domain literal next to a readable domain;
   - a mailbox whose domain has no lookup form, alone or next to others;
   - a From field that doesn't parse, alone or next to others.
-- The reason lists every case the From fields show. hallmark evaluates no policy, asks no DNS question for DMARC, and gives no author domain.
+- The reason lists every case the From fields show. assaytrum evaluates no policy, asks no DNS question for DMARC, and gives no author domain.
 - Three cases keep "not applied", since none of them shows a domain that a domain owner could protect:
   - no From field, with the reason `NoFrom`;
   - one From field with no mailbox, such as an empty group (RFC 6854), with the reason `NoMailbox`;
@@ -51,8 +51,8 @@ Option (A).
 
 Option (B) leaves three problems:
 
-- A From field that doesn't parse still escapes. §11.5 offers the per-domain approach for "a syntactically valid multi-valued RFC5322.From field", and hallmark can't name the domain a reader sees in a field that doesn't parse.
-- §11.5 warns that evaluating many domains "will expose the Mail Receiver to a form of denial-of-service attack", and says that limiting the number of Author Domains avoids it. Once a limit exists, an attacker can put enough domains ahead of the spoofed one that hallmark never evaluates it, and "the DMARC evaluation is incomplete". The verifying caller would then need to reject an incomplete result as well.
+- A From field that doesn't parse still escapes. §11.5 offers the per-domain approach for "a syntactically valid multi-valued RFC5322.From field", and assaytrum can't name the domain a reader sees in a field that doesn't parse.
+- §11.5 warns that evaluating many domains "will expose the Mail Receiver to a form of denial-of-service attack", and says that limiting the number of Author Domains avoids it. Once a limit exists, an attacker can put enough domains ahead of the spoofed one that assaytrum never evaluates it, and "the DMARC evaluation is incomplete". The verifying caller would then need to reject an incomplete result as well.
 - It adds an opt-in, a limit, an incomplete result and their tests.
 
 Option (A) gives the verifying caller one result to reject, whatever the attacker put in the From field.
@@ -63,7 +63,7 @@ Positive:
 
 - No From field that a reader can read as a protected domain ends as plain "not applied".
 - The verifying caller rejects these messages by one outcome, as §11.5's first way describes, without parsing the From field itself.
-- The check asks no DNS question for these messages, so a From field with many domains costs nothing, and hallmark needs no `author_domains` limit.
+- The check asks no DNS question for these messages, so a From field with many domains costs nothing, and assaytrum needs no `author_domains` limit.
 
 Negative:
 

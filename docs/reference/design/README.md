@@ -1,6 +1,6 @@
 # Detailed design
 
-The detailed design of hallmark: its crates and modules, its domain model, the lifecycle of each object, its concurrency model, its limits, its threat model, the flows that parse and canonicalize a message, the flows of SPF, DKIM, DKIM2 and DMARC, and the Authentication-Results field. [Requirements](../requirements.md) say what hallmark must do, [Architecture](../../explanation/architecture.md) explains why the parts fit together the way they do, in an external and an internal view, the [API reference](https://photom.github.io/hallmark/api/hallmark/) gives each method with its validation rules and error codes, and the [ADRs](../../adr/README.md) record each decision.
+The detailed design of assaytrum: its crates and modules, its domain model, the lifecycle of each object, its concurrency model, its limits, its threat model, the flows that parse and canonicalize a message, the flows of SPF, DKIM, DKIM2 and DMARC, and the Authentication-Results field. [Requirements](../requirements.md) say what assaytrum must do, [Architecture](../../explanation/architecture.md) explains why the parts fit together the way they do, in an external and an internal view, the [API reference](https://photom.github.io/assaytrum/api/assaytrum/) gives each method with its validation rules and error codes, and the [ADRs](../../adr/README.md) record each decision.
 
 ## Contents
 
@@ -16,7 +16,7 @@ The detailed design of hallmark: its crates and modules, its domain model, the l
 | [domain-model.md](domain-model.md) | Bounded contexts, entities, value objects and invariants | Context map, class diagrams |
 | [lifecycle.md](lifecycle.md) | States and transitions of a check, a signing, their requests, each signature, the canonicalizer, the trace output and the driver, and how long each object lives | Sequence diagrams, state diagrams, flowchart |
 | [concurrency.md](concurrency.md) | Threads, `Send` and `Sync`, parallel checks, the driver's concurrency, cancellation and memory | Flowchart, sequence diagram |
-| [limits.md](limits.md) | Every limit: its default, its range, where hallmark checks it and what happens when input reaches it | Flowchart |
+| [limits.md](limits.md) | Every limit: its default, its range, where assaytrum checks it and what happens when input reaches it | Flowchart |
 | [threat-model.md](threat-model.md) | Assets, actors, trust boundaries, threats and their mitigations | Data flow diagram |
 | [header-section.md](header-section.md) | The steps from the header input to header fields and malformed lines, fields from a milter, bare CR and LF, and the header limits | Flowcharts, state diagram |
 | [tag-lists.md](tag-lists.md) | The parse of a tag=value list, its value decoders, and the outcome of each error | Flowchart |
@@ -25,7 +25,7 @@ The detailed design of hallmark: its crates and modules, its domain model, the l
 | [dkim.md](dkim.md) | One signature from its field to its result, the field and key checks, time checks, cautions and hints, and signing | Flowcharts, sequence diagram |
 | [dkim2.md](dkim2.md) | The verifier actions of draft-09 §14, recipe rebuilds, output states and signing | Flowchart, state diagram, sequence diagram |
 | [dmarc.md](dmarc.md) | The author domain, policy discovery in both modes, identifiers, alignment, the policy tag, test mode and results | Flowcharts, sequence diagram |
-| [authentication-results.md](authentication-results.md) | The Authentication-Results field that hallmark writes: the order of results, the result and properties of each method, reasons, comments, quoting and folding | Flowchart |
+| [authentication-results.md](authentication-results.md) | The Authentication-Results field that assaytrum writes: the order of results, the result and properties of each method, reasons, comments, quoting and folding | Flowchart |
 
 ## Conventions
 

@@ -5,5 +5,5 @@
 #![no_main]
 
 libfuzzer_sys::fuzz_target!(|input: &[u8]| {
-    assert!(hallmark::fuzz::pasted_records(input));
+    assert!(assaytrum::fuzz::pasted_records(input));
 });

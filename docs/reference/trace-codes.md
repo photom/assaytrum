@@ -264,7 +264,7 @@ An answer that several steps read sits under each of them (TRC-008).
 |---|---|
 | Kind | `fact` |
 | Position | Child 4 + i of `spf.check_host`, for the i-th term of the record |
-| Parameters | `text`: data, from DNS, the term as written; `name`: keyword, the mechanism or modifier in lowercase, or `unknown` for a modifier that hallmark ignores; `qualifier`: keyword, for a mechanism only, the result it gives: `pass`, `fail`, `softfail` or `neutral`; `lookups`: count, the terms that caused DNS lookups so far, this one included; `void_lookups`: count, the void lookups so far |
+| Parameters | `text`: data, from DNS, the term as written; `name`: keyword, the mechanism or modifier in lowercase, or `unknown` for a modifier that assaytrum ignores; `qualifier`: keyword, for a mechanism only, the result it gives: `pass`, `fail`, `softfail` or `neutral`; `lookups`: count, the terms that caused DNS lookups so far, this one included; `void_lookups`: count, the void lookups so far |
 | Outcomes | `match` and `no_match` for a mechanism, `applied` and `ignored` for a modifier, and `temperror` and `permerror` for a term that stopped the evaluation |
 | Cites | The section of its mechanism or modifier: `RFC 7208 §5.1` to `RFC 7208 §5.7`, `RFC 7208 §6.1` for `redirect`, `RFC 7208 §6` for an unknown modifier. An ignored `redirect` also cites `RFC 7208 §5.1` |
 | English | "The term {text}: {outcome}. Lookups so far: {lookups}, void lookups: {void_lookups}." An ignored `redirect` adds "The record holds all, so redirect has no effect." |
@@ -496,7 +496,7 @@ A `t=` or `x=` of more than 12 digits counts as infinite (HDR-013), and the para
 |---|---|
 | Kind | `fact` |
 | Position | Child 5 of `dkim.signature` |
-| Parameters | `selected`: count, the records left after hallmark dropped those that don't apply, unless the key question failed or the answer has more records than the limit; `limit`: keyword, `key_record_count`, when there are more records than the limit |
+| Parameters | `selected`: count, the records left after assaytrum dropped those that don't apply, unless the key question failed or the answer has more records than the limit; `limit`: keyword, `key_record_count`, when there are more records than the limit |
 | Outcomes | `found`: at least one record passed its key checks; `no_key`: no record is left, because the name has none or every record was dropped; `tempfail`: the key question failed; `permfail`: the answer has more records than `key_record_count`, or records are left and every one failed its key checks |
 | Cites | `RFC 6376 §3.6.2.2`, `RFC 6376 §6.1.2` |
 | English | "The key lookup: {outcome}, with {selected} records." When the key question failed: "The key question failed." When the limit stopped it: "The selector has more records than the limit {limit}." |
@@ -508,7 +508,7 @@ A `t=` or `x=` of more than 12 digits counts as infinite (HDR-013), and the para
 |---|---|
 | Kind | `fact` |
 | Position | Child 1 + j of `dkim.key`, for the j-th record in ascending order of its octets |
-| Parameters | `record`: data, from DNS, the record with its strings joined (DNS-006); `flags`: list of keywords, the `t=` flags hallmark knows, `y` and `s`, in that order; `form`: keyword, `rsa_public_key`, `subject_public_key_info` or `ed25519`, when the key data decodes; `bits`: count, the bits of an RSA modulus; `reason`: keyword, for `dropped`: `version` or `service`, for `permfail`: the check that failed, as `DkimKeyCheck` names it, such as `revoked`, and for `failed`: `body_hash` or `signature`; `limit`: keyword, `rsa_key_bits` when the reason is `key_size` for a modulus over that limit, and `rsa_exponent_bits` when the reason is `exponent_size`; `rule` and `offset`: when the record is malformed, the rule it broke, as [Key record rules](#key-record-rules) names it, and the byte offset in the record (PAR-001); `identity` and `domain`: data, from the sender, when the reason is `domain_mismatch`, the domain of `i=` and the `d=` domain, as written |
+| Parameters | `record`: data, from DNS, the record with its strings joined (DNS-006); `flags`: list of keywords, the `t=` flags assaytrum knows, `y` and `s`, in that order; `form`: keyword, `rsa_public_key`, `subject_public_key_info` or `ed25519`, when the key data decodes; `bits`: count, the bits of an RSA modulus; `reason`: keyword, for `dropped`: `version` or `service`, for `permfail`: the check that failed, as `DkimKeyCheck` names it, such as `revoked`, and for `failed`: `body_hash` or `signature`; `limit`: keyword, `rsa_key_bits` when the reason is `key_size` for a modulus over that limit, and `rsa_exponent_bits` when the reason is `exponent_size`; `rule` and `offset`: when the record is malformed, the rule it broke, as [Key record rules](#key-record-rules) names it, and the byte offset in the record (PAR-001); `identity` and `domain`: data, from the sender, when the reason is `domain_mismatch`, the domain of `i=` and the `d=` domain, as written |
 | Outcomes | `verified`, `failed`, `permfail`, `dropped` |
 | Cites | `RFC 6376 §3.6.1`, `RFC 6376 §6.1.2`, and `RFC 8301 §3.2` for `key_size`, `RFC 6376 §8.13` for `exponent_size` |
 | English | "The key record {record}: {outcome}." |
@@ -859,7 +859,7 @@ A snapshot takes its suffix answers from these steps ([Trace format](trace-forma
 | Parameters | `pct`: data, from DNS, the value as published |
 | Outcomes | none |
 | Cites | `RFC 9989 Appendix A.6` |
-| English | "pct={pct} reads as if pct were absent, which means 100: hallmark supports only pct=0 and pct=100." |
+| English | "pct={pct} reads as if pct were absent, which means 100: assaytrum supports only pct=0 and pct=100." |
 | Requirement | DMC-007, [ADR 0020](../adr/0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md) |
 
 ## DKIM signing
@@ -960,7 +960,7 @@ The trace leaves out the signer's description of a failure, which only the `Sign
 |---|---|
 | Kind | `fact` |
 | Position | Child 6 of `dkim.sign.signature` |
-| Parameters | `field`: data, from the caller, the DKIM-Signature field that hallmark writes, in the form the signing caller asked for (STR-009) |
+| Parameters | `field`: data, from the caller, the DKIM-Signature field that assaytrum writes, in the form the signing caller asked for (STR-009) |
 | Outcomes | none |
 | Cites | `RFC 6376 §3.5` |
 | English | "The field to add: {field}" |
@@ -1107,7 +1107,7 @@ A step that reads a domain name converts it to its lookup form (ADS-002) and che
 
 ### Domain name rules
 
-The rules from `a_label` to `bidi` apply only to a label that holds a non-ASCII character or begins with `xn--` in any case. Any other label stays as written ([ADR 0014](../adr/0014-hallmark-looks-up-header-domains-as-written-whatever-ascii-they-hold.md)), and the rules from `empty_label` to `name_length` apply to every label and to the whole name. A label that begins with `xn--` is decoded first, and the rules from `not_nfc` to `bidi` apply to the decoded label. A label that begins with `xn--` and holds more than 63 octets breaks `label_length` without being decoded, and doesn't make the name a Bidi domain name: no label that long has a lookup form, and decoding Punycode takes time quadratic in the length of the label ([ADR 0064](../adr/0064-rust-code-is-procedural-and-lints-types-and-size-limits-keep-it-efficient-and-reviewable.md)). The labels go from left to right, each checked against the rules in the order of the table, and the step names the first rule broken, so the trace doesn't depend on the order in which the code runs its checks (TRC-012).
+The rules from `a_label` to `bidi` apply only to a label that holds a non-ASCII character or begins with `xn--` in any case. Any other label stays as written ([ADR 0014](../adr/0014-assaytrum-looks-up-header-domains-as-written-whatever-ascii-they-hold.md)), and the rules from `empty_label` to `name_length` apply to every label and to the whole name. A label that begins with `xn--` is decoded first, and the rules from `not_nfc` to `bidi` apply to the decoded label. A label that begins with `xn--` and holds more than 63 octets breaks `label_length` without being decoded, and doesn't make the name a Bidi domain name: no label that long has a lookup form, and decoding Punycode takes time quadratic in the length of the label ([ADR 0064](../adr/0064-rust-code-is-procedural-and-lints-types-and-size-limits-keep-it-efficient-and-reviewable.md)). The labels go from left to right, each checked against the rules in the order of the table, and the step names the first rule broken, so the trace doesn't depend on the order in which the code runs its checks (TRC-012).
 
 | Keyword | A label breaks it when | Cites |
 |---|---|---|

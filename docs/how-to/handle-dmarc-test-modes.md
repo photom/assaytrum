@@ -1,6 +1,6 @@
 # Handle DMARC test modes
 
-Use this guide when your program acts on hallmark's DMARC result, for example a milter that decides whether to reject or quarantine a message. hallmark reports what the domain published and whether it is testing. It computes no policy of its own, so these steps are yours to take ([ADR 0020](../adr/0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md)).
+Use this guide when your program acts on assaytrum's DMARC result, for example a milter that decides whether to reject or quarantine a message. assaytrum reports what the domain published and whether it is testing. It computes no policy of its own, so these steps are yours to take ([ADR 0020](../adr/0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md)).
 
 ## Contents
 
@@ -40,11 +40,11 @@ RFC 9989 §4.7 also asks a receiver to apply "any special handling rules it migh
 
 ## Records with other `pct` values
 
-In RFC 7489 mode, hallmark ignores a `pct` value other than 0 and reports the record as if `pct` were absent, which means 100. RFC 9989 Appendix A.6 reports that other values were seldom applied accurately. The trace records the value hallmark ignored, so you can find such records in the trace.
+In RFC 7489 mode, assaytrum ignores a `pct` value other than 0 and reports the record as if `pct` were absent, which means 100. RFC 9989 Appendix A.6 reports that other values were seldom applied accurately. The trace records the value assaytrum ignored, so you can find such records in the trace.
 
 ## A pass that rests only on testing-mode DKIM keys
 
-RFC 6376 §3.6.1 says that verifiers "MUST NOT treat messages from Signers in testing mode differently from unsigned email". RFC 9989 §4.4.1 still counts such a signature for DMARC, and hallmark does too. If the result says that the pass rests only on signatures from testing-mode keys, choose one of these:
+RFC 6376 §3.6.1 says that verifiers "MUST NOT treat messages from Signers in testing mode differently from unsigned email". RFC 9989 §4.4.1 still counts such a signature for DMARC, and assaytrum does too. If the result says that the pass rests only on signatures from testing-mode keys, choose one of these:
 
 - Accept the pass as RFC 9989 §4.4.1 gives it.
 - Treat those signatures as absent. SPF gave no aligned pass, so the message then fails DMARC, and you find the policy as in the steps above.

@@ -1,6 +1,6 @@
 # Handle DMARC threats
 
-Use this guide when your program acts on hallmark's DMARC result, for example a milter that decides whether to reject a message. A DMARC result with the outcome `threat` marks a message whose From fields give no single domain that DMARC can evaluate. RFC 9989 §11.5 calls this a denial of DMARC processing attack. hallmark evaluates no policy for such a message ([ADR 0075](../adr/0075-from-fields-that-dmarc-cant-read-as-one-domain-are-a-threat-result.md)), so these steps are yours to take.
+Use this guide when your program acts on assaytrum's DMARC result, for example a milter that decides whether to reject a message. A DMARC result with the outcome `threat` marks a message whose From fields give no single domain that DMARC can evaluate. RFC 9989 §11.5 calls this a denial of DMARC processing attack. assaytrum evaluates no policy for such a message ([ADR 0075](../adr/0075-from-fields-that-dmarc-cant-read-as-one-domain-are-a-threat-result.md)), so these steps are yours to take.
 
 ## Contents
 
@@ -11,7 +11,7 @@ Use this guide when your program acts on hallmark's DMARC result, for example a 
 
 ## Why these messages are threats
 
-An attacker who wants to spoof a domain with `p=reject` can put a second address, a second From field, or an address you can't parse next to the spoofed one. RFC 9989 §5.3.1 then lets DMARC stop, and the domain owner's policy never applies. The attacker can also pad the header section until it reaches one of hallmark's header limits, so that hallmark stops reading before it can rule out a second From field. Either way, the reader's mail program can still show the spoofed domain.
+An attacker who wants to spoof a domain with `p=reject` can put a second address, a second From field, or an address you can't parse next to the spoofed one. RFC 9989 §5.3.1 then lets DMARC stop, and the domain owner's policy never applies. The attacker can also pad the header section until it reaches one of assaytrum's header limits, so that assaytrum stops reading before it can rule out a second From field. Either way, the reader's mail program can still show the spoofed domain.
 
 ## What the result tells you
 
@@ -26,7 +26,7 @@ The result has no author domain, no policy tag and no alignment. Its reason list
 
 The trace names each From field and mailbox, and which From fields don't parse, so you can see what the sender wrote.
 
-A message with no From field, a group with no address, or one From field with only domain literals isn't a threat. It shows no domain that a domain owner could protect, and hallmark reports that DMARC wasn't applied.
+A message with no From field, a group with no address, or one From field with only domain literals isn't a threat. It shows no domain that a domain owner could protect, and assaytrum reports that DMARC wasn't applied.
 
 A legitimate message with a very large header section also gets `threat` when it reaches a header limit. If such mail reaches you, raise the header limits in the check's `Limits` ([Limits](../reference/design/limits.md#limits-of-a-check-or-a-signing)).
 

@@ -1,6 +1,6 @@
 # Header section
 
-The steps from the header input of a check or a signing to header fields and malformed lines: the two input forms, the splitter, the limits, bare CR and LF, the fields that hallmark parses further, and what the trace records. [Canonicalization](canonicalization.md) takes the fields from here.
+The steps from the header input of a check or a signing to header fields and malformed lines: the two input forms, the splitter, the limits, bare CR and LF, the fields that assaytrum parses further, and what the trace records. [Canonicalization](canonicalization.md) takes the fields from here.
 
 ## Contents
 
@@ -10,7 +10,7 @@ The steps from the header input of a check or a signing to header fields and mal
 - [Fields from a milter](#fields-from-a-milter)
 - [Bare CR and LF](#bare-cr-and-lf)
 - [Limits](#limits)
-- [Fields that hallmark parses](#fields-that-hallmark-parses)
+- [Fields that assaytrum parses](#fields-that-assaytrum-parses)
 - [Trace](#trace)
 
 ## Inputs
@@ -139,7 +139,7 @@ A bare CR or LF is an octet of the line that holds it ([ADR 0051](../../adr/0051
 
 [Limits](limits.md#limits-of-a-check-or-a-signing) gives the defaults and ranges.
 
-## Fields that hallmark parses
+## Fields that assaytrum parses
 
 | Field | Parser | Read by | Requirements |
 |---|---|---|---|

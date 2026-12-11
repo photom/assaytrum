@@ -1,6 +1,6 @@
 # Test scenarios: DNS questions and answers
 
-Scenarios for the resolver boundary: the shapes of answers, the names hallmark asks for, temporary failures, snapshots and demo cases, records pasted into the demo, and public suffix answers in snapshots. The parsers of SPF, DMARC and key records get files of their own. Conventions are in [README.md](README.md).
+Scenarios for the resolver boundary: the shapes of answers, the names assaytrum asks for, temporary failures, snapshots and demo cases, records pasted into the demo, and public suffix answers in snapshots. The parsers of SPF, DMARC and key records get files of their own. Conventions are in [README.md](README.md).
 
 ## Contents
 
