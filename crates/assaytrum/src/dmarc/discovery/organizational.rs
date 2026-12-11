@@ -14,8 +14,8 @@
 
 use super::rfc7489::{Suffix, SuffixLookup, Unavailable, record_suffix, suffix_of};
 use super::{
-    Asked, FROM_SENDER, Failure, Query, RFC_9989_CITES, dmarc_records, failure, labels,
-    last_labels, names, record_query, remember,
+    Asked, FROM_SENDER, Failure, QUERY_BASE, Query, RFC_9989_CITES, SUFFIX, dmarc_records, failure,
+    labels, last_labels, names, record_query, remember,
 };
 use crate::dmarc::codes::{DmarcCode, step};
 use crate::dmarc::record::{Mode, Psd};
@@ -162,7 +162,9 @@ impl OrgWalk {
             let Some(domain) = self.names.get(place) else {
                 continue;
             };
-            let child = [position, &[2 + crate::trace::wide(place)]].concat();
+            // The name at `place`, counted from 0, is the j-th asked, with j = place + 1.
+            let j = crate::trace::wide(place) + 1;
+            let child = [position, &[QUERY_BASE + j]].concat();
             let query = (domain.as_str(), asked);
             let decides = deciding == Some(place);
             record_query(recorder, &child, query, decides, &RFC_9989_CITES);
@@ -212,7 +214,7 @@ impl SuffixOrg {
         if !recorder.records() {
             return;
         }
-        let child = [position, &[1]].concat();
+        let child = [position, &[SUFFIX]].concat();
         record_suffix(recorder, &child, &self.domain, &self.suffix, decided);
         let ended = self.org_domain();
         let cite = "RFC 7489 §3.2";

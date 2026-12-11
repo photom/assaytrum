@@ -344,6 +344,26 @@ pub(crate) fn suffix_unavailable(domain: &Domain, unavailable: &Unavailable) -> 
     }
 }
 
+/// `dmarc.author`, child 1 of the `dmarc` slot ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
+pub(crate) const AUTHOR: u64 = 1;
+
+/// `dmarc.result`, child 2 of the `dmarc` slot ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
+pub(crate) const RESULT: u64 = 2;
+
+/// `dmarc.discovery`, child 1 of `dmarc.result` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
+pub(crate) const DISCOVERY: u64 = 1;
+
+/// `dmarc.record`, child 2 of `dmarc.result`, when discovery found a record
+/// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
+pub(crate) const RECORD: u64 = 2;
+
+/// `dmarc.alignment`, child 3 of `dmarc.result`, when alignment ran ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
+pub(crate) const ALIGNMENT: u64 = 3;
+
+/// `dmarc.policy`, child 4 of `dmarc.result`, when discovery found a record
+/// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
+pub(crate) const POLICY: u64 = 4;
+
 /// Records `dmarc.result` for `result` at its position, then `dmarc` with `mode` at the slot
 /// above it, which finishes after the steps it ran.
 pub(crate) fn record_result(recorder: &mut Recorder, mode: Mode, result: &DmarcResult) {

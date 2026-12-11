@@ -17,6 +17,11 @@ use crate::trace::wide;
 use crate::{Data, HeaderLimit, Value};
 use std::collections::HashSet;
 
+/// The first `dmarc.mailbox` under `dmarc.author`, one for each mailbox in the order of the From
+/// fields and of the mailboxes in each: the mailbox at index i, counted from 0, is at this child
+/// plus i ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
+const FIRST_MAILBOX: u64 = 1;
+
 /// What the From fields give DMARC (DMC-002, ADR 0075).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Found {
@@ -210,7 +215,7 @@ impl Author {
             true,
         ));
         for (index, seen) in self.mailboxes.iter().enumerate() {
-            let place = [position, &[wide(index) + 1]].concat();
+            let place = [position, &[FIRST_MAILBOX + wide(index)]].concat();
             seen.record(recorder, &place);
         }
     }

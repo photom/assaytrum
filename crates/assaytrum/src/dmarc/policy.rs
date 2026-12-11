@@ -15,6 +15,13 @@ use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
 use crate::{Data, EventKind, Value};
 
+/// `dns.a`, the question whether the author domain exists, child 1 of `dmarc.policy`
+/// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
+const EXISTENCE: u64 = 1;
+
+/// `dmarc.pct_ignored`, child 2 of `dmarc.policy` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
+const PCT_IGNORED: u64 = 2;
+
 /// The name of a policy tag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TagName {
@@ -260,12 +267,12 @@ pub(crate) fn policy_steps(
             bytes: author.as_bytes().to_vec(),
             from: FROM_SENDER,
         };
-        let child = [position, &[1]].concat();
+        let child = [position, &[EXISTENCE]].concat();
         record_lookup(recorder, &child, QuestionType::A, &name, lookup, needed);
     }
     if let Some(pct) = record::ignored_pct(text, record) {
         let params = [("pct", dns_data(pct))];
-        let child = [position, &[2]].concat();
+        let child = [position, &[PCT_IGNORED]].concat();
         recorder.record(&Step {
             position: &child,
             kind: EventKind::Fact,

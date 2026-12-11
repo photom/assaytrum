@@ -8,7 +8,9 @@ use core::ops::Range;
 
 use crate::base64::{self, Base64Error};
 use crate::crypto::rsa::{KeyData, KeyForm, PublicKey};
+use crate::dmarc::evaluation::SLOT;
 use crate::dmarc::record::{self, Form, Mode, Read};
+use crate::dmarc::result::{RECORD, RESULT};
 use crate::dmarc::uri;
 use crate::ip::{self, Grammar as IpGrammar};
 use crate::spf::record::{Mechanism, Record};
@@ -139,7 +141,8 @@ pub fn dmarc_record(input: &[u8]) -> bool {
         // The steps of the record go to a recorder with room for 1 MiB, so the
         // tag steps of a long record still run after its record step.
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
-        record::record_steps(&mut recorder, &[5, 2, 2], (&record, &parsed), mode);
+        let position = [SLOT, RESULT, RECORD];
+        record::record_steps(&mut recorder, &position, (&record, &parsed), mode);
         for read in parsed.pieces {
             let range = match read {
                 Read::Tag { name, value, .. } => {

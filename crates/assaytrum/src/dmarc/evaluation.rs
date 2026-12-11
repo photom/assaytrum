@@ -10,8 +10,8 @@ use super::discovery::{Discovered, Failure, TreeWalk};
 use super::policy::{Decision, Pending, Prepared, policy_steps, prepare};
 use super::record::{Mode, Record, record_steps};
 use super::result::{
-    AfterDiscovery, Applied, ExistenceAnswer, FromFields, Settled, decided, evaluated, from_author,
-    from_discovery, record_result,
+    ALIGNMENT, AUTHOR, AfterDiscovery, Applied, DISCOVERY, ExistenceAnswer, FromFields, POLICY,
+    RECORD, RESULT, Settled, decided, evaluated, from_author, from_discovery, record_result,
 };
 use crate::address::header::ListLimits;
 use crate::dns::Answer;
@@ -20,7 +20,7 @@ use crate::trace::recorder::Recorder;
 use crate::{DmarcResult, Domain, HeaderLimit, Limit, Position};
 
 /// The position of the `dmarc` slot under the root.
-const SLOT: u64 = 5;
+pub(crate) const SLOT: u64 = 5;
 
 /// Policy discovery in the mode in use.
 enum Discovery {
@@ -108,11 +108,11 @@ impl Evaluation {
         recorder: &mut Recorder,
     ) -> Evaluation {
         let author = Author::read(values, header_limit, limits);
-        author.record(recorder, &[SLOT, 1]);
+        author.record(recorder, &[SLOT, AUTHOR]);
         let state = match from_author(author.found(), &result_position()) {
             FromFields::Result(result) => finish(recorder, mode, *result),
             FromFields::Domain { domain, lookup } => {
-                let position = vec![SLOT, 2, 1];
+                let position = vec![SLOT, RESULT, DISCOVERY];
                 let discovery = match mode {
                     Mode::Rfc9989 => Discovery::Walk(TreeWalk::start(lookup, position)),
                     Mode::Rfc7489 => {
@@ -431,14 +431,14 @@ impl Evaluation {
         recorder: &mut Recorder,
     ) -> State {
         let parts = (applying.text.as_slice(), &applying.record);
-        record_steps(recorder, &[SLOT, 2, 2], parts, self.mode);
+        record_steps(recorder, &[SLOT, RESULT, RECORD], parts, self.mode);
         if let Some((alignment, spf_failure)) = ran {
-            alignment.record(recorder, &[SLOT, 2, 3], spf_failure);
+            alignment.record(recorder, &[SLOT, RESULT, ALIGNMENT], spf_failure);
         }
         let parts = (applying.text.as_slice(), &applying.record, self.mode);
         policy_steps(
             recorder,
-            &[SLOT, 2, 4],
+            &[SLOT, RESULT, POLICY],
             parts,
             decision,
             (&applying.lookup, asked),
@@ -483,7 +483,7 @@ fn without_dot(domain: &str) -> &str {
 /// The position of `dmarc.result`.
 fn result_position() -> Position {
     Position {
-        path: vec![SLOT, 2],
+        path: vec![SLOT, RESULT],
     }
 }
 

@@ -55,7 +55,9 @@ impl Alignment {
                 Outcome::NoAlignedPass => true,
                 Outcome::Unknown(_) => status == Status::Unknown,
             };
-            let child = [position, &[2 + crate::trace::wide(place)]].concat();
+            // The identifier at `place`, counted from 0, is the i-th, with i = place + 1.
+            let i = crate::trace::wide(place) + 1;
+            let child = [position, &[IDENTIFIER_BASE + i]].concat();
             let compares = self.compares(place);
             if compares && rule != Some(Rule::DifferentLastLabel) {
                 author_compared = true;
@@ -63,13 +65,13 @@ impl Alignment {
             }
             if compares && rule.is_none() {
                 let domain = without_dot(&identifier.domain);
-                let org = [child.as_slice(), &[1]].concat();
+                let org = [child.as_slice(), &[IDENTIFIER_ORG_DOMAIN]].concat();
                 self.record_org_domain(recorder, &org, domain, (decided, unknown));
             }
             self.record_identifier(recorder, &child, place, found, decided);
         }
         if author_compared {
-            let child = [position, &[1]].concat();
+            let child = [position, &[AUTHOR_ORG_DOMAIN]].concat();
             let decided = (author_decided, unknown);
             self.record_org_domain(recorder, &child, &self.author, decided);
         }
@@ -214,7 +216,7 @@ impl Alignment {
             ("spf", Value::Position(spf.clone())),
             ("dkim", Value::Position(dkim.clone())),
         ];
-        let place = 2 + crate::trace::wide(self.identifiers.len());
+        let place = FORWARDED_BASE + crate::trace::wide(self.identifiers.len());
         let child = [position, &[place]].concat();
         // A hint goes out on the decided path, under the alignment step.
         recorder.record(&Step {
@@ -228,6 +230,23 @@ impl Alignment {
         });
     }
 }
+
+/// `dmarc.org_domain` of the author domain, child 1 of `dmarc.alignment`, when relaxed
+/// alignment compares it with a different domain that ends in the same label
+/// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
+const AUTHOR_ORG_DOMAIN: u64 = 1;
+
+/// The base of `dmarc.identifier`, child 1 + i of `dmarc.alignment` for the i-th identifier,
+/// counted from 1 ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
+const IDENTIFIER_BASE: u64 = 1;
+
+/// `dmarc.org_domain` of the identifier's domain, child 1 of `dmarc.identifier`
+/// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
+const IDENTIFIER_ORG_DOMAIN: u64 = 1;
+
+/// The base of `dmarc.hint.forwarded`, child 2 + n of `dmarc.alignment`, where the step checked
+/// n identifiers ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
+const FORWARDED_BASE: u64 = 2;
 
 /// The keyword of an alignment mode.
 fn mode_text(strict: bool) -> &'static str {
