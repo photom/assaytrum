@@ -282,6 +282,25 @@ pub(super) fn step<'a>(
     }
 }
 
+/// Records the step `code` of `kind` at `position`, with no outcome, which decides nothing:
+/// a caution, a hint, or a fact under the step that decides.
+pub(super) fn record_at(
+    recorder: &mut Recorder,
+    position: &[u64],
+    (kind, code): (EventKind, &'static DkimCode),
+    (params, cite): (&[(&'static str, Value)], &'static [&'static str]),
+) {
+    recorder.record(&Step {
+        position,
+        kind,
+        code,
+        outcome: None,
+        params,
+        cite,
+        decided: false,
+    });
+}
+
 /// The bytes of `field` at `range`, which the parser took from it.
 pub(super) fn written<'a>(field: &'a [u8], range: &core::ops::Range<usize>) -> &'a [u8] {
     match field.get(range.clone()) {

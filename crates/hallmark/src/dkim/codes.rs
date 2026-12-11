@@ -32,6 +32,11 @@ pub(crate) enum DkimCode {
     Verification,
     /// `dkim.header_changed`: the body hash matched and the signature failed.
     HeaderChanged,
+    /// `dkim.hint.list_header_change`: a mailing list may have changed a signed header field.
+    ListHeaderChange,
+    /// `dkim.hint.simple_header_change`: a relay may have changed a signed header field that
+    /// `simple` doesn't tolerate.
+    SimpleHeaderChange,
     /// `dkim.caution.short_key`: the signature passed with an RSA key under 2048 bits.
     ShortKey,
     /// `dkim.header_hash`: the header hash and its canonicalization.
@@ -68,6 +73,8 @@ impl Code for DkimCode {
             DkimCode::SeveralKeyRecords => "dkim.caution.several_key_records",
             DkimCode::Verification => "dkim.verification",
             DkimCode::HeaderChanged => "dkim.header_changed",
+            DkimCode::ListHeaderChange => "dkim.hint.list_header_change",
+            DkimCode::SimpleHeaderChange => "dkim.hint.simple_header_change",
             DkimCode::ShortKey => "dkim.caution.short_key",
             DkimCode::HeaderHash => "dkim.header_hash",
             DkimCode::HName => "dkim.h_name",

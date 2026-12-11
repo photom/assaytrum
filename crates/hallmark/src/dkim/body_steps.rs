@@ -13,14 +13,13 @@ use core::ops::Range;
 
 use super::codes::{DkimCode, sender_data};
 use super::field::Field;
-use super::steps::{keyword, step, written};
+use super::steps::{keyword, record_at, step, written};
 use super::verify::BodyHash;
 use crate::canonical::codes::record_body_facts;
 use crate::canonical::places::BodyFacts;
 use crate::tags::canon::Algorithm;
 use crate::tags::number::Number;
 use crate::trace::recorder::Recorder;
-use crate::trace::writer::Step;
 use crate::{EventKind, Value};
 
 /// The cites of `dkim.body_hash`.
@@ -141,24 +140,6 @@ fn hashed_octets(field: &Field, canonical_len: u64) -> u64 {
 /// The digits of `text` at `range`, as written (HDR-013).
 fn digits(text: &[u8], range: &Range<usize>) -> String {
     String::from_utf8_lossy(written(text, range)).into_owned()
-}
-
-/// Records the step `code` of `kind` at `position`. Only the body hash itself decides.
-fn record_at(
-    recorder: &mut Recorder,
-    position: &[u64],
-    (kind, code): (EventKind, &'static DkimCode),
-    (params, cite): (&[(&'static str, Value)], &'static [&'static str]),
-) {
-    recorder.record(&Step {
-        position,
-        kind,
-        code,
-        outcome: None,
-        params,
-        cite,
-        decided: false,
-    });
 }
 
 #[cfg(test)]
