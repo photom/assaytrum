@@ -33,12 +33,12 @@ Option (a) for both.
 ## Consequences
 
 Positive:
-- hallmark reads the version with the same ABNF rule as the rest of the record.
-- A record that misuses `c`, `r` or `t` fails before hallmark sends any DNS question for it, as §4.6 asks for every syntax error.
+- assaytrum reads the version with the same ABNF rule as the rest of the record.
+- A record that misuses `c`, `r` or `t` fails before assaytrum sends any DNS question for it, as §4.6 asks for every syntax error.
 - Mechanisms never need the receiving host's name or the time. Only an explanation uses them.
 
 Negative:
-- A verifier that compares the version's bytes returns `none` for a `V=SPF1` record, while hallmark evaluates it.
+- A verifier that compares the version's bytes returns `none` for a `V=SPF1` record, while assaytrum evaluates it.
 - A verifier that expands `c`, `r` or `t` in a mechanism returns a different result for that record.
 
 ## References

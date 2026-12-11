@@ -2,15 +2,15 @@
 
 - Status: Superseded by ADR 0017
 - Date: 2026-11-13
-- Affects: the public API of `crates/hallmark`, `crates/hallmark-wasm`, and every caller, including hallmark-milter
+- Affects: the public API of `crates/assaytrum`, `crates/assaytrum-wasm`, and every caller, including assaytrum-milter
 
 ## Context
 
-hallmark runs in two different hosts. hallmark-milter runs on Tokio inside a mail server. The browser demo runs in WebAssembly, where DNS over HTTPS goes through `fetch` and its promises. The two hosts share no async runtime, and the browser has no sockets.
+assaytrum runs in two different hosts. assaytrum-milter runs on Tokio inside a mail server. The browser demo runs in WebAssembly, where DNS over HTTPS goes through `fetch` and its promises. The two hosts share no async runtime, and the browser has no sockets.
 
 Every check needs data from outside: DNS records, the time the message was received, and the message itself. RFC 7489's `pct` sampling and DKIM2's ML-DSA-44 signing also need random numbers. Messages can be large, and a milter receives the body in chunks of up to 65,535 bytes, cut at arbitrary points.
 
-The trace, hallmark's main feature, is only worth something if a check can be replayed: the same message, DNS answers and time must give the same result and the same trace, in a test, in the demo, and in a bug report.
+The trace, assaytrum's main feature, is only worth something if a check can be replayed: the same message, DNS answers and time must give the same result and the same trace, in a test, in the demo, and in a bug report.
 
 A milter also wants to start DNS lookups early. It knows the DKIM selectors and the DMARC domain once the header fields are complete, while the body is still arriving, and SPF needs only the envelope.
 

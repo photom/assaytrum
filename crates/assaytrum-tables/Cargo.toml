@@ -1,6 +1,6 @@
 [package]
-name = "hallmark-tables"
-description = "The generator of hallmark's IDNA tables and the Unicode data files it reads"
+name = "assaytrum-tables"
+description = "The generator of assaytrum's IDNA tables and the Unicode data files it reads"
 version.workspace = true
 edition.workspace = true
 # The crate holds the Unicode Character Database files under ucd/ (ADR 0045).

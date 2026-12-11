@@ -24,7 +24,7 @@ description: Project Rust conventions for naming, module layout, error handling,
 
 - The library's public API exposes typed error enums built with `thiserror` 2.x. A library crate must not expose `Box<dyn Error>` aliases; keep `anyhow`-style boxed errors for binaries, examples, and tests.
 - Give each domain its own error enum.
-- Do not call `unwrap`, `expect`, `panic!`, `unreachable!`, or slice indexing in library code. Clippy denies them outside tests, because no message, DNS answer, or record may make hallmark panic.
+- Do not call `unwrap`, `expect`, `panic!`, `unreachable!`, or slice indexing in library code. Clippy denies them outside tests, because no message, DNS answer, or record may make assaytrum panic.
 - Propagate errors with `?`.
 
 ## Modern Rust baseline
@@ -37,12 +37,12 @@ description: Project Rust conventions for naming, module layout, error handling,
 
 ## Async code
 
-The hallmark core has no async runtime and does no I/O: its callers drive DNS, signers and streams, and a check or a signing holds no future and no socket (ADR 0017). Async code lives in the library's driver, in `hallmark-wasm`, in examples, and in tests.
+The assaytrum core has no async runtime and does no I/O: its callers drive DNS, signers and streams, and a check or a signing holds no future and no socket (ADR 0017). Async code lives in the library's driver, in `assaytrum-wasm`, in examples, and in tests.
 
 ### Runtime independence
 
-- The driver awaits the resolver's futures and depends on no async runtime (DNS-003). Do not make `crates/hallmark` depend on Tokio or any other runtime.
-- `hallmark-wasm` runs on the browser's event loop, where DNS over HTTPS goes through `fetch` and its promises.
+- The driver awaits the resolver's futures and depends on no async runtime (DNS-003). Do not make `crates/assaytrum` depend on Tokio or any other runtime.
+- `assaytrum-wasm` runs on the browser's event loop, where DNS over HTTPS goes through `fetch` and its promises.
 
 ### Cancellation
 

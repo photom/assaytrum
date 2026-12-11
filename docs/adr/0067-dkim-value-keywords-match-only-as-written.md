@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-26
-- Affects: the decoders of DKIM tag values in `crates/hallmark`, starting with `c=`, and every later DKIM tag of a signature or key record whose value is a keyword that RFC 6376 or an RFC that updates it defines, such as `a=` and `k=`
+- Affects: the decoders of DKIM tag values in `crates/assaytrum`, starting with `c=`, and every later DKIM tag of a signature or key record whose value is a keyword that RFC 6376 or an RFC that updates it defines, such as `a=` and `k=`
 
 ## Context
 
@@ -25,7 +25,7 @@ The two readings give different outcomes. Under the ABNF, `c=Relaxed` names the 
 Option (a).
 
 - A keyword in a DKIM tag value matches only when its octets equal the keyword as written in RFC 6376 or in an RFC that updates it, unless the tag's description says that the value is case-insensitive. RFC 8463 §4 adds `ed25519` to `sig-a-tag-k` and `key-k-tag-type` as a plain quoted string, so `a=Ed25519-sha256` names no algorithm either.
-- In `c=`, `simple` and `relaxed` are the only names hallmark knows. Any other hyphenated-word, such as `Relaxed` or `x-new`, is an unrecognized algorithm. The decoder reports it with its byte range. §3.4 has the verifier ignore such a signature, and the DKIM check decides how its result reports that.
+- In `c=`, `simple` and `relaxed` are the only names assaytrum knows. Any other hyphenated-word, such as `Relaxed` or `x-new`, is an unrecognized algorithm. The decoder reports it with its byte range. §3.4 has the verifier ignore such a signature, and the DKIM check decides how its result reports that.
 - A value that breaks the ABNF, such as `relaxed/` or `relaxed /simple`, is a syntax error under either option. The decoder checks the whole syntax before it reads the names, so a syntax error wins over an unrecognized name.
 - This decision covers DKIM values, from RFC 6376 and the RFCs that update it. DKIM2 needs no decision: draft-09 §2.14 makes values that match textstring, such as the names of hash and signature algorithms, case-sensitive, and §8 says that tag names and values are case-sensitive where the specification doesn't say otherwise ("Absent any statement to the contrary both items are case-sensitive"). Draft-09 does say otherwise in places, such as the domains of `mf=` and `rt=` and the header field names in recipes, which it compares without regard to case.
 

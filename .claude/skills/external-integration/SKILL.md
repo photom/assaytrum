@@ -1,17 +1,17 @@
 ---
 name: external-integration
-description: Rules for code that talks to DNS for hallmark, such as the DNS over HTTPS resolver in `hallmark-wasm`, the snapshot resolver, and resolvers that verifying callers write. Use when writing or reviewing a resolver, its retries and caching, or how it checks and reports answers.
+description: Rules for code that talks to DNS for assaytrum, such as the DNS over HTTPS resolver in `assaytrum-wasm`, the snapshot resolver, and resolvers that verifying callers write. Use when writing or reviewing a resolver, its retries and caching, or how it checks and reports answers.
 ---
 
 # External system integration
 
-The hallmark core reaches nothing outside itself. It hands DNS questions to a resolver that the verifying caller supplies and takes the answers back (DNS-001, ADR 0017). The outside system is DNS, reached through a resolver: the native one that hallmark-milter supplies, the DNS over HTTPS resolver in `hallmark-wasm`, or the snapshot resolver that tests and the demo use (DNS-004). Apply these rules when you write or review a resolver.
+The assaytrum core reaches nothing outside itself. It hands DNS questions to a resolver that the verifying caller supplies and takes the answers back (DNS-001, ADR 0017). The outside system is DNS, reached through a resolver: the native one that assaytrum-milter supplies, the DNS over HTTPS resolver in `assaytrum-wasm`, or the snapshot resolver that tests and the demo use (DNS-004). Apply these rules when you write or review a resolver.
 
 ## 1. The resolver boundary
 
 - Keep DNS behind the resolver interface. The core sees questions and answers, and no socket, HTTP status or server format reaches it.
 - Map every answer to one of the four outcomes that DNS-002 names: records found, name does not exist, no records of that type, and temporary failure. SPF void lookups and temporary errors depend on the difference.
-- hallmark keeps no store of its own. A resolver that caches answers drops each record when its TTL runs out (RFC 1035 §3.2.1), and drops a negative answer when the TTL taken from the SOA record runs out (RFC 2308 §5).
+- assaytrum keeps no store of its own. A resolver that caches answers drops each record when its TTL runs out (RFC 1035 §3.2.1), and drops a negative answer when the TTL taken from the SOA record runs out (RFC 2308 §5).
 
 ## 2. Trust and validation
 
@@ -57,5 +57,5 @@ Write unit tests for the unlikely cases: malformed DNS messages, empty answers, 
 
 - design-master: architectural boundaries such as Anti-Corruption Layers.
 - canon-tdd: testing resolvers.
-- rust-master: async rules for the driver and `hallmark-wasm`.
+- rust-master: async rules for the driver and `assaytrum-wasm`.
 - docs-first: diagram the external connections before you build them.

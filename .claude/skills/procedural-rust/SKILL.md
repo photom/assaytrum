@@ -1,9 +1,9 @@
 ---
 name: procedural-rust
-description: Write hallmark's Rust code under ADR 0064 (match, if let, let-else, ?, loops; no closures, Fn bounds, function pointers, or methods that take a function; no needless allocations; assumptions held in types instead of defaults; #[expect] with a reason; small functions) in pull requests of at most 400 lines of Rust, and without panics (ADR 0004), and run the checks. Use when writing any Rust in this repository, or when Clippy reports a disallowed method, a panic lint, or a size lint.
+description: Write assaytrum's Rust code under ADR 0064 (match, if let, let-else, ?, loops; no closures, Fn bounds, function pointers, or methods that take a function; no needless allocations; assumptions held in types instead of defaults; #[expect] with a reason; small functions) in pull requests of at most 400 lines of Rust, and without panics (ADR 0004), and run the checks. Use when writing any Rust in this repository, or when Clippy reports a disallowed method, a panic lint, or a size lint.
 ---
 
-# Procedural Rust in hallmark
+# Procedural Rust in assaytrum
 
 ADR 0064 records the style, efficiency, type, exception and function size rules, and ADR 0004 the panic rule. This skill gives the rules on one screen, the limit on the size of your pull requests, the traps, and the checks.
 
@@ -34,7 +34,7 @@ Efficiency:
 
 Exceptions and size:
 - An exception is `#[expect(clippy::lint, reason = "...")]` on the smallest item. `#[allow]` and an `expect` without a reason fail Clippy, and CI fails on an `expect` that no longer matches.
-- No `allow` or `expect` of `clippy::disallowed_methods`. `lib.rs` of the `hallmark` crate forbids the lint, so the compiler rejects one there, unit tests included. Integration tests and benchmarks are separate crates that `lib.rs` doesn't reach: start each file under `tests/` and `benches/` with `#![forbid(clippy::disallowed_methods)]`.
+- No `allow` or `expect` of `clippy::disallowed_methods`. `lib.rs` of the `assaytrum` crate forbids the lint, so the compiler rejects one there, unit tests included. Integration tests and benchmarks are separate crates that `lib.rs` doesn't reach: start each file under `tests/` and `benches/` with `#![forbid(clippy::disallowed_methods)]`.
 - A function that only tests call so far is `dead_code` outside `cfg(test)`. Write `#[cfg_attr(not(test), expect(dead_code, reason = "..."))]`. A bare `#[expect(dead_code)]` fails under `cfg(test)`, where the lint doesn't fire.
 - A lint that fires in only one feature set gets its exception in that set only, such as `#[cfg_attr(not(feature = "unstable-dkim2"), expect(clippy::lint, reason = "..."))]`. CI runs Clippy with every feature and with none.
 - A function has at most 80 lines and 4 levels of nesting. The `impl` block and the function body count as one level each, so a method holds at most 2 levels of control structures. Split it, or return early with `let ... else` and `?`.
@@ -62,7 +62,7 @@ In the TDD cycle, run only `cargo test` in Red and Green. Run the commands below
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo clippy --workspace --all-targets --no-default-features -- -D warnings
-cargo clippy -p hallmark -p hallmark-wasm --target wasm32-unknown-unknown --all-features -- -D warnings
+cargo clippy -p assaytrum -p assaytrum-wasm --target wasm32-unknown-unknown --all-features -- -D warnings
 cargo test --workspace --all-features
 ```
 

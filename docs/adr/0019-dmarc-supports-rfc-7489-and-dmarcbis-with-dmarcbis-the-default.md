@@ -14,7 +14,7 @@ DMARCbis was published as RFC 9989 in May 2026, and it obsoletes RFC 7489. The t
 
 Domains will keep publishing records written for RFC 7489 for years, and receivers will want to compare the two specifications while they move.
 
-ADR 0007 had hallmark sample `pct` with a random value from the caller. hallmark now reads `pct=0` as test mode and ignores other values ([ADR 0020](0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md)), so the random value is gone.
+ADR 0007 had assaytrum sample `pct` with a random value from the caller. assaytrum now reads `pct=0` as test mode and ignores other values ([ADR 0020](0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md)), so the random value is gone.
 
 ## Options considered
 
@@ -29,9 +29,9 @@ Option (c).
 - A caller picks RFC 9989 or RFC 7489 for each DMARC evaluation. RFC 9989 is the default.
 - The record parser accepts the tags of both specifications, and ignores unknown tags.
 - In RFC 7489 mode, the organizational domain comes from the Public Suffix List. In RFC 9989 mode, it comes from the DNS tree walk, with the query limit RFC 9989 sets.
-- Test mode comes from `t=y` in RFC 9989 mode and from `pct=0` in RFC 7489 mode, and the result reports it as ADR 0020 says. hallmark takes no random value.
+- Test mode comes from `t=y` in RFC 9989 mode and from `pct=0` in RFC 7489 mode, and the result reports it as ADR 0020 says. assaytrum takes no random value.
 - The trace records which specification applied and each step of policy discovery.
-- hallmark parses `rua` and `ruf` but sends no reports.
+- assaytrum parses `rua` and `ruf` but sends no reports.
 
 ## Consequences
 

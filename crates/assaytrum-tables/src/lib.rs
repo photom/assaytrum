@@ -1,4 +1,4 @@
-//! The generator of hallmark's IDNA tables (ADR 0012, ADR 0045). It reads the Unicode
+//! The generator of assaytrum's IDNA tables (ADR 0012, ADR 0045). It reads the Unicode
 //! Character Database files of Unicode 12.0.0 (ADR 0055) in `ucd/12.0.0`, copied unchanged
 //! from <https://www.unicode.org/Public/12.0.0/ucd/>, with `DerivedJoiningType.txt` and
 //! `DerivedBidiClass.txt` from its `extracted/` directory. They keep their Unicode notice and

@@ -8,7 +8,7 @@
 
 Each trace step carries a code, and a person reads text rendered from the code and its parameters (TRC-011). [Trace codes](../reference/trace-codes.md) lists every code with its English text ([ADR 0034](0034-trace-step-codes-are-strings-listed-in-a-reference-page.md)). The first part of a code names its area: `trace`, `spf`, `dkim`, `dkim2`, `dmarc`, `dns`, `header` or `body`.
 
-The public method `Event::render_english` renders any event, including one read back from trace bytes, so it needs the English text of every code. `Event` belongs to the `trace` module in the kernel, and the kernel uses no layer above it ([ADR 0059](0059-the-modules-of-the-hallmark-crate-are-bounded-contexts-in-five-layers.md)).
+The public method `Event::render_english` renders any event, including one read back from trace bytes, so it needs the English text of every code. `Event` belongs to the `trace` module in the kernel, and the kernel uses no layer above it ([ADR 0059](0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md)).
 
 ## Options considered
 
@@ -52,5 +52,5 @@ Negative:
 
 - [ADR 0031](0031-the-code-that-decides-writes-the-trace-as-events-with-tree-positions.md), the trace written by the deciding code
 - [ADR 0034](0034-trace-step-codes-are-strings-listed-in-a-reference-page.md), codes as strings in a reference page
-- [ADR 0059](0059-the-modules-of-the-hallmark-crate-are-bounded-contexts-in-five-layers.md), the layers and contexts
+- [ADR 0059](0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md), the layers and contexts
 - [Trace codes](../reference/trace-codes.md)

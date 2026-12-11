@@ -1,6 +1,6 @@
-//! Writes the IDNA table of the `hallmark` crate from the Unicode files in `ucd/` (ADR 0012).
+//! Writes the IDNA table of the `assaytrum` crate from the Unicode files in `ucd/` (ADR 0012).
 
-use hallmark_tables::{TABLE_PATH, UNICODE_VERSION, Ucd, UcdError};
+use assaytrum_tables::{TABLE_PATH, UNICODE_VERSION, Ucd, UcdError};
 use std::path::Path;
 
 fn main() -> Result<(), UcdError> {

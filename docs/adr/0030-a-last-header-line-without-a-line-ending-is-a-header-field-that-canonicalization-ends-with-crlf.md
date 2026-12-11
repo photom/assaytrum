@@ -8,7 +8,7 @@
 
 The header section ends at the first empty line, or at the end of the input when the message has no body (HDR-001, RFC 5322 §3.5). RFC 5322 §2.2 says: "Header fields are lines beginning with a field name, followed by a colon (":"), followed by a field body, and terminated by CRLF." The input can still end in the middle of its last line, with no line ending. A header-only message pasted into the demo without a final newline does that, and so does a file saved without one.
 
-[ADR 0010](0010-header-parsers-follow-the-abnf-and-never-repair-input.md) says that hallmark never repairs input that matches no grammar, and that a line that isn't a header field stays a malformed line.
+[ADR 0010](0010-header-parsers-follow-the-abnf-and-never-repair-input.md) says that assaytrum never repairs input that matches no grammar, and that a line that isn't a header field stays a malformed line.
 
 The canonicalizations expect a CRLF at the end of every field:
 
@@ -39,10 +39,10 @@ Under option (b), DKIM would never select the field, DMARC would lose a From fie
 
 Positive:
 - A message pasted without its final newline gives the same hashes as the message that was signed.
-- The trace shows that the line ending was missing and that hallmark added a CRLF to the canonical form.
+- The trace shows that the line ending was missing and that assaytrum added a CRLF to the canonical form.
 
 Negative:
-- hallmark hashes a CRLF that isn't in the input.
+- assaytrum hashes a CRLF that isn't in the input.
 - A verifier that treats the line as malformed gets different results, for DMARC too if the line is the From field.
 
 ## References

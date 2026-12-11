@@ -15,8 +15,8 @@ import os
 import re
 import sys
 
-PAGES_API = "https://photom.github.io/hallmark/api/"
-REPO_BLOB = "https://github.com/photom/hallmark/blob/main/"
+PAGES_API = "https://photom.github.io/assaytrum/api/"
+REPO_BLOB = "https://github.com/photom/assaytrum/blob/main/"
 DOC_COMMENT = re.compile(r"\s*//[/!] ?(.*)")
 LINK = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\s]+)\)")
 HEADING = re.compile(r"#{1,6} (.*)")

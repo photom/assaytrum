@@ -1,10 +1,10 @@
-//! The source of the table in the `hallmark` crate (ADR 0012, ADR 0045).
+//! The source of the table in the `assaytrum` crate (ADR 0012, ADR 0045).
 
 use crate::{Derived, UNICODE_VERSION, Ucd};
 use std::collections::BTreeMap;
 
 /// The path of the table, from the directory of this crate.
-pub const TABLE_PATH: &str = "../hallmark/src/idna/unicode/tables.rs";
+pub const TABLE_PATH: &str = "../assaytrum/src/idna/unicode/tables.rs";
 
 /// The lines of the table before its arrays, where `{VERSION}` stands for the Unicode version.
 const HEADER: [&str; 45] = [
@@ -12,8 +12,8 @@ const HEADER: [&str; 45] = [
     "//! point (RFC 5892 §2 and §3), the combining marks, the data that Normalization Form C needs",
     "//! (UAX #15), the joining types and scripts that the contextual rules read (RFC 5892",
     "//! Appendix A), and the Bidi classes that the Bidi Rule reads (RFC 5893 §2).",
-    "//! `crates/hallmark-tables` writes it from the Unicode Character Database.",
-    "//! Don't edit it: `cargo run -p hallmark-tables` writes it again, and a test of that crate",
+    "//! `crates/assaytrum-tables` writes it from the Unicode Character Database.",
+    "//! Don't edit it: `cargo run -p assaytrum-tables` writes it again, and a test of that crate",
     "//! fails when the two differ. The data is © Unicode, Inc. and comes under the Unicode",
     "//! License v3 in `UNICODE-LICENSE`, beside this file.",
     "",

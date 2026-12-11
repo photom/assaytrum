@@ -2,7 +2,7 @@
 
 - Status: Superseded by ADR 0062
 - Date: 2026-11-17
-- Affects: the public API of `crates/hallmark`, the driver, `crates/hallmark-wasm`, and every caller
+- Affects: the public API of `crates/assaytrum`, the driver, `crates/assaytrum-wasm`, and every caller
 
 ## Context
 
@@ -31,7 +31,7 @@ Option (b) gives every type its own copy of the input methods and makes the comb
 ## Consequences
 
 Positive:
-- One set of input methods and one request loop serve every combination, in the driver and in `hallmark-wasm` alike.
+- One set of input methods and one request loop serve every combination, in the driver and in `assaytrum-wasm` alike.
 - A question goes out once per call, whichever kinds need it.
 - The trace of a call that runs several kinds is one document.
 

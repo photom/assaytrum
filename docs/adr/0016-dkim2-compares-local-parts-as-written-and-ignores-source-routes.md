@@ -12,7 +12,7 @@ RFC 5321 §4.1.2 says two things that the draft doesn't address:
 - For comparing local parts, "all quoted forms MUST be treated as equivalent", so `<"a"@void.invalid>` and `<a@void.invalid>` name one mailbox.
 - A source route, as in `<@relay.invalid:a@void.invalid>`, "MUST BE accepted, SHOULD NOT be generated, and SHOULD be ignored".
 
-The draft's "exact" can't mean byte for byte, because domains compare without regard to case. It doesn't say whether two quoted forms of one local part match. [hallmark#2](https://github.com/photom/hallmark/issues/2) tracks the question until a revision of the draft settles it.
+The draft's "exact" can't mean byte for byte, because domains compare without regard to case. It doesn't say whether two quoted forms of one local part match. [assaytrum#2](https://github.com/photom/assaytrum/issues/2) tracks the question until a revision of the draft settles it.
 
 ## Options considered
 
@@ -28,7 +28,7 @@ Option (a), until a revision of the draft settles the question.
 - Domains compare in their lookup form without regard to case (draft-09 §12.2, §14.4 and §18).
 - The comparison ignores a source route on either side (RFC 5321 §4.1.2).
 - If two local parts differ only in quoting, the check fails, and the trace adds a hint that RFC 5321 §4.1.2 treats them as one mailbox (TRC-003).
-- hallmark#2 stays open. If a later revision of the draft settles the question another way, a new ADR supersedes this one.
+- assaytrum#2 stays open. If a later revision of the draft settles the question another way, a new ADR supersedes this one.
 
 Draft-09 §12.2 puts the burden on the signer: "A Signer MUST ensure that this Chain of Custody check will succeed." The signer writes `mf=` and `rt=` and sends MAIL FROM and RCPT TO itself, so it can give both the same bytes. Option (b) reads the draft's "match exactly" more loosely than its text. Option (c) fails a path that RFC 5321 §4.1.2 tells receivers to read as the same, over a part of the path that the draft never mentions.
 
@@ -46,5 +46,5 @@ Negative:
 
 - [draft-ietf-dkim-dkim2-spec-09 §10.5, §10.6, §12.2, §14.4 and §18](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-14.4)
 - [RFC 5321 §4.1.2](https://www.rfc-editor.org/rfc/rfc5321.html#section-4.1.2)
-- [hallmark#2](https://github.com/photom/hallmark/issues/2)
+- [assaytrum#2](https://github.com/photom/assaytrum/issues/2)
 - [requirements.md: Addresses and domain names](../reference/requirements.md#addresses-and-domain-names)

@@ -2,11 +2,11 @@
 
 - Status: Superseded by ADR 0042
 - Date: 2026-11-14
-- Affects: DKIM and DKIM2 signing in `crates/hallmark`, the private key types, hallmark-milter, and the demo
+- Affects: DKIM and DKIM2 signing in `crates/assaytrum`, the private key types, assaytrum-milter, and the demo
 
 ## Context
 
-hallmark signs with DKIM (RFC 6376, RFC 8463) and DKIM2 (`draft-ietf-dkim-dkim2-spec-09`). Each signature needs a private key. Operators often keep signing keys in a hardware security module or a remote key service, where the key never leaves the device, and those services answer asynchronously. hallmark is a library and does no I/O ([ADR 0017](0017-the-core-does-no-io-and-the-caller-drives-it.md)), so it can't call such a service itself.
+assaytrum signs with DKIM (RFC 6376, RFC 8463) and DKIM2 (`draft-ietf-dkim-dkim2-spec-09`). Each signature needs a private key. Operators often keep signing keys in a hardware security module or a remote key service, where the key never leaves the device, and those services answer asynchronously. assaytrum is a library and does no I/O ([ADR 0017](0017-the-core-does-no-io-and-the-caller-drives-it.md)), so it can't call such a service itself.
 
 The algorithms sign different data:
 - `rsa-sha256` signs a SHA-256 hash with RSASSA-PKCS1-v1_5 (RFC 6376 §3.3.2, draft-09 §3.2, RFC 8017 §8.2).
@@ -34,14 +34,14 @@ Option (b).
 ## Consequences
 
 Positive:
-- A key in a hardware security module or a key service works without any change to the core, and the key never enters hallmark's memory.
+- A key in a hardware security module or a key service works without any change to the core, and the key never enters assaytrum's memory.
 - One signing path serves every kind of key, so tests of the built-in signer exercise the same core code that an outside signer uses.
 - The core holds no private key, so the trace and errors have no key to leak (SEC-002).
 
 Negative:
 - An ML-DSA-44 signer receives the whole signing input. The header field limits (SAF-002) bound its size, but it can be several kilobytes.
 - Signing has one more round trip, from the core to the signer and back.
-- An outside signer's quality is outside hallmark's control. hallmark can check a signature's size but not, without verifying it, that the right key made it.
+- An outside signer's quality is outside assaytrum's control. assaytrum can check a signature's size but not, without verifying it, that the right key made it.
 
 ## References
 

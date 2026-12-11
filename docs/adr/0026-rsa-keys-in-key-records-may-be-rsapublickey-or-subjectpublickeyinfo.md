@@ -31,12 +31,12 @@ Option (c), for DKIM and DKIM2.
 ## Consequences
 
 Positive:
-- hallmark reads keys made with the procedure of RFC 6376 Appendix C, and keys in the form that §3.6.1 names.
+- assaytrum reads keys made with the procedure of RFC 6376 Appendix C, and keys in the form that §3.6.1 names.
 - DKIM and DKIM2 share one RSA key parser.
 
 Negative:
-- hallmark accepts a form that RFC 6376 §3.6.1 doesn't name, on the strength of an Internet-Draft and a Held erratum.
-- A verifier that accepts only one form fails keys in the other form that hallmark accepts.
+- assaytrum accepts a form that RFC 6376 §3.6.1 doesn't name, on the strength of an Internet-Draft and a Held erratum.
+- A verifier that accepts only one form fails keys in the other form that assaytrum accepts.
 
 ## References
 

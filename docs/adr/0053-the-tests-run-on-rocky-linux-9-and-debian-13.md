@@ -10,7 +10,7 @@ CI ran the tests on two GitHub-hosted runners, `ubuntu-latest` and `macos-latest
 
 The core opens no socket and no file, reads no clock and draws no random number (IO-001), so its behavior depends on Rust and the target, not on the operating system. The WebAssembly job already builds it for a second target.
 
-hallmark-milter runs inside a Sendmail or Postfix MTA on a Linux server. The project targets the two families of distributions that such servers run, RHEL and Debian, and Rocky Linux 9 and Debian 13 stand for them. GitHub hosts Ubuntu, macOS and Windows runners, and a job on an Ubuntu runner can run inside a container image of another distribution.
+assaytrum-milter runs inside a Sendmail or Postfix MTA on a Linux server. The project targets the two families of distributions that such servers run, RHEL and Debian, and Rocky Linux 9 and Debian 13 stand for them. GitHub hosts Ubuntu, macOS and Windows runners, and a job on an Ubuntu runner can run inside a container image of another distribution.
 
 ## Options considered
 

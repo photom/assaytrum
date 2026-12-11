@@ -30,19 +30,19 @@ A correct `h=` can select the field being verified too. If a DKIM-Signature fiel
 
 Option (b).
 
-- The bottom-up selection of DKV-011 counts the DKIM-Signature field being verified as one instance of `dkim-signature`. If a name selects it, hallmark hashes it in the canonical form that `c=` gives, like any other selected field.
+- The bottom-up selection of DKV-011 counts the DKIM-Signature field being verified as one instance of `dkim-signature`. If a name selects it, assaytrum hashes it in the canonical form that `c=` gives, like any other selected field.
 - If a name selects the field being verified, the trace records that fact. It adds a caution (TRC-003) that cites RFC 6376 §3.5, §3.7 and §5.4: the signer broke the MUST NOT of those sections, unless a DKIM-Signature field below this one was removed after signing or moved, as §5.4 warns some MTAs do.
 - The header hash then differs from the signer's, and the signature fails as any signature does whose header hash doesn't verify (§6.1.3). The caution doesn't change the result.
-- In signatures that hallmark makes, `h=` never includes the new signature's own field: it names `dkim-signature` at most once for each DKIM-Signature field in the message, oversigning included (DKS-006).
+- In signatures that assaytrum makes, `h=` never includes the new signature's own field: it names `dkim-signature` at most once for each DKIM-Signature field in the message, oversigning included (DKS-006).
 
 §5.4.2 and §6.1.3 describe one selection for every name, and no section gives the field being verified an exception. Option (a) would add one and pass a signature whose `h=` breaks §3.5, §3.7 and §5.4. Option (c) is the PERMFAIL that §6.1.1 lets a verifier return for reasons of its own. Choices that the specification leaves to the receiver stay with the caller (GEN-006).
 
 ## Consequences
 
 Positive:
-- hallmark selects and hashes header fields as §5.4.2 and §6.1.3 describe, with no exception.
+- assaytrum selects and hashes header fields as §5.4.2 and §6.1.3 describe, with no exception.
 - The trace says why the header hash differs and which rule the `h=` breaks.
-- Signatures that hallmark makes never select their own field.
+- Signatures that assaytrum makes never select their own field.
 
 Negative:
 - A signature whose signer listed `dkim-signature` once more than the older signatures, to block later ones, fails even if nothing changed after signing.

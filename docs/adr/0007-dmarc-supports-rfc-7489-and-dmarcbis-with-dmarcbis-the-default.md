@@ -27,7 +27,7 @@ Option (c).
 - The record parser accepts the tags of both specifications, and ignores unknown tags.
 - In RFC 7489 mode, the organizational domain comes from the Public Suffix List, and the caller supplies the random value for `pct` (ADR 0001). In RFC 9989 mode, it comes from the DNS tree walk, with the query limit RFC 9989 sets.
 - The trace records which specification applied and each step of policy discovery.
-- hallmark parses `rua` and `ruf` but sends no reports.
+- assaytrum parses `rua` and `ruf` but sends no reports.
 
 ## Consequences
 

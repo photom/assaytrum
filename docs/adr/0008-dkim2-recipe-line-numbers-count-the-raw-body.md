@@ -21,21 +21,21 @@ Both readings number lines the same way from line 1. They differ in one thing on
 Option (a), until a draft revision settles the question.
 
 - When verifying, recipe line numbers count the raw body.
-- When writing a recipe for a change the caller describes, hallmark never copies empty lines at the end of the body with `c` steps. It writes them as `{"d":[""]}` steps, which both readings accept.
+- When writing a recipe for a change the caller describes, assaytrum never copies empty lines at the end of the body with `c` steps. It writes them as `{"d":[""]}` steps, which both readings accept.
 - When a recipe copies a line that §6.1 would drop, the trace records the assumption: "recipe line numbers count the raw body, so line N exists".
 
 ## Consequences
 
 Positive:
-- The raw reading accepts every recipe that a signer using the §6.1 reading writes, plus recipes that copy trailing empty lines, so hallmark rejects fewer valid recipes.
-- Recipes that hallmark writes verify under either reading.
+- The raw reading accepts every recipe that a signer using the §6.1 reading writes, plus recipes that copy trailing empty lines, so assaytrum rejects fewer valid recipes.
+- Recipes that assaytrum writes verify under either reading.
 
 Negative:
-- A recipe that copies trailing empty lines verifies in hallmark and may fail in a verifier that uses the §6.1 reading. The trace makes the case visible.
-- A related question stays open: under the raw reading, a last body line with no CRLF counts as a line, and whether copying it adds a CRLF needs its own decision ([hallmark#1](https://github.com/photom/hallmark/issues/1)).
+- A recipe that copies trailing empty lines verifies in assaytrum and may fail in a verifier that uses the §6.1 reading. The trace makes the case visible.
+- A related question stays open: under the raw reading, a last body line with no CRLF counts as a line, and whether copying it adds a CRLF needs its own decision ([assaytrum#1](https://github.com/photom/assaytrum/issues/1)).
 
 ## References
 
 - [draft-ietf-dkim-dkim2-spec-09, §5.2 and §6.1](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#name-body-recipes)
-- [hallmark#1](https://github.com/photom/hallmark/issues/1)
+- [assaytrum#1](https://github.com/photom/assaytrum/issues/1)
 - [requirements.md: DKIM2](../reference/requirements.md#dkim2)

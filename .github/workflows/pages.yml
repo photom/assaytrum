@@ -34,7 +34,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # The table generator and the conformance tests are tools of the repository, not part
       # of the API.
-      - run: cargo doc --workspace --no-deps --all-features --exclude hallmark-conformance --exclude hallmark-tables
+      - run: cargo doc --workspace --no-deps --all-features --exclude assaytrum-conformance --exclude assaytrum-tables
       - run: python3 -I .github/scripts/check-links.py --doc target/doc
       - name: Assemble the site
         run: |
@@ -43,15 +43,15 @@ jobs:
           cat > _site/api/index.html <<'EOF'
           <!DOCTYPE html>
           <html lang="en">
-          <head><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=hallmark/index.html"><title>hallmark API reference</title></head>
-          <body><p><a href="hallmark/index.html">hallmark API reference</a></p></body>
+          <head><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=assaytrum/index.html"><title>assaytrum API reference</title></head>
+          <body><p><a href="assaytrum/index.html">assaytrum API reference</a></p></body>
           </html>
           EOF
           cat > _site/index.html <<'EOF'
           <!DOCTYPE html>
           <html lang="en">
-          <head><meta charset="utf-8"><title>hallmark</title></head>
-          <body><h1>hallmark</h1><p><a href="api/hallmark/index.html">API reference</a></p></body>
+          <head><meta charset="utf-8"><title>assaytrum</title></head>
+          <body><h1>assaytrum</h1><p><a href="api/assaytrum/index.html">API reference</a></p></body>
           </html>
           EOF
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
