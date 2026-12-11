@@ -8,16 +8,23 @@
     expect(dead_code, reason = "the check drives the evaluation later")
 )]
 
+use super::body_steps::{record_body_hash, record_l_tag};
 use super::codes::DkimCode;
 use super::field::{Field, check_field};
-use super::key_lookup::{KeyLookup, look_up_key};
+use super::header_hash::{Signature as Signed, hash_input};
+use super::header_steps::{record_from_not_oversigned, record_header_hash};
+use super::key_lookup::{Checked, KeyLookup, look_up_key};
+use super::key_steps::Unverified;
 use super::lookup_steps::record_key_lookup;
 use super::result::{
     Properties, UNREAD, field_failed, key_failed, over_limit, properties, record_signature,
+    signature_checked,
 };
-use super::steps::{Read, count, keyword, record_fields, record_tags, record_times, step};
+use super::steps::{Read, count, keyword, record_fields, record_tags, record_times, step, written};
 use super::time::check_times;
 use super::values::{Decimal, decode_values};
+use super::verify::{BodyHash, SignatureOutcome, Verification, verify_signature};
+use super::verify_steps::record_verification;
 use crate::canonical::body::BodyMode;
 use crate::canonical::pipeline::{BodyPipeline, Form, FormId, Forms, Output, PipelineEnd};
 use crate::crypto::{Digest, HashAlgorithm, HashState};
@@ -25,7 +32,7 @@ use crate::dns::codes::Lookup;
 use crate::header::section::{HeaderLine, HeaderSection, LineKind};
 use crate::tags::canon::Algorithm;
 use crate::tags::number::Number;
-use crate::tags::{Grammar, TagList};
+use crate::tags::{Grammar, Tag, TagList};
 use crate::trace::recorder::Recorder;
 use crate::{DkimFieldCheck, DkimResult, DkimResults, HeaderLimit, Limits, VerificationTime};
 
@@ -45,10 +52,6 @@ const VERIFY_CITES: &[&str] = &["RFC 6376 §6"];
 const GRAMMAR: Grammar = Grammar::DkimUtf8;
 
 /// A signature that passed its field and time checks, which waits for its key and the body.
-#[cfg_attr(
-    test,
-    expect(dead_code, reason = "the key answers and the body read the rest later")
-)]
 struct Pending {
     /// Its position, `[3,k]`.
     position: Vec<u64>,
@@ -58,6 +61,8 @@ struct Pending {
     text: Vec<u8>,
     /// The checked field.
     field: Field,
+    /// Its `b=` tag, whose value the header hash input leaves out (RFC 6376 §3.7).
+    b_tag: Tag,
     /// The tags its result shows.
     shown: Properties,
     /// Its key question, by its place in the questions of the evaluation.
@@ -74,6 +79,15 @@ enum Key {
     Asking,
     /// The lookup found a record that passed its key checks.
     Found(KeyLookup),
+}
+
+/// The header section, which the header hash and its steps read once a signature has its key
+/// and the body has ended (RFC 6376 §3.7).
+struct Header {
+    /// The raw header section.
+    input: Vec<u8>,
+    /// Its lines, from splitting it.
+    lines: Vec<HeaderLine>,
 }
 
 /// One key question (DNS-007).
@@ -122,6 +136,9 @@ pub(crate) struct Evaluation {
     stopped: Option<HeaderLimit>,
     /// The body.
     body: Body,
+    /// The header section, while a signature waits: the header steps write the selected fields
+    /// again once the key and the body are in.
+    header: Option<Header>,
 }
 
 impl Evaluation {
@@ -159,9 +176,11 @@ impl Evaluation {
                 questions,
                 stopped: header_limit,
                 body: reading(&forms, place_count),
+                header: None,
             };
         }
         let mut fields = 0;
+        let mut waiting = false;
         for (index, line) in section.lines.iter().enumerate() {
             let Some(value) = signature_value(input, line) else {
                 continue;
@@ -177,6 +196,9 @@ impl Evaluation {
                 let open = (&mut questions, &mut forms, &mut *recorder);
                 Evaluation::read((value, index), position, time, open)
             };
+            if let Signature::Waiting(_) = &signature {
+                waiting = true;
+            }
             signatures.push(signature);
         }
         let params = [("signatures", count(signatures.len()))];
@@ -194,6 +216,13 @@ impl Evaluation {
             questions,
             stopped: None,
             body: reading(&forms, place_count),
+            header: match waiting {
+                true => Some(Header {
+                    input: input.to_vec(),
+                    lines: section.lines.clone(),
+                }),
+                false => None,
+            },
         }
     }
 
@@ -245,6 +274,7 @@ impl Evaluation {
                 None => pending.key = Key::Found(found),
             }
         }
+        self.check_ready(recorder);
     }
 
     /// Takes the next chunk of the body.
@@ -258,8 +288,9 @@ impl Evaluation {
         }
     }
 
-    /// Ends the body: each form's hash takes what the pipeline held back, and finishes.
-    pub(crate) fn end_body(&mut self) {
+    /// Ends the body: each form's hash takes what the pipeline held back, and finishes. Each
+    /// signature that has its key then gets checked.
+    pub(crate) fn end_body(&mut self, recorder: &mut Recorder) {
         self.body = match core::mem::replace(&mut self.body, Body::Moving) {
             Body::Reading {
                 pipeline,
@@ -277,6 +308,36 @@ impl Evaluation {
             }
             other => other,
         };
+        self.check_ready(recorder);
+    }
+
+    /// Checks each signature that has its key, once the body has ended, and records its result
+    /// (RFC 6376 §6.1.3).
+    fn check_ready(&mut self, recorder: &mut Recorder) {
+        let (Body::Ended { end, digests }, Some(header)) = (&self.body, &self.header) else {
+            return;
+        };
+        let mut waiting = false;
+        for signature in &mut self.signatures {
+            let Signature::Waiting(pending) = signature else {
+                continue;
+            };
+            let Key::Found(found) = &pending.key else {
+                waiting = true;
+                continue;
+            };
+            let result = match check(pending, found, (header, end, digests), recorder) {
+                Some(result) => result,
+                // No input gets here; the signature fails as one that didn't verify, so the
+                // evaluation still finishes.
+                None => unchecked(pending, found, recorder),
+            };
+            record_signature(recorder, &result);
+            *signature = Signature::Done(Box::new(result));
+        }
+        if !waiting {
+            self.header = None;
+        }
     }
 
     /// The results, once no signature waits.
@@ -338,6 +399,10 @@ impl Evaluation {
         if let Some(check) = times.failure() {
             return failed(recorder, (shown, &position), check);
         }
+        // The field check required `b=`, so the tag is there.
+        let Some(b_tag) = b_tag(&list, text).cloned() else {
+            return failed(recorder, (shown, &position), DkimFieldCheck::MissingTag);
+        };
         let question = Evaluation::question(questions, &field.key_name);
         let form = forms.add(form(&field));
         Signature::Waiting(Box::new(Pending {
@@ -349,6 +414,7 @@ impl Evaluation {
             question,
             form,
             key: Key::Asking,
+            b_tag,
         }))
     }
 
@@ -401,6 +467,127 @@ fn hash(hashes: &mut [HashState], output: &Output<'_>) {
     }
 }
 
+/// The result of the signature `pending`, whose key lookup `found` found a key, against
+/// `header` and the body that `end` ended, with the digest of each form. It records the header
+/// hash, the body hash, the signature check, and the cautions of a signature that passed.
+/// `None` only when these inputs disagree with each other, which the evaluation doesn't let
+/// happen: the header section and its lines come from one split, the signature's line is a
+/// DKIM-Signature field whose `b=` the field check required, its form is a form of the pipeline,
+/// and `found` holds a record that passed its key checks.
+fn check(
+    pending: &Pending,
+    found: &KeyLookup,
+    (header, end, digests): (&Header, &PipelineEnd, &[Digest]),
+    recorder: &mut Recorder,
+) -> Option<DkimResult> {
+    let (field, text, position) = (&pending.field, &pending.text, &pending.position);
+    let mut names = Vec::with_capacity(field.headers.len());
+    for range in &field.headers {
+        names.push(written(text, range));
+    }
+    let signed = Signed {
+        line: pending.line,
+        names: &names,
+        b_tag: &pending.b_tag,
+        header: field.canonicalization.header,
+    };
+    let mut hashed = Vec::new();
+    let picks = hash_input(&header.input, &header.lines, &signed, &mut hashed)?;
+    // The field check lets only `rsa-sha256` and `ed25519-sha256` through (DKV-002), so both
+    // hashes are SHA-256.
+    let mut state = HashState::new(HashAlgorithm::Sha256);
+    state.update(&hashed);
+    let digest: [u8; 32] = state.finish().as_bytes().try_into().ok()?;
+    let computed: [u8; 32] = digests
+        .get(pending.form.place())?
+        .as_bytes()
+        .try_into()
+        .ok()?;
+    let canonical_len = end.canonical_len(pending.form)?;
+    let body = match computed.as_slice() == field.body_hash.octets.as_slice() {
+        true => BodyHash::Matched,
+        false => BodyHash::Mismatched,
+    };
+    let checked = verify_signature(found, body, &digest, &field.signature)?;
+    let lines = (header.input.as_slice(), header.lines.as_slice());
+    record_header_hash(
+        recorder,
+        position,
+        lines,
+        (&signed, &picks),
+        (&hashed, &digest),
+    );
+    if let Some(facts) = end.facts(pending.form) {
+        let read = (facts, canonical_len);
+        record_body_hash(recorder, position, (text, field), read, (&computed, body));
+    }
+    record_verification(recorder, position, (text, field), found, &checked);
+    if let SignatureOutcome::Verified { .. } = checked.outcome {
+        record_from_not_oversigned(recorder, position, (&signed, &picks));
+        record_l_tag(recorder, position, (field, canonical_len));
+    }
+    let unsigned = unsigned_body(field, canonical_len);
+    let shown = pending.shown.clone();
+    Some(signature_checked(
+        shown,
+        position,
+        (found, &checked),
+        unsigned,
+    ))
+}
+
+/// The result of the signature `pending`, whose key lookup `found` found a key, when `check`
+/// couldn't check it: PERMFAIL, as a signature that didn't verify (RFC 6376 §6.1.3), with
+/// `dkim.verification` for the first record that passed its key checks, which the reason names.
+/// No record gets a verdict, so the result lists no record that passed.
+fn unchecked(pending: &Pending, found: &KeyLookup, recorder: &mut Recorder) -> DkimResult {
+    let checked = Verification {
+        verdicts: Vec::new(),
+        outcome: SignatureOutcome::Failed {
+            index: first_passed(found),
+            why: Unverified::Signature,
+        },
+    };
+    let read = (pending.text.as_slice(), &pending.field);
+    record_verification(recorder, &pending.position, read, found, &checked);
+    let shown = pending.shown.clone();
+    signature_checked(shown, &pending.position, (found, &checked), None)
+}
+
+/// The place of the first record of `found` that passed its key checks; 0 when none did,
+/// which a found key rules out.
+fn first_passed(found: &KeyLookup) -> usize {
+    if let KeyLookup::Records(records) = found {
+        for (index, answered) in records.iter().enumerate() {
+            if let Checked::Passed(..) = answered.checked {
+                return index;
+            }
+        }
+    }
+    0
+}
+
+/// The `b=` tag of `list`, a tag list of `text`.
+fn b_tag<'a>(list: &'a TagList, text: &[u8]) -> Option<&'a Tag> {
+    for tag in list.tags() {
+        if text.get(tag.name.clone()) == Some(b"b".as_slice()) {
+            return Some(tag);
+        }
+    }
+    None
+}
+
+/// The canonical octets after the `l=` cut of `field`, out of `canonical_len`, when it has
+/// `l=`: none when `l=` covers the body (DKV-006).
+fn unsigned_body(field: &Field, canonical_len: u64) -> Option<u64> {
+    let length = field.length.as_ref()?;
+    let unsigned = match length.value {
+        Number::Finite(octets) => canonical_len.saturating_sub(octets),
+        Number::Infinite => 0,
+    };
+    Some(unsigned)
+}
+
 /// The body form of `field`: its body canonicalization, and the canonical octets that `l=`
 /// covers, every octet when it has none or one too large for 64 bits, which exceeds any body
 /// (RFC 6376 §3.4, §3.5).
@@ -448,7 +635,8 @@ fn failed(
 #[cfg(test)]
 mod tests {
     use super::{Body, Evaluation, Key, Signature};
-    use crate::crypto::{HashAlgorithm, HashState};
+    use crate::crypto::{HashAlgorithm, HashState, rsa};
+    use crate::dkim::header_hash::tests::RFC_8463;
     use crate::dkim::key_lookup::LookupOutcome;
     use crate::dkim::lookup_steps::tests::{Events, at, holds, records, rsa_record};
     use crate::dns::codes::Lookup;
@@ -767,7 +955,7 @@ mod tests {
         for chunk in body.chunks(1) {
             evaluation.body(chunk);
         }
-        evaluation.end_body();
+        evaluation.end_body(&mut Recorder::new(Level::Full, None, 1 << 20));
         let Body::Ended { end, digests } = &evaluation.body else {
             panic!("the body hasn't ended");
         };
@@ -786,5 +974,154 @@ mod tests {
             expected.push(state.finish());
         }
         assert_eq!(digests, &expected);
+    }
+
+    /// The body of RFC 8463 Appendix A.3, whose last line a blank line follows.
+    const RFC_8463_BODY: &str =
+        "Hi.\r\n\r\nWe lost the game.  Are you hungry yet?\r\n\r\nJoe.\r\n\r\n";
+
+    /// Verifies the message of RFC 8463 Appendix A.3, whose header section is `header`, with
+    /// `body` and the key records of A.2, answered before the body when `answers_first`, and
+    /// gives the evaluation with its events in order of position.
+    fn rfc_8463(header: &str, body: &str, answers_first: bool) -> (Evaluation, Events) {
+        let text = format!("{header}\r\n");
+        let (mut evaluation, mut recorder) = begin(&text, (Level::Full, &Limits::default()), None);
+        if answers_first {
+            rfc_8463_keys(&mut evaluation, &mut recorder);
+        }
+        for chunk in body.as_bytes().chunks(7) {
+            evaluation.body(chunk);
+        }
+        evaluation.end_body(&mut recorder);
+        if !answers_first {
+            rfc_8463_keys(&mut evaluation, &mut recorder);
+        }
+        let mut events = events(recorder);
+        events.sort();
+        (evaluation, events)
+    }
+
+    /// Answers the two key questions of RFC 8463 Appendix A.3 with the records of A.2.
+    fn rfc_8463_keys(evaluation: &mut Evaluation, recorder: &mut Recorder) {
+        let ed25519 = "v=DKIM1; k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=";
+        let rsa = format!("v=DKIM1; k=rsa; p={}", rsa::tests::RFC_8463);
+        let brisbane = "brisbane._domainkey.football.example.com";
+        answer(evaluation, (brisbane, &records(&[ed25519])), recorder);
+        let test = "test._domainkey.football.example.com";
+        answer(evaluation, (test, &records(&[&rsa])), recorder);
+    }
+
+    /// DKV-001, DKV-010, RFC 8463 Appendix A: both signatures of the published message pass,
+    /// whether the keys come before the body or after it, and the 1,024-bit RSA key gets its
+    /// caution (VER-025).
+    #[test]
+    fn ver_025_the_signatures_of_rfc_8463_pass() {
+        let (evaluation, first) = rfc_8463(RFC_8463, RFC_8463_BODY, true);
+        let (_, second) = rfc_8463(RFC_8463, RFC_8463_BODY, false);
+        assert_eq!(first, second);
+        for signature in [1_u64, 2] {
+            let success = r#""code":"dkim.signature","outcome":"success""#;
+            holds(&first, &[3, signature], &[success]);
+            holds(
+                &first,
+                &[3, signature, 6],
+                &[r#""code":"dkim.header_hash""#],
+            );
+            holds(&first, &[3, signature, 7], &[r#""outcome":"match""#]);
+            holds(&first, &[3, signature, 8], &[r#""outcome":"verified""#]);
+        }
+        holds(
+            &first,
+            &[3, 2, 8, 4],
+            &[r#""code":"dkim.caution.short_key""#],
+        );
+        let results = evaluation.results().unwrap();
+        for result in &results.signatures {
+            assert_eq!(
+                (result.outcome, &result.reason),
+                (DkimOutcome::Success, &DkimReason::Verified)
+            );
+        }
+        assert_eq!(results.signatures.len(), 2);
+    }
+
+    /// RFC 6376 §6.1.3, DKV-013: a changed body fails each signature at its body hash, with
+    /// the hint, and no signature check follows (VER-025, and the evaluation part of VER-018).
+    #[test]
+    fn ver_025_a_changed_body() {
+        let body = RFC_8463_BODY.replace("Joe.", "Jim.");
+        let (evaluation, events) = rfc_8463(RFC_8463, &body, true);
+        for signature in [1_u64, 2] {
+            holds(&events, &[3, signature, 7], &[r#""outcome":"mismatch""#]);
+            holds(
+                &events,
+                &[3, signature, 7, 9],
+                &[r#""code":"dkim.hint.body_changed""#],
+            );
+            assert!(at(&events, &[3, signature, 8]).is_none(), "{events:?}");
+            let step = Position {
+                path: vec![3, signature, 7],
+            };
+            let index = usize::try_from(signature - 1).unwrap();
+            let result = &evaluation.results().unwrap().signatures[index];
+            assert_eq!(result.reason, DkimReason::BodyHash { step });
+        }
+    }
+
+    /// RFC 6376 §6.1.3, DKV-012: a changed Subject leaves the body hash matching and fails the
+    /// signature, with what that shows and the hint about mailing lists (VER-025, and the
+    /// evaluation part of STEP-035).
+    #[test]
+    fn ver_025_a_changed_subject() {
+        let header = RFC_8463.replace("Subject: Is dinner", "Subject: [list] Is dinner");
+        let (evaluation, events) = rfc_8463(&header, RFC_8463_BODY, true);
+        for signature in [1_u64, 2] {
+            holds(&events, &[3, signature, 7], &[r#""outcome":"match""#]);
+            holds(&events, &[3, signature, 8], &[r#""outcome":"failed""#]);
+            holds(
+                &events,
+                &[3, signature, 8, 1],
+                &[r#""code":"dkim.header_changed""#],
+            );
+            let fields = r#""code":"dkim.hint.list_header_change","params":{"fields":["subject"]}"#;
+            holds(&events, &[3, signature, 8, 2], &[fields]);
+            let step = Position {
+                path: vec![3, signature, 8],
+            };
+            let index = usize::try_from(signature - 1).unwrap();
+            let result = &evaluation.results().unwrap().signatures[index];
+            assert_eq!(result.reason, DkimReason::Signature { step });
+        }
+    }
+
+    /// RFC 6376 §6.1.3: a signature that the evaluation couldn't check, which no input reaches,
+    /// still gets PERMFAIL as one that didn't verify, with the step its reason names, so the
+    /// results come.
+    #[test]
+    fn a_signature_that_cant_be_checked_still_fails() {
+        let text = header(&[RSA]);
+        let (mut evaluation, mut recorder) = begin(&text, (Level::Full, &Limits::default()), None);
+        let key = records(&[&rsa_record(0xc0)]);
+        answer(
+            &mut evaluation,
+            ("sel._domainkey.void.test", &key),
+            &mut recorder,
+        );
+        let Some(Signature::Waiting(pending)) = evaluation.signatures.first() else {
+            panic!("the signature doesn't wait");
+        };
+        let Key::Found(found) = &pending.key else {
+            panic!("the key wasn't found");
+        };
+        let result = super::unchecked(pending, found, &mut recorder);
+        assert_eq!(result.outcome, DkimOutcome::Permfail);
+        let step = Position {
+            path: vec![3, 1, 8],
+        };
+        assert_eq!(result.reason, DkimReason::Signature { step });
+        let events = events(recorder);
+        let verification =
+            r#""code":"dkim.verification","outcome":"failed","params":{"key":[3,1,5,2]}"#;
+        holds(&events, &[3, 1, 8], &[verification]);
     }
 }

@@ -261,7 +261,7 @@ pub(crate) mod tests {
 
     /// The header section of RFC 8463 Appendix A.3, which published data keeps with its own
     /// names (ADR 0039).
-    const RFC_8463: &str = concat!(
+    pub(crate) const RFC_8463: &str = concat!(
         "DKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/relaxed;\r\n",
         " d=football.example.com; i=@football.example.com;\r\n",
         " q=dns/txt; s=brisbane; t=1528637909; h=from : to :\r\n",
