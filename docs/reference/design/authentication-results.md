@@ -97,7 +97,7 @@ Where RFC 6376 §6.1 names the failure, the phrase is its text. RFC 8601 §2.7.1
 
 | Property | Value | Written when | Requirements |
 |---|---|---|---|
-| `header.d` | `d=` as written | The field has a valid `d=` | RFC 8601 §2.7.1 |
+| `header.d` | `d=` as written | The field has a `d=` whose value keeps its rule, even one whose labels don't fit | RFC 8601 §2.7.1 |
 | `header.i` | `i=` after dkim-quoted-printable decoding | The field has `i=` | RFC 8601 §2.7.1, ADS-013 |
 | `header.a` | `a=` as written | The field has `a=` | RFC 8601 §6.3.1 |
 | `header.s` | `s=` as written | The field has `s=` | RFC 8601 §6.3.2 |

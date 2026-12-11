@@ -12,6 +12,10 @@ use crate::{Data, Parties, Value};
 
 /// A code of the `dkim` area.
 pub(crate) enum DkimCode {
+    /// `dkim.verify`: DKIM verification of the signatures of a message.
+    Verify,
+    /// `dkim.signature`: the result of one DKIM-Signature field.
+    Signature,
     /// `dkim.tags`: the tag list of a DKIM-Signature field and its values.
     Tags,
     /// `dkim.tag`: one tag of that list.
@@ -63,6 +67,8 @@ pub(crate) enum DkimCode {
 impl Code for DkimCode {
     fn text(&self) -> &'static str {
         match self {
+            DkimCode::Verify => "dkim.verify",
+            DkimCode::Signature => "dkim.signature",
             DkimCode::Tags => "dkim.tags",
             DkimCode::Tag => "dkim.tag",
             DkimCode::Fields => "dkim.fields",
@@ -90,7 +96,7 @@ impl Code for DkimCode {
 }
 
 /// The parties of bytes from a DKIM-Signature field.
-const FROM_SENDER: Parties = Parties {
+pub(super) const FROM_SENDER: Parties = Parties {
     caller: false,
     dns: false,
     sender: true,

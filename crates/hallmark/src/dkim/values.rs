@@ -125,23 +125,7 @@ pub(crate) fn decode_values(
     list: &TagList,
     grammar: Grammar,
 ) -> Result<Values, ValueError> {
-    let mut values = Values {
-        version: None,
-        algorithm: None,
-        signature: None,
-        body_hash: None,
-        canonicalization: Canon::Known(Canonicalization {
-            header: Algorithm::Simple,
-            body: Algorithm::Simple,
-        }),
-        domain: None,
-        headers: None,
-        identity: None,
-        length: None,
-        selector: None,
-        timestamp: None,
-        expiration: None,
-    };
+    let mut values = unread();
     for tag in list.tags() {
         let (Some(name), Some(value)) = (field.get(tag.name.clone()), field.get(tag.value.clone()))
         else {
@@ -161,6 +145,50 @@ pub(crate) fn decode_values(
         }
     }
     Ok(values)
+}
+
+/// `d=` decoded on its own, or `None` when it breaks its rule: the domain that a result shows
+/// whatever other value breaks its rule (RFC 8601 §2.7.1).
+pub(crate) fn decode_domain(value: &[u8], grammar: Grammar) -> Option<DomainName> {
+    let mut values = unread();
+    match decode_tag(&mut values, "d", value, 0, grammar) {
+        Ok(()) => values.domain,
+        Err(_) => None,
+    }
+}
+
+/// `i=` after dkim-quoted-printable decoding, decoded on its own, or `None` when it breaks its
+/// rule: the identity that a result shows whatever other value breaks its rule (RFC 8601
+/// §2.7.1).
+pub(crate) fn decode_identity(value: &[u8], grammar: Grammar) -> Option<Vec<u8>> {
+    let mut values = unread();
+    if decode_tag(&mut values, "i", value, 0, grammar).is_err() {
+        return None;
+    }
+    let (decoded, _) = values.identity?;
+    Some(decoded)
+}
+
+/// The values of a field with no tag read: `c=` is `simple/simple`, as RFC 6376 §3.5 makes it
+/// when the field leaves it out.
+fn unread() -> Values {
+    Values {
+        version: None,
+        algorithm: None,
+        signature: None,
+        body_hash: None,
+        canonicalization: Canon::Known(Canonicalization {
+            header: Algorithm::Simple,
+            body: Algorithm::Simple,
+        }),
+        domain: None,
+        headers: None,
+        identity: None,
+        length: None,
+        selector: None,
+        timestamp: None,
+        expiration: None,
+    }
 }
 
 /// The tags that RFC 6376 §3.5 defines for a DKIM-Signature field.
