@@ -1,0 +1,204 @@
+//! The explanation of a `fail` (RFC 7208 §6.2), from the `exp=` of the record
+//! whose own term gave it: the target's after a `redirect`, never an include
+//! target's. Any problem leaves none. The step is child 6 + n of that
+//! record's `spf.check_host`, for a record of n terms.
+
+use super::frames::Frame;
+use super::lookups::{Target, envelope, macro_letters};
+use super::validation::Resume;
+use super::{Evaluation, State, step};
+use crate::dns::codes::{Lookup, dns_data, record_lookup};
+use crate::dns::{Answer, QuestionType, Record};
+use crate::spf::codes::SpfCode;
+use crate::spf::macros::explain_string;
+use crate::spf::{SpfOutcome, SpfReason};
+use crate::trace::recorder::Recorder;
+use crate::trace::writer::Step;
+use crate::{Data, Parties, Value};
+
+/// A `fail` that waits for the TXT answer of its explanation.
+pub(super) struct Explaining {
+    /// The reason of the `fail`.
+    reason: SpfReason,
+    /// The position of the `spf.explanation` step.
+    position: Vec<u64>,
+    /// The TXT question in lookup form, and as the trace gives it.
+    pub(super) name: String,
+    asked: Data,
+}
+
+impl Evaluation {
+    /// Starts the explanation of a `fail` that `source`, the frame whose own
+    /// term gave it, may explain with its `exp=` (RFC 7208 §6.2). An invalid
+    /// target leaves no explanation (REC-015).
+    pub(super) fn start_explanation(
+        &mut self,
+        source: Frame,
+        reason: SpfReason,
+        recorder: &mut Recorder,
+    ) {
+        let Frame { base, domain, exp } = source;
+        let Some((spec, terms)) = exp else {
+            return self.explained(reason, None, recorder);
+        };
+        // The expansion takes `%{d}` from the frame whose record holds `exp=`.
+        self.frame = Frame {
+            base,
+            domain,
+            exp: None,
+        };
+        let position = self.frame.at(&[6 + terms]);
+        if macro_letters(&spec).contains(&b'p') {
+            return self.start_validation(Resume::Explanation(reason, spec), &position);
+        }
+        self.explain_target(reason, &position, &spec, None, recorder);
+    }
+
+    /// Expands the `exp=` target `spec`, with `validated` for `%{p}`, and asks
+    /// for its TXT record. An invalid target leaves no explanation (REC-015).
+    pub(super) fn explain_target(
+        &mut self,
+        reason: SpfReason,
+        position: &[u64],
+        spec: &[u8],
+        validated: Option<&str>,
+        recorder: &mut Recorder,
+    ) {
+        let letters = macro_letters(spec);
+        let child = [position, &[1]].concat();
+        match self.target(spec, false, &letters, &child, validated, recorder) {
+            Target::Valid(name, asked) => {
+                let explaining = Explaining {
+                    reason,
+                    position: position.to_vec(),
+                    name,
+                    asked,
+                };
+                self.state = State::Explaining(explaining);
+            }
+            Target::Invalid(..) | Target::Broken => {
+                record_explanation(recorder, position, None, &Err("invalid_target"));
+                self.explained(reason, None, recorder);
+            }
+        }
+    }
+
+    /// Takes the TXT answer of the explanation, and ends with the `fail`.
+    pub(super) fn answer_explanation(
+        &mut self,
+        explaining: Explaining,
+        lookup: &Lookup<'_>,
+        recorder: &mut Recorder,
+    ) {
+        let position = explaining.position.as_slice();
+        let child = [position, &[2]].concat();
+        let asked = &explaining.asked;
+        record_lookup(recorder, &child, QuestionType::Txt, asked, lookup, false);
+        let fetched = match lookup {
+            Lookup::Answer(Answer::Records(records)) => fetched(records),
+            Lookup::Answer(Answer::NameNotFound | Answer::NoRecords) => Err((None, "no_record")),
+            Lookup::Answer(Answer::TemporaryFailure(_)) | Lookup::Limited(_) => {
+                Err((None, "dns_error"))
+            }
+        };
+        let reason = explaining.reason;
+        match fetched {
+            Err((text, why)) => {
+                record_explanation(recorder, position, text.as_deref(), &Err(why));
+                self.explained(reason, None, recorder);
+            }
+            // `%{p}` in the text needs its lookups first (§7.3).
+            Ok(text) if macro_letters(&text).contains(&b'p') => {
+                self.start_validation(Resume::Text(reason, text), position);
+            }
+            Ok(text) => self.explain_text(reason, position, &text, None, recorder),
+        }
+    }
+
+    /// Expands the fetched `text` of the explanation, with `validated` for
+    /// `%{p}`, and ends with the `fail`. The result must be US-ASCII, after
+    /// `%{l}` or `%{s}` expanded the local part (RFC 7208 §6.2).
+    pub(super) fn explain_text(
+        &mut self,
+        reason: SpfReason,
+        position: &[u64],
+        text: &[u8],
+        validated: Option<&str>,
+        recorder: &mut Recorder,
+    ) {
+        let explanation = match self.expand(text, &self.frame.domain.bytes, validated) {
+            None => Err("syntax"),
+            Some(expanded) if !expanded.is_ascii() => Err("not_ascii"),
+            Some(expanded) => Ok(Data {
+                bytes: expanded,
+                from: Parties {
+                    caller: false,
+                    dns: true,
+                    sender: envelope(&macro_letters(text)),
+                },
+            }),
+        };
+        record_explanation(recorder, position, Some(text), &explanation);
+        self.explained(reason, explanation.ok(), recorder);
+    }
+
+    /// Ends with the `fail` and its explanation, if it has one.
+    fn explained(&mut self, reason: SpfReason, explanation: Option<Data>, recorder: &mut Recorder) {
+        let mut result = self.subject.finish(SpfOutcome::Fail, reason, recorder);
+        result.explanation = explanation;
+        self.state = State::Done(result);
+    }
+}
+
+/// The text of a TXT answer of one record, as fetched, or why it gives no
+/// explanation, with the text when there was one record (RFC 7208 §6.2,
+/// §7.1).
+fn fetched(records: &[Record]) -> Result<Vec<u8>, (Option<Vec<u8>>, &'static str)> {
+    let strings = match records {
+        [Record::Txt(strings)] => strings,
+        [] => return Err((None, "no_record")),
+        _ => return Err((None, "several_records")),
+    };
+    let text = strings.concat();
+    if !text.is_ascii() {
+        return Err((Some(text), "not_ascii"));
+    }
+    if explain_string(&text).is_err() {
+        return Err((Some(text), "syntax"));
+    }
+    Ok(text)
+}
+
+/// Records `spf.explanation` at `position`: the text as fetched, and the
+/// explanation or why there is none.
+fn record_explanation(
+    recorder: &mut Recorder,
+    position: &[u64],
+    text: Option<&[u8]>,
+    explanation: &Result<Data, &'static str>,
+) {
+    if !recorder.records() {
+        return;
+    }
+    let mut params = Vec::new();
+    if let Some(text) = text {
+        params.push(("text", dns_data(text)));
+    }
+    let (outcome, decided) = match explanation {
+        Ok(data) => {
+            params.push(("explanation", Value::Data(data.clone())));
+            ("explained", true)
+        }
+        Err(reason) => {
+            params.push(("reason", Value::Keyword((*reason).to_owned())));
+            ("unexplained", false)
+        }
+    };
+    let cite = ["RFC 7208 §6.2"];
+    let explanation = step(position, &SpfCode::Explanation, outcome, &params, &cite);
+    // Only an explanation that the result carries is on its decided path.
+    recorder.record(&Step {
+        decided,
+        ..explanation
+    });
+}
