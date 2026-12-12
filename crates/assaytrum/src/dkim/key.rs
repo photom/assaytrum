@@ -4,11 +4,6 @@
 //! of the record, and only then does `s=` decide whether the record is for email, so a broken
 //! record is malformed even when it isn't for email.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM evaluation comes later")
-)]
-
 use core::ops::Range;
 
 use super::values::{fws, hyphenated_word};

@@ -4,8 +4,6 @@
 //! Every value decodes before any field check runs, so a syntax error wins over a missing tag
 //! or a wrong version.
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the field checks come later"))]
-
 use core::ops::Range;
 
 use crate::address::dkim::{Identity, identity, selector, signing_domain};

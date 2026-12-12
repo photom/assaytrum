@@ -1,11 +1,6 @@
 //! The DKIM `c=` value: the header and body canonicalization algorithms
 //! (RFC 6376 §3.5, HDR-007).
 
-#![cfg_attr(
-    not(any(test, feature = "fuzzing")),
-    expect(dead_code, reason = "DKIM comes later")
-)]
-
 use core::ops::Range;
 
 /// A canonicalization algorithm that RFC 6376 §3.4 defines.

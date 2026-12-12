@@ -3,11 +3,6 @@
 //! RFC 6376 §6.1.2, then the `s` flag, the key data and the RSA sizes. The first that fails
 //! decides.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM evaluation comes later")
-)]
-
 use super::field::{Field, SigningAlgorithm};
 use super::key::{KeyData, KeyRecord, KeyType};
 use crate::crypto::ed25519;

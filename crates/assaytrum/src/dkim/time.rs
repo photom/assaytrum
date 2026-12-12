@@ -3,11 +3,6 @@
 //! and with time checks off each still works out what it would have said. They can't both fail,
 //! since the field checks hold `x=` later than `t=`.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM evaluation comes later")
-)]
-
 use core::ops::Range;
 
 use super::field::Field;

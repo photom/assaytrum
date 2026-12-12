@@ -5,11 +5,6 @@
 //! A record that passed gets its step when the signature is verified, since only then is its
 //! outcome known.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM evaluation comes later")
-)]
-
 use super::codes::{DkimCode, sender};
 use super::field::Field;
 use super::key_lookup::{Answered, Checked, KeyLookup, LookupFailure, LookupOutcome};

@@ -9,6 +9,7 @@
     expect(dead_code, reason = "the check and the signing come later")
 )]
 
+use crate::limits::as_size;
 use crate::{HeaderLimit, Limits};
 use core::ops::Range;
 
@@ -110,9 +111,9 @@ impl HeaderLine {
 /// before it reads the section.
 pub(crate) fn split_within(input: &[u8], limits: &Limits) -> (HeaderSection, Option<HeaderLimit>) {
     let bounds = Bounds {
-        count: size(limits.header_field_count),
-        field: size(limits.header_field_size),
-        section: size(limits.header_section_size),
+        count: as_size(limits.header_field_count),
+        field: as_size(limits.header_field_size),
+        section: as_size(limits.header_section_size),
     };
     run(input, Some(&bounds))
 }
@@ -173,14 +174,6 @@ fn cut(section: &mut HeaderSection) {
         kept += 1;
     }
     section.bare_cr_lf.truncate(kept);
-}
-
-/// A limit as a size.
-fn size(limit: u32) -> usize {
-    match usize::try_from(limit) {
-        Ok(size) => size,
-        Err(_) => usize::MAX,
-    }
 }
 
 /// Splits `input` into header fields and malformed lines, up to the first

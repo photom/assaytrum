@@ -2,7 +2,10 @@
 //! ([ADR 0063](https://github.com/photom/assaytrum/blob/main/docs/adr/0063-checks-and-signings-fix-their-evaluations-when-created-and-each-input-once-it-arrives.md)).
 
 use super::{CheckError, Envelope};
+use crate::header::rebuild::Rebuilt;
+use crate::header::section::HeaderSection;
 use crate::write_once::WriteOnce;
+use crate::{FieldForm, HeaderLimit};
 
 /// The inputs of a check. The check sets each slot when its input is
 /// complete, and nothing changes it after that (INV-017).
@@ -10,6 +13,51 @@ use crate::write_once::WriteOnce;
 pub(super) struct Inputs {
     /// The envelope as the verifying caller passed it.
     envelope: WriteOnce<Envelope>,
+    /// The fields that came one at a time, until the end of the header
+    /// fields (STR-008).
+    fields: Rebuilt,
+    /// The header section, once complete.
+    header: WriteOnce<HeaderInput>,
+}
+
+/// The header section of a check: its raw bytes, split, and the header limit
+/// that stopped the splitter, if one did (HDR-001, SAF-002).
+#[derive(Debug)]
+pub(super) struct HeaderInput {
+    raw: Vec<u8>,
+    section: HeaderSection,
+    limit: Option<HeaderLimit>,
+}
+
+impl HeaderInput {
+    /// The header section `raw`, which `section` splits, with the limit that
+    /// stopped the splitter, if one did.
+    pub(super) fn new(
+        raw: Vec<u8>,
+        section: HeaderSection,
+        limit: Option<HeaderLimit>,
+    ) -> HeaderInput {
+        HeaderInput {
+            raw,
+            section,
+            limit,
+        }
+    }
+
+    /// The raw bytes.
+    pub(super) fn raw(&self) -> &[u8] {
+        &self.raw
+    }
+
+    /// The lines of the raw bytes.
+    pub(super) fn section(&self) -> &HeaderSection {
+        &self.section
+    }
+
+    /// The header limit that stopped the splitter, if one did.
+    pub(super) fn limit(&self) -> Option<HeaderLimit> {
+        self.limit
+    }
 }
 
 impl Inputs {
@@ -17,6 +65,8 @@ impl Inputs {
     pub(super) fn new() -> Inputs {
         Inputs {
             envelope: WriteOnce::empty(),
+            fields: Rebuilt::new(),
+            header: WriteOnce::empty(),
         }
     }
 
@@ -27,6 +77,40 @@ impl Inputs {
             Ok(()) => Ok(()),
             Err(_) => Err(CheckError::OutOfOrder),
         }
+    }
+
+    /// Adds the field `name` with `value` in `form` to the fields that came
+    /// one at a time, keeping one octet past `section_size`.
+    pub(super) fn add_field(
+        &mut self,
+        name: &[u8],
+        value: &[u8],
+        form: FieldForm,
+        section_size: usize,
+    ) {
+        self.fields.add(name, value, form, section_size);
+    }
+
+    /// The raw header section of the fields that came one at a time, and how
+    /// many got one SP after the colon.
+    pub(super) fn take_fields(&mut self) -> (Vec<u8>, u64) {
+        let fields = core::mem::replace(&mut self.fields, Rebuilt::new());
+        let assumed = fields.assumed();
+        (fields.into_raw(), assumed)
+    }
+
+    /// Keeps the header section. A second one is the slot's error, which the
+    /// check gives as `check.out_of_order` (CHK-004).
+    pub(super) fn set_header(&mut self, header: HeaderInput) -> Result<(), CheckError> {
+        match self.header.set(header) {
+            Ok(()) => Ok(()),
+            Err(_) => Err(CheckError::OutOfOrder),
+        }
+    }
+
+    /// The header section, once complete.
+    pub(super) fn header(&self) -> Option<&HeaderInput> {
+        self.header.get()
     }
 
     /// The envelope, once the check has taken it.

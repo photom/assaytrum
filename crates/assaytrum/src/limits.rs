@@ -235,9 +235,16 @@ pub enum HeaderLimit {
     HeaderSectionSize,
 }
 
+/// A limit as a count or a size in memory, which can't be reached past `usize`.
+pub(crate) fn as_size(limit: u32) -> usize {
+    match usize::try_from(limit) {
+        Ok(size) => size,
+        Err(_) => usize::MAX,
+    }
+}
+
 impl HeaderLimit {
     /// The name that [Limits](https://github.com/photom/assaytrum/blob/main/docs/reference/design/limits.md) writes, such as `header_field_count`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the evaluation comes later"))]
     pub(crate) fn name(self) -> &'static str {
         match self {
             HeaderLimit::HeaderFieldCount => Limit::HeaderFieldCount.name(),

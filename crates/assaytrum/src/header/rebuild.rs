@@ -62,6 +62,11 @@ impl Rebuilt {
         &self.raw
     }
 
+    /// The raw header section, for the check to keep.
+    pub(crate) fn into_raw(self) -> Vec<u8> {
+        self.raw
+    }
+
     /// The fields that got one SP after the colon.
     pub(crate) fn assumed(&self) -> u64 {
         self.assumed

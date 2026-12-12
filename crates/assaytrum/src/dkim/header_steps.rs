@@ -6,11 +6,6 @@
 //! field (DKV-010). These are the steps of verification, with data from the sender. Signing
 //! puts `dkim.header_hash` at child 3 of its signature, with data from the caller.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM evaluation comes later")
-)]
-
 use super::codes::{DkimCode, sender_data};
 use super::header_hash::{Pick, Signature};
 use super::steps::{count, keyword, step};

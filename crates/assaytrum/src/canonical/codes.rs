@@ -3,11 +3,6 @@
 //! [ADR 0061](https://github.com/photom/assaytrum/blob/main/docs/adr/0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md)).
 //! They hold places, counts and flags, never body content.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the checks and signings come later")
-)]
-
 use super::places::{BodyFacts, Places};
 use crate::trace::recorder::{Code, Recorder};
 use crate::trace::writer::Step;

@@ -3,11 +3,6 @@
 //! header hash or doesn't, and the signature passes if any key does. When it didn't match, no
 //! key is tried, and each fails for the body hash.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM evaluation comes later")
-)]
-
 use super::key_check::VerifyingKey;
 use super::key_lookup::{Checked, KeyLookup};
 use super::key_steps::Unverified;

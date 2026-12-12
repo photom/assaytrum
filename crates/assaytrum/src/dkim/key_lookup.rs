@@ -2,11 +2,6 @@
 //! name, the limit `key_record_count` on every record in it, and each record read and checked in
 //! ascending order of its octets, so the order of the answer changes nothing.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM evaluation comes later")
-)]
-
 use super::field::Field;
 use super::key::{Dropped, KeyFault, KeyRead, KeyRecord, read_key};
 use super::key_check::{KeyFailure, VerifyingKey, check_key};
