@@ -16,6 +16,7 @@ use crate::ip::{self, Grammar as IpGrammar};
 use crate::spf::record::{Mechanism, Record};
 use crate::tags::canon::{self, Algorithm, CanonError, Canonicalization};
 use crate::tags::fields::{self, CopiedField, FieldsError};
+use crate::tags::flags::{self, FlagsError};
 use crate::tags::groups::{self, GroupsError, HashValues, SignatureValue};
 use crate::tags::number::{self, Digits, Number, NumberError};
 use crate::tags::qp::{self, QpError};
@@ -49,6 +50,7 @@ pub fn tags(input: &[u8]) -> bool {
     kept &= canonicalization(input);
     kept &= hashes(input);
     kept &= signatures(input);
+    kept &= flags(input);
     kept &= recipes(input, &Limits::default());
     // Small limits, so that short inputs reach the size and depth errors too.
     let small = Limits {
@@ -525,6 +527,21 @@ fn signatures(input: &[u8]) -> bool {
             true
         }
         Err(error) => groups_error_within(error, input),
+    }
+}
+
+/// The flags of DKIM2 `f=` (draft-09 §10.10).
+fn flags(input: &[u8]) -> bool {
+    match flags::flags(input) {
+        Ok(read) => {
+            for flag in read {
+                if !range_within(&flag, input) {
+                    return false;
+                }
+            }
+            true
+        }
+        Err(FlagsError::Flag(at) | FlagsError::Separator(at)) => at <= input.len(),
     }
 }
 

@@ -254,7 +254,7 @@ fn shifted(error: Base64Error, start: usize) -> Base64Error {
 
 /// Skips `count` optional FWS at `at`: none, or WSP with up to `count` folds. A CRLF folds only
 /// before WSP (draft-09 §2.12).
-fn fws(input: &[u8], mut at: usize, count: usize) -> usize {
+pub(super) fn fws(input: &[u8], mut at: usize, count: usize) -> usize {
     if count == 0 {
         return at;
     }

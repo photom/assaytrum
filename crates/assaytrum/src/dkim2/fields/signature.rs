@@ -1,6 +1,6 @@
-//! The DKIM2-Signature field (draft-09 §10): its tags `i=`, `m=`, `t=`, `d=` and `s=`, the
-//! checks of one field in the order they run, and the string of draft-09 §14.2 for the first
-//! that fails.
+//! The DKIM2-Signature field (draft-09 §10): its tags `i=`, `m=`, `t=`, `d=`, `s=`, `n=` and
+//! `f=`, the checks of one field in the order they run, and the string of draft-09 §14.2 for
+//! the first that fails.
 
 use core::ops::Range;
 
@@ -8,8 +8,9 @@ use super::{Decimal, number, permerror, uppercase_name};
 use crate::address::dkim::dkim2_domain;
 use crate::address::envelope::PathError;
 use crate::address::parts::DomainName;
+use crate::tags::flags::{FlagsError, flags};
 use crate::tags::groups::{GroupsError, SignatureValue, signatures};
-use crate::tags::number::{Digits, decimal};
+use crate::tags::number::{Digits, Number, decimal};
 use crate::tags::{Grammar, TagList, TagListError};
 
 /// A DKIM2-Signature field that passed the checks of one field.
@@ -26,6 +27,8 @@ pub(crate) struct Signature {
     /// `s=`, the groups of signatures, whose ranges count from the start of the field
     /// (draft-09 §10.9).
     pub(crate) signatures: Vec<Vec<SignatureValue>>,
+    /// Whether `f=` holds the `exploded` flag (draft-09 §10.10).
+    pub(crate) exploded: bool,
 }
 
 /// A DKIM2-Signature field that failed a check.
@@ -68,9 +71,25 @@ pub(crate) enum Fault {
         /// What the decoder found.
         error: GroupsError,
     },
+    /// `n=` holds more than 64 octets, or an octet other than printable ASCII: the offset in
+    /// the field of the first octet that breaks the rule.
+    Nonce(usize),
+    /// `f=` doesn't decode. The decoder's offsets count from `start`, where the value starts
+    /// in the field.
+    Flags {
+        /// Where the value starts in the field.
+        start: usize,
+        /// What the decoder found.
+        error: FlagsError,
+    },
     /// A tag that draft-09 §10 requires, `i`, `m`, `t`, `d` or `s`, is missing.
     Missing(&'static str),
+    /// `i=` is 1, and `f=` holds the `exploded` flag (draft-09 §12.5).
+    Exploded,
 }
+
+/// The most octets of a nonce (draft-09 §10.3).
+const NONCE_SIZE: usize = 64;
 
 /// Reads `field`, the value of a DKIM2-Signature field after its colon, folds included.
 pub(crate) fn read(field: &[u8]) -> Result<Signature, Invalid> {
@@ -105,6 +124,7 @@ fn decode(field: &[u8], list: &TagList) -> Result<Signature, Fault> {
     let mut timestamp = None;
     let mut domain = None;
     let mut groups = None;
+    let mut exploded = false;
     for tag in list.tags() {
         let (Some(name), Some(value)) = (field.get(tag.name.clone()), field.get(tag.value.clone()))
         else {
@@ -117,6 +137,8 @@ fn decode(field: &[u8], list: &TagList) -> Result<Signature, Fault> {
             b"t" => timestamp = Some(read_number("t", value, start)?),
             b"d" => domain = Some(read_domain(value, start)?),
             b"s" => groups = Some(read_signatures(value, start)?),
+            b"n" => check_nonce(value, start)?,
+            b"f" => exploded = read_exploded(value, start)?,
             // draft-09 §8: a tag that this reader doesn't read is ignored.
             _ => {}
         }
@@ -136,12 +158,17 @@ fn decode(field: &[u8], list: &TagList) -> Result<Signature, Fault> {
     let Some(signatures) = groups else {
         return Err(Fault::Missing("s"));
     };
+    // draft-09 §12.5: the first DKIM2-Signature never carries the exploded flag.
+    if exploded && sequence.value == Number::Finite(1) {
+        return Err(Fault::Exploded);
+    }
     Ok(Signature {
         sequence,
         instance,
         timestamp,
         domain,
         signatures,
+        exploded,
     })
 }
 
@@ -189,6 +216,32 @@ fn read_signatures(value: &[u8], start: usize) -> Result<Vec<Vec<SignatureValue>
     Ok(groups)
 }
 
+/// Checks `n=`, `*64(%x21-3A / %x3C-7E)` (draft-09 §10.3), whose value starts at `start` in
+/// the field.
+fn check_nonce(value: &[u8], start: usize) -> Result<(), Fault> {
+    for (at, octet) in value.iter().enumerate() {
+        if at == NONCE_SIZE || !matches!(octet, 0x21..=0x3a | 0x3c..=0x7e) {
+            return Err(Fault::Nonce(start + at));
+        }
+    }
+    Ok(())
+}
+
+/// Reads `f=` (draft-09 §10.10), whose value starts at `start` in the field, and gives whether
+/// it holds the `exploded` flag. A flag that the draft doesn't define has no effect.
+fn read_exploded(value: &[u8], start: usize) -> Result<bool, Fault> {
+    let read = match flags(value) {
+        Ok(read) => read,
+        Err(error) => return Err(Fault::Flags { start, error }),
+    };
+    for flag in read {
+        if value.get(flag) == Some(b"exploded") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// `range`, moved by `start`.
 fn shifted(range: &Range<usize>, start: usize) -> Range<usize> {
     start + range.start..start + range.end
@@ -208,13 +261,21 @@ impl Invalid {
                 error: GroupsError::Repeat(_),
                 ..
             } => "has a duplicate selector",
+            // draft-09 §14.2 writes this string with `i=1` and no placeholder, so it stays the
+            // same however the field writes its digits.
+            Fault::Exploded => {
+                let text = "PERMERROR: DKIM2-Signature i=1 has an exploded flag";
+                return Some(text.to_owned());
+            }
             // A fault that leaves no i= digits, such as a list that doesn't parse, gets no
             // string from `permerror` (ADR 0080).
             Fault::List(_)
             | Fault::UppercaseName(_)
             | Fault::Number { .. }
             | Fault::Domain { .. }
-            | Fault::Signatures { .. } => "syntax error",
+            | Fault::Signatures { .. }
+            | Fault::Nonce(_)
+            | Fault::Flags { .. } => "syntax error",
         };
         permerror(field, "DKIM2-Signature i", self.number.clone(), problem)
     }
@@ -312,5 +373,30 @@ mod tests {
         assert_eq!(text(&FIELD.replace("i=1", "i=x")), None);
         assert_eq!(text(&FIELD.replace("i=1", "I=1")), None);
         assert_eq!(text(&format!("{FIELD}; Nd=x")), syntax);
+    }
+
+    /// DK2-013, draft-09 §10.3, §14.2: a nonce holds at most 64 octets of printable ASCII,
+    /// and no white space.
+    #[test]
+    fn tag_068_the_nonce() {
+        let longest = "n".repeat(64);
+        assert!(read(format!("{FIELD}; n={longest}").as_bytes()).is_ok());
+        let syntax = permerror("syntax error");
+        assert_eq!(text(&format!("{FIELD}; n={longest}n")), syntax);
+        assert_eq!(text(&format!("{FIELD}; n=a b")), syntax);
+    }
+
+    /// DK2-013, draft-09 §10.10, §12.5, §14.2: the first signature has no exploded flag, and a
+    /// flag the draft doesn't define has no effect.
+    #[test]
+    fn tag_069_the_exploded_flag() {
+        let first = format!("{FIELD}; f=exploded");
+        assert_eq!(text(&first), permerror("has an exploded flag"));
+        let second = first.replace("i=1", "i=2");
+        assert!(read(second.as_bytes()).unwrap().exploded);
+        let other = format!("{FIELD}; f=Exploded,feedback");
+        assert!(!read(other.as_bytes()).unwrap().exploded);
+        let zero = first.replace("i=1", "i=01");
+        assert_eq!(text(&zero), permerror("has an exploded flag"));
     }
 }

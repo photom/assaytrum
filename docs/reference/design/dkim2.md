@@ -83,8 +83,11 @@ The checks of one DKIM2-Signature field run in this order, and the first that fa
 | Values, in the order of the field | `d=` isn't an RFC 5321 Domain, which may have one label | `syntax error` | ADS-008, draft-09 §2.13, §10.8 |
 | Values, in the order of the field | `s=` breaks sig-any, or a signature breaks the base64 rules | `syntax error` | HDR-007, ADR 0066 |
 | Values, in the order of the field | `s=` names a selector twice | `has a duplicate selector` | HDR-007, draft-09 §10.9 |
+| Values, in the order of the field | `n=` holds more than 64 octets, or white space | `syntax error` | draft-09 §10.3 |
+| Values, in the order of the field | `f=` breaks sig-f-tag | `syntax error` | HDR-007, draft-09 §10.10 |
 | Required tags | `i=` is missing, which is checked first | None, because there is no `i=` | draft-09 §10 |
 | Required tags | `m=`, `t=`, `d=` or `s=` is missing, checked in that order | `tag=m missing`, `tag=t missing`, `tag=d missing` or `tag=s missing` | draft-09 §10 |
+| Exploded flag | `i=` is 1, and `f=` holds `exploded` | `has an exploded flag`, after `i=1` however the field writes the digits, because the draft's string has no placeholder | draft-09 §12.5, §14.2 |
 
 ## Recipe rebuilds
 
