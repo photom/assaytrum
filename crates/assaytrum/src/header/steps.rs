@@ -9,7 +9,9 @@
 use super::section::{HeaderSection, LineKind};
 use crate::trace::recorder::{Code, Recorder};
 use crate::trace::writer::Step;
-use crate::{Data, EventKind, HeaderLimit, Parties, Place, Value};
+use crate::{
+    Data, EventKind, FieldForm, HeaderLimit, LeadingSpace, LineBreak, Parties, Place, Value,
+};
 
 /// The slot of the header section under the root ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#slots-under-the-root)).
 pub(crate) const SLOT: u64 = 8;
@@ -19,6 +21,10 @@ const BARE_CR_LF: u64 = 1;
 
 /// `header.no_line_ending`, child 2 of `header.section` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#header-section)).
 const NO_LINE_ENDING: u64 = 2;
+
+/// `header.rebuilt`, child 3 of `header.section` when the fields came one at
+/// a time ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#header-section)).
+const REBUILT: u64 = 3;
 
 /// The base of `header.malformed`, child 3 + j of `header.section` for the
 /// j-th malformed line, counted from 1 ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#header-section)).
@@ -49,6 +55,8 @@ pub(crate) enum HeaderCode {
     NoLineEnding,
     /// `header.malformed`: a line that isn't a header field.
     Malformed,
+    /// `header.rebuilt`: the fields came from a milter, one at a time.
+    Rebuilt,
 }
 
 impl Code for HeaderCode {
@@ -58,6 +66,7 @@ impl Code for HeaderCode {
             HeaderCode::BareCrLf => "header.bare_cr_lf",
             HeaderCode::NoLineEnding => "header.no_line_ending",
             HeaderCode::Malformed => "header.malformed",
+            HeaderCode::Rebuilt => "header.rebuilt",
         }
     }
 }
@@ -69,8 +78,9 @@ pub(crate) enum Given {
     WholeMessage,
     /// `header_section`.
     HeaderSection,
-    /// `header_field`, one field at a time.
-    HeaderField,
+    /// `header_field`, one field at a time, in this form, with the fields that
+    /// got one SP after the colon (STR-008).
+    HeaderField { form: FieldForm, assumed: u64 },
 }
 
 /// Records the steps of the header section that `section` splits `input`
@@ -98,7 +108,7 @@ pub(crate) fn record(
     let input_keyword = match given {
         Given::WholeMessage => "whole_message",
         Given::HeaderSection => "header_section",
-        Given::HeaderField => "header_field",
+        Given::HeaderField { .. } => "header_field",
     };
     let mut params = vec![
         ("input", Value::Keyword(input_keyword.to_owned())),
@@ -121,6 +131,10 @@ pub(crate) fn record(
         LINE_CITES,
     );
     recorder.record(&step);
+    // How the fields came doesn't depend on the limit.
+    if let Given::HeaderField { form, assumed } = given {
+        record_rebuilt(recorder, form, assumed);
+    }
     if limit.is_some() {
         return;
     }
@@ -162,6 +176,26 @@ pub(crate) fn record(
             LINE_CITES,
         ));
     }
+}
+
+/// Records `header.rebuilt` for fields that came one at a time in `form`, of
+/// which `assumed` got one SP after the colon (STR-008).
+fn record_rebuilt(recorder: &mut Recorder, form: FieldForm, assumed: u64) {
+    let folds = match form.folds {
+        LineBreak::Lf => "lf",
+        LineBreak::Crlf => "crlf",
+    };
+    let leading_space = match form.leading_space {
+        LeadingSpace::Removed => "removed",
+        LeadingSpace::Kept => "kept",
+    };
+    let params = [
+        ("folds", Value::Keyword(folds.to_owned())),
+        ("leading_space", Value::Keyword(leading_space.to_owned())),
+        ("assumed", Value::Count(assumed)),
+    ];
+    let position = [SLOT, REBUILT];
+    recorder.record(&fact(&position, &HeaderCode::Rebuilt, None, &params, &[]));
 }
 
 /// Records `header.bare_cr_lf` for the bare CR and LF octets at `offsets` in
@@ -263,10 +297,11 @@ fn fact<'a>(
 #[cfg(test)]
 mod tests {
     use super::{Given, record};
+    use crate::header::rebuild::Rebuilt;
     use crate::header::section::split;
     use crate::trace::recorder::Recorder;
     use crate::trace::{event_position, split_records};
-    use crate::{HeaderLimit, Level};
+    use crate::{FieldForm, HeaderLimit, LeadingSpace, Level, LineBreak};
 
     /// The events that `record` writes for `input` at the full level, each by
     /// its position.
@@ -321,7 +356,11 @@ mod tests {
     fn step_121_a_header_limit() {
         let input = "A: 1\r\nB: 2\r\nC: 3\r\n";
         let limit = Some(HeaderLimit::HeaderFieldCount);
-        let found = events(input, Given::HeaderField, limit);
+        let given = Given::HeaderField {
+            form: FieldForm::default(),
+            assumed: 0,
+        };
+        let found = events(input, given, limit);
         let section = at(&found, &[8]).unwrap();
         let expected = r#""outcome":"permerror","params":{"input":"header_field","#;
         assert!(section.contains(expected), "{section}");
@@ -329,6 +368,8 @@ mod tests {
             section.contains(r#""limit":"header_field_count"}"#),
             "{section}"
         );
+        // How the fields came is recorded whatever the limit.
+        assert!(at(&found, &[8, 3]).is_some());
     }
 
     /// HCN-008, RFC 5322 §2.2: a last line with no line ending gets its fact
@@ -349,6 +390,56 @@ mod tests {
         let bare = at(&found, &[8, 1]).unwrap();
         assert!(bare.contains(r#""kind":"caution""#), "{bare}");
         let places = r#""params":{"cr":0,"lf":1,"places":[{"offset":4,"line":1}],"cut_short":false},"cite":["RFC 5322 §2.2","RFC 5321 §2.3.8"]"#;
+        assert!(bare.contains(places), "{bare}");
+    }
+
+    /// The events for the fields of `fields`, rebuilt in `form`.
+    fn rebuilt_events(fields: &[(&str, &[u8])], form: FieldForm) -> Vec<(Vec<u64>, String)> {
+        let mut rebuilt = Rebuilt::new();
+        for (name, value) in fields {
+            rebuilt.add(name.as_bytes(), value, form, usize::MAX);
+        }
+        let input = String::from_utf8(rebuilt.raw().to_vec()).unwrap();
+        let assumed = rebuilt.assumed();
+        events(&input, Given::HeaderField { form, assumed }, None)
+    }
+
+    /// STR-008: the trace records the form of fields from a milter and the
+    /// leading space it assumed (FLD-060).
+    #[test]
+    fn fld_060_the_rebuild_records_its_assumption() {
+        let form = FieldForm {
+            folds: LineBreak::Lf,
+            leading_space: LeadingSpace::Removed,
+        };
+        let found = rebuilt_events(&[("Subject", b"This\n is a test")], form);
+        let rebuilt = at(&found, &[8, 3]).unwrap();
+        let params = r#""params":{"folds":"lf","leading_space":"removed","assumed":1}"#;
+        assert!(rebuilt.contains(params), "{rebuilt}");
+        assert!(
+            at(&found, &[8])
+                .unwrap()
+                .contains(r#""fields":1,"malformed":0"#)
+        );
+    }
+
+    /// STR-008: a value that kept its leading space records no assumption
+    /// (FLD-061).
+    #[test]
+    fn fld_061_the_rebuild_records_no_assumption() {
+        let found = rebuilt_events(&[("From", b"x@void.test")], FieldForm::default());
+        let rebuilt = at(&found, &[8, 3]).unwrap();
+        let params = r#""params":{"folds":"crlf","leading_space":"kept","assumed":0}"#;
+        assert!(rebuilt.contains(params), "{rebuilt}");
+    }
+
+    /// HDR-012, STR-008: a bare CR in a field from a milter gets the caution
+    /// with its place in the rebuilt bytes (FLD-062).
+    #[test]
+    fn fld_062_a_bare_cr_from_a_milter_gets_a_caution() {
+        let found = rebuilt_events(&[("Subject", b"A\rB")], FieldForm::default());
+        let bare = at(&found, &[8, 1]).unwrap();
+        let places = r#""cr":1,"lf":0,"places":[{"offset":9,"line":1}]"#;
         assert!(bare.contains(places), "{bare}");
     }
 }
