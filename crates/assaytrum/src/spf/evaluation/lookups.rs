@@ -119,8 +119,7 @@ impl Evaluation {
         };
         self.counters.lookups += 1;
         if self.counters.lookups > LOOKUP_LIMIT {
-            let child = [position, &[TERM_LIMIT]].concat();
-            self.record_limit(&child, position, recorder);
+            self.record_limit(position, recorder);
             let text = range(&terms.text, &found.term);
             let counters = self.counters;
             let outcome = "permerror";
@@ -175,11 +174,11 @@ impl Evaluation {
             None => Vec::new(),
         };
         let text = range(&terms.text, &found.term);
-        let child = [position, &[TERM_TARGET]].concat();
+        let child = (position, TERM_TARGET);
         let record_type = question_type(test, self.subject.client);
         let default = written.is_none();
         match (
-            self.target(spec, default, &letters, &child, validated, recorder),
+            self.target(spec, default, &letters, child, validated, recorder),
             test,
         ) {
             (Target::Valid(name, asked), Test::Include) => Start::Include(index, Ok(name), asked),
@@ -242,8 +241,7 @@ impl Evaluation {
         self.counters.lookups += 1;
         if self.counters.lookups > LOOKUP_LIMIT {
             let text = range(&terms.text, &span);
-            let child = [position.as_slice(), &[TERM_LIMIT]].concat();
-            self.record_limit(&child, &position, recorder);
+            self.record_limit(&position, recorder);
             self.record_redirect(&position, text, "permerror", recorder);
             let term = Position { path: position };
             return self.end(
@@ -274,8 +272,8 @@ impl Evaluation {
         let text = range(&terms.text, &span).to_vec();
         let spec = range(&terms.text, &value);
         let letters = macro_letters(spec);
-        let child = [position.as_slice(), &[TERM_TARGET]].concat();
-        let target = self.target(spec, false, &letters, &child, validated, recorder);
+        let child = (position.as_slice(), TERM_TARGET);
+        let target = self.target(spec, false, &letters, child, validated, recorder);
         let (target, domain) = match target {
             Target::Valid(name, asked) => (Ok(name), asked),
             Target::Invalid(rule, asked) => (Err(rule), asked),
@@ -295,10 +293,11 @@ impl Evaluation {
     }
 
     /// Records `spf.limit.lookups` for the term at `term`, as its first child.
-    fn record_limit(&self, child: &[u64], term: &[u64], recorder: &mut Recorder) {
+    fn record_limit(&self, term: &[u64], recorder: &mut Recorder) {
         if !recorder.records() {
             return;
         }
+        let child = [term, &[TERM_LIMIT]].concat();
         let params = [
             (
                 "term",
@@ -309,7 +308,7 @@ impl Evaluation {
             ("count", Value::Count(self.counters.lookups)),
         ];
         let limit = step(
-            child,
+            &child,
             &SpfCode::LimitLookups,
             "permerror",
             &params,
@@ -322,15 +321,15 @@ impl Evaluation {
     }
 
     /// Expands the target of a term, cuts it to 253 characters and checks it
-    /// (RFC 7208 §7.3, REC-015, ADS-023), and records `spf.target` at
-    /// `position` with the name after the cut. Only the local part and the
-    /// HELO name can bring a byte outside ASCII.
+    /// (RFC 7208 §7.3, REC-015, ADS-023), and records `spf.target` at child
+    /// `child` of `parent` with the name after the cut. Only the local part
+    /// and the HELO name can bring a byte outside ASCII.
     pub(super) fn target(
         &self,
         spec: &[u8],
         default: bool,
         letters: &[u8],
-        position: &[u64],
+        (parent, child): (&[u64], u64),
         validated: Option<&str>,
         recorder: &mut Recorder,
     ) -> Target {
@@ -395,7 +394,8 @@ impl Evaluation {
                     ("invalid", vec!["RFC 7208 §7.3", cite])
                 }
             };
-            recorder.record(&step(position, &SpfCode::Target, outcome, &params, &cites));
+            let position = [parent, &[child]].concat();
+            recorder.record(&step(&position, &SpfCode::Target, outcome, &params, &cites));
         }
         let name = match checked {
             Ok(name) => name,
@@ -450,7 +450,6 @@ impl Evaluation {
             return self.run_terms(terms, recorder);
         };
         let position = pending.position.as_slice();
-        let child = [position, &[TERM_LOOKUP]].concat();
         let term = Position {
             path: position.to_vec(),
         };
@@ -473,11 +472,13 @@ impl Evaluation {
             self.counters.void_lookups += 1;
         }
         let decided = matches!(kind, Kind::Found | Kind::Failed(..)) || over;
+        let child = (position, TERM_LOOKUP);
         if let Kind::Refused = kind {
-            record_check_limit(recorder, &child, Some(&term));
+            record_check_limit(recorder, child, Some(&term));
         } else {
-            let asked = (pending.record_type, &pending.asked);
-            record_lookup(recorder, &child, asked.0, asked.1, lookup, decided);
+            let asked = &pending.asked;
+            let question = (pending.record_type, asked.bytes.as_slice(), asked.from);
+            record_lookup(recorder, child, question, lookup, decided);
         }
         if over {
             self.record_void_limit(position, recorder);
@@ -559,24 +560,26 @@ impl Evaluation {
     }
 }
 
-/// Records `spf.limit.check` at `position`, where the DNS question that went
-/// past `dns_question_count` would have its lookup, for the term at `term`, or
-/// for the record's own TXT question when `term` is `None` (SAF-002).
+/// Records `spf.limit.check` at child `child` of `parent`, where the DNS
+/// question that went past `dns_question_count` would have its lookup, for
+/// the term at `term`, or for the record's own TXT question when `term` is
+/// `None` (SAF-002).
 pub(super) fn record_check_limit(
     recorder: &mut Recorder,
-    position: &[u64],
+    (parent, child): (&[u64], u64),
     term: Option<&Position>,
 ) {
     if !recorder.records() {
         return;
     }
+    let position = [parent, &[child]].concat();
     let mut params = Vec::new();
     if let Some(term) = term {
         params.push(("term", Value::Position(term.clone())));
     }
     let limit = Limit::DnsQuestionCount.name().to_owned();
     params.push(("limit", Value::Keyword(limit)));
-    let limit = step(position, &SpfCode::LimitCheck, "permerror", &params, &[]);
+    let limit = step(&position, &SpfCode::LimitCheck, "permerror", &params, &[]);
     recorder.record(&Step {
         decided: true,
         ..limit

@@ -13,7 +13,7 @@ use crate::dns::QuestionType;
 use crate::dns::codes::{Lookup, dns_data, record_lookup};
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
-use crate::{Data, EventKind, Limit, Value};
+use crate::{EventKind, Limit, Value};
 
 /// `dns.a`, the question whether the author domain exists, child 1 of `dmarc.policy`
 /// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
@@ -302,12 +302,8 @@ fn record_existence(
         return;
     }
     let needed = !matches!(decision, Decision::Undetermined { .. });
-    let name = Data {
-        bytes: author.as_bytes().to_vec(),
-        from: FROM_SENDER,
-    };
-    let child = [position, &[EXISTENCE]].concat();
-    record_lookup(recorder, &child, QuestionType::A, &name, lookup, needed);
+    let asked = (QuestionType::A, author.as_bytes(), FROM_SENDER);
+    record_lookup(recorder, (position, EXISTENCE), asked, lookup, needed);
 }
 
 /// Adds the cite of the rule of RFC 9989 §4.10.1 for an invalid policy tag,

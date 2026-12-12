@@ -150,19 +150,16 @@ impl Evaluation {
         if terms.record.redirect.is_some() && !terms.has_all() {
             return self.start_redirect(terms, recorder);
         }
-        let n = wide(terms.order.len());
-        let position = self.frame.at(&[DEFAULT_BASE + n]);
-        let default = step(
-            &position,
-            &SpfCode::Default,
-            "neutral",
-            &[],
-            &["RFC 7208 §4.7"],
-        );
-        recorder.record(&Step {
-            decided: true,
-            ..default
-        });
+        if recorder.records() {
+            let n = wide(terms.order.len());
+            let position = self.frame.at(&[DEFAULT_BASE + n]);
+            let cite = ["RFC 7208 §4.7"];
+            let default = step(&position, &SpfCode::Default, "neutral", &[], &cite);
+            recorder.record(&Step {
+                decided: true,
+                ..default
+            });
+        }
         self.end(SpfOutcome::Neutral, SpfReason::Default, recorder);
     }
 }

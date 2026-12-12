@@ -16,7 +16,7 @@ use crate::dns::codes::{Lookup, record_lookup};
 use crate::dns::{Answer, QuestionType};
 use crate::spf::{SpfOutcome, SpfReason};
 use crate::trace::recorder::Recorder;
-use crate::{Data, Limit, Position};
+use crate::{Limit, Position};
 
 /// A target or an explanation that waits for the lookups of `%{p}`.
 pub(super) struct Validation {
@@ -97,13 +97,13 @@ impl Evaluation {
                 return self.refused(validation.resume, &position, recorder);
             }
             Phase::Reverse(reverse) => {
-                let asked = Data {
-                    bytes: reverse.into_bytes(),
-                    from: FROM_SENDER,
-                };
-                let (parent, first) = steps(&validation.resume, &validation.position);
-                let child = [parent.as_slice(), &[first]].concat();
-                record_lookup(recorder, &child, QuestionType::Ptr, &asked, lookup, false);
+                // The place of the step is one level down, so it is built
+                // only when the recorder records (TRC-004).
+                if recorder.records() {
+                    let (parent, first) = steps(&validation.resume, &validation.position);
+                    let asked = (QuestionType::Ptr, reverse.as_bytes(), FROM_SENDER);
+                    record_lookup(recorder, (&parent, first), asked, lookup, false);
+                }
                 let names = match lookup {
                     Lookup::Answer(Answer::Records(records)) => ptr_names(records),
                     // A PTR error, or no name, gives `unknown` (§7.3). An answer
@@ -127,8 +127,8 @@ impl Evaluation {
             self.state = State::Validating(validation);
             return;
         }
-        let (parent, first) = steps(&validation.resume, &validation.position);
-        record_names((&parent, first), record_type, &names, recorder);
+        let at = (&validation.resume, validation.position.as_slice());
+        record_names(at, record_type, &names, recorder);
         let position = validation.position;
         let picked = self.pick(&names);
         // A refused name could change the pick, unless `<domain>` itself
@@ -161,10 +161,10 @@ impl Evaluation {
         let term = Position {
             path: position.to_vec(),
         };
-        let child = [position, &[TERM_TARGET]].concat();
+        let child = (position, TERM_TARGET);
         match resume {
             Resume::Directive(terms, index) => {
-                record_check_limit(recorder, &child, Some(&term));
+                record_check_limit(recorder, child, Some(&term));
                 if let Some(found) = terms.record.directives.get(index) {
                     let text = range(&terms.text, &found.term);
                     let (mechanism, qualifier) = (&found.mechanism, found.qualifier);
@@ -176,10 +176,10 @@ impl Evaluation {
                 }
             }
             Resume::Redirect(terms) => {
-                record_check_limit(recorder, &child, Some(&term));
+                record_check_limit(recorder, child, Some(&term));
                 if let Some((_, span, _)) = terms.redirect_term() {
-                    let text = range(&terms.text, &span).to_vec();
-                    self.record_redirect(position, &text, "permerror", recorder);
+                    let text = range(&terms.text, &span);
+                    self.record_redirect(position, text, "permerror", recorder);
                 }
             }
             Resume::Explanation(reason, _) => {
@@ -296,11 +296,12 @@ fn refused_any(names: &[Exchange]) -> bool {
     false
 }
 
-/// Records the address steps of the names under `parent`, in the order of
-/// the PTR answer, after its PTR step at `first`. A refused question has no
-/// lookup step (SAF-002).
+/// Records the address steps of the names, in the order of the PTR answer,
+/// after the PTR step of the lookups of `%{p}` for what `resume` names at
+/// `position`. It builds their place only when the recorder records
+/// (TRC-004). A refused question has no lookup step (SAF-002).
 fn record_names(
-    (parent, first): (&[u64], u64),
+    (resume, position): (&Resume, &[u64]),
     record_type: QuestionType,
     names: &[Exchange],
     recorder: &mut Recorder,
@@ -308,6 +309,8 @@ fn record_names(
     if !recorder.records() {
         return;
     }
+    let (parent, first) = steps(resume, position);
+    let parent = parent.as_slice();
     for exchange in names {
         let Some(stored) = &exchange.answer else {
             continue;
@@ -316,16 +319,11 @@ fn record_names(
             continue;
         }
         let j = exchange.index + 1;
-        let child = [parent, &[first + j]].concat();
-        let asked = Data {
-            bytes: exchange.name.as_bytes().to_vec(),
-            from: FROM_DNS,
-        };
+        let asked = (record_type, exchange.name.as_bytes(), FROM_DNS);
         record_lookup(
             recorder,
-            &child,
-            record_type,
-            &asked,
+            (parent, first + j),
+            asked,
             &stored.lookup(),
             false,
         );

@@ -45,24 +45,29 @@ const FROM_DNS: Parties = Parties {
     sender: false,
 };
 
-/// Records the lookup of `name` for `record_type` at `position`, under the
-/// step that read the answer. `name` is in lookup form (DNS-008) and carries
-/// the parties of the value it was built from. The answer passed VAL-120 to
-/// VAL-125, so its records are of `record_type` and there is at least one.
-/// The function takes no question identifier, so the step can't hold one
-/// (DNS-007).
+/// Records the lookup of `name` for `record_type` at child `child` of
+/// `parent`, under the step that read the answer. `name` is in lookup form
+/// (DNS-008), and `from` gives the parties of the value it was built from.
+/// The answer passed VAL-120 to VAL-125, so its records are of `record_type`
+/// and there is at least one. The function takes no question identifier, so
+/// the step can't hold one (DNS-007). It builds the step only when the
+/// recorder records, so a call allocates nothing at the off level (TRC-004).
 pub(crate) fn record_lookup(
     recorder: &mut Recorder,
-    position: &[u64],
-    record_type: QuestionType,
-    name: &Data,
+    (parent, child): (&[u64], u64),
+    (record_type, name, from): (QuestionType, &[u8], Parties),
     lookup: &Lookup<'_>,
     decided: bool,
 ) {
     if !recorder.records() {
         return;
     }
-    let mut params = vec![("name", Value::Data(name.clone()))];
+    let position = [parent, &[child]].concat();
+    let name = Data {
+        bytes: name.to_vec(),
+        from,
+    };
+    let mut params = vec![("name", Value::Data(name))];
     let outcome = match lookup {
         Lookup::Answer(Answer::Records(records)) => {
             records_params(record_type, records, &mut params);
@@ -82,7 +87,7 @@ pub(crate) fn record_lookup(
         }
     };
     let step = Step {
-        position,
+        position: &position,
         kind: EventKind::Fact,
         code: &DnsCode(record_type),
         outcome: Some(outcome),
@@ -150,20 +155,14 @@ mod tests {
     use super::{Lookup, record_lookup};
     use crate::dns::{Answer, Question, QuestionId, QuestionType, Record};
     use crate::trace::recorder::Recorder;
-    use crate::{Data, DocumentLimits, Level, Limit, Parties, Snapshot, SnapshotResolver};
+    use crate::{DocumentLimits, Level, Limit, Parties, Snapshot, SnapshotResolver};
 
-    /// A name asked, from the sender.
-    fn name(text: &str) -> Data {
-        let sender = Parties {
-            caller: false,
-            dns: false,
-            sender: true,
-        };
-        Data {
-            bytes: text.as_bytes().to_vec(),
-            from: sender,
-        }
-    }
+    /// The parties of a name asked from the sender's input.
+    const SENDER: Parties = Parties {
+        caller: false,
+        dns: false,
+        sender: true,
+    };
 
     /// An MX record.
     fn mx(preference: u16, exchange: &str) -> Record {
@@ -230,13 +229,12 @@ mod tests {
         ];
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
         for (index, (record_type, asked, answer)) in answers.iter().enumerate() {
-            let position = [2, 1, index as u64 + 1];
             let lookup = Lookup::Answer(answer);
+            let question = (*record_type, asked.as_bytes(), SENDER);
             record_lookup(
                 &mut recorder,
-                &position,
-                *record_type,
-                &name(asked),
+                (&[2, 1], index as u64 + 1),
+                question,
                 &lookup,
                 true,
             );
@@ -254,15 +252,8 @@ mod tests {
         }
         let mut limited = Recorder::new(Level::Full, None, 1 << 20);
         let lookup = Lookup::Limited(Limit::AnswerSize);
-        let big = name("big.void.test");
-        record_lookup(
-            &mut limited,
-            &[2, 1, 2],
-            QuestionType::Txt,
-            &big,
-            &lookup,
-            true,
-        );
+        let big = (QuestionType::Txt, b"big.void.test".as_slice(), SENDER);
+        record_lookup(&mut limited, (&[2, 1], 2), big, &lookup, true);
         let text = String::from_utf8(finished(limited)).unwrap();
         let expected = concat!(
             r#""code":"dns.txt","outcome":"tempfail","params":{"name":"#,

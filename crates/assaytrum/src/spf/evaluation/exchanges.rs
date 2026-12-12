@@ -18,7 +18,7 @@ use crate::spf::macros;
 use crate::spf::{SpfOutcome, SpfReason};
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
-use crate::{Data, Limit, Parties, Position, Value};
+use crate::{Limit, Parties, Position, Value};
 use std::net::IpAddr;
 
 /// The most MX records an `mx` term reads (RFC 7208 §4.6.4).
@@ -185,7 +185,6 @@ impl Evaluation {
     ) {
         let (ip4, ip6) = lengths;
         let position = pending.position;
-        let child = [position.as_slice(), &[TERM_LOOKUP]].concat();
         let mut count = 0;
         let mut names = Vec::new();
         for record in records {
@@ -204,18 +203,16 @@ impl Evaluation {
             }
         }
         let over = count > MX_LIMIT;
-        record_lookup(
-            recorder,
-            &child,
+        let asked = (
             QuestionType::Mx,
-            &pending.asked,
-            lookup,
-            over,
+            pending.asked.bytes.as_slice(),
+            pending.asked.from,
         );
-        let term = Position {
-            path: position.clone(),
-        };
+        record_lookup(recorder, (&position, TERM_LOOKUP), asked, lookup, over);
         if over {
+            let term = Position {
+                path: position.clone(),
+            };
             if recorder.records() {
                 let count = Value::Count(crate::trace::wide(count));
                 let params = [("term", Value::Position(term.clone())), ("count", count)];
@@ -257,9 +254,12 @@ impl Evaluation {
         recorder: &mut Recorder,
     ) {
         let position = pending.position;
-        let child = [position.as_slice(), &[TERM_LOOKUP]].concat();
-        let record_type = QuestionType::Ptr;
-        record_lookup(recorder, &child, record_type, &pending.asked, lookup, false);
+        let asked = (
+            QuestionType::Ptr,
+            pending.asked.bytes.as_slice(),
+            pending.asked.from,
+        );
+        record_lookup(recorder, (&position, TERM_LOOKUP), asked, lookup, false);
         let names = ptr_names(records);
         if names.is_empty() {
             self.record_host_term(&terms, pending.directive, &position, "no_match", recorder);
@@ -408,11 +408,7 @@ fn record_exchanges(exchanges: &Exchanges, deciding: Option<usize>, recorder: &m
             continue;
         };
         let j = exchange.index + 1;
-        let child = [position, &[EXCHANGE_BASE + j]].concat();
-        let asked = Data {
-            bytes: exchange.name.as_bytes().to_vec(),
-            from: FROM_DNS,
-        };
+        let child = (position, EXCHANGE_BASE + j);
         let lookup = stored.lookup();
         let decided = deciding == Some(place);
         // A refused question has no lookup step (SAF-002). `decide` stops at
@@ -422,17 +418,11 @@ fn record_exchanges(exchanges: &Exchanges, deciding: Option<usize>, recorder: &m
             let term = Position {
                 path: position.to_vec(),
             };
-            record_check_limit(recorder, &child, Some(&term));
+            record_check_limit(recorder, child, Some(&term));
             return;
         }
-        record_lookup(
-            recorder,
-            &child,
-            exchanges.record_type,
-            &asked,
-            &lookup,
-            decided,
-        );
+        let asked = (exchanges.record_type, exchange.name.as_bytes(), FROM_DNS);
+        record_lookup(recorder, child, asked, &lookup, decided);
         if decided {
             return;
         }
