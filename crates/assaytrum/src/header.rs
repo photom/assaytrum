@@ -7,6 +7,7 @@
 use crate::{AuthenticationResults, Check, CheckOptions, Signing, SigningOptions, SigningOutcome};
 
 pub(crate) mod section;
+pub(crate) mod steps;
 
 /// The form of the header field values that [`Check::header_field`] and
 /// [`Signing::header_field`] take, and that assaytrum generates (STR-008,
