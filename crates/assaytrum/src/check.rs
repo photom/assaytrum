@@ -7,9 +7,10 @@ use requests::Requests;
 // The doc comments link to items of other modules, and the items that come later use them.
 #[cfg(doc)]
 use crate::{Signing, SigningWaiting, SuffixAnswer};
-#[cfg(doc)]
+use inputs::Inputs;
 use std::net::IpAddr;
 
+mod inputs;
 mod options;
 mod requests;
 #[cfg(doc)]
@@ -20,6 +21,9 @@ pub use options::{
 };
 #[cfg(doc)]
 pub use results::CheckResults;
+
+/// The null reverse-path (RFC 5321 §4.1.1.2).
+const NULL_PATH: &[u8] = b"<>";
 
 /// The most octets of [`CheckOptions::message_id`] (VAL-214).
 const MESSAGE_ID_SIZE: usize = 256;
@@ -60,7 +64,22 @@ const MESSAGE_ID_SIZE: usize = 256;
 #[derive(Debug)]
 pub struct Check {
     options: CheckOptions,
+    state: State,
+    inputs: Inputs,
     requests: Requests,
+}
+
+/// Where a check stands in the order of its input
+/// ([Lifecycle](https://github.com/photom/assaytrum/blob/main/docs/reference/design/lifecycle.md#check)).
+/// The states of the message input come with their methods.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
+    /// The check waits for the envelope.
+    Created,
+    /// The check has the envelope and waits for the header section.
+    Envelope,
+    /// The input is complete.
+    Ended,
 }
 
 impl Check {
@@ -121,8 +140,12 @@ impl Check {
         {
             return Err(CheckOptionsError::ReceivingHostInvalid);
         }
-        let requests = Requests::new();
-        Ok(Check { options, requests })
+        Ok(Check {
+            options,
+            state: State::Created,
+            inputs: Inputs::new(),
+            requests: Requests::new(),
+        })
     }
 
     /// Takes the SMTP envelope.
@@ -143,7 +166,7 @@ impl Check {
     /// | VAL-101 | The call | The check is in Created | [`check.out_of_order`](CheckError::OutOfOrder) | CHK-004 | API-101 |
     /// | VAL-102 | `client_ip` | `Some` when the kinds hold `SpfHelo` or `SpfMailFrom` | [`check.envelope_incomplete`](CheckError::EnvelopeIncomplete) | GEN-002, RFC 7208 §4.1 | API-102 |
     /// | VAL-103 | `helo` | `Some` when the kinds hold `SpfHelo`, or hold `SpfMailFrom` and `mail_from` is `<>` | [`check.envelope_incomplete`](CheckError::EnvelopeIncomplete) | ADS-023, RFC 7208 §2.4 | API-103 |
-    /// | VAL-104 | `mail_from` | `Some` when the kinds hold `SpfMailFrom` or `Dkim2` | [`check.envelope_incomplete`](CheckError::EnvelopeIncomplete) | GEN-002, draft-09 §14.4 | API-104 |
+    /// | VAL-104 | `mail_from` | `Some` when the kinds hold `SpfMailFrom` or `Dkim2` | [`check.envelope_incomplete`](CheckError::EnvelopeIncomplete) | GEN-002, RFC 7208 §2.4, draft-09 §14.4 | API-104 |
     /// | VAL-105 | `rcpt_to` | At least one path when the kinds hold `Dkim2` | [`check.envelope_incomplete`](CheckError::EnvelopeIncomplete) | GEN-002, draft-09 §14.4 | API-105 |
     /// | VAL-106 | `rcpt_to` | At most `rcpt_to_count` paths ([Limits](https://github.com/photom/assaytrum/blob/main/docs/reference/design/limits.md#limits-of-a-check-or-a-signing)) | [`check.rcpt_to_limit`](CheckError::RcptToLimit) | SAF-004 | API-106 |
     ///
@@ -152,9 +175,43 @@ impl Check {
     /// trace records the parse error.
     ///
     /// Requirements: CHK-001, GEN-002.
-    #[cfg(doc)]
     pub fn envelope(&mut self, envelope: Envelope) -> Result<(), CheckError> {
-        unimplemented!()
+        if self.state != State::Created {
+            return Err(CheckError::OutOfOrder);
+        }
+        let kinds = &self.options.kinds;
+        let helo = kinds.contains(&Kind::SpfHelo);
+        let mail_from = kinds.contains(&Kind::SpfMailFrom);
+        if (helo || mail_from) && envelope.client_ip.is_none() {
+            let field = EnvelopeField::ClientIp;
+            return Err(CheckError::EnvelopeIncomplete { field });
+        }
+        let null = envelope.mail_from.as_deref() == Some(NULL_PATH);
+        if envelope.helo.is_none() && (helo || (mail_from && null)) {
+            let field = EnvelopeField::Helo;
+            return Err(CheckError::EnvelopeIncomplete { field });
+        }
+        if mail_from && envelope.mail_from.is_none() {
+            let field = EnvelopeField::MailFrom;
+            return Err(CheckError::EnvelopeIncomplete { field });
+        }
+        let limit = self.options.limits.rcpt_to_count;
+        if let Ok(limit) = usize::try_from(limit)
+            && envelope.rcpt_to.len() > limit
+        {
+            return Err(CheckError::RcptToLimit);
+        }
+        self.inputs.set_envelope(envelope)?;
+        self.state = State::Envelope;
+        let mut spf_only = true;
+        for kind in &self.options.kinds {
+            spf_only &= matches!(kind, Kind::SpfHelo | Kind::SpfMailFrom);
+        }
+        // SPF reads only the envelope (CHK-001, DNS-005).
+        if spf_only {
+            self.state = State::Ended;
+        }
+        Ok(())
     }
 
     /// Takes one header field as a milter receives it: a name and a value.
@@ -428,7 +485,6 @@ impl Check {
 /// The verifying caller starts from `Envelope::default()`, in which every
 /// field is empty, and sets the fields its kinds need. [`Check::envelope`]
 /// checks it (VAL-101 to VAL-106).
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct Envelope {
@@ -640,8 +696,8 @@ pub enum EnvelopeField {
 #[cfg(test)]
 mod tests {
     use super::{
-        Check, CheckError, CheckOptions, CheckOptionsError, DkimSource, DmarcSource, Kind, Request,
-        SpfSource,
+        Check, CheckError, CheckOptions, CheckOptionsError, DkimSource, DmarcSource, Envelope,
+        EnvelopeField, Kind, Request, SpfSource, State,
     };
     use crate::dns::codes::Lookup;
     use crate::{
@@ -905,5 +961,91 @@ mod tests {
         assert_eq!(check.answer(within.id, txt(&[&full, &full, &rest])), Ok(()));
         let kept = check.requests.lookup(within.id);
         assert!(matches!(kept, Some(Lookup::Answer(_))));
+    }
+
+    /// An envelope from the client 192.0.2.1 with `mail_from`, the HELO name
+    /// `mail.void.test` and no RCPT TO path.
+    fn envelope(mail_from: &str) -> Envelope {
+        Envelope {
+            client_ip: Some("192.0.2.1".parse().unwrap()),
+            helo: Some(b"mail.void.test".to_vec()),
+            mail_from: Some(mail_from.as_bytes().to_vec()),
+            rcpt_to: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn api_101_a_second_envelope_is_out_of_order() {
+        let mut check = Check::new(options(vec![Kind::Dkim])).unwrap();
+        assert_eq!(check.envelope(envelope("<a@void.test>")), Ok(()));
+        let error = check.envelope(envelope("<b@void.test>")).unwrap_err();
+        assert_eq!(error, CheckError::OutOfOrder);
+        assert_eq!(error.code(), "check.out_of_order");
+        assert_eq!(check.state, State::Envelope);
+        let kept = check.inputs.envelope().unwrap();
+        assert_eq!(kept.mail_from.as_deref(), Some(&b"<a@void.test>"[..]));
+    }
+
+    #[test]
+    fn api_102_spf_needs_the_client_address() {
+        let mut check = Check::new(options(vec![Kind::SpfMailFrom])).unwrap();
+        let mut missing = envelope("<a@void.test>");
+        missing.client_ip = None;
+        let error = check.envelope(missing).unwrap_err();
+        let field = EnvelopeField::ClientIp;
+        assert_eq!(error, CheckError::EnvelopeIncomplete { field });
+        assert_eq!(error.code(), "check.envelope_incomplete");
+        assert!(error.to_string().contains("client_ip"));
+        assert_eq!(check.state, State::Created);
+        assert!(check.inputs.envelope().is_none());
+        // A check whose kinds are all SPF needs no more input (CHK-001).
+        assert_eq!(check.envelope(envelope("<a@void.test>")), Ok(()));
+        assert_eq!(check.state, State::Ended);
+    }
+
+    #[test]
+    fn api_103_a_null_mail_from_needs_the_helo_name() {
+        let mut check = Check::new(options(vec![Kind::SpfMailFrom])).unwrap();
+        let mut missing = envelope("<>");
+        missing.helo = None;
+        let error = check.envelope(missing).unwrap_err();
+        let field = EnvelopeField::Helo;
+        assert_eq!(error, CheckError::EnvelopeIncomplete { field });
+        // The HELO identity needs the name whatever MAIL FROM holds.
+        let mut helo = Check::new(options(vec![Kind::SpfHelo])).unwrap();
+        let mut no_name = envelope("<a@void.test>");
+        no_name.helo = None;
+        assert_eq!(helo.envelope(no_name).unwrap_err(), error);
+    }
+
+    /// The SPF part of API-104. The DKIM2 part comes with DKIM2.
+    #[test]
+    fn api_104_spf_mail_from_needs_mail_from() {
+        let mut check = Check::new(options(vec![Kind::SpfMailFrom])).unwrap();
+        let mut missing = envelope("<a@void.test>");
+        missing.mail_from = None;
+        missing.rcpt_to = vec![b"<b@void.test>".to_vec()];
+        let error = check.envelope(missing).unwrap_err();
+        let field = EnvelopeField::MailFrom;
+        assert_eq!(error, CheckError::EnvelopeIncomplete { field });
+    }
+
+    #[test]
+    fn api_106_rcpt_to_holds_at_most_rcpt_to_count_paths() {
+        let mut dkim = options(vec![Kind::Dkim]);
+        dkim.limits.rcpt_to_count = 2;
+        let mut check = Check::new(dkim).unwrap();
+        let path = b"<b@void.test>".to_vec();
+        let mut three = envelope("<a@void.test>");
+        three.rcpt_to = vec![path.clone(), path.clone(), path.clone()];
+        let error = check.envelope(three).unwrap_err();
+        assert_eq!(error, CheckError::RcptToLimit);
+        assert_eq!(error.code(), "check.rcpt_to_limit");
+        let mut two = envelope("<a@void.test>");
+        two.rcpt_to = vec![path.clone(), path];
+        assert_eq!(check.envelope(two), Ok(()));
+        // A check whose kinds need no part of the envelope takes the default.
+        let mut empty = Check::new(options(vec![Kind::Dkim])).unwrap();
+        assert_eq!(empty.envelope(Envelope::default()), Ok(()));
     }
 }
