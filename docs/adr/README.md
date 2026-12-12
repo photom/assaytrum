@@ -82,6 +82,8 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0076](0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md) | DMARC asks whether the author domain exists when `np` can change the policy, and needs the answer only when the result rests on it | Accepted |
 | [0077](0077-the-caller-answers-public-suffix-questions-in-rfc-7489-mode-and-relaxed-alignment-asks-only-about-identifiers-that-can-align.md) | The caller answers public suffix questions in RFC 7489 mode, and relaxed alignment asks only about identifiers that can align | Accepted |
 | [0078](0078-the-allocation-tests-count-with-a-test-support-crate-that-holds-the-workspaces-only-unsafe-code.md) | The allocation tests count with a test-support crate that holds the workspace's only unsafe code | Accepted |
+| [0079](0079-a-tag-name-with-an-uppercase-letter-makes-a-dkim2-header-field-a-syntax-error.md) | A tag name with an uppercase letter makes a DKIM2 header field a syntax error | Accepted |
+| [0080](0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md) | A DKIM2 draft string names a field only by the number the field holds | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

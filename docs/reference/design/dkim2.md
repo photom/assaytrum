@@ -6,6 +6,7 @@ The steps of DKIM2 verification and signing (draft-09, behind `unstable-dkim2`):
 
 - [Verification](#verification)
 - [Steps](#steps)
+- [Message-Instance fields](#message-instance-fields)
 - [Recipe rebuilds](#recipe-rebuilds)
 - [Output states](#output-states)
 - [Signing](#signing)
@@ -41,13 +42,32 @@ The key questions go out when the header section ends, and the body hashes and r
 
 | Step | Rule | Outcome when it fails | Requirements |
 |---|---|---|---|
-| Fields valid | Each Message-Instance and DKIM2-Signature field parses as a tag list with ASCII values and holds its required tags. No `m=` or `i=` is missing or repeated, no Message-Instance has an `m=` above every signature's, and no hash algorithm or selector repeats. Recipes are valid JSON within the recipe limits and in order, and none is null. `i=1` has no `exploded` flag. The counts stay within `message_instance_count` and `dkim2_signature_count` | PERMERROR, with the string of draft-09 §14.2 | DK2-003, DK2-007, HDR-006, draft-09 §14.2 |
+| Fields valid | Each Message-Instance and DKIM2-Signature field parses as a tag list with ASCII values and lowercase tag names, and holds its required tags. No `m=` or `i=` is missing or repeated, no Message-Instance has an `m=` above every signature's, and no hash algorithm or selector repeats. Recipes are valid JSON within the recipe limits and in order, and none is null. `i=1` has no `exploded` flag. The counts stay within `message_instance_count` and `dkim2_signature_count` | PERMERROR, with the string of draft-09 §14.2 | DK2-003, DK2-007, HDR-006, draft-09 §14.2 |
 | Timestamps | Each `t=` lies from 14 days before to 1 day after the verification time | FAIL, unless time checks are off | TIM-002, draft-09 §14.3 |
 | Chain of custody | The decoded `mf=` and `rt=` of the highest signature match MAIL FROM and RCPT TO. Domains compare in lookup form without regard to case, and local parts as written | FAIL | ADS-024, draft-09 §14.4 |
 | Keys | Each selector's key record follows dns-03 §4 | The text of REC-053: TEMPERROR or PERMERROR | DK2-011, REC-053 |
 | Signatures | Each signature verifies over the signing input. Groups combine by `sig-all` and `sig-any`. An algorithm assaytrum doesn't implement, or a key it treats as too short, gives a PERMERROR intermediate result | FAIL or PERMERROR | DK2-009, DK2-010, HCN-007, draft-09 §14.6 |
 | Hashes | The body and header hashes of each Message-Instance match the message, or the earlier version its recipes rebuild. Hash sets combine by `hash-all` and `hash-any` | FAIL | DK2-006, DK2-010, HCN-005, draft-09 §14.7 |
 | Authentic From | Each From field present since the first signature matches a signing domain by the relaxed domain match, in both directions, with domains in lookup form. A From field with more than one address, a domain literal, a field that doesn't parse or a domain with no lookup form never matches. A subdomain match fetches the Domain Policy Record, and its `strict` flag cancels the match | FAIL, or PERMERROR for a malformed policy record | DK2-012, REC-054, ADS-003, draft-09 §14.8 |
+
+## Message-Instance fields
+
+The checks of one Message-Instance field run in this order, and the first that fails gives its string. The string names the field by its `m=` digits whenever the tag list parses and `m=` holds digits, even when another tag fails. Otherwise the result carries no string ([ADR 0080](../../adr/0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md)). Tags that the draft doesn't define are ignored (draft-09 §8).
+
+| Check | Fault | String after `PERMERROR: Message-Instance m=<x>` | Requirements |
+|---|---|---|---|
+| Tag list | The list breaks draft-09 §8, or a value holds an octet outside ASCII | None, because no `m=` digits can be read | HDR-006 |
+| Tag names | A name holds an uppercase letter | `syntax error` | HDR-006, [ADR 0079](../../adr/0079-a-tag-name-with-an-uppercase-letter-makes-a-dkim2-header-field-a-syntax-error.md) |
+| Values, in the order of the field | `m=` isn't `1*DIGIT` | None, because `m=` holds no digits | HDR-013, draft-09 §9.1 |
+| Values, in the order of the field | `h=` breaks hash-any, or a hash breaks the base64 rules | `syntax error` | HDR-007, ADR 0066 |
+| Values, in the order of the field | `h=` names an algorithm twice | `has a duplicate hash algorithm` | HDR-007, draft-09 §9.3 |
+| Values, in the order of the field | `r=` breaks the base64 rules | `syntax error` | HDR-008, ADR 0066 |
+| Values, in the order of the field | `r=` decodes to text that breaks RFC 8259, or to JSON that isn't an object | `contains invalid JSON` | HDR-008, draft-09 §9.2 |
+| Values, in the order of the field | `r=` decodes to more than `recipe_size` octets, or nests deeper than `recipe_depth` | `JSON is unacceptably complex` | SAF-002, draft-09 §14.2 |
+| Required tags | `m=` is missing, which is checked before `h=` | None, because there is no `m=` | draft-09 §9 |
+| Required tags | `h=` is missing | `tag=h missing` | draft-09 §9 |
+
+The checks across fields, such as a missing or repeated `m=`, and the checks of the recipe steps are in [Steps](#steps).
 
 ## Recipe rebuilds
 

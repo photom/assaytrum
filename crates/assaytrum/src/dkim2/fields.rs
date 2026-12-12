@@ -1,0 +1,56 @@
+//! The Message-Instance and DKIM2-Signature fields (draft-09 §9, §10): their tag lists, the
+//! tags each one defines, and what makes one field invalid, with the string that draft-09
+//! §14.2 gives for it.
+
+#![cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the DKIM2 evaluation comes later")
+)]
+
+pub(crate) mod instance;
+
+use core::ops::Range;
+
+use crate::tags::TagList;
+use crate::tags::number::{Digits, Number, decimal};
+
+/// A decimal value with the range of its digits in the field (HDR-013).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Decimal {
+    /// The digits, as a range of the field.
+    pub(crate) written: Range<usize>,
+    /// The value.
+    pub(crate) value: Number,
+}
+
+/// The first tag name of `list` that holds an ASCII uppercase letter, as its range in `field`.
+/// draft-09 §9 and §10 require lowercase names (ADR 0079).
+fn uppercase_name(field: &[u8], list: &TagList) -> Option<Range<usize>> {
+    for tag in list.tags() {
+        let Some(name) = field.get(tag.name.clone()) else {
+            continue;
+        };
+        for octet in name {
+            if octet.is_ascii_uppercase() {
+                return Some(tag.name.clone());
+            }
+        }
+    }
+    None
+}
+
+/// The digits of the tag `name` in `list`, as their range in `field`, when its value is
+/// `1*DIGIT`: the number that a string of draft-09 §14.2 names the field by (ADR 0080).
+fn number(field: &[u8], list: &TagList, name: &[u8]) -> Option<Range<usize>> {
+    for tag in list.tags() {
+        if field.get(tag.name.clone()) != Some(name) {
+            continue;
+        }
+        let value = field.get(tag.value.clone())?;
+        return match decimal(value, Digits::Dkim2) {
+            Ok(_) => Some(tag.value.clone()),
+            Err(_) => None,
+        };
+    }
+    None
+}
