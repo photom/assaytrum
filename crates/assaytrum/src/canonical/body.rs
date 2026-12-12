@@ -4,11 +4,6 @@
 //! trace asks for places, it also holds up to the limit of them for each kind of change
 //! (TRC-005).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the checks and signings come later")
-)]
-
 /// CR, LF, SP and HTAB (RFC 5234 Appendix B.1).
 const CR: u8 = b'\r';
 const LF: u8 = b'\n';
