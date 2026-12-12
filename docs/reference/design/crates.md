@@ -19,6 +19,7 @@ flowchart LR
     conformance["assaytrum-conformance"] -->|"tests only"| core
     conformance -->|"tests only"| tables
     tables["assaytrum-tables"] -->|"writes the IDNA tables into"| core
+    core -->|"tests only"| alloc["assaytrum-test-alloc"]
     demo["demo/"] -->|"WebAssembly"| wasm
 ```
 
@@ -28,6 +29,7 @@ flowchart LR
 | `assaytrum-wasm` | `wasm-bindgen` bindings, a DNS-over-HTTPS resolver, the Public Suffix List parser of the demo, and its own loop over the requests of a check or a signing ([ADR 0048](../../adr/0048-the-resolver-the-suffix-source-and-the-signer-return-futures-that-are-send.md)) | `assaytrum` | Not at first | WSM-002, DEM-009 |
 | `assaytrum-conformance` | Tests that run published conformance data, with the data and its license files | `assaytrum`, and `assaytrum-tables` for the comparison with the IANA registry (DOM-032) | Never | TST-002 |
 | `assaytrum-tables` | The generator of the IDNA tables and the Unicode data files it reads | Nothing | Never | ADS-002, STB-002 |
+| `assaytrum-test-alloc` | A per-thread counting allocator for the allocation tests of `assaytrum`, and the workspace's only unsafe code, in its one `GlobalAlloc` impl ([ADR 0078](../../adr/0078-the-allocation-tests-count-with-a-test-support-crate-that-holds-the-workspaces-only-unsafe-code.md)) | Nothing | Never | TRC-004 |
 
 Fuzz targets (SAF-003) live in `fuzz/`, outside the workspace members, as `cargo fuzz` expects.
 

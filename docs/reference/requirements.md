@@ -479,6 +479,7 @@ The assaytrum repository is a Cargo workspace ([ADR 0005](../adr/0005-the-demo-l
 | `crates/assaytrum-wasm` | `wasm-bindgen` bindings and a DNS-over-HTTPS resolver for the browser | not at first |
 | `crates/assaytrum-conformance` | Tests that run published conformance data, with the data and its license files (TST-002) | never |
 | `crates/assaytrum-tables` | The generator of the IDNA tables and the Unicode data files it reads ([ADR 0045](../adr/0045-the-assaytrum-package-is-licensed-mit-and-unicode-3-0-and-its-source-data-stays-outside-it.md)) | never |
+| `crates/assaytrum-test-alloc` | A per-thread counting allocator for the allocation tests ([ADR 0078](../adr/0078-the-allocation-tests-count-with-a-test-support-crate-that-holds-the-workspaces-only-unsafe-code.md)) | never |
 | `demo/` | The static demo site | GitHub Pages |
 | `target/doc`, built by CI | The API reference: the rustdoc of the workspace crates ([ADR 0052](../adr/0052-the-api-reference-is-rustdoc-published-on-github-pages.md)) | GitHub Pages, under `/api/` |
 

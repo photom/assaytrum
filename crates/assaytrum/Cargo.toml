@@ -54,6 +54,10 @@ zeroize = { version = "1.9.2", default-features = false }
 ml-dsa = { version = "0.1.2", default-features = false, features = ["rand_core", "zeroize"], optional = true }
 
 [dev-dependencies]
+# A per-thread counting allocator for the allocation tests, STEP-003 among
+# them. A path-only crate that isn't published, so the published assaytrum
+# doesn't depend on it.
+assaytrum-test-alloc = { path = "../assaytrum-test-alloc" }
 # Arithmetic for an RSA key that rsa doesn't make, in the tests of SIGN-036. rsa
 # already builds this crate.
 crypto-bigint = { version = "0.7.11", default-features = false, features = ["alloc"] }

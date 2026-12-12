@@ -1,0 +1,66 @@
+[package]
+name = "assaytrum-test-alloc"
+description = "A per-thread counting allocator for the allocation tests of assaytrum (STEP-003)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+# A path-only dev-dependency of assaytrum's tests, never published.
+publish = false
+
+# The workspace forbids unsafe code, which no item could then allow. This
+# crate denies it instead, so the one GlobalAlloc impl can expect it, and no
+# other unsafe code can come in. The Clippy lints are the workspace's.
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+# The Clippy lints are denied, so cargo clippy fails on any of them without
+# -D warnings. Clippy lints don't run in cargo build or cargo test (ADR 0064).
+all = { level = "deny", priority = -1 }
+# No message, DNS answer, or record may make assaytrum panic. clippy.toml
+# allows these in tests.
+expect_used = "deny"
+indexing_slicing = "deny"
+panic = "deny"
+string_slice = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+unwrap_used = "deny"
+# Allocations that the code doesn't need (ADR 0064). needless_collect and
+# redundant_clone are in the nursery group, the other two in the pedantic
+# group, so none of them comes with all.
+implicit_clone = "deny"
+needless_collect = "deny"
+needless_pass_by_value = "deny"
+redundant_clone = "deny"
+# An absent value with more than one meaning is an enum (ADR 0064).
+option_option = "deny"
+# An exception is #[expect(lint, reason = "...")] (ADR 0064).
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+# A use declaration names each item it brings in, so the imports of a module
+# list its dependencies. Both lints are in the pedantic group. clippy.toml
+# extends wildcard_imports to use super::* in test modules.
+enum_glob_use = "deny"
+wildcard_imports = "deny"
+# clippy.toml sets the limits of these two (ADR 0064). excessive_nesting
+# comes with all, and too_many_lines is in the pedantic group.
+too_many_lines = "deny"
+# Names have more than one character, so a reader doesn't have to guess what a
+# one-letter name holds. clippy's default list still allows i, j, x, y, z, w
+# and n. The lint is in the restriction group, and clippy.toml sets the
+# threshold.
+min_ident_chars = "deny"
+# These lints suggest a method that takes a closure, such as map, filter,
+# find, retain, or entry().or_insert_with(). assaytrum writes the match or
+# the loop instead (ADR 0064).
+manual_filter = "allow"
+manual_filter_map = "allow"
+manual_find = "allow"
+manual_find_map = "allow"
+manual_map = "allow"
+manual_retain = "allow"
+map_entry = "allow"
