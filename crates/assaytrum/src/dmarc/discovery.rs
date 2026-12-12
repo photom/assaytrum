@@ -35,8 +35,9 @@ pub(crate) struct TreeWalk {
     next: usize,
     /// The DMARC records found above the author domain, in walk order.
     found: Vec<Found>,
-    /// The position of the `dmarc.discovery` step.
-    position: Vec<u64>,
+    /// The position of the `dmarc.discovery` step, fixed for the evaluation, so a check that
+    /// doesn't record builds nothing for it (TRC-004).
+    position: &'static [u64],
     /// Each name asked so far, with its answer and outcome, which the walk
     /// records when it ends, once it knows which record applies.
     queries: Vec<Asked>,
@@ -129,7 +130,7 @@ impl TreeWalk {
     /// Starts policy discovery for `author`, the author domain in lookup form,
     /// whose final dot, if any, the walk leaves out (RFC 9989 §4.10.1).
     /// Its steps go below `position`, the place of `dmarc.discovery`.
-    pub(crate) fn start(author: &str, position: Vec<u64>) -> TreeWalk {
+    pub(crate) fn start(author: &str, position: &'static [u64]) -> TreeWalk {
         let author = match author.strip_suffix('.') {
             Some(relative) => relative,
             None => author,
@@ -231,7 +232,7 @@ impl TreeWalk {
 impl TreeWalk {
     /// The position `tail` below the `dmarc.discovery` step.
     fn at(&self, tail: &[u64]) -> Vec<u64> {
-        [self.position.as_slice(), tail].concat()
+        [self.position, tail].concat()
     }
 
     /// Records the steps of each name asked, now that the walk knows which
@@ -256,7 +257,7 @@ impl TreeWalk {
                 &RFC_9989_CITES,
             );
         }
-        record_discovery(recorder, &self.position, ended, RFC_9989_CITES.discovery);
+        record_discovery(recorder, self.position, ended, RFC_9989_CITES.discovery);
     }
 }
 
@@ -598,7 +599,7 @@ mod tests {
         failure: Option<&Answer>,
     ) -> (Vec<String>, Discovered, Events) {
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
-        let mut walk = TreeWalk::start(author, DISCOVERY.to_vec());
+        let mut walk = TreeWalk::start(author, &DISCOVERY);
         let mut asked = Vec::new();
         let ended = loop {
             let name = walk.question().unwrap();

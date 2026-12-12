@@ -15,6 +15,7 @@ use crate::idna::unicode::UNICODE_VERSION;
 use crate::trace::recorder::Recorder;
 use crate::trace::wide;
 use crate::{Data, HeaderLimit, Value};
+use core::ops::Range;
 use std::collections::HashSet;
 
 /// The first `dmarc.mailbox` under `dmarc.author`, one for each mailbox in the order of the From
@@ -61,31 +62,33 @@ pub(crate) enum Missing {
     DomainLiteral,
 }
 
-/// The domain of one mailbox.
+/// The domain of one mailbox. The ranges point into the value of its From field, so the
+/// trace reads the written text there and a check that doesn't record copies nothing
+/// (TRC-004).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Read {
     /// A domain with a lookup form.
     Lookup {
-        /// The domain, with its lookup form.
-        domain: Domain,
+        /// The domain as written.
+        written: Range<usize>,
         /// The lookup form, in ASCII with A-labels (ADS-002).
         lookup: String,
     },
     /// A domain literal, as written.
-    Literal(Vec<u8>),
-    /// A domain with no lookup form, and the rule it broke.
-    Invalid(Domain, NoLookupForm),
+    Literal(Range<usize>),
+    /// A domain with no lookup form, as written, and the rule it broke.
+    Invalid(Range<usize>, NoLookupForm),
 }
 
-/// One mailbox of a From field that parses.
+/// One mailbox of a From field that parses, with ranges into the field's value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Seen {
     /// The From field that holds it, from 1 in the order of the header section.
     field: usize,
     /// The display name, raw, if the mailbox has one (ADS-011).
-    display_name: Option<Vec<u8>>,
+    display_name: Option<Range<usize>>,
     /// The local part as written.
-    local_part: Vec<u8>,
+    local_part: Range<usize>,
     /// Its domain.
     read: Read,
     /// The domain holds a non-ASCII label.
@@ -94,7 +97,9 @@ struct Seen {
 
 /// The From fields as DMARC reads them, and what they give.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Author {
+pub(crate) struct Author<'a> {
+    /// The From field values read, which the ranges of the mailboxes point into.
+    values: &'a [&'a [u8]],
     /// The From fields read.
     from_fields: usize,
     /// The From fields that don't parse, from 1.
@@ -107,14 +112,14 @@ pub(crate) struct Author {
     found: Found,
 }
 
-impl Author {
+impl<'a> Author<'a> {
     /// Reads `values`, the From field values that the splitter gave in header order, with
     /// `header_limit`, the header limit that stopped the splitter, if one did.
     pub(crate) fn read(
-        values: &[&[u8]],
+        values: &'a [&'a [u8]],
         header_limit: Option<HeaderLimit>,
         limits: &ListLimits,
-    ) -> Author {
+    ) -> Author<'a> {
         let mut unparsable = Vec::new();
         let mut mailboxes = Vec::new();
         for (index, value) in values.iter().enumerate() {
@@ -142,11 +147,8 @@ impl Author {
         };
         let found = if threats.any() {
             Found::Threat(threats)
-        } else if let Some(Read::Lookup { domain, lookup }) = first_read(&mailboxes, &distinct) {
-            Found::One {
-                domain: domain.clone(),
-                lookup: lookup.clone(),
-            }
+        } else if let Some(found) = first_domain(values, &mailboxes, &distinct) {
+            found
         } else if values.is_empty() {
             Found::NotApplied(Missing::NoFrom)
         } else if mailboxes.is_empty() {
@@ -155,6 +157,7 @@ impl Author {
             Found::NotApplied(Missing::DomainLiteral)
         };
         Author {
+            values,
             from_fields: values.len(),
             unparsable,
             mailboxes,
@@ -169,7 +172,8 @@ impl Author {
     }
 
     /// Records `dmarc.author` at `position`, with one `dmarc.mailbox` for each mailbox at
-    /// child k. Each is on the decided path, as the evidence of the author domain.
+    /// child k, which reads its text from the From field values. Each is on the decided path,
+    /// as the evidence of the author domain.
     pub(crate) fn record(&self, recorder: &mut Recorder, position: &[u64]) {
         if !recorder.records() {
             return;
@@ -215,8 +219,12 @@ impl Author {
             true,
         ));
         for (index, seen) in self.mailboxes.iter().enumerate() {
+            // `read` took each field from these values.
+            let Some(value) = self.values.get(seen.field - 1) else {
+                continue;
+            };
             let place = [position, &[FIRST_MAILBOX + wide(index)]].concat();
-            seen.record(recorder, &place);
+            seen.record(value, recorder, &place);
         }
     }
 }
@@ -267,30 +275,47 @@ impl Missing {
 }
 
 impl Seen {
-    /// Records `dmarc.mailbox` at `position` (ADS-002, ADS-005, ADS-030).
-    fn record(&self, recorder: &mut Recorder, position: &[u64]) {
+    /// Records `dmarc.mailbox` at `position`, with the text of `value`, the value of its From
+    /// field (ADS-002, ADS-005, ADS-030).
+    /// It records nothing for a range outside `value`, which the parser never gives.
+    fn record(&self, value: &[u8], recorder: &mut Recorder, position: &[u64]) {
         let mut params = vec![("field", Value::Count(wide(self.field)))];
         if let Some(name) = &self.display_name {
-            params.push(("display_name", sender_bytes(name)));
+            let Some(name) = sender_bytes(value, name) else {
+                return;
+            };
+            params.push(("display_name", name));
         }
-        params.push(("local_part", sender_bytes(&self.local_part)));
+        let Some(local_part) = sender_bytes(value, &self.local_part) else {
+            return;
+        };
+        params.push(("local_part", local_part));
         let mut cites = vec!["RFC 5322 §3.4"];
         if self.unicode {
             cites.push("RFC 5891 §5");
         }
         let outcome = match &self.read {
-            Read::Lookup { domain, lookup } => {
-                params.push(("domain", Value::Data(domain.written.clone())));
+            Read::Lookup { written, lookup } => {
+                let Some(written) = sender_bytes(value, written) else {
+                    return;
+                };
+                params.push(("domain", written));
                 params.push(("lookup", sender_data(lookup)));
                 self.push_unicode(&mut params);
                 "lookup_form"
             }
             Read::Literal(written) => {
-                params.push(("domain", sender_bytes(written)));
+                let Some(written) = sender_bytes(value, written) else {
+                    return;
+                };
+                params.push(("domain", written));
                 "domain_literal"
             }
-            Read::Invalid(domain, broken) => {
-                params.push(("domain", Value::Data(domain.written.clone())));
+            Read::Invalid(written, broken) => {
+                let Some(written) = sender_bytes(value, written) else {
+                    return;
+                };
+                params.push(("domain", written));
                 self.push_unicode(&mut params);
                 let facts = broken.facts();
                 facts.push_params(&mut params);
@@ -333,35 +358,26 @@ fn mailboxes_of(value: &[u8], field: usize, limits: &ListLimits) -> Option<Vec<S
     let list = address_list(value, limits).ok()?;
     let mut seen = Vec::new();
     for mailbox in list.mailboxes {
-        let display_name = match mailbox.display_name {
-            Some(range) => Some(value.get(range)?.to_vec()),
-            None => None,
-        };
-        let local_part = value.get(mailbox.addr_spec.local_part.written)?.to_vec();
+        // Each range must lie in the value, or the field doesn't parse.
+        let display_name = mailbox.display_name;
+        if let Some(range) = &display_name {
+            value.get(range.clone())?;
+        }
+        let local_part = mailbox.addr_spec.local_part.written;
+        value.get(local_part.clone())?;
         let (read, unicode) = match mailbox.addr_spec.host {
-            Host::Literal(range, _) => (Read::Literal(value.get(range)?.to_vec()), false),
+            Host::Literal(range, _) => {
+                value.get(range.clone())?;
+                (Read::Literal(range), false)
+            }
             Host::Domain(name) => {
                 // The parser read the whole value as UTF-8, and a domain's labels end at ASCII.
                 let text = std::str::from_utf8(&name.value).ok()?;
-                let written = Data {
-                    bytes: value.get(name.written)?.to_vec(),
-                    from: FROM_SENDER,
-                };
+                let written = name.written;
+                value.get(written.clone())?;
                 let read = match lookup_form(text) {
-                    Ok(lookup) => Read::Lookup {
-                        domain: Domain {
-                            written,
-                            lookup: Some(lookup.clone()),
-                        },
-                        lookup,
-                    },
-                    Err(broken) => Read::Invalid(
-                        Domain {
-                            written,
-                            lookup: None,
-                        },
-                        broken,
-                    ),
+                    Ok(lookup) => Read::Lookup { written, lookup },
+                    Err(broken) => Read::Invalid(written, broken),
                 };
                 (read, !text.is_ascii())
             }
@@ -392,10 +408,24 @@ fn distinct_domains(mailboxes: &[Seen]) -> Vec<usize> {
     distinct
 }
 
-/// The domain of the mailbox that writes the first distinct domain.
-fn first_read<'a>(mailboxes: &'a [Seen], distinct: &[usize]) -> Option<&'a Read> {
+/// The author domain: the domain of the mailbox that writes the first distinct domain, as
+/// written in its From field among `values`, with its lookup form.
+fn first_domain(values: &[&[u8]], mailboxes: &[Seen], distinct: &[usize]) -> Option<Found> {
     let seen = mailboxes.get(*distinct.first()?)?;
-    Some(&seen.read)
+    let Read::Lookup { written, lookup } = &seen.read else {
+        return None;
+    };
+    let value = values.get(seen.field - 1)?;
+    let written = Data {
+        bytes: value.get(written.clone())?.to_vec(),
+        from: FROM_SENDER,
+    };
+    let domain = Domain {
+        written,
+        lookup: Some(lookup.clone()),
+    };
+    let lookup = lookup.clone();
+    Some(Found::One { domain, lookup })
 }
 
 /// The keyword `name`.
@@ -403,12 +433,14 @@ fn keyword(name: &str) -> Value {
     Value::Keyword(name.to_owned())
 }
 
-/// `bytes`, as the sender wrote them.
-fn sender_bytes(bytes: &[u8]) -> Value {
-    Value::Data(Data {
-        bytes: bytes.to_vec(),
+/// The bytes of `value` in `range`, as the sender wrote them, or `None` for a range outside
+/// `value`.
+fn sender_bytes(value: &[u8], range: &Range<usize>) -> Option<Value> {
+    let bytes = value.get(range.clone())?.to_vec();
+    Some(Value::Data(Data {
+        bytes,
         from: FROM_SENDER,
-    })
+    }))
 }
 
 #[cfg(test)]
@@ -429,24 +461,23 @@ mod tests {
     /// The position of `dmarc.author`.
     const AUTHOR: [u64; 2] = [5, 1];
 
-    /// The From field values `values` as DMARC reads them, with `header_limit`.
-    fn author(values: &[&str], header_limit: Option<HeaderLimit>) -> Author {
+    /// What the From field values `values` give, with `header_limit`.
+    fn read(values: &[&str], header_limit: Option<HeaderLimit>) -> Found {
         let mut bytes = Vec::new();
         for value in values {
             bytes.push(value.as_bytes());
         }
-        Author::read(&bytes, header_limit, &LIMITS)
-    }
-
-    /// What the From field values `values` give, with `header_limit`.
-    fn read(values: &[&str], header_limit: Option<HeaderLimit>) -> Found {
-        author(values, header_limit).found
+        Author::read(&bytes, header_limit, &LIMITS).found
     }
 
     /// The events of `dmarc.author` and its mailboxes for `values`, by position.
     fn events(values: &[&str], header_limit: Option<HeaderLimit>) -> Vec<(Vec<u64>, String)> {
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
-        author(values, header_limit).record(&mut recorder, &AUTHOR);
+        let mut bytes = Vec::new();
+        for value in values {
+            bytes.push(value.as_bytes());
+        }
+        Author::read(&bytes, header_limit, &LIMITS).record(&mut recorder, &AUTHOR);
         recorder.finish();
         let mut buffer = vec![0_u8; 1 << 16];
         let length = recorder.read(&mut buffer);

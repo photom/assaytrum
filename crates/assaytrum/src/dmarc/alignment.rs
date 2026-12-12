@@ -239,13 +239,19 @@ impl Alignment {
         self.add_identifiers();
     }
 
-    /// Takes the public suffix answer for `domain`.
-    pub(crate) fn answer_suffix(&mut self, domain: &str, lookup: &SuffixLookup<'_>) {
+    /// Takes the public suffix answer for `domain`, keeping what only the
+    /// trace reads when `recording` (TRC-004).
+    pub(crate) fn answer_suffix(
+        &mut self,
+        domain: &str,
+        lookup: &SuffixLookup<'_>,
+        recording: bool,
+    ) {
         for compared in &mut self.compared {
             if let Finding::Suffix(answered @ None) = &mut compared.finding
                 && compared.domain.eq_ignore_ascii_case(domain)
             {
-                *answered = Some(SuffixOrg::answer(&compared.domain, lookup));
+                *answered = Some(SuffixOrg::answer(&compared.domain, lookup, recording));
             }
         }
         self.add_identifiers();
@@ -573,7 +579,7 @@ mod tests {
             }
             for domain in &domains {
                 let suffix = suffix_at(domain, failing);
-                alignment.answer_suffix(domain, &SuffixLookup::Answer(&suffix));
+                alignment.answer_suffix(domain, &SuffixLookup::Answer(&suffix), true);
             }
             if !names.is_empty() {
                 txt.push(names);

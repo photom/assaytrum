@@ -579,7 +579,8 @@ mod tests {
             mailbox_count: 64,
             address_size: 1024,
         };
-        let found = Author::read(&[value.as_bytes()], None, &limits);
+        let values = [value.as_bytes()];
+        let found = Author::read(&values, None, &limits);
         match from_author(found.found(), &position()) {
             FromFields::Result(result) => Ok(*result),
             FromFields::Domain { domain, lookup } => {
@@ -781,7 +782,7 @@ mod tests {
             }
             for domain in asked {
                 let answer = suffix_answer(&domain);
-                alignment.answer_suffix(&domain, &SuffixLookup::Answer(&answer));
+                alignment.answer_suffix(&domain, &SuffixLookup::Answer(&answer), true);
             }
         }
         let recorder = Recorder::new(Level::Full, None, 1 << 20);

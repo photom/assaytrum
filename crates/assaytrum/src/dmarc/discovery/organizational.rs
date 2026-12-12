@@ -190,15 +190,16 @@ pub(crate) struct SuffixOrg {
 
 impl SuffixOrg {
     /// The organizational domain of `domain`, in lookup form, from the public
-    /// suffix answer in `lookup` (DMC-010, DMC-011).
-    pub(crate) fn answer(domain: &str, lookup: &SuffixLookup<'_>) -> SuffixOrg {
+    /// suffix answer in `lookup`, keeping the list's name when `recording`
+    /// (DMC-010, DMC-011).
+    pub(crate) fn answer(domain: &str, lookup: &SuffixLookup<'_>, recording: bool) -> SuffixOrg {
         let domain = match domain.strip_suffix('.') {
             Some(relative) => relative,
             None => domain,
         };
         SuffixOrg {
             domain: domain.to_owned(),
-            suffix: suffix_of(domain, lookup),
+            suffix: suffix_of(domain, lookup, recording),
         }
     }
 
@@ -434,7 +435,7 @@ mod tests {
     /// domain.
     fn suffix_org(domain: &str, answer: &SuffixAnswer) -> (OrgDomain, Events) {
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
-        let org = SuffixOrg::answer(domain, &SuffixLookup::Answer(answer));
+        let org = SuffixOrg::answer(domain, &SuffixLookup::Answer(answer), true);
         org.record(&mut recorder, &ORG, true);
         recorder.finish();
         let mut buffer = vec![0_u8; 1 << 16];
