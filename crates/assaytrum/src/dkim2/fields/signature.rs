@@ -1,17 +1,21 @@
-//! The DKIM2-Signature field (draft-09 §10): its tags `i=`, `m=`, `t=`, `d=`, `s=`, `n=` and
-//! `f=`, the checks of one field in the order they run, and the string of draft-09 §14.2 for
-//! the first that fails.
+//! The DKIM2-Signature field (draft-09 §10): its tags `i=`, `m=`, `t=`, `d=`, `s=`, `n=`, `f=`,
+//! `mf=`, `rt=` and `nd=`, the checks of one field in the order they run, and the string of
+//! draft-09 §14.2 for the first that fails.
 
 use core::ops::Range;
 
 use super::{Decimal, number, permerror, uppercase_name};
 use crate::address::dkim::dkim2_domain;
-use crate::address::envelope::PathError;
+use crate::address::envelope::{
+    ForwardPath, PathError, ReversePath, Rule, forward_path, reverse_path,
+};
 use crate::address::parts::DomainName;
+use crate::base64::{self, Base64Error};
 use crate::tags::flags::{FlagsError, flags};
 use crate::tags::groups::{GroupsError, SignatureValue, signatures};
 use crate::tags::number::{Digits, Number, decimal};
 use crate::tags::{Grammar, TagList, TagListError};
+use crate::{Limit, Limits};
 
 /// A DKIM2-Signature field that passed the checks of one field.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +33,24 @@ pub(crate) struct Signature {
     pub(crate) signatures: Vec<Vec<SignatureValue>>,
     /// Whether `f=` holds the `exploded` flag (draft-09 §10.10).
     pub(crate) exploded: bool,
+    /// `mf=` and `rt=`, or `nd=`.
+    pub(crate) custody: Custody,
+}
+
+/// The chain of custody tags of a field: `nd=`, or both `mf=` and `rt=` (draft-09 §10).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Custody {
+    /// `mf=` and `rt=`, the envelope with which the signer sent the message (draft-09 §10.5,
+    /// §10.6). The ranges of each path count from the start of its decoded octets.
+    Envelope {
+        /// `mf=`, the Reverse-path.
+        mail_from: ReversePath,
+        /// `rt=`, the Forward-paths.
+        recipients: Vec<ForwardPath>,
+    },
+    /// `nd=`, the signing domain of the next signature, whose range counts from the start of
+    /// the field (draft-09 §10.7).
+    Next(DomainName),
 }
 
 /// A DKIM2-Signature field that failed a check.
@@ -55,9 +77,11 @@ pub(crate) enum Fault {
         /// The offset in the field of the first octet that breaks the rule.
         at: usize,
     },
-    /// `d=` isn't an RFC 5321 Domain. The reader's offsets count from `start`, where the
-    /// value starts in the field.
+    /// `d=` or `nd=` isn't an RFC 5321 Domain. The reader's offsets count from `start`, where
+    /// the value starts in the field.
     Domain {
+        /// The tag's name.
+        tag: &'static str,
         /// Where the value starts in the field.
         start: usize,
         /// What the reader found.
@@ -82,17 +106,44 @@ pub(crate) enum Fault {
         /// What the decoder found.
         error: FlagsError,
     },
-    /// A tag that draft-09 §10 requires, `i`, `m`, `t`, `d` or `s`, is missing.
+    /// One path of `mf=` or `rt=` doesn't decode. `start` is where its base64string starts in
+    /// the field.
+    Path {
+        /// The tag's name.
+        tag: &'static str,
+        /// Where the base64string starts in the field.
+        start: usize,
+        /// What the decoder or the path reader found.
+        error: PathFault,
+    },
+    /// `rt=` holds more paths than `rt_entry_count`, or a path holds more octets than
+    /// `address_size` (SAF-002).
+    Limit(Limit),
+    /// A tag that draft-09 §10 requires is missing: `i`, `m`, `t`, `d` or `s`, or `mf` or `rt`
+    /// in a field without `nd=`.
     Missing(&'static str),
+    /// `nd=` comes with `mf=` or `rt=`, which it excludes (draft-09 §10.7). The tag named is
+    /// `mf` if the field has it, else `rt`.
+    Unexpected(&'static str),
     /// `i=` is 1, and `f=` holds the `exploded` flag (draft-09 §12.5).
     Exploded,
+}
+
+/// Why one path of `mf=` or `rt=` doesn't decode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PathFault {
+    /// The base64string breaks a rule of the base64 decoder, at an offset from its start.
+    Base64(Base64Error),
+    /// The decoded octets break a rule of RFC 5321 §4.1.2, at an offset of the decoded octets.
+    Syntax(Rule, usize),
 }
 
 /// The most octets of a nonce (draft-09 §10.3).
 const NONCE_SIZE: usize = 64;
 
 /// Reads `field`, the value of a DKIM2-Signature field after its colon, folds included.
-pub(crate) fn read(field: &[u8]) -> Result<Signature, Invalid> {
+/// `limits` gives `address_size` and `rt_entry_count`.
+pub(crate) fn read(field: &[u8], limits: &Limits) -> Result<Signature, Invalid> {
     let list = match TagList::parse(field, Grammar::Dkim2) {
         Ok(list) => list,
         Err(error) => {
@@ -109,7 +160,7 @@ pub(crate) fn read(field: &[u8]) -> Result<Signature, Invalid> {
             fault: Fault::UppercaseName(name),
         });
     }
-    match decode(field, &list) {
+    match decode(field, &list, limits) {
         Ok(signature) => Ok(signature),
         Err(fault) => Err(Invalid { number, fault }),
     }
@@ -117,14 +168,17 @@ pub(crate) fn read(field: &[u8]) -> Result<Signature, Invalid> {
 
 /// Decodes the values of the tags that this reader reads, in the order of the field, so the
 /// first value that breaks its rule decides, then checks that the required tags are there in
-/// the order `i`, `m`, `t`, `d`, `s`.
-fn decode(field: &[u8], list: &TagList) -> Result<Signature, Fault> {
+/// the order `i`, `m`, `t`, `d`, `s`, then the chain of custody tags.
+fn decode(field: &[u8], list: &TagList, limits: &Limits) -> Result<Signature, Fault> {
     let mut sequence = None;
     let mut instance = None;
     let mut timestamp = None;
     let mut domain = None;
     let mut groups = None;
     let mut exploded = false;
+    let mut mail_from = None;
+    let mut recipients = None;
+    let mut next = None;
     for tag in list.tags() {
         let (Some(name), Some(value)) = (field.get(tag.name.clone()), field.get(tag.value.clone()))
         else {
@@ -135,10 +189,13 @@ fn decode(field: &[u8], list: &TagList) -> Result<Signature, Fault> {
             b"i" => sequence = Some(read_number("i", value, start)?),
             b"m" => instance = Some(read_number("m", value, start)?),
             b"t" => timestamp = Some(read_number("t", value, start)?),
-            b"d" => domain = Some(read_domain(value, start)?),
+            b"d" => domain = Some(read_domain("d", value, start)?),
             b"s" => groups = Some(read_signatures(value, start)?),
             b"n" => check_nonce(value, start)?,
             b"f" => exploded = read_exploded(value, start)?,
+            b"mf" => mail_from = Some(read_mail_from(value, start, limits)?),
+            b"rt" => recipients = Some(read_recipients(value, start, limits)?),
+            b"nd" => next = Some(read_domain("nd", value, start)?),
             // draft-09 §8: a tag that this reader doesn't read is ignored.
             _ => {}
         }
@@ -158,6 +215,7 @@ fn decode(field: &[u8], list: &TagList) -> Result<Signature, Fault> {
     let Some(signatures) = groups else {
         return Err(Fault::Missing("s"));
     };
+    let custody = custody(mail_from, recipients, next)?;
     // draft-09 §12.5: the first DKIM2-Signature never carries the exploded flag.
     if exploded && sequence.value == Number::Finite(1) {
         return Err(Fault::Exploded);
@@ -169,7 +227,29 @@ fn decode(field: &[u8], list: &TagList) -> Result<Signature, Fault> {
         domain,
         signatures,
         exploded,
+        custody,
     })
+}
+
+/// The chain of custody of a field: `nd=`, or both `mf=` and `rt=`, and no other mix
+/// (draft-09 §10, §10.7). A missing tag names `mf` before `rt`, and so does a tag that comes
+/// with `nd=`.
+fn custody(
+    mail_from: Option<ReversePath>,
+    recipients: Option<Vec<ForwardPath>>,
+    next: Option<DomainName>,
+) -> Result<Custody, Fault> {
+    match (mail_from, recipients, next) {
+        (None, None, Some(domain)) => Ok(Custody::Next(domain)),
+        (Some(mail_from), Some(recipients), None) => Ok(Custody::Envelope {
+            mail_from,
+            recipients,
+        }),
+        (Some(_), _, Some(_)) => Err(Fault::Unexpected("mf")),
+        (None, Some(_), Some(_)) => Err(Fault::Unexpected("rt")),
+        (Some(_), None, None) => Err(Fault::Missing("rt")),
+        (None, _, None) => Err(Fault::Missing("mf")),
+    }
 }
 
 /// Reads the value of the tag `tag`, `1*DIGIT` (draft-09 §10.1, §10.2, §10.4), which starts at
@@ -187,15 +267,15 @@ fn read_number(tag: &'static str, value: &[u8], start: usize) -> Result<Decimal,
     }
 }
 
-/// Reads `d=` (draft-09 §10.8), whose value starts at `start` in the field, with its range
-/// moved to count from the start of the field.
-fn read_domain(value: &[u8], start: usize) -> Result<DomainName, Fault> {
+/// Reads `d=` or `nd=` (draft-09 §10.7, §10.8), the tag `tag`, whose value starts at `start` in
+/// the field, with its range moved to count from the start of the field.
+fn read_domain(tag: &'static str, value: &[u8], start: usize) -> Result<DomainName, Fault> {
     match dkim2_domain(value) {
         Ok(mut domain) => {
             domain.written = start + domain.written.start..start + domain.written.end;
             Ok(domain)
         }
-        Err(error) => Err(Fault::Domain { start, error }),
+        Err(error) => Err(Fault::Domain { tag, start, error }),
     }
 }
 
@@ -242,6 +322,89 @@ fn read_exploded(value: &[u8], start: usize) -> Result<bool, Fault> {
     Ok(false)
 }
 
+/// Reads `mf=`, the base64 of a Reverse-path (draft-09 §10.5), whose value starts at `start` in
+/// the field.
+fn read_mail_from(value: &[u8], start: usize, limits: &Limits) -> Result<ReversePath, Fault> {
+    let octets = decode_path("mf", value, start)?;
+    match reverse_path(&octets, size(limits.address_size)) {
+        Ok(path) => Ok(path),
+        Err(error) => Err(path_fault("mf", start, error)),
+    }
+}
+
+/// Reads `rt=`, base64strings of Forward-paths joined by `,` (draft-09 §10.6), whose value
+/// starts at `start` in the field. A path past `rt_entry_count` gives the limit before it is
+/// read.
+fn read_recipients(value: &[u8], start: usize, limits: &Limits) -> Result<Vec<ForwardPath>, Fault> {
+    let mut paths = Vec::new();
+    let mut rest = value;
+    let mut at = start;
+    loop {
+        if paths.len() == size(limits.rt_entry_count) {
+            return Err(Fault::Limit(Limit::RtEntryCount));
+        }
+        let (written, after) = split_comma(rest);
+        let octets = decode_path("rt", written, at)?;
+        match forward_path(&octets, size(limits.address_size)) {
+            Ok(path) => paths.push(path),
+            Err(error) => return Err(path_fault("rt", at, error)),
+        }
+        let Some(after) = after else {
+            return Ok(paths);
+        };
+        at += written.len() + 1;
+        rest = after;
+    }
+}
+
+/// `bytes` up to its first `,`, and what follows that comma, or all of `bytes` and `None` when
+/// it holds no comma.
+fn split_comma(bytes: &[u8]) -> (&[u8], Option<&[u8]>) {
+    for (at, octet) in bytes.iter().enumerate() {
+        if *octet != b',' {
+            continue;
+        }
+        let Some((before, after)) = bytes.split_at_checked(at) else {
+            return (bytes, None);
+        };
+        return (before, after.get(1..));
+    }
+    (bytes, None)
+}
+
+/// Decodes `written`, one base64string of the tag `tag`, which starts at `start` in the field.
+fn decode_path(tag: &'static str, written: &[u8], start: usize) -> Result<Vec<u8>, Fault> {
+    match base64::decode(written) {
+        Ok(octets) => Ok(octets),
+        Err(error) => Err(Fault::Path {
+            tag,
+            start,
+            error: PathFault::Base64(error),
+        }),
+    }
+}
+
+/// The fault of a path of the tag `tag` that doesn't read, whose base64string starts at `start`
+/// in the field. A path over `address_size` reaches the limit.
+fn path_fault(tag: &'static str, start: usize, error: PathError) -> Fault {
+    match error {
+        PathError::Syntax(rule, at) => Fault::Path {
+            tag,
+            start,
+            error: PathFault::Syntax(rule, at),
+        },
+        PathError::TooLong(_) => Fault::Limit(Limit::AddressSize),
+    }
+}
+
+/// `value` as a count of octets or paths, which a 16-bit platform may not hold whole.
+fn size(value: u32) -> usize {
+    match usize::try_from(value) {
+        Ok(size) => size,
+        Err(_) => usize::MAX,
+    }
+}
+
 /// `range`, moved by `start`.
 fn shifted(range: &Range<usize>, start: usize) -> Range<usize> {
     start + range.start..start + range.end
@@ -251,12 +414,18 @@ impl Invalid {
     /// The string of draft-09 §14.2 for the field `field`, or `None` when the field has no
     /// `i=` digits to name it by (ADR 0080).
     pub(crate) fn draft_text(&self, field: &[u8]) -> Option<String> {
-        let missing;
+        let tag_text;
         let problem = match &self.fault {
             Fault::Missing(tag) => {
-                missing = format!("tag={tag} missing");
-                missing.as_str()
+                tag_text = format!("tag={tag} missing");
+                tag_text.as_str()
             }
+            Fault::Unexpected(tag) => {
+                tag_text = format!("tag={tag} was unexpected");
+                tag_text.as_str()
+            }
+            // draft-09 §14.2 has no string for a limit (DK2-013).
+            Fault::Limit(_) => return None,
             Fault::Signatures {
                 error: GroupsError::Repeat(_),
                 ..
@@ -275,7 +444,8 @@ impl Invalid {
             | Fault::Domain { .. }
             | Fault::Signatures { .. }
             | Fault::Nonce(_)
-            | Fault::Flags { .. } => "syntax error",
+            | Fault::Flags { .. }
+            | Fault::Path { .. } => "syntax error",
         };
         permerror(field, "DKIM2-Signature i", self.number.clone(), problem)
     }
@@ -283,17 +453,60 @@ impl Invalid {
 
 #[cfg(test)]
 mod tests {
-    use super::{Fault, read};
+    use super::{Custody, Fault, Invalid, Signature, read};
+    use crate::address::envelope::{ForwardPath, ReversePath};
+    use crate::address::parts::Host;
     use crate::tags::number::Number;
+    use crate::{Limit, Limits};
 
-    /// A field with every tag that draft-09 §10 requires and that this reader reads.
-    const FIELD: &str = "i=1; m=1; t=1700000000; d=void.test; s=one:rsa-sha256:AAAA";
+    /// A field with every tag that draft-09 §10 requires: `mf=` holds the null path `<>`, and
+    /// `rt=` the path `<b@void.test>`.
+    const FIELD: &str = concat!(
+        "i=1; m=1; t=1700000000; d=void.test; s=one:rsa-sha256:AAAA; ",
+        "mf=PD4=; rt=PGJAdm9pZC50ZXN0Pg=="
+    );
+
+    /// The base64 of `<a@void.test>`.
+    const A_PATH: &str = "PGFAdm9pZC50ZXN0Pg==";
+
+    /// The base64 of `<b@void.test>`.
+    const B_PATH: &str = "PGJAdm9pZC50ZXN0Pg==";
+
+    /// The base64 of `<c@void.test>`.
+    const C_PATH: &str = "PGNAdm9pZC50ZXN0Pg==";
+
+    /// Reads `field` with the default limits.
+    fn parse(field: &[u8]) -> Result<Signature, Invalid> {
+        read(field, &Limits::default())
+    }
+
+    /// The local part and domain of `path`, a path with a mailbox at a domain, joined by `@`.
+    fn address(path: &ForwardPath) -> Vec<u8> {
+        let ForwardPath::Mailbox(mailbox) = path else {
+            panic!("a mailbox");
+        };
+        let Host::Domain(domain) = &mailbox.host else {
+            panic!("a domain");
+        };
+        [&mailbox.local_part.value[..], b"@", &domain.value[..]].concat()
+    }
+
+    /// The paths of `field`, which must hold `mf=` and `rt=`.
+    fn envelope(field: &str) -> (ReversePath, Vec<ForwardPath>) {
+        match parse(field.as_bytes()).unwrap().custody {
+            Custody::Envelope {
+                mail_from,
+                recipients,
+            } => (mail_from, recipients),
+            Custody::Next(_) => panic!("mf= and rt="),
+        }
+    }
 
     /// The string of draft-09 §14.2 for the DKIM2-Signature `field`, or `None` when the field
     /// gives none. The field must be invalid.
     fn text(field: &str) -> Option<String> {
         let bytes = field.as_bytes();
-        read(bytes).unwrap_err().draft_text(bytes)
+        parse(bytes).unwrap_err().draft_text(bytes)
     }
 
     /// The string `PERMERROR: DKIM2-Signature i=1 <problem>`.
@@ -306,7 +519,7 @@ mod tests {
     #[test]
     fn tag_009_a_value_outside_ascii() {
         let field = FIELD.replace("d=void.test", "d=例え.test");
-        let invalid = read(field.as_bytes()).unwrap_err();
+        let invalid = parse(field.as_bytes()).unwrap_err();
         assert!(matches!(invalid.fault, Fault::List(_)));
         assert_eq!(invalid.draft_text(field.as_bytes()), None);
     }
@@ -319,14 +532,15 @@ mod tests {
         assert_eq!(text(&field), permerror("has a duplicate selector"));
     }
 
-    /// HDR-006, HDR-007, ADS-008, draft-09 §2.13, §8, §10: a field with every tag this reader
-    /// reads and one the draft doesn't define, and a `d=` with one label.
+    /// HDR-006, HDR-007, ADS-008, draft-09 §2.13, §8, §10: a field with the required tags, `mf=`
+    /// and `rt=`, and one tag the draft doesn't define, and a `d=` with one label.
     #[test]
     fn tag_063_a_valid_field() {
         let signatures = "s=one:rsa-sha256:AAAA,two:ed25519-sha256:BBBB";
-        let field = format!("i=1; m=2; t=1700000000; d=void.test; {signatures}; zz=9");
+        let custody = format!("mf=PD4=; rt={B_PATH}");
+        let field = format!("i=1; m=2; t=1700000000; d=void.test; {signatures}; {custody}; zz=9");
         let bytes = field.as_bytes();
-        let signature = read(bytes).unwrap();
+        let signature = parse(bytes).unwrap();
         assert_eq!(signature.sequence.value, Number::Finite(1));
         assert_eq!(signature.instance.value, Number::Finite(2));
         assert_eq!(signature.timestamp.value, Number::Finite(1_700_000_000));
@@ -340,7 +554,7 @@ mod tests {
         }
         assert_eq!(selectors, [b"one", b"two"]);
         let one_label = FIELD.replace("d=void.test", "d=test");
-        assert_eq!(read(one_label.as_bytes()).unwrap().domain.value, b"test");
+        assert_eq!(parse(one_label.as_bytes()).unwrap().domain.value, b"test");
     }
 
     /// DK2-013, ADR 0080, draft-09 §10, §14.2: the required tags, checked in the order `i`,
@@ -350,7 +564,7 @@ mod tests {
         let no_s = "i=1; m=1; t=1700000000; d=void.test";
         assert_eq!(text(no_s), permerror("tag=s missing"));
         let no_i = "m=1; t=1700000000; d=void.test; s=one:rsa-sha256:AAAA";
-        let invalid = read(no_i.as_bytes()).unwrap_err();
+        let invalid = parse(no_i.as_bytes()).unwrap_err();
         assert_eq!(invalid.fault, Fault::Missing("i"));
         assert_eq!(invalid.draft_text(no_i.as_bytes()), None);
         let no_m = "i=1; s=one:rsa-sha256:AAAA";
@@ -380,7 +594,7 @@ mod tests {
     #[test]
     fn tag_068_the_nonce() {
         let longest = "n".repeat(64);
-        assert!(read(format!("{FIELD}; n={longest}").as_bytes()).is_ok());
+        assert!(parse(format!("{FIELD}; n={longest}").as_bytes()).is_ok());
         let syntax = permerror("syntax error");
         assert_eq!(text(&format!("{FIELD}; n={longest}n")), syntax);
         assert_eq!(text(&format!("{FIELD}; n=a b")), syntax);
@@ -393,10 +607,111 @@ mod tests {
         let first = format!("{FIELD}; f=exploded");
         assert_eq!(text(&first), permerror("has an exploded flag"));
         let second = first.replace("i=1", "i=2");
-        assert!(read(second.as_bytes()).unwrap().exploded);
+        assert!(parse(second.as_bytes()).unwrap().exploded);
         let other = format!("{FIELD}; f=Exploded,feedback");
-        assert!(!read(other.as_bytes()).unwrap().exploded);
+        assert!(!parse(other.as_bytes()).unwrap().exploded);
         let zero = first.replace("i=1", "i=01");
         assert_eq!(text(&zero), permerror("has an exploded flag"));
+    }
+
+    /// HDR-008, draft-09 §10.5, §10.6: `mf=` and `rt=` decode to paths, angle brackets
+    /// included.
+    #[test]
+    fn tag_044_paths() {
+        let custody = format!("mf={A_PATH}; rt={B_PATH},{C_PATH}");
+        let field = FIELD.replace(&format!("mf=PD4=; rt={B_PATH}"), &custody);
+        let (mail_from, recipients) = envelope(&field);
+        let ReversePath::Mailbox(from) = mail_from else {
+            panic!("a mailbox");
+        };
+        assert_eq!(address(&ForwardPath::Mailbox(from)), b"a@void.test");
+        let addresses = [address(&recipients[0]), address(&recipients[1])];
+        assert_eq!(
+            addresses,
+            [b"b@void.test".to_vec(), b"c@void.test".to_vec()]
+        );
+    }
+
+    /// HDR-008, draft-09 §10.5: `mf=PD4=` is the null path.
+    #[test]
+    fn tag_045_the_null_path() {
+        let (mail_from, _) = envelope(FIELD);
+        assert_eq!(mail_from, ReversePath::Null);
+    }
+
+    /// HDR-007, ADS-008, draft-09 §10.7: `nd=` in place of `mf=` and `rt=`.
+    #[test]
+    fn tag_070_the_next_domain() {
+        let field = FIELD.replace(&format!("mf=PD4=; rt={B_PATH}"), "nd=next.void.test");
+        let field = field.replace("i=1", "i=2");
+        let Custody::Next(domain) = parse(field.as_bytes()).unwrap().custody else {
+            panic!("nd=");
+        };
+        assert_eq!(domain.value, b"next.void.test");
+        assert_eq!(&field.as_bytes()[domain.written], b"next.void.test");
+    }
+
+    /// DK2-013, draft-09 §10, §10.7, §14.2: `nd=`, or both `mf=` and `rt=`, and a missing or
+    /// unexpected tag names `mf` before `rt`.
+    #[test]
+    fn tag_071_the_chain_of_custody_tags() {
+        let core = "i=1; m=1; t=1700000000; d=void.test; s=one:rsa-sha256:AAAA";
+        let mf = format!("mf={A_PATH}");
+        let rt = format!("rt={B_PATH}");
+        let nd = "nd=next.void.test";
+        let cases = [
+            (String::new(), "tag=mf missing"),
+            (format!("; {mf}"), "tag=rt missing"),
+            (format!("; {rt}"), "tag=mf missing"),
+            (format!("; {nd}; {mf}"), "tag=mf was unexpected"),
+            (format!("; {nd}; {rt}"), "tag=rt was unexpected"),
+            (format!("; {rt}; {mf}; {nd}"), "tag=mf was unexpected"),
+        ];
+        for (tags, problem) in cases {
+            assert_eq!(text(&format!("{core}{tags}")), permerror(problem), "{tags}");
+        }
+    }
+
+    /// DK2-013, HDR-008, draft-09 §10.5 to §10.7, §14.2: paths and a next domain that don't
+    /// read.
+    #[test]
+    fn tag_072_paths_and_domains_that_dont_read() {
+        let syntax = permerror("syntax error");
+        for mf in ["mf=PGFA", "mf=PGF"] {
+            assert_eq!(text(&FIELD.replace("mf=PD4=", mf)), syntax, "{mf}");
+        }
+        let folded = FIELD.replace(
+            &format!("rt={B_PATH}"),
+            &format!("rt={B_PATH},\r\n {C_PATH}"),
+        );
+        assert_eq!(text(&folded), syntax);
+        let spaced = format!("rt=PGFiQHZvaWQudGVzdD4= ,{C_PATH}");
+        let spaced = FIELD.replace(&format!("rt={B_PATH}"), &spaced);
+        assert_eq!(text(&spaced), syntax);
+        let custody = format!("mf=PD4=; rt={B_PATH}");
+        let dot = FIELD.replace(&custody, "nd=next.void.test.");
+        assert_eq!(text(&dot), syntax);
+    }
+
+    /// DK2-013, SAF-002, draft-09 §10.6, §14.2: `rt_entry_count` and `address_size` are limits,
+    /// for which the draft has no string.
+    #[test]
+    fn tag_073_limits() {
+        let two = FIELD.replace(&format!("rt={B_PATH}"), &format!("rt={B_PATH},{C_PATH}"));
+        let one_path = Limits {
+            rt_entry_count: 1,
+            ..Limits::default()
+        };
+        let invalid = read(two.as_bytes(), &one_path).unwrap_err();
+        assert_eq!(invalid.fault, Fault::Limit(Limit::RtEntryCount));
+        assert_eq!(invalid.draft_text(two.as_bytes()), None);
+        let long = FIELD.replace("mf=PD4=", &format!("mf={A_PATH}"));
+        let short = Limits {
+            address_size: 12,
+            ..Limits::default()
+        };
+        let invalid = read(long.as_bytes(), &short).unwrap_err();
+        assert_eq!(invalid.fault, Fault::Limit(Limit::AddressSize));
+        assert_eq!(invalid.draft_text(long.as_bytes()), None);
     }
 }

@@ -85,8 +85,14 @@ The checks of one DKIM2-Signature field run in this order, and the first that fa
 | Values, in the order of the field | `s=` names a selector twice | `has a duplicate selector` | HDR-007, draft-09 §10.9 |
 | Values, in the order of the field | `n=` holds more than 64 octets, or white space | `syntax error` | draft-09 §10.3 |
 | Values, in the order of the field | `f=` breaks sig-f-tag | `syntax error` | HDR-007, draft-09 §10.10 |
+| Values, in the order of the field | `mf=` or `rt=` breaks the base64 rules, or doesn't decode to a Reverse-path or Forward-paths | `syntax error` | HDR-008, draft-09 §10.5, §10.6 |
+| Values, in the order of the field | `rt=` holds more paths than `rt_entry_count`, or a path more octets than `address_size` | None: PERMERROR with the limit, for which the draft has no string | SAF-002, DK2-013 |
+| Values, in the order of the field | `nd=` isn't an RFC 5321 Domain | `syntax error` | ADS-008, draft-09 §10.7 |
 | Required tags | `i=` is missing, which is checked first | None, because there is no `i=` | draft-09 §10 |
 | Required tags | `m=`, `t=`, `d=` or `s=` is missing, checked in that order | `tag=m missing`, `tag=t missing`, `tag=d missing` or `tag=s missing` | draft-09 §10 |
+| Chain of custody tags | None of `nd=`, `mf=` and `rt=`, or `rt=` without `mf=` | `tag=mf missing` | draft-09 §10 |
+| Chain of custody tags | `mf=` without `rt=` | `tag=rt missing` | draft-09 §10 |
+| Chain of custody tags | `nd=` with `mf=`, or with `rt=` alone | `tag=mf was unexpected`, or `tag=rt was unexpected` | draft-09 §10.7 |
 | Exploded flag | `i=` is 1, and `f=` holds `exploded` | `has an exploded flag`, after `i=1` however the field writes the digits, because the draft's string has no placeholder | draft-09 §12.5, §14.2 |
 
 ## Recipe rebuilds
