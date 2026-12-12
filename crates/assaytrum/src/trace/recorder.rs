@@ -3,11 +3,6 @@
 //! TRC-004, TRC-005,
 //! [ADR 0031](https://github.com/photom/assaytrum/blob/main/docs/adr/0031-the-code-that-decides-writes-the-trace-as-events-with-tree-positions.md)).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the SPF evaluation comes in a later change")
-)]
-
 use super::writer::{Step, write_event};
 use super::{EventKind, Level, Value, wide};
 

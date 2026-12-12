@@ -110,6 +110,18 @@ impl Requests {
         }
     }
 
+    /// The IDs of the requests without an answer, waiting or taken, in the
+    /// order they appeared (CHK-002).
+    pub(super) fn open(&self) -> Vec<QuestionId> {
+        let mut open = Vec::new();
+        for (place, entry) in self.questions.iter().enumerate() {
+            if entry.answer.get().is_none() {
+                open.push(QuestionId::of(crate::trace::wide(place)));
+            }
+        }
+        open
+    }
+
     /// The type and the name of the question `id`.
     pub(super) fn asked(&self, id: QuestionId) -> Option<(QuestionType, &str)> {
         let place = usize::try_from(id.number()).ok()?;

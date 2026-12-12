@@ -16,17 +16,12 @@ mod evaluations;
 mod inputs;
 mod options;
 mod requests;
-#[cfg(doc)]
 mod results;
 
 pub use options::{
     CheckOptions, CheckOptionsError, DkimSource, DmarcMode, DmarcSource, Kind, SpfSource,
 };
-#[cfg(doc)]
 pub use results::CheckResults;
-
-/// The null reverse-path (RFC 5321 §4.1.1.2).
-const NULL_PATH: &[u8] = b"<>";
 
 /// The most octets of [`CheckOptions::message_id`] (VAL-214).
 const MESSAGE_ID_SIZE: usize = 256;
@@ -71,6 +66,8 @@ pub struct Check {
     evaluations: Evaluations,
     requests: Requests,
     recorder: Recorder,
+    /// Whether the verifying caller has taken the results (VAL-161).
+    taken: bool,
 }
 
 impl core::fmt::Debug for Check {
@@ -96,8 +93,10 @@ enum State {
     Created,
     /// The check has the envelope and waits for the header section.
     Envelope,
-    /// The input is complete.
+    /// The input is complete, and requests wait for their answers.
     Ended,
+    /// The input is complete, and every request has its answer.
+    Finished,
 }
 
 impl Check {
@@ -173,6 +172,7 @@ impl Check {
             evaluations,
             requests: Requests::new(),
             recorder,
+            taken: false,
         })
     }
 
@@ -193,7 +193,7 @@ impl Check {
     /// |---|---|---|---|---|---|
     /// | VAL-101 | The call | The check is in Created | [`check.out_of_order`](CheckError::OutOfOrder) | CHK-004 | API-101 |
     /// | VAL-102 | `client_ip` | `Some` when the kinds hold `SpfHelo` or `SpfMailFrom` | [`check.envelope_incomplete`](CheckError::EnvelopeIncomplete) | GEN-002, RFC 7208 §4.1 | API-102 |
-    /// | VAL-103 | `helo` | `Some` when the kinds hold `SpfHelo`, or hold `SpfMailFrom` and `mail_from` is `<>` | [`check.envelope_incomplete`](CheckError::EnvelopeIncomplete) | ADS-023, RFC 7208 §2.4 | API-103 |
+    /// | VAL-103 | `helo` | `Some` when the kinds hold `SpfHelo` or `SpfMailFrom`, which takes it when `mail_from` is `<>` and for `%{h}` | [`check.envelope_incomplete`](CheckError::EnvelopeIncomplete) | ADS-023, RFC 7208 §2.4, RFC 7208 §7.3 | API-103 |
     /// | VAL-104 | `mail_from` | `Some` when the kinds hold `SpfMailFrom` or `Dkim2` | [`check.envelope_incomplete`](CheckError::EnvelopeIncomplete) | GEN-002, RFC 7208 §2.4, draft-09 §14.4 | API-104 |
     /// | VAL-105 | `rcpt_to` | At least one path when the kinds hold `Dkim2` | [`check.envelope_incomplete`](CheckError::EnvelopeIncomplete) | GEN-002, draft-09 §14.4 | API-105 |
     /// | VAL-106 | `rcpt_to` | At most `rcpt_to_count` paths ([Limits](https://github.com/photom/assaytrum/blob/main/docs/reference/design/limits.md#limits-of-a-check-or-a-signing)) | [`check.rcpt_to_limit`](CheckError::RcptToLimit) | SAF-004 | API-106 |
@@ -214,8 +214,7 @@ impl Check {
             let field = EnvelopeField::ClientIp;
             return Err(CheckError::EnvelopeIncomplete { field });
         }
-        let null = envelope.mail_from.as_deref() == Some(NULL_PATH);
-        if envelope.helo.is_none() && (helo || (mail_from && null)) {
+        if envelope.helo.is_none() && (helo || mail_from) {
             let field = EnvelopeField::Helo;
             return Err(CheckError::EnvelopeIncomplete { field });
         }
@@ -244,6 +243,7 @@ impl Check {
         if spf_only {
             self.state = State::Ended;
         }
+        self.settle();
         Ok(())
     }
 
@@ -423,7 +423,17 @@ impl Check {
             evaluations.answer(record_type, name, &lookup, &mut self.recorder);
         }
         self.ask();
+        self.settle();
         Ok(())
+    }
+
+    /// Moves an Ended check to Finished once every request has its answer, and
+    /// ends the trace (CHK-002, TRC-004).
+    fn settle(&mut self) {
+        if self.state == State::Ended && self.requests.open().is_empty() {
+            self.state = State::Finished;
+            self.recorder.finish();
+        }
     }
 
     /// Turns what the evaluations wait for into requests. A question that the
@@ -508,9 +518,13 @@ impl Check {
     /// | VAL-150 | `buffer` | Holds at least 1 byte | [`check.buffer_empty`](CheckError::BufferEmpty) | STR-002 | API-150 |
     ///
     /// Requirements: TRC-004, STR-002.
-    #[cfg(doc)]
     pub fn read_trace(&mut self, buffer: &mut [u8]) -> Result<TraceRead, CheckError> {
-        unimplemented!()
+        if buffer.is_empty() {
+            return Err(CheckError::BufferEmpty);
+        }
+        let written = self.recorder.read(buffer);
+        let complete = self.state == State::Finished && self.recorder.complete();
+        Ok(TraceRead { written, complete })
     }
 
     /// Gives the input the check still expects and the IDs of its open
@@ -520,9 +534,16 @@ impl Check {
     /// to check (RUN-003).
     ///
     /// Requirements: CHK-002.
-    #[cfg(doc)]
     pub fn waiting(&self) -> Waiting {
-        unimplemented!()
+        let input = match self.state {
+            State::Created => Some(ExpectedInput::Envelope),
+            State::Envelope => Some(ExpectedInput::Header),
+            State::Ended | State::Finished => None,
+        };
+        Waiting {
+            input,
+            questions: self.requests.open(),
+        }
     }
 
     /// Gives the results.
@@ -537,9 +558,22 @@ impl Check {
     /// | VAL-161 | The call | The results haven't been taken | [`check.results_taken`](CheckError::ResultsTaken) | CHK-002 | API-161 |
     ///
     /// Requirements: CHK-002.
-    #[cfg(doc)]
     pub fn take_results(&mut self) -> Result<CheckResults, CheckError> {
-        unimplemented!()
+        if self.state != State::Finished {
+            return Err(CheckError::NotFinished(self.waiting()));
+        }
+        if self.taken {
+            return Err(CheckError::ResultsTaken);
+        }
+        self.taken = true;
+        let evaluations = &self.evaluations;
+        Ok(CheckResults {
+            spf_helo: evaluations.spf_result(SpfIdentity::Helo).cloned(),
+            spf_mail_from: evaluations.spf_result(SpfIdentity::MailFrom).cloned(),
+            dkim: None,
+            dmarc: None,
+            time_checks: self.options.time_checks,
+        })
     }
 
     /// Gives the options the check was created with.
@@ -586,7 +620,6 @@ pub enum Request {
 }
 
 /// What one call of [`Check::read_trace`] wrote.
-#[cfg(doc)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct TraceRead {
@@ -806,6 +839,8 @@ mod tests {
         Check::new(options).unwrap_err()
     }
 
+    /// PAR-004: `Check::new` checks the limits first, as `Limits::validate`
+    /// does (VAL-209).
     #[test]
     fn api_209_check_new_validates_the_limits() {
         let mut spf = options(vec![Kind::SpfMailFrom]);
@@ -819,6 +854,7 @@ mod tests {
         assert!(error.to_string().contains("limits.conflict"));
     }
 
+    /// GEN-001: a check runs at least one kind (VAL-210).
     #[test]
     fn api_210_a_check_runs_at_least_one_kind() {
         let error = refused(options(Vec::new()));
@@ -826,6 +862,8 @@ mod tests {
         assert_eq!(error.code(), "check_options.no_kind");
     }
 
+    /// DMC-005: DMARC takes its SPF identifier from the same check only when the
+    /// check runs SPF MAIL FROM (VAL-211).
     #[test]
     fn api_211_dmarc_takes_spf_from_the_same_check_only_with_spf_mail_from() {
         let mut dmarc = options(vec![Kind::Dmarc, Kind::Dkim]);
@@ -838,6 +876,8 @@ mod tests {
         assert!(Check::new(dmarc).is_ok());
     }
 
+    /// DMC-005: DMARC takes its DKIM identifiers from the same check only when
+    /// the check runs DKIM (VAL-212).
     #[test]
     fn api_212_dmarc_takes_dkim_from_the_same_check_only_with_dkim() {
         let error = refused(options(vec![Kind::Dmarc, Kind::SpfMailFrom]));
@@ -848,6 +888,7 @@ mod tests {
         assert!(Check::new(options(vec![Kind::Dkim])).is_ok());
     }
 
+    /// DMC-005: an earlier SPF result is for the MAIL FROM identity (VAL-213).
     #[test]
     fn api_213_an_earlier_spf_result_is_for_mail_from() {
         let mut dmarc = options(vec![Kind::Dmarc]);
@@ -860,6 +901,7 @@ mod tests {
         assert!(Check::new(dmarc).is_ok());
     }
 
+    /// TRC-014, RFC 7493 §2.1: a message ID holds 1 to 256 octets (VAL-214).
     #[test]
     fn api_214_a_message_id_holds_1_to_256_octets() {
         let mut dkim = options(vec![Kind::Dkim]);
@@ -875,6 +917,7 @@ mod tests {
         }
     }
 
+    /// REC-014, ADS-002: the receiving host has a lookup form (VAL-215).
     #[test]
     fn api_215_the_receiving_host_has_a_lookup_form() {
         let mut spf = options(vec![Kind::SpfHelo]);
@@ -910,6 +953,8 @@ mod tests {
         Answer::Records(vec![Record::Txt(record)])
     }
 
+    /// CHK-004, DNS-007: an answer to an ID the check never handed out is an
+    /// error, and the question stays open.
     #[test]
     fn run_006_an_unknown_id_leaves_the_question_open() {
         let (mut check, id) = asking(Kind::SpfMailFrom, QuestionType::Txt, "void.test");
@@ -927,6 +972,7 @@ mod tests {
         assert!(check.take_requests().is_empty());
     }
 
+    /// CHK-004, INV-003: a second answer is an error, and the first stays.
     #[test]
     fn run_007_a_second_answer_keeps_the_first() {
         let (mut check, id) = asking(Kind::SpfMailFrom, QuestionType::Txt, "void.test");
@@ -938,6 +984,8 @@ mod tests {
         assert!(matches!(kept, Some(Lookup::Answer(Answer::Records(_)))));
     }
 
+    /// DNS-007, ADS-003, RFC 4343: names that differ only in ASCII case share
+    /// one question.
     #[test]
     fn run_009_names_that_differ_in_case_share_a_question() {
         let mut check = Check::new(options(vec![Kind::Dkim])).unwrap();
@@ -960,6 +1008,7 @@ mod tests {
         assert_ne!(text.id, address.id);
     }
 
+    /// DNS-006: every record of an answer has the question's type (VAL-122).
     #[test]
     fn api_122_records_have_the_type_of_the_question() {
         let (mut check, id) = asking(Kind::SpfMailFrom, QuestionType::Txt, "void.test");
@@ -975,6 +1024,7 @@ mod tests {
         assert_eq!(error, CheckError::AnswerTypeMismatch);
     }
 
+    /// DNS-002: an answer of records holds at least one (VAL-123).
     #[test]
     fn api_123_records_hold_at_least_one_record() {
         let (mut check, id) = asking(Kind::SpfMailFrom, QuestionType::Txt, "void.test");
@@ -984,6 +1034,8 @@ mod tests {
         assert!(check.requests.lookup(id).is_none());
     }
 
+    /// DNS-006, RFC 1035 §3.3: a TXT character-string holds at most 255
+    /// octets (VAL-124).
     #[test]
     fn api_124_a_txt_string_holds_at_most_255_octets() {
         let (mut check, id) = asking(Kind::SpfMailFrom, QuestionType::Txt, "void.test");
@@ -995,7 +1047,7 @@ mod tests {
         assert_eq!(check.answer(id, txt(&[&longest])), Ok(()));
     }
 
-    /// The part of API-125 that the question table holds: the call succeeds,
+    /// SAF-004, GEN-005: the part of API-125 that the question table holds: the call succeeds,
     /// and the answer stays as the temporary failure that names `answer_size`.
     /// The signature's `tempfail` and its trace step come with the DKIM
     /// evaluation.
@@ -1047,6 +1099,8 @@ mod tests {
         }
     }
 
+    /// CHK-004: a second envelope is out of order, and the first stays
+    /// (VAL-101).
     #[test]
     fn api_101_a_second_envelope_is_out_of_order() {
         let mut check = Check::new(options(vec![Kind::Dkim])).unwrap();
@@ -1059,6 +1113,7 @@ mod tests {
         assert_eq!(kept.mail_from.as_deref(), Some(&b"<a@void.test>"[..]));
     }
 
+    /// GEN-002, RFC 7208 §4.1: SPF needs the client address (VAL-102).
     #[test]
     fn api_102_spf_needs_the_client_address() {
         let mut check = Check::new(options(vec![Kind::SpfMailFrom])).unwrap();
@@ -1076,14 +1131,19 @@ mod tests {
         assert_eq!(check.state, State::Ended);
     }
 
+    /// ADS-023, RFC 7208 §2.4 and §7.3: SPF needs the HELO name (VAL-103).
     #[test]
-    fn api_103_a_null_mail_from_needs_the_helo_name() {
+    fn api_103_spf_needs_the_helo_name() {
         let mut check = Check::new(options(vec![Kind::SpfMailFrom])).unwrap();
         let mut missing = envelope("<>");
         missing.helo = None;
         let error = check.envelope(missing).unwrap_err();
         let field = EnvelopeField::Helo;
         assert_eq!(error, CheckError::EnvelopeIncomplete { field });
+        // SPF MAIL FROM takes the HELO name for `%{h}` too.
+        let mut mailbox = envelope("<a@void.test>");
+        mailbox.helo = None;
+        assert_eq!(check.envelope(mailbox).unwrap_err(), error);
         // The HELO identity needs the name whatever MAIL FROM holds.
         let mut helo = Check::new(options(vec![Kind::SpfHelo])).unwrap();
         let mut no_name = envelope("<a@void.test>");
@@ -1091,7 +1151,8 @@ mod tests {
         assert_eq!(helo.envelope(no_name).unwrap_err(), error);
     }
 
-    /// The SPF part of API-104. The DKIM2 part comes with DKIM2.
+    /// GEN-002, RFC 7208 §2.4: the SPF part of API-104. The DKIM2 part comes
+    /// with DKIM2.
     #[test]
     fn api_104_spf_mail_from_needs_mail_from() {
         let mut check = Check::new(options(vec![Kind::SpfMailFrom])).unwrap();
@@ -1103,6 +1164,7 @@ mod tests {
         assert_eq!(error, CheckError::EnvelopeIncomplete { field });
     }
 
+    /// SAF-004: RCPT TO holds at most `rcpt_to_count` paths (VAL-106).
     #[test]
     fn api_106_rcpt_to_holds_at_most_rcpt_to_count_paths() {
         let mut dkim = options(vec![Kind::Dkim]);
