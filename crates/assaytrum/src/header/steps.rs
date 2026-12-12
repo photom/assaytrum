@@ -1,11 +1,6 @@
 //! The steps of the header section in its slot `[8]`
 //! ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#header-section)).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the check takes the header section next")
-)]
-
 use super::section::{HeaderSection, LineKind};
 use crate::trace::recorder::{Code, Recorder};
 use crate::trace::writer::Step;

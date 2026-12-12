@@ -10,7 +10,7 @@ use crate::dns::codes::Lookup;
 use crate::limits::as_size;
 use crate::spf::evaluation::{Identity, NoDomain, Source, Spf};
 use crate::trace::recorder::Recorder;
-use crate::{Data, Domain, Limits, Parties, QuestionType, SpfIdentity, SpfResult};
+use crate::{Data, DkimResults, Domain, Limits, Parties, QuestionType, SpfIdentity, SpfResult};
 use std::net::IpAddr;
 
 /// The parties of a value from the envelope (TRC-013).
@@ -97,6 +97,25 @@ impl Evaluations {
             let context = (&options.limits, options.time, options.time_checks);
             dkim.start(split, header.limit(), context, recorder);
         }
+    }
+
+    /// Passes the next chunk of the body to the evaluations that hash it.
+    pub(super) fn body(&mut self, chunk: &[u8]) {
+        if let Some(dkim) = &mut self.dkim {
+            dkim.body(chunk);
+        }
+    }
+
+    /// Ends the body for the evaluations that hash it.
+    pub(super) fn end_body(&mut self, recorder: &mut Recorder) {
+        if let Some(dkim) = &mut self.dkim {
+            dkim.end_body(recorder);
+        }
+    }
+
+    /// The DKIM results, once every signature has one.
+    pub(super) fn dkim_results(&self) -> Option<DkimResults> {
+        self.dkim.as_ref()?.results()
     }
 
     /// The questions that the evaluations wait for, by type and name. Each
@@ -240,7 +259,9 @@ fn part<'a>(input: &'a [u8], range: &core::ops::Range<usize>) -> &'a [u8] {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Check, CheckError, CheckOptions, Envelope, Kind, Request, Waiting};
+    use super::super::{
+        Check, CheckError, CheckOptions, CheckResults, Envelope, Kind, Request, Waiting,
+    };
     use crate::{
         Answer, Level, Question, QuestionType, Record, SpfIdentity, SpfOutcome, VerificationTime,
     };
@@ -289,15 +310,24 @@ mod tests {
     }
 
     /// The answer of `records` to `question`: the one record at its name for
-    /// a TXT question, and otherwise "name not found".
+    /// a TXT question, in strings of at most 255 octets (RFC 1035 §3.3), and
+    /// otherwise "name not found".
     fn answer_for(question: &Question, records: &[(&str, &str)]) -> Answer {
         for (name, record) in records {
             if question.record_type == QuestionType::Txt && question.name == name.as_bytes() {
-                let strings = vec![record.as_bytes().to_vec()];
-                return Answer::Records(vec![Record::Txt(strings)]);
+                return Answer::Records(vec![Record::Txt(txt_strings(record))]);
             }
         }
         Answer::NameNotFound
+    }
+
+    /// `record` in TXT strings of at most 255 octets (RFC 1035 §3.3).
+    fn txt_strings(record: &str) -> Vec<Vec<u8>> {
+        let mut strings = Vec::new();
+        for part in record.as_bytes().chunks(255) {
+            strings.push(part.to_vec());
+        }
+        strings
     }
 
     /// The outcome of SPF for `identity`, once it has one.
@@ -573,5 +603,107 @@ mod tests {
             trace.contains(r#""limit":"header_section_size""#),
             "{trace}"
         );
+    }
+
+    /// The body of RFC 8463 Appendix A.3, whose last line a blank line follows.
+    const RFC_8463_BODY: &str =
+        "Hi.\r\n\r\nWe lost the game.  Are you hungry yet?\r\n\r\nJoe.\r\n\r\n";
+
+    /// A DKIM check at the full level, verifying at `seconds` since 1970, that
+    /// has taken the default envelope.
+    fn dkim_at(seconds: u64) -> Check {
+        let time = VerificationTime::from_unix_seconds(seconds).unwrap();
+        let mut options = CheckOptions::new(vec![Kind::Dkim], time);
+        options.trace_level = Level::Full;
+        let mut check = Check::new(options).unwrap();
+        check.envelope(Envelope::default()).unwrap();
+        check
+    }
+
+    /// CHK-001, RFC 6376 §3.4.3: the end of the message may follow the end of
+    /// the header section with no body chunk, and the hash of the empty body
+    /// is that of one CRLF (CAN-001).
+    #[test]
+    fn run_013_an_empty_body() {
+        let tags =
+            "v=1; a=rsa-sha256; c=simple/simple; d=void.test; s=sel; h=from; bh=YWJj; b=YWJj";
+        let header = format!("From: a@void.test\r\nDKIM-Signature: {tags}\r\n");
+        let mut check = dkim_at(0);
+        check.header_section(header.as_bytes()).unwrap();
+        assert_eq!(check.end_of_message(), Ok(()));
+        let key = crate::dkim::lookup_steps::tests::rsa_record(0xc0);
+        answer_all(&mut check, &[("sel._domainkey.void.test", &key)]);
+        let results = check.take_results().unwrap();
+        assert_eq!(results.dkim.unwrap().signatures.len(), 1);
+        let trace = read_all(&mut check);
+        assert!(
+            trace.contains("frcCV1k9oG9oKj3dpUqdJg1PxRT2RSN/XKdLCPjaYaY="),
+            "{trace}"
+        );
+        // A whole message with no empty line is a header section with no body
+        // (CHK-001).
+        let mut whole = dkim_at(0);
+        whole.whole_message(header.as_bytes()).unwrap();
+        answer_all(&mut whole, &[("sel._domainkey.void.test", &key)]);
+        assert!(whole.take_results().is_ok());
+        let trace = read_all(&mut whole);
+        assert!(
+            trace.contains("frcCV1k9oG9oKj3dpUqdJg1PxRT2RSN/XKdLCPjaYaY="),
+            "{trace}"
+        );
+    }
+
+    /// The results of the message of RFC 8463 Appendix A.3, once its keys of
+    /// A.2 answer the questions of `check`.
+    fn rfc_8463_results(mut check: Check) -> CheckResults {
+        let ed25519 = "v=DKIM1; k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=";
+        let rsa = format!("v=DKIM1; k=rsa; p={}", crate::crypto::rsa::tests::RFC_8463);
+        let keys = [
+            ("brisbane._domainkey.football.example.com", ed25519),
+            ("test._domainkey.football.example.com", rsa.as_str()),
+        ];
+        answer_all(&mut check, &keys);
+        check.take_results().unwrap()
+    }
+
+    /// GEN-003, STR-008, CHK-001, RFC 8463 Appendix A: the message gives the
+    /// same results whether it comes whole, as a header section and body
+    /// chunks, or one field at a time.
+    #[test]
+    fn run_016_three_ways_to_pass_a_message() {
+        let header = crate::dkim::header_hash::tests::RFC_8463;
+        let message = format!("{header}\r\n{RFC_8463_BODY}");
+        let mut whole = dkim_at(1_700_000_000);
+        whole.whole_message(message.as_bytes()).unwrap();
+        let first = rfc_8463_results(whole);
+        let mut section = dkim_at(1_700_000_000);
+        section.header_section(header.as_bytes()).unwrap();
+        for chunk in RFC_8463_BODY.as_bytes().chunks(7) {
+            section.body_chunk(chunk).unwrap();
+        }
+        section.end_of_message().unwrap();
+        let second = rfc_8463_results(section);
+        let mut fields = dkim_at(1_700_000_000);
+        let split = crate::header::section::split(header.as_bytes());
+        for line in &split.lines {
+            let crate::header::section::LineKind::Field { name, value } = &line.kind else {
+                panic!("only fields");
+            };
+            let input = header.as_bytes();
+            fields
+                .header_field(&input[name.clone()], &input[value.clone()])
+                .unwrap();
+        }
+        fields.end_of_header_fields().unwrap();
+        fields.body_chunk(RFC_8463_BODY.as_bytes()).unwrap();
+        fields.end_of_message().unwrap();
+        let third = rfc_8463_results(fields);
+        assert_eq!(first, second);
+        assert_eq!(second, third);
+        let mut passed = 0;
+        for signature in &first.dkim.unwrap().signatures {
+            passed += usize::from(signature.outcome == crate::DkimOutcome::Success);
+        }
+        assert_eq!(passed, 2);
     }
 }

@@ -3,11 +3,6 @@
 //! gives the result of each signature that fails them. The others wait for their key, with one
 //! question for each key name (DNS-007), and for the body. The steps go under the `dkim` slot.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the check drives the evaluation later")
-)]
-
 use super::body_steps::{record_body_hash, record_l_tag};
 use super::codes::DkimCode;
 use super::field::{Field, check_field};
@@ -169,6 +164,28 @@ impl Dkim {
     ) {
         if let Dkim::Running(evaluation) = self {
             evaluation.answer(name, lookup, limits, recorder);
+        }
+    }
+
+    /// Takes the next chunk of the body.
+    pub(crate) fn body(&mut self, chunk: &[u8]) {
+        if let Dkim::Running(evaluation) = self {
+            evaluation.body(chunk);
+        }
+    }
+
+    /// Ends the body.
+    pub(crate) fn end_body(&mut self, recorder: &mut Recorder) {
+        if let Dkim::Running(evaluation) = self {
+            evaluation.end_body(recorder);
+        }
+    }
+
+    /// The results, once every signature has one.
+    pub(crate) fn results(&self) -> Option<DkimResults> {
+        match self {
+            Dkim::Header => None,
+            Dkim::Running(evaluation) => evaluation.results(),
         }
     }
 }

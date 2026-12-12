@@ -28,21 +28,24 @@ pub use results::CheckResults;
 
 /// Whether the raw header section `raw` holds an empty line before its last line (VAL-110).
 fn body_inside(raw: &[u8]) -> bool {
-    let mut empty = None;
-    if raw.starts_with(b"\r\n") {
-        empty = Some(0);
-    } else {
-        for (index, window) in raw.windows(4).enumerate() {
-            if window == b"\r\n\r\n" {
-                empty = Some(index + 2);
-                break;
-            }
-        }
-    }
-    match empty {
+    match empty_line(raw) {
         Some(start) => start + 2 < raw.len(),
         None => false,
     }
+}
+
+/// Where the first empty line of `message` starts: the empty line that ends
+/// its header section (HDR-001).
+fn empty_line(message: &[u8]) -> Option<usize> {
+    if message.starts_with(b"\r\n") {
+        return Some(0);
+    }
+    for (index, window) in message.windows(4).enumerate() {
+        if window == b"\r\n\r\n" {
+            return Some(index + 2);
+        }
+    }
+    None
 }
 
 /// The most octets of [`CheckOptions::message_id`] (VAL-214).
@@ -354,14 +357,19 @@ impl Check {
         if body_inside(raw) {
             return Err(CheckError::BodyInHeaderSection);
         }
-        // Two octets past the limit: the splitter reaches it, and the empty
-        // line that ends a section within it fits (SAF-002).
+        let kept = self.bounded(raw).to_vec();
+        self.finish_header(kept, Given::HeaderSection)
+    }
+
+    /// The part of the raw header section `raw` that the check keeps: two
+    /// octets past the limit, so the splitter reaches it, and the empty line
+    /// that ends a section within it fits (SAF-002).
+    fn bounded<'a>(&self, raw: &'a [u8]) -> &'a [u8] {
         let keep = as_size(self.options.limits.header_section_size).saturating_add(2);
-        let kept = match raw.get(..keep) {
+        match raw.get(..keep) {
             Some(kept) => kept,
             None => raw,
-        };
-        self.finish_header(kept.to_vec(), Given::HeaderSection)
+        }
     }
 
     /// Takes the complete header section `raw`, which `given` gave: splits it
@@ -410,9 +418,22 @@ impl Check {
     /// | VAL-111 | The call | The check is in Envelope | [`check.out_of_order`](CheckError::OutOfOrder) | CHK-004 | API-111 |
     ///
     /// Requirements: GEN-003.
-    #[cfg(doc)]
     pub fn whole_message(&mut self, message: &[u8]) -> Result<(), CheckError> {
-        unimplemented!()
+        if self.state != State::Envelope {
+            return Err(CheckError::OutOfOrder);
+        }
+        let mut header = message;
+        let mut body: &[u8] = b"";
+        if let Some(start) = empty_line(message)
+            && let Some((before, after)) = message.split_at_checked(start + 2)
+        {
+            (header, body) = (before, after);
+        }
+        let kept = self.bounded(header).to_vec();
+        self.finish_header(kept, Given::WholeMessage)?;
+        self.evaluations.body(body);
+        self.end_message();
+        Ok(())
     }
 
     /// Takes the next body bytes.
@@ -432,9 +453,12 @@ impl Check {
     /// | VAL-112 | The call | The check is in Body | [`check.out_of_order`](CheckError::OutOfOrder) | CHK-004 | RUN-005 |
     ///
     /// Requirements: STR-001, STR-007.
-    #[cfg(doc)]
     pub fn body_chunk(&mut self, chunk: &[u8]) -> Result<(), CheckError> {
-        unimplemented!()
+        if self.state != State::Body {
+            return Err(CheckError::OutOfOrder);
+        }
+        self.evaluations.body(chunk);
+        Ok(())
     }
 
     /// Ends the message. Only this call tells the check that the body is
@@ -449,9 +473,21 @@ impl Check {
     /// | VAL-113 | The call | The check is in Body | [`check.out_of_order`](CheckError::OutOfOrder) | CHK-004 | API-113 |
     ///
     /// Requirements: CHK-001.
-    #[cfg(doc)]
     pub fn end_of_message(&mut self) -> Result<(), CheckError> {
-        unimplemented!()
+        if self.state != State::Body {
+            return Err(CheckError::OutOfOrder);
+        }
+        self.end_message();
+        Ok(())
+    }
+
+    /// Ends the body for the evaluations, passes them the answers the table
+    /// already holds, and moves the check to Ended (CHK-001).
+    fn end_message(&mut self) {
+        self.evaluations.end_body(&mut self.recorder);
+        self.ask();
+        self.state = State::Ended;
+        self.settle();
     }
 
     /// Gives the requests that appeared since the last call, in the order they
@@ -650,7 +686,7 @@ impl Check {
         Ok(CheckResults {
             spf_helo: evaluations.spf_result(SpfIdentity::Helo).cloned(),
             spf_mail_from: evaluations.spf_result(SpfIdentity::MailFrom).cloned(),
-            dkim: None,
+            dkim: evaluations.dkim_results(),
             dmarc: None,
             time_checks: self.options.time_checks,
         })
@@ -1314,5 +1350,46 @@ mod tests {
         assert_eq!(error.code(), "check.body_in_header_section");
         assert_eq!(check.header_section(b"From: a@void.test\r\n\r\n"), Ok(()));
         assert_eq!(check.state, State::Body);
+    }
+
+    /// CHK-004: a body chunk before the header section ends is out of order,
+    /// and the check gives no result for it (VAL-112).
+    #[test]
+    fn run_005_a_body_chunk_before_the_header_section_ends() {
+        let mut check = dkim_check();
+        assert_eq!(check.body_chunk(b"Hello\r\n"), Err(CheckError::OutOfOrder));
+        check.header_field(b"From", b" a@void.test").unwrap();
+        assert_eq!(check.body_chunk(b"Hello\r\n"), Err(CheckError::OutOfOrder));
+        assert_eq!(check.state, State::Headers);
+        // Once the message has ended, no body input comes in.
+        let mut ended = dkim_check();
+        ended
+            .whole_message(b"From: a@void.test\r\n\r\nHello\r\n")
+            .unwrap();
+        assert_eq!(ended.body_chunk(b"Hello\r\n"), Err(CheckError::OutOfOrder));
+        let message = b"From: a@void.test\r\n\r\n";
+        assert_eq!(ended.whole_message(message), Err(CheckError::OutOfOrder));
+    }
+
+    /// CHK-004: a whole message after the header section is out of order
+    /// (VAL-111).
+    #[test]
+    fn api_111_a_whole_message_in_body_is_out_of_order() {
+        let mut check = dkim_check();
+        check.header_section(b"From: a@void.test\r\n").unwrap();
+        let message = b"From: a@void.test\r\n\r\nHello\r\n";
+        assert_eq!(check.whole_message(message), Err(CheckError::OutOfOrder));
+    }
+
+    /// CHK-004: the end of the message before the end of the header fields is
+    /// out of order (VAL-113).
+    #[test]
+    fn api_113_the_end_of_the_message_in_headers_is_out_of_order() {
+        let mut check = dkim_check();
+        check.header_field(b"From", b" a@void.test").unwrap();
+        assert_eq!(check.end_of_message(), Err(CheckError::OutOfOrder));
+        check.end_of_header_fields().unwrap();
+        assert_eq!(check.end_of_message(), Ok(()));
+        assert_eq!(check.end_of_message(), Err(CheckError::OutOfOrder));
     }
 }

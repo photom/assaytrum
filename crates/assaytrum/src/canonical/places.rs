@@ -5,11 +5,6 @@
 //! WSP and the bare octets keep their count and their first places, up to a limit (TRC-005),
 //! so the memory doesn't grow with the body (STR-001).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the checks and signings come later")
-)]
-
 use crate::Place;
 use crate::trace::wide;
 

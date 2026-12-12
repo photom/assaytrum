@@ -2,11 +2,6 @@
 //! each chunk passes through each of them once (STR-010). It hands out canonical bytes, and
 //! DKIM and DKIM2 hash them, because `canonical` doesn't use `crypto` (ADR 0059).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the checks and signings come later")
-)]
-
 use super::body::{BodyCanonicalizer, BodyMode, BodyTail};
 use super::places::BodyFacts;
 
