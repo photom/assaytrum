@@ -201,12 +201,12 @@ The public canonicalizer of STR-012 is separate from any check or signing.
 stateDiagram-v2
     [*] --> Streaming : create with a canonicalization
     Streaming --> Streaming : body chunk in, canonical bytes out
-    Streaming --> Ended : end of body
-    Ended --> Drained : caller reads the last bytes
-    Drained --> [*]
+    Streaming --> Ended : first finish
+    Ended --> Ended : finish writes the rest of the canonical body
+    Ended --> [*]
 ```
 
-A body chunk after the end of the body gives an error. The output doesn't depend on where the chunks are cut (STR-005).
+A body chunk after the first `finish` gives `canonicalizer.ended`. Once the output is complete, `finish` writes nothing and says so. A call that gives an error leaves the canonicalizer as it was, in Streaming or Ended. The output doesn't depend on where the chunks are cut (STR-005).
 
 ## Driver
 
