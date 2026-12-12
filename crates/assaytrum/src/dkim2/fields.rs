@@ -8,6 +8,7 @@
 )]
 
 pub(crate) mod instance;
+pub(crate) mod signature;
 
 use core::ops::Range;
 
@@ -37,6 +38,20 @@ fn uppercase_name(field: &[u8], list: &TagList) -> Option<Range<usize>> {
         }
     }
     None
+}
+
+/// The string of draft-09 §14.2, `PERMERROR: <label>=<digits> <problem>`, with the digits of
+/// `number` in `field`, or `None` when the field has no digits to name it by (ADR 0080).
+fn permerror(
+    field: &[u8],
+    label: &str,
+    number: Option<Range<usize>>,
+    problem: &str,
+) -> Option<String> {
+    let digits = field.get(number?)?;
+    // The range holds digits alone, which are ASCII.
+    let digits = core::str::from_utf8(digits).ok()?;
+    Some(format!("PERMERROR: {label}={digits} {problem}"))
 }
 
 /// The digits of the tag `name` in `list`, as their range in `field`, when its value is
