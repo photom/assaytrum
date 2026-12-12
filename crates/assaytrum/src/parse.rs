@@ -32,3 +32,24 @@ pub struct ParseError {
     /// (SAF-002).
     pub limit: Option<Limit>,
 }
+
+/// Writes the rule, the offset and the input of a parse error (PAR-001).
+pub(crate) fn write_parse_error(
+    formatter: &mut core::fmt::Formatter<'_>,
+    error: &ParseError,
+) -> core::fmt::Result {
+    let ParseError {
+        rule,
+        offset,
+        input,
+        limit,
+    } = error;
+    write!(
+        formatter,
+        "the {input} breaks the rule {rule} at offset {offset}"
+    )?;
+    match limit {
+        Some(limit) => write!(formatter, ", where it reached {}", limit.name()),
+        None => Ok(()),
+    }
+}

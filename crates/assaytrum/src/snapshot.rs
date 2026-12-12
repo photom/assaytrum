@@ -2,6 +2,7 @@
 
 use crate::idna::lookup::lookup_form;
 use crate::json::{self, Json};
+use crate::parse::write_parse_error;
 use crate::sort_trace;
 use crate::trace::{LF, RS, count, counts, json_text, member, split_records, wide};
 use crate::{
@@ -621,27 +622,6 @@ impl core::fmt::Display for DocumentError {
                 write_parse_error(f, error)
             }
         }
-    }
-}
-
-/// Writes the rule, the offset and the input of a parse error (PAR-001).
-fn write_parse_error(
-    formatter: &mut core::fmt::Formatter<'_>,
-    error: &ParseError,
-) -> core::fmt::Result {
-    let ParseError {
-        rule,
-        offset,
-        input,
-        limit,
-    } = error;
-    write!(
-        formatter,
-        "the {input} breaks the rule {rule} at offset {offset}"
-    )?;
-    match limit {
-        Some(limit) => write!(formatter, ", where it reached {}", limit.name()),
-        None => Ok(()),
     }
 }
 

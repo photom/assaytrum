@@ -360,11 +360,12 @@ mod tests {
         Check, CheckError, CheckOptions, CheckResults, DkimSource, DmarcMode, Envelope, Kind,
         Request, SpfSource, Waiting,
     };
+    use crate::crypto::{HashAlgorithm, HashState};
     use crate::dmarc::discovery::rfc7489::SuffixLookup;
     use crate::{
-        Answer, DmarcOutcome, DmarcReason, Domain, Level, Limit, Limits, Parties, Position,
-        Question, QuestionType, Record, SpfIdentity, SpfOutcome, SpfReason, SpfResult,
-        SuffixAnswer, SuffixQuestion, VerificationTime,
+        Answer, Canonicalizer, CanonicalizerMode, DmarcOutcome, DmarcReason, Domain, Level, Limit,
+        Limits, Parties, Position, Question, QuestionType, Record, SpfIdentity, SpfOutcome,
+        SpfReason, SpfResult, SuffixAnswer, SuffixQuestion, VerificationTime,
     };
 
     /// A check of `kinds` at the full trace level that has taken an envelope
@@ -1681,5 +1682,35 @@ mod tests {
         let whole = body_trace(&header, &body, &key, None);
         assert_eq!(body_trace(&header, &body, &key, Some(7)), whole);
         assert_eq!(whole.matches(r#""code":"dkim.body_hash""#).count(), 3);
+    }
+
+    /// STR-012, RFC 6376 §3.7: for a signature with `c=relaxed/relaxed` and
+    /// `l=5`, the canonicalizer streams the bytes that the check hashes, so
+    /// their SHA-256 hash is the computed body hash in the trace (CAN-304).
+    #[test]
+    fn can_304_the_canonicalizer_streams_what_the_check_hashes() {
+        let tags = signature("relaxed/relaxed", " l=5;");
+        let header = format!("From: a@void.test\r\nDKIM-Signature: {tags}\r\n");
+        let body = " C \r\nD \t E\r\n\r\n\r\n";
+        let key = crate::dkim::lookup_steps::tests::rsa_record(0xc0);
+        let trace = body_trace(&header, body, &key, None);
+        let mode = CanonicalizerMode::Relaxed;
+        let limits = Limits::default();
+        let mut canonicalizer = Canonicalizer::new(mode, Some(5), None, &limits).unwrap();
+        let mut output = [0_u8; 64];
+        let progress = canonicalizer
+            .canonicalize(body.as_bytes(), &mut output)
+            .unwrap();
+        assert_eq!(progress.read, body.len());
+        let mut state = HashState::new(HashAlgorithm::Sha256);
+        state.update(&output[..progress.written]);
+        let finish = canonicalizer.finish(&mut output).unwrap();
+        assert!(finish.complete);
+        state.update(&output[..finish.written]);
+        let mut computed = Vec::new();
+        crate::base64::encode(state.finish().as_bytes(), &mut computed);
+        let computed = String::from_utf8(computed).unwrap();
+        let parameter = format!(r#""computed":"{computed}""#);
+        assert!(trace.contains(&parameter), "{trace}");
     }
 }

@@ -184,7 +184,6 @@ mod address;
 mod authres;
 mod base64;
 mod canonical;
-#[cfg(doc)]
 mod canonicalizer;
 mod check;
 mod crypto;
@@ -224,7 +223,6 @@ mod write_once;
 pub use address::Domain;
 #[cfg(doc)]
 pub use authres::{AuthResError, AuthenticationResults, AuthservId, MethodResult, Property};
-#[cfg(doc)]
 pub use canonicalizer::{
     Canonicalizer, CanonicalizerError, CanonicalizerMode, Finish, Progress, Rebuild,
 };
