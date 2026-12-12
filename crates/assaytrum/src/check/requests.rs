@@ -5,6 +5,7 @@
 use super::{CheckError, Request};
 use crate::dmarc::discovery::rfc7489::SuffixLookup;
 use crate::dns::codes::Lookup;
+use crate::limits::as_size;
 use crate::write_once::WriteOnce;
 use crate::{
     Answer, Limit, Question, QuestionId, QuestionType, Record, SuffixAnswer, SuffixQuestion,
@@ -25,6 +26,8 @@ pub(super) struct Requests {
     questions: Vec<Entry>,
     /// The place of each question by what it asks.
     places: HashMap<Key, usize>,
+    /// How many DNS questions the table holds (`dns_question_count`).
+    dns_questions: usize,
     /// How many requests [`Requests::take`] has handed out. The ones before
     /// this place are Taken or Answered, and the rest are Waiting
     /// ([Lifecycle](https://github.com/photom/assaytrum/blob/main/docs/reference/design/lifecycle.md#requests)).
@@ -71,24 +74,31 @@ impl Requests {
         Requests {
             questions: Vec::new(),
             places: HashMap::new(),
+            dns_questions: 0,
             taken: 0,
         }
     }
 
     /// Adds the question of `record_type` at `name`, a name in lookup form,
     /// unless the table holds it under a name that differs only in ASCII case
-    /// (INV-001, DNS-007).
-    pub(super) fn need(&mut self, record_type: QuestionType, name: &str) {
+    /// (INV-001, DNS-007), and says whether the table holds it. It refuses a
+    /// new question once it holds `count` DNS questions (SAF-002).
+    pub(super) fn need(&mut self, record_type: QuestionType, name: &str, count: u32) -> bool {
         let key = Key::Dns(record_type, name.to_ascii_lowercase());
         if self.places.contains_key(&key) {
-            return;
+            return true;
         }
+        if self.dns_questions >= as_size(count) {
+            return false;
+        }
+        self.dns_questions += 1;
         self.places.insert(key, self.questions.len());
         self.questions.push(Entry::Dns {
             record_type,
             name: name.to_owned(),
             answer: WriteOnce::empty(),
         });
+        true
     }
 
     /// Adds the public suffix question for `domain`, in lookup form, as

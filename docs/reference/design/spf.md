@@ -147,7 +147,7 @@ DMARC takes the MAIL FROM result as its SPF identifier, by its position (DMC-005
 | The identity | `spf.helo`, `spf.mail_from` | The client, the sender and the domain, and the result | TRC-002 |
 | Each `check_host()` | `spf.check_host`, with `dns.txt`, `spf.records`, `spf.record` and `spf.parse` | The domain, the question and answer, each record as published and as read, and the parse | TRC-008 |
 | Each term | `spf.term`, with `spf.target` and the `dns.*` lookups | Its text, its expansion, its questions, the running counts, and whether it matched | TRC-002 |
-| A limit | `spf.limit.lookups`, `spf.limit.void_lookups`, `spf.limit.mx`, `spf.limit.check` | The limit, the count and the term that reached it | SPF-006 |
+| A limit | `spf.limit.lookups`, `spf.limit.void_lookups`, `spf.limit.mx`, `spf.limit.check` | The limit and the term that reached it, and for the first three the count. `spf.limit.check` names no term when the record's own TXT question reached the limit | SPF-006, SAF-002 |
 | The default | `spf.default` | That no mechanism matched | RFC 7208 §4.7 |
 | The explanation | `spf.explanation` | The text as fetched and as expanded, marked as from a third party | REC-016, TRC-013 |
 

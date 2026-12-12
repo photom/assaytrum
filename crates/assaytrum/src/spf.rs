@@ -124,8 +124,9 @@ pub enum SpfReason {
     CheckLimit {
         /// The limit reached.
         limit: Limit,
-        /// The term that reached it.
-        term: Position,
+        /// The term that reached it, or `None` when the record's own TXT
+        /// question reached it.
+        term: Option<Position>,
     },
     /// The `include` or `redirect` at `term` gave this outcome, for
     /// `Temperror` or `Permerror` (RFC 7208 §5.2, §6.1).

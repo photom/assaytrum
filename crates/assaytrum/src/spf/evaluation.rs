@@ -16,11 +16,11 @@ use crate::dns::{Answer, QuestionType, Record as DnsRecord};
 use crate::idna::lookup::NoLookupForm;
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
-use crate::{Data, Domain, EventKind, ParseError, Position, Value};
+use crate::{Data, Domain, EventKind, Limit, ParseError, Position, Value};
 use exchanges::Exchanges;
 use explanation::Explaining;
 use frames::{DOMAIN_INVALID, Frame, PARSE, RECORD_LOOKUP, RECORDS, Suspended};
-use lookups::Pending;
+use lookups::{Pending, record_check_limit};
 use std::net::IpAddr;
 use terms::{Counters, Terms};
 use validation::Validation;
@@ -339,6 +339,18 @@ impl Evaluation {
                     limit: None,
                 };
                 return self.end(SpfOutcome::Temperror, reason, recorder);
+            }
+            Lookup::Limited(Limit::DnsQuestionCount) => {
+                let term = match self.outer.last() {
+                    Some(outer) => Some(Position {
+                        path: outer.position().to_vec(),
+                    }),
+                    None => None,
+                };
+                record_check_limit(recorder, &txt, term.as_ref());
+                let limit = Limit::DnsQuestionCount;
+                let reason = SpfReason::CheckLimit { limit, term };
+                return self.end(SpfOutcome::Permerror, reason, recorder);
             }
             Lookup::Limited(limit) => {
                 record_lookup(recorder, &txt, record_type, &asked, lookup, true);

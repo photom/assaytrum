@@ -361,17 +361,25 @@ mod tests {
     };
     use crate::dmarc::discovery::rfc7489::SuffixLookup;
     use crate::{
-        Answer, DmarcOutcome, DmarcReason, Domain, Level, Parties, Position, Question,
-        QuestionType, Record, SpfIdentity, SpfOutcome, SpfReason, SpfResult, SuffixAnswer,
-        SuffixQuestion, VerificationTime,
+        Answer, DmarcOutcome, DmarcReason, Domain, Level, Limit, Limits, Parties, Position,
+        Question, QuestionType, Record, SpfIdentity, SpfOutcome, SpfReason, SpfResult,
+        SuffixAnswer, SuffixQuestion, VerificationTime,
     };
 
     /// A check of `kinds` at the full trace level that has taken an envelope
     /// from the client 192.0.2.1 with `mail_from` and `helo`.
     fn checking(kinds: Vec<Kind>, mail_from: &str, helo: &str) -> Check {
+        let count = Limits::default().dns_question_count;
+        checking_limited(kinds, (mail_from, helo), count)
+    }
+
+    /// A check as `checking` makes it, with the limit `dns_question_count`
+    /// set to `count`.
+    fn checking_limited(kinds: Vec<Kind>, (mail_from, helo): (&str, &str), count: u32) -> Check {
         let time = VerificationTime::from_unix_seconds(0).unwrap();
         let mut options = CheckOptions::new(kinds, time);
         options.trace_level = Level::Full;
+        options.limits.dns_question_count = count;
         let mut check = Check::new(options).unwrap();
         let envelope = Envelope {
             client_ip: Some("192.0.2.1".parse().unwrap()),
@@ -1123,6 +1131,94 @@ mod tests {
         assert_eq!(dmarc.outcome, DmarcOutcome::Temperror);
         let trace = read_all(&mut check);
         let step = r#""outcome":"unavailable","params":{"domain":{"text":"a.void.test","from":["sender"]},"limit":"answer_size"}"#;
+        assert!(trace.contains(step), "{trace}");
+    }
+
+    /// The SPF MAIL FROM result of `check`, once it has finished.
+    fn mail_from_result(check: &mut Check) -> SpfResult {
+        check.take_results().unwrap().spf_mail_from.unwrap()
+    }
+
+    /// SAF-002: a term whose DNS question would go past
+    /// `dns_question_count` gives `permerror` through `spf.limit.check`, and
+    /// the check asks nothing for it.
+    #[test]
+    fn step_087_a_term_past_dns_question_count() {
+        let kinds = vec![Kind::SpfMailFrom];
+        let mut check = checking_limited(kinds, ("<x@void.test>", "mail.void.test"), 2);
+        let record = "v=spf1 a:x1.void.test a:x2.void.test -all";
+        assert_eq!(answer_all(&mut check, &[("void.test", record)]).len(), 2);
+        let result = mail_from_result(&mut check);
+        assert_eq!(result.outcome, SpfOutcome::Permerror);
+        let limit = Limit::DnsQuestionCount;
+        let term = Some(Position {
+            path: vec![2, 1, 6],
+        });
+        assert_eq!(result.reason, SpfReason::CheckLimit { limit, term });
+        let trace = read_all(&mut check);
+        let step = r#""pos":[2,1,6,2],"kind":"fact","code":"spf.limit.check","outcome":"permerror","params":{"term":[2,1,6],"limit":"dns_question_count"}"#;
+        assert!(trace.contains(step), "{trace}");
+        for event in trace.lines() {
+            let asked = event.contains(r#""code":"dns.a""#) && event.contains("x2.void.test");
+            assert!(!asked, "{event}");
+        }
+    }
+
+    /// SAF-002: the record's own TXT question past `dns_question_count` gives
+    /// `permerror` with no term.
+    #[test]
+    fn step_171_the_record_question_past_dns_question_count() {
+        let kinds = vec![Kind::SpfHelo, Kind::SpfMailFrom];
+        let mut check = checking_limited(kinds, ("<x@b.void.test>", "a.void.test"), 1);
+        assert_eq!(answer_all(&mut check, &[]).len(), 1);
+        let result = mail_from_result(&mut check);
+        assert_eq!(result.outcome, SpfOutcome::Permerror);
+        let limit = Limit::DnsQuestionCount;
+        assert_eq!(result.reason, SpfReason::CheckLimit { limit, term: None });
+        let trace = read_all(&mut check);
+        let step = r#""pos":[2,1,2],"kind":"fact","code":"spf.limit.check","outcome":"permerror","params":{"limit":"dns_question_count"}"#;
+        assert!(trace.contains(step), "{trace}");
+    }
+
+    /// SAF-002, RFC 7208 §5.2: the TXT question of an `include` target past
+    /// `dns_question_count` gives `permerror` that names the `include`.
+    #[test]
+    fn step_172_an_include_target_past_dns_question_count() {
+        let kinds = vec![Kind::SpfMailFrom];
+        let mut check = checking_limited(kinds, ("<x@void.test>", "mail.void.test"), 1);
+        let record = "v=spf1 include:x.void.test -all";
+        assert_eq!(answer_all(&mut check, &[("void.test", record)]).len(), 1);
+        let result = mail_from_result(&mut check);
+        assert_eq!(result.outcome, SpfOutcome::Permerror);
+        let limit = Limit::DnsQuestionCount;
+        let term = Some(Position {
+            path: vec![2, 1, 5],
+        });
+        assert_eq!(result.reason, SpfReason::CheckLimit { limit, term });
+        let trace = read_all(&mut check);
+        let step = r#""pos":[2,1,5,2,2],"kind":"fact","code":"spf.limit.check","outcome":"permerror","params":{"term":[2,1,5],"limit":"dns_question_count"}"#;
+        assert!(trace.contains(step), "{trace}");
+        let include = r#""pos":[2,1,5],"kind":"fact","code":"spf.term","outcome":"permerror""#;
+        assert!(trace.contains(include), "{trace}");
+    }
+
+    /// SAF-002, RFC 7208 §6.1: the TXT question of a `redirect` target past
+    /// `dns_question_count` gives `permerror` that names the `redirect`.
+    #[test]
+    fn step_173_a_redirect_target_past_dns_question_count() {
+        let kinds = vec![Kind::SpfMailFrom];
+        let mut check = checking_limited(kinds, ("<x@void.test>", "mail.void.test"), 1);
+        let record = "v=spf1 redirect=x.void.test";
+        assert_eq!(answer_all(&mut check, &[("void.test", record)]).len(), 1);
+        let result = mail_from_result(&mut check);
+        assert_eq!(result.outcome, SpfOutcome::Permerror);
+        let limit = Limit::DnsQuestionCount;
+        let term = Some(Position {
+            path: vec![2, 1, 5],
+        });
+        assert_eq!(result.reason, SpfReason::CheckLimit { limit, term });
+        let trace = read_all(&mut check);
+        let step = r#""pos":[2,1,5,2,2],"kind":"fact","code":"spf.limit.check","outcome":"permerror","params":{"term":[2,1,5],"limit":"dns_question_count"}"#;
         assert!(trace.contains(step), "{trace}");
     }
 }
