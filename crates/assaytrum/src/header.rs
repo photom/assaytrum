@@ -6,6 +6,7 @@
 #[cfg(doc)]
 use crate::{AuthenticationResults, Check, CheckOptions, Signing, SigningOptions, SigningOutcome};
 
+pub(crate) mod rebuild;
 pub(crate) mod section;
 pub(crate) mod steps;
 
