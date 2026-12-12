@@ -11,6 +11,7 @@
 
 pub(crate) mod canon;
 pub(crate) mod fields;
+pub(crate) mod flags;
 pub(crate) mod groups;
 pub(crate) mod number;
 pub(crate) mod qp;
