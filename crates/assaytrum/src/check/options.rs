@@ -1,9 +1,9 @@
 //! The options of a check.
 
-use crate::{
-    Check, DkimResult, FieldForm, Level, Limits, LimitsError, SigningOptions, SpfResult,
-    VerificationTime,
-};
+// The doc comments link to items of other modules.
+#[cfg(doc)]
+use crate::{Check, SigningOptions};
+use crate::{DkimResult, FieldForm, Level, Limits, LimitsError, SpfResult, VerificationTime};
 
 /// Everything a verifying caller fixes when it creates a check. Nothing
 /// changes the options later (INV-015).
@@ -62,7 +62,19 @@ impl CheckOptions {
     ///
     /// Requirements: GEN-001, TIM-001.
     pub fn new(kinds: Vec<Kind>, time: VerificationTime) -> CheckOptions {
-        unimplemented!()
+        CheckOptions {
+            kinds,
+            time,
+            time_checks: true,
+            trace_level: Level::Summary,
+            message_id: None,
+            limits: Limits::default(),
+            field_form: FieldForm::default(),
+            receiving_host: None,
+            dmarc_mode: DmarcMode::Rfc9989,
+            dmarc_spf: SpfSource::SameCheck,
+            dmarc_dkim: DkimSource::SameCheck,
+        }
     }
 }
 
@@ -82,7 +94,7 @@ pub enum Kind {
     Dkim,
     /// DKIM2 verification (DK2-003). Available with the `unstable-dkim2`
     /// feature.
-    #[cfg(feature = "unstable-dkim2")]
+    #[cfg(all(doc, feature = "unstable-dkim2"))]
     Dkim2,
     /// DMARC evaluation (DMC-001).
     Dmarc,
@@ -126,6 +138,17 @@ pub enum DkimSource {
     Absent,
 }
 
+/// The option of a DMARC source that [`CheckOptionsError::SourceKindMissing`]
+/// names (DMC-005).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum DmarcSource {
+    /// [`CheckOptions::dmarc_spf`] (VAL-211).
+    Spf,
+    /// [`CheckOptions::dmarc_dkim`] (VAL-212).
+    Dkim,
+}
+
 /// The error of [`Check::new`] (GEN-001, PAR-004).
 ///
 /// | Code | Variant | Given by | Rules | Requirements |
@@ -145,7 +168,10 @@ pub enum CheckOptionsError {
     NoKind,
     /// `check_options.source_kind_missing`: DMARC takes an identifier from a
     /// kind the check doesn't run.
-    SourceKindMissing,
+    SourceKindMissing {
+        /// The option that names that kind.
+        source: DmarcSource,
+    },
     /// `check_options.earlier_result_invalid`: an earlier SPF result for the
     /// HELO identity.
     EarlierResultInvalid,
@@ -160,13 +186,40 @@ pub enum CheckOptionsError {
 impl CheckOptionsError {
     /// The error's code, such as `check_options.no_kind` (STB-001).
     pub fn code(&self) -> &'static str {
-        unimplemented!()
+        match self {
+            CheckOptionsError::LimitsInvalid(_) => "check_options.limits_invalid",
+            CheckOptionsError::NoKind => "check_options.no_kind",
+            CheckOptionsError::SourceKindMissing { .. } => "check_options.source_kind_missing",
+            CheckOptionsError::EarlierResultInvalid => "check_options.earlier_result_invalid",
+            CheckOptionsError::MessageIdInvalid => "check_options.message_id_invalid",
+            CheckOptionsError::ReceivingHostInvalid => "check_options.receiving_host_invalid",
+        }
     }
 }
 
 impl core::fmt::Display for CheckOptionsError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        unimplemented!()
+        let code = self.code();
+        match self {
+            CheckOptionsError::LimitsInvalid(error) => write!(f, "{code}: {error}"),
+            CheckOptionsError::NoKind => write!(f, "{code}: no kind of check"),
+            CheckOptionsError::SourceKindMissing { source } => {
+                let option = match source {
+                    DmarcSource::Spf => "dmarc_spf",
+                    DmarcSource::Dkim => "dmarc_dkim",
+                };
+                write!(f, "{code}: {option} names a kind the check doesn't run")
+            }
+            CheckOptionsError::EarlierResultInvalid => {
+                write!(f, "{code}: an earlier SPF result for the HELO identity")
+            }
+            CheckOptionsError::MessageIdInvalid => {
+                write!(f, "{code}: a message ID of 0 octets or over 256")
+            }
+            CheckOptionsError::ReceivingHostInvalid => {
+                write!(f, "{code}: a receiving host with no lookup form")
+            }
+        }
     }
 }
 

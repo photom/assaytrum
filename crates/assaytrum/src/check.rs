@@ -1,14 +1,26 @@
 //! The `Check` aggregate: its input, its requests, its options and its
 //! results.
 
+use crate::SpfIdentity;
+use crate::idna::lookup::lookup_form;
+// The doc comments link to items of other modules, and the items that come later use them.
+#[cfg(doc)]
 use crate::{Answer, Question, QuestionId, Signing, SigningWaiting, SuffixAnswer, SuffixQuestion};
+#[cfg(doc)]
 use std::net::IpAddr;
 
 mod options;
+#[cfg(doc)]
 mod results;
 
-pub use options::{CheckOptions, CheckOptionsError, DkimSource, DmarcMode, Kind, SpfSource};
+pub use options::{
+    CheckOptions, CheckOptionsError, DkimSource, DmarcMode, DmarcSource, Kind, SpfSource,
+};
+#[cfg(doc)]
 pub use results::CheckResults;
+
+/// The most octets of [`CheckOptions::message_id`] (VAL-214).
+const MESSAGE_ID_SIZE: usize = 256;
 
 /// One run of any set of checks on one message: the type that a verifying
 /// caller creates and feeds
@@ -45,7 +57,7 @@ pub use results::CheckResults;
 /// | Syntax inside the message, the envelope and DNS records is no error of the verifying caller. The parsers read it, and the check applies the rule of the requirement that covers it | PAR-001, ADS-020 to ADS-023 |
 #[derive(Debug)]
 pub struct Check {
-    state: (),
+    options: CheckOptions,
 }
 
 impl Check {
@@ -65,15 +77,48 @@ impl Check {
     /// |---|---|---|---|---|---|
     /// | VAL-209 | `limits` | Each limit within its range, and `header_field_size` at most `header_section_size`, as [`Limits::validate`](crate::Limits::validate) checks them | [`check_options.limits_invalid`](CheckOptionsError::LimitsInvalid), which carries the [`LimitsError`](crate::LimitsError) | PAR-004 | API-209 |
     /// | VAL-210 | `kinds` | Holds at least one kind | [`check_options.no_kind`](CheckOptionsError::NoKind) | GEN-001 | API-210 |
-    /// | VAL-211 | `dmarc_spf` | `SameCheck` only when the kinds hold SPF MAIL FROM | [`check_options.source_kind_missing`](CheckOptionsError::SourceKindMissing) | DMC-005 | API-211 |
-    /// | VAL-212 | `dmarc_dkim` | `SameCheck` only when the kinds hold DKIM | [`check_options.source_kind_missing`](CheckOptionsError::SourceKindMissing) | DMC-005 | API-212 |
-    /// | VAL-213 | `dmarc_spf` | An `Earlier` result is for the MAIL FROM identity | [`check_options.earlier_result_invalid`](CheckOptionsError::EarlierResultInvalid) | DMC-005 | API-213 |
+    /// | VAL-211 | `dmarc_spf` | When the kinds hold DMARC, `SameCheck` only when they hold SPF MAIL FROM | [`check_options.source_kind_missing`](CheckOptionsError::SourceKindMissing), which names [`DmarcSource::Spf`] | DMC-005 | API-211 |
+    /// | VAL-212 | `dmarc_dkim` | When the kinds hold DMARC, `SameCheck` only when they hold DKIM | [`check_options.source_kind_missing`](CheckOptionsError::SourceKindMissing), which names [`DmarcSource::Dkim`] | DMC-005 | API-212 |
+    /// | VAL-213 | `dmarc_spf` | When the kinds hold DMARC, an `Earlier` result is for the MAIL FROM identity | [`check_options.earlier_result_invalid`](CheckOptionsError::EarlierResultInvalid) | DMC-005 | API-213 |
     /// | VAL-214 | `message_id` | 1 to 256 octets, when given | [`check_options.message_id_invalid`](CheckOptionsError::MessageIdInvalid) | TRC-014, RFC 7493 §2.1 | API-214 |
     /// | VAL-215 | `receiving_host` | A domain name with a lookup form | [`check_options.receiving_host_invalid`](CheckOptionsError::ReceivingHostInvalid) | REC-014, ADS-002 | API-215 |
     ///
     /// Requirements: GEN-001, PAR-004.
     pub fn new(options: CheckOptions) -> Result<Check, CheckOptionsError> {
-        unimplemented!()
+        if let Err(error) = options.limits.validate() {
+            return Err(CheckOptionsError::LimitsInvalid(error));
+        }
+        if options.kinds.is_empty() {
+            return Err(CheckOptionsError::NoKind);
+        }
+        if options.kinds.contains(&Kind::Dmarc) {
+            if options.dmarc_spf == SpfSource::SameCheck
+                && !options.kinds.contains(&Kind::SpfMailFrom)
+            {
+                let source = DmarcSource::Spf;
+                return Err(CheckOptionsError::SourceKindMissing { source });
+            }
+            if options.dmarc_dkim == DkimSource::SameCheck && !options.kinds.contains(&Kind::Dkim) {
+                let source = DmarcSource::Dkim;
+                return Err(CheckOptionsError::SourceKindMissing { source });
+            }
+            if let SpfSource::Earlier(result) = &options.dmarc_spf
+                && result.identity != SpfIdentity::MailFrom
+            {
+                return Err(CheckOptionsError::EarlierResultInvalid);
+            }
+        }
+        if let Some(message_id) = &options.message_id
+            && !(1..=MESSAGE_ID_SIZE).contains(&message_id.len())
+        {
+            return Err(CheckOptionsError::MessageIdInvalid);
+        }
+        if let Some(host) = &options.receiving_host
+            && lookup_form(host).is_err()
+        {
+            return Err(CheckOptionsError::ReceivingHostInvalid);
+        }
+        Ok(Check { options })
     }
 
     /// Takes the SMTP envelope.
@@ -103,6 +148,7 @@ impl Check {
     /// trace records the parse error.
     ///
     /// Requirements: CHK-001, GEN-002.
+    #[cfg(doc)]
     pub fn envelope(&mut self, envelope: Envelope) -> Result<(), CheckError> {
         unimplemented!()
     }
@@ -132,6 +178,7 @@ impl Check {
     /// | VAL-107 | The call | The check is in Envelope or Headers | [`check.out_of_order`](CheckError::OutOfOrder) | CHK-004 | API-107 |
     ///
     /// Requirements: STR-008, HDR-005.
+    #[cfg(doc)]
     pub fn header_field(&mut self, name: &[u8], value: &[u8]) -> Result<(), CheckError> {
         unimplemented!()
     }
@@ -147,6 +194,7 @@ impl Check {
     /// | VAL-108 | The call | The check is in Envelope or Headers | [`check.out_of_order`](CheckError::OutOfOrder) | CHK-004 | API-108 |
     ///
     /// Requirements: CHK-001.
+    #[cfg(doc)]
     pub fn end_of_header_fields(&mut self) -> Result<(), CheckError> {
         unimplemented!()
     }
@@ -169,6 +217,7 @@ impl Check {
     /// | VAL-110 | `raw` | No empty line before its last line. The empty line that ends the header section may be its last line, or may be left out | [`check.body_in_header_section`](CheckError::BodyInHeaderSection) | HDR-001 | API-110 |
     ///
     /// Requirements: HDR-001.
+    #[cfg(doc)]
     pub fn header_section(&mut self, raw: &[u8]) -> Result<(), CheckError> {
         unimplemented!()
     }
@@ -191,6 +240,7 @@ impl Check {
     /// | VAL-111 | The call | The check is in Envelope | [`check.out_of_order`](CheckError::OutOfOrder) | CHK-004 | API-111 |
     ///
     /// Requirements: GEN-003.
+    #[cfg(doc)]
     pub fn whole_message(&mut self, message: &[u8]) -> Result<(), CheckError> {
         unimplemented!()
     }
@@ -212,6 +262,7 @@ impl Check {
     /// | VAL-112 | The call | The check is in Body | [`check.out_of_order`](CheckError::OutOfOrder) | CHK-004 | RUN-005 |
     ///
     /// Requirements: STR-001, STR-007.
+    #[cfg(doc)]
     pub fn body_chunk(&mut self, chunk: &[u8]) -> Result<(), CheckError> {
         unimplemented!()
     }
@@ -228,6 +279,7 @@ impl Check {
     /// | VAL-113 | The call | The check is in Body | [`check.out_of_order`](CheckError::OutOfOrder) | CHK-004 | API-113 |
     ///
     /// Requirements: CHK-001.
+    #[cfg(doc)]
     pub fn end_of_message(&mut self) -> Result<(), CheckError> {
         unimplemented!()
     }
@@ -242,6 +294,7 @@ impl Check {
     /// input, so it has no rule to check (RUN-001).
     ///
     /// Requirements: CHK-001.
+    #[cfg(doc)]
     pub fn take_requests(&mut self) -> Vec<Request> {
         unimplemented!()
     }
@@ -267,6 +320,7 @@ impl Check {
     /// | VAL-125 | `answer` | The record data and the description hold at most `answer_size` octets in total | Not an error: the check takes the answer as a temporary failure that names the limit | SAF-004, GEN-005 | API-125 |
     ///
     /// Requirements: DNS-002, DNS-007.
+    #[cfg(doc)]
     pub fn answer(&mut self, id: QuestionId, answer: Answer) -> Result<(), CheckError> {
         unimplemented!()
     }
@@ -292,6 +346,7 @@ impl Check {
     /// | VAL-134 | `answer` | The description of [`SuffixAnswer::Unavailable`] holds at most `answer_size` octets | Not an error: the check takes the answer as unavailable without the description, and the trace names the limit | SAF-004, DMC-010 | API-134 |
     ///
     /// Requirements: DMC-010.
+    #[cfg(doc)]
     pub fn answer_suffix(
         &mut self,
         id: QuestionId,
@@ -320,6 +375,7 @@ impl Check {
     /// | VAL-150 | `buffer` | Holds at least 1 byte | [`check.buffer_empty`](CheckError::BufferEmpty) | STR-002 | API-150 |
     ///
     /// Requirements: TRC-004, STR-002.
+    #[cfg(doc)]
     pub fn read_trace(&mut self, buffer: &mut [u8]) -> Result<TraceRead, CheckError> {
         unimplemented!()
     }
@@ -331,6 +387,7 @@ impl Check {
     /// to check (RUN-003).
     ///
     /// Requirements: CHK-002.
+    #[cfg(doc)]
     pub fn waiting(&self) -> Waiting {
         unimplemented!()
     }
@@ -347,6 +404,7 @@ impl Check {
     /// | VAL-161 | The call | The results haven't been taken | [`check.results_taken`](CheckError::ResultsTaken) | CHK-002 | API-161 |
     ///
     /// Requirements: CHK-002.
+    #[cfg(doc)]
     pub fn take_results(&mut self) -> Result<CheckResults, CheckError> {
         unimplemented!()
     }
@@ -358,7 +416,7 @@ impl Check {
     ///
     /// Requirements: INV-015.
     pub fn options(&self) -> &CheckOptions {
-        unimplemented!()
+        &self.options
     }
 }
 
@@ -367,6 +425,7 @@ impl Check {
 /// The verifying caller starts from `Envelope::default()`, in which every
 /// field is empty, and sets the fields its kinds need. [`Check::envelope`]
 /// checks it (VAL-101 to VAL-106).
+#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct Envelope {
@@ -385,6 +444,7 @@ pub struct Envelope {
 /// One thing a check needs from the verifying caller.
 ///
 /// [`Check::take_requests`] gives them.
+#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Request {
@@ -395,6 +455,7 @@ pub enum Request {
 }
 
 /// What one call of [`Check::read_trace`] wrote.
+#[cfg(doc)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct TraceRead {
@@ -409,6 +470,7 @@ pub struct TraceRead {
 /// What a check still waits for (CHK-002).
 ///
 /// [`Check::waiting`] gives it, and [`CheckError::NotFinished`] carries it.
+#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Waiting {
@@ -424,6 +486,7 @@ pub struct Waiting {
 ///
 /// [`Waiting`] and [`SigningWaiting`] hold it. The methods named are those of
 /// [`Check`] and of [`Signing`] alike.
+#[cfg(doc)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExpectedInput {
     /// A check in Created: `envelope`. A signing never expects it.
@@ -454,6 +517,7 @@ pub enum ExpectedInput {
 /// | `check.buffer_empty` | [`BufferEmpty`](Self::BufferEmpty) | [`Check::read_trace`] | VAL-150 | STR-002 |
 /// | `check.not_finished` | [`NotFinished`](Self::NotFinished) | [`Check::take_results`] | VAL-160 | CHK-002 |
 /// | `check.results_taken` | [`ResultsTaken`](Self::ResultsTaken) | [`Check::take_results`] | VAL-161 | CHK-002 |
+#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CheckError {
@@ -494,6 +558,7 @@ pub enum CheckError {
     ResultsTaken,
 }
 
+#[cfg(doc)]
 impl CheckError {
     /// The error's code, such as `check.out_of_order` (STB-001).
     pub fn code(&self) -> &'static str {
@@ -501,15 +566,18 @@ impl CheckError {
     }
 }
 
+#[cfg(doc)]
 impl core::fmt::Display for CheckError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         unimplemented!()
     }
 }
 
+#[cfg(doc)]
 impl std::error::Error for CheckError {}
 
 /// The part of the envelope that [`CheckError::EnvelopeIncomplete`] names.
+#[cfg(doc)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum EnvelopeField {
@@ -521,4 +589,122 @@ pub enum EnvelopeField {
     MailFrom,
     /// [`Envelope::rcpt_to`].
     RcptTo,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Check, CheckOptions, CheckOptionsError, DkimSource, DmarcSource, Kind, SpfSource};
+    use crate::{
+        Data, Domain, LimitsError, Parties, Position, SpfIdentity, SpfOutcome, SpfReason,
+        SpfResult, VerificationTime,
+    };
+
+    /// Options with `kinds` and the time 0.
+    fn options(kinds: Vec<Kind>) -> CheckOptions {
+        CheckOptions::new(kinds, VerificationTime::from_unix_seconds(0).unwrap())
+    }
+
+    /// An SPF result for `identity` with the domain `void.test`.
+    fn spf_result(identity: SpfIdentity) -> SpfResult {
+        let from = Parties {
+            caller: true,
+            dns: false,
+            sender: true,
+        };
+        let domain = Domain::new(b"void.test", "void.test", from).unwrap();
+        SpfResult {
+            identity,
+            domain,
+            outcome: SpfOutcome::Pass,
+            reason: SpfReason::NoRecord,
+            explanation: None::<Data>,
+            position: Position { path: vec![2] },
+        }
+    }
+
+    /// The error of `Check::new` for `options`.
+    fn refused(options: CheckOptions) -> CheckOptionsError {
+        Check::new(options).unwrap_err()
+    }
+
+    #[test]
+    fn api_209_check_new_validates_the_limits() {
+        let mut spf = options(vec![Kind::SpfMailFrom]);
+        spf.limits.header_field_size = 2_000_000;
+        let error = refused(spf);
+        assert_eq!(
+            error,
+            CheckOptionsError::LimitsInvalid(LimitsError::Conflict)
+        );
+        assert_eq!(error.code(), "check_options.limits_invalid");
+        assert!(error.to_string().contains("limits.conflict"));
+    }
+
+    #[test]
+    fn api_210_a_check_runs_at_least_one_kind() {
+        let error = refused(options(Vec::new()));
+        assert_eq!(error, CheckOptionsError::NoKind);
+        assert_eq!(error.code(), "check_options.no_kind");
+    }
+
+    #[test]
+    fn api_211_dmarc_takes_spf_from_the_same_check_only_with_spf_mail_from() {
+        let mut dmarc = options(vec![Kind::Dmarc, Kind::Dkim]);
+        let error = refused(dmarc.clone());
+        let source = DmarcSource::Spf;
+        assert_eq!(error, CheckOptionsError::SourceKindMissing { source });
+        assert_eq!(error.code(), "check_options.source_kind_missing");
+        assert!(error.to_string().contains("dmarc_spf"));
+        dmarc.dmarc_spf = SpfSource::Absent;
+        assert!(Check::new(dmarc).is_ok());
+    }
+
+    #[test]
+    fn api_212_dmarc_takes_dkim_from_the_same_check_only_with_dkim() {
+        let error = refused(options(vec![Kind::Dmarc, Kind::SpfMailFrom]));
+        let source = DmarcSource::Dkim;
+        assert_eq!(error, CheckOptionsError::SourceKindMissing { source });
+        assert!(error.to_string().contains("dmarc_dkim"));
+        // Without DMARC, the sources have no rule.
+        assert!(Check::new(options(vec![Kind::Dkim])).is_ok());
+    }
+
+    #[test]
+    fn api_213_an_earlier_spf_result_is_for_mail_from() {
+        let mut dmarc = options(vec![Kind::Dmarc]);
+        dmarc.dmarc_dkim = DkimSource::Absent;
+        dmarc.dmarc_spf = SpfSource::Earlier(spf_result(SpfIdentity::Helo));
+        let error = refused(dmarc.clone());
+        assert_eq!(error, CheckOptionsError::EarlierResultInvalid);
+        assert_eq!(error.code(), "check_options.earlier_result_invalid");
+        dmarc.dmarc_spf = SpfSource::Earlier(spf_result(SpfIdentity::MailFrom));
+        assert!(Check::new(dmarc).is_ok());
+    }
+
+    #[test]
+    fn api_214_a_message_id_holds_1_to_256_octets() {
+        let mut dkim = options(vec![Kind::Dkim]);
+        for message_id in [String::new(), "a".repeat(257)] {
+            dkim.message_id = Some(message_id);
+            let error = refused(dkim.clone());
+            assert_eq!(error, CheckOptionsError::MessageIdInvalid);
+            assert_eq!(error.code(), "check_options.message_id_invalid");
+        }
+        for message_id in ["a".repeat(256), "4XyZ12".to_owned()] {
+            dkim.message_id = Some(message_id);
+            assert!(Check::new(dkim.clone()).is_ok());
+        }
+    }
+
+    #[test]
+    fn api_215_the_receiving_host_has_a_lookup_form() {
+        let mut spf = options(vec![Kind::SpfHelo]);
+        spf.receiving_host = Some("mx..void.test".to_owned());
+        let error = refused(spf.clone());
+        assert_eq!(error, CheckOptionsError::ReceivingHostInvalid);
+        assert_eq!(error.code(), "check_options.receiving_host_invalid");
+        spf.receiving_host = Some("mx.void.test".to_owned());
+        let check = Check::new(spf.clone()).unwrap();
+        assert_eq!(check.options(), &spf);
+    }
 }
