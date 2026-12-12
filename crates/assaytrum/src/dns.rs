@@ -37,11 +37,16 @@ pub struct Question {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct QuestionId(u64);
 
-#[cfg(test)]
 impl QuestionId {
-    /// The ID `number`, for tests that build questions.
+    /// The ID `number`. The check numbers its requests from 0 in the order
+    /// they appear (INV-002).
     pub(crate) fn of(number: u64) -> QuestionId {
         QuestionId(number)
+    }
+
+    /// The ID's number.
+    pub(crate) fn number(self) -> u64 {
+        self.0
     }
 }
 
