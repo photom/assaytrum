@@ -203,12 +203,10 @@ impl Evaluation {
             }
         }
         let over = count > MX_LIMIT;
-        let asked = (
-            QuestionType::Mx,
-            pending.asked.bytes.as_slice(),
-            pending.asked.from,
-        );
-        record_lookup(recorder, (&position, TERM_LOOKUP), asked, lookup, over);
+        if let Some(bytes) = pending.asked.bytes() {
+            let asked = (QuestionType::Mx, bytes, pending.asked.from);
+            record_lookup(recorder, (&position, TERM_LOOKUP), asked, lookup, over);
+        }
         if over {
             let term = Position {
                 path: position.clone(),
@@ -254,12 +252,10 @@ impl Evaluation {
         recorder: &mut Recorder,
     ) {
         let position = pending.position;
-        let asked = (
-            QuestionType::Ptr,
-            pending.asked.bytes.as_slice(),
-            pending.asked.from,
-        );
-        record_lookup(recorder, (&position, TERM_LOOKUP), asked, lookup, false);
+        if let Some(bytes) = pending.asked.bytes() {
+            let asked = (QuestionType::Ptr, bytes, pending.asked.from);
+            record_lookup(recorder, (&position, TERM_LOOKUP), asked, lookup, false);
+        }
         let names = ptr_names(records);
         if names.is_empty() {
             self.record_host_term(&terms, pending.directive, &position, "no_match", recorder);

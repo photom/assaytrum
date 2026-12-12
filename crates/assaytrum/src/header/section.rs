@@ -21,8 +21,6 @@ pub(crate) struct HeaderSection {
     /// The offset of the body, after the empty line that ends the header
     /// section. `None` when the input holds no empty line.
     pub(crate) body: Option<usize>,
-    /// The offsets of the CR and LF octets that no CRLF holds (HDR-012).
-    pub(crate) bare_cr_lf: Vec<usize>,
 }
 
 /// One line of a header section: a header field with its folded lines, or a
@@ -158,22 +156,9 @@ fn budget<'a>(rest: &'a [u8], start: usize, bounds: &Bounds) -> &'a [u8] {
     }
 }
 
-/// Drops the last line of `section`, which went over a limit, and the bare
-/// CR and LF offsets in it.
+/// Drops the last line of `section`, which went over a limit.
 fn cut(section: &mut HeaderSection) {
     section.lines.pop();
-    let mut kept_end = 0;
-    if let Some(last) = section.lines.last() {
-        kept_end = last.raw.end;
-    }
-    let mut kept = 0;
-    for offset in &section.bare_cr_lf {
-        if *offset >= kept_end {
-            break;
-        }
-        kept += 1;
-    }
-    section.bare_cr_lf.truncate(kept);
 }
 
 /// Splits `input` into header fields and malformed lines, up to the first
@@ -189,7 +174,6 @@ fn run(input: &[u8], bounds: Option<&Bounds>) -> (HeaderSection, Option<HeaderLi
     let mut section = HeaderSection {
         lines: Vec::new(),
         body: None,
-        bare_cr_lf: Vec::new(),
     };
     let mut start = 0;
     let mut rest = input;
@@ -202,7 +186,7 @@ fn run(input: &[u8], bounds: Option<&Bounds>) -> (HeaderSection, Option<HeaderLi
         if let Some(bounds) = bounds {
             scan = budget(rest, start, bounds);
         }
-        let length = line_length(scan, start, &mut section.bare_cr_lf);
+        let length = line_length(scan);
         let Some((bytes, after)) = rest.split_at_checked(length) else {
             break;
         };
@@ -236,26 +220,15 @@ fn run(input: &[u8], bounds: Option<&Bounds>) -> (HeaderSection, Option<HeaderLi
 }
 
 /// The length of the line that starts `bytes`, its CRLF included, or of all
-/// of `bytes` when no CRLF ends the line. Adds the offset of each CR and LF
-/// that no CRLF holds to `bare`, the line starting at `start` (HDR-012).
-fn line_length(bytes: &[u8], start: usize, bare: &mut Vec<usize>) -> usize {
-    let mut pending_cr = None;
+/// of `bytes` when no CRLF ends the line. A bare CR or LF is an octet of the
+/// line (HDR-012).
+fn line_length(bytes: &[u8]) -> usize {
+    let mut cr = false;
     for (index, byte) in bytes.iter().enumerate() {
-        let at = start + index;
-        if *byte == b'\n' {
-            if pending_cr.is_some() {
-                return index + 1;
-            }
-            bare.push(at);
-            continue;
+        if *byte == b'\n' && cr {
+            return index + 1;
         }
-        if let Some(cr) = pending_cr {
-            bare.push(cr);
-        }
-        pending_cr = if *byte == b'\r' { Some(at) } else { None };
-    }
-    if let Some(cr) = pending_cr {
-        bare.push(cr);
+        cr = *byte == b'\r';
     }
     bytes.len()
 }
@@ -445,7 +418,8 @@ mod tests {
             (b"Fr\rom: a@void.test\r\n\r\n", 2),
         ];
         for (input, offset) in cases {
-            assert_eq!(split(input).bare_cr_lf, [offset]);
+            let section = split(input);
+            assert_eq!(super::super::steps::bare_offsets(input, &section), [offset]);
         }
     }
 
@@ -555,6 +529,14 @@ mod tests {
         };
         let (section, stopped) = split_within(hostile.as_bytes(), &small);
         assert_eq!(stopped, Some(HeaderLimit::HeaderFieldSize));
-        assert!(section.lines.is_empty() && section.bare_cr_lf.is_empty());
+        assert!(section.lines.is_empty());
+        // A kept line before the cut one: the bare LF of the cut line isn't
+        // among the offsets.
+        let input = format!("A: 1\r\nB: 2\n{}\r\n", "x".repeat(100));
+        let (section, stopped) = split_within(input.as_bytes(), &small);
+        assert_eq!(stopped, Some(HeaderLimit::HeaderFieldSize));
+        assert_eq!(section.lines.len(), 1);
+        let bare = super::super::steps::bare_offsets(input.as_bytes(), &section);
+        assert!(bare.is_empty(), "{bare:?}");
     }
 }

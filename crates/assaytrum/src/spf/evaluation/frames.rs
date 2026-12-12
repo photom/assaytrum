@@ -10,9 +10,10 @@ use super::{Evaluation, State, outcome_keyword, step, wide};
 use crate::dns::codes::dns_data;
 use crate::spf::codes::SpfCode;
 use crate::spf::{SpfOutcome, SpfReason};
+use crate::trace::TraceOnly;
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
-use crate::{Data, Position, Value};
+use crate::{Data, Parties, Position, Value};
 
 /// One `check_host()`: the position of its step, and its `<domain>` as it
 /// uses it, with the parties of the value it came from.
@@ -48,12 +49,21 @@ pub(super) struct Suspended {
     waits: Waits,
 }
 
+/// The `<domain>` of an inner `check_host()`: a target in lookup form, with
+/// the parties of its value, or the target as the trace gives it and the
+/// rule it broke, which ends the inner `check_host()` at once (RFC 7208
+/// §4.3).
+pub(super) enum Inner {
+    Valid(String, Parties),
+    Invalid(&'static str, Data),
+}
+
 /// The term that waits for an inner `check_host()`.
 pub(super) enum Waits {
     /// An `include`, with the walk it goes on with and its directive.
     Include { terms: Terms, directive: usize },
-    /// A `redirect`, with its text in the record.
-    Redirect { text: Vec<u8> },
+    /// A `redirect`, with its text in the record, which only the trace reads.
+    Redirect { text: TraceOnly<Vec<u8>> },
 }
 
 // The children of `spf.check_host`, which `record_check_host` records for every frame and
@@ -100,12 +110,11 @@ impl Evaluation {
         terms: Terms,
         directive: usize,
         position: &[u64],
-        target: Result<String, &'static str>,
-        domain: Data,
+        inner: Inner,
         recorder: &mut Recorder,
     ) {
         let waits = Waits::Include { terms, directive };
-        self.push_frame(waits, position, target, domain, recorder);
+        self.push_frame(waits, position, inner, recorder);
     }
 
     /// Suspends the current `check_host()` for the term at `position`, and
@@ -116,18 +125,17 @@ impl Evaluation {
         &mut self,
         waits: Waits,
         position: &[u64],
-        target: Result<String, &'static str>,
-        domain: Data,
+        inner: Inner,
         recorder: &mut Recorder,
     ) {
         // The inner <domain> is the target in lookup form, without the final
         // dot that a domain-spec may end in (§7.3), and with its parties.
-        let domain = match &target {
-            Ok(name) => Data {
-                bytes: name.as_bytes().to_vec(),
-                from: domain.from,
-            },
-            Err(_) => domain,
+        let (domain, target) = match inner {
+            Inner::Valid(name, from) => {
+                let bytes = name.as_bytes().to_vec();
+                (Data { bytes, from }, Ok(name))
+            }
+            Inner::Invalid(rule, domain) => (domain, Err(rule)),
         };
         let inner = Frame {
             base: [position, &[INNER_CHECK_HOST]].concat(),
@@ -282,7 +290,7 @@ impl Evaluation {
         &mut self,
         frame: Frame,
         position: &[u64],
-        text: &[u8],
+        text: &TraceOnly<Vec<u8>>,
         outcome: SpfOutcome,
         reason: SpfReason,
         recorder: &mut Recorder,
@@ -308,7 +316,10 @@ impl Evaluation {
             SpfOutcome::Temperror => (outcome, SpfReason::Nested { term }, "temperror"),
             _ => (outcome, reason, "applied"),
         };
-        self.record_redirect(position, text, term_outcome, recorder);
+        // The check keeps the text whenever the recorder records.
+        if let TraceOnly::Kept(text) = text {
+            self.record_redirect(position, text, term_outcome, recorder);
+        }
         self.end(mapped, reason, recorder);
     }
 
