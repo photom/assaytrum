@@ -3,11 +3,6 @@
 //! the results of signatures that fail before their key question, and the step
 //! `dkim.signature`, which records a result at child k of `dkim.verify`.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM evaluation comes later")
-)]
-
 use super::codes::{DkimCode, FROM_SENDER, sender};
 use super::key_lookup::{Checked, KeyLookup, LookupFailure, Unavailable};
 use super::key_steps::Unverified;

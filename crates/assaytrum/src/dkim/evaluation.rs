@@ -127,6 +127,52 @@ enum Signature {
     Waiting(Box<Pending>),
 }
 
+/// The DKIM evaluation of a message from its first state, in which it waits
+/// for the end of the header section (ADR 0063).
+pub(crate) enum Dkim {
+    /// The header section hasn't ended.
+    Header,
+    /// The evaluation runs, or has its results.
+    Running(Box<Evaluation>),
+}
+
+impl Dkim {
+    /// Starts the evaluation once the header section ends, as [`Evaluation::start`] does.
+    pub(crate) fn start(
+        &mut self,
+        header: (&[u8], &HeaderSection),
+        header_limit: Option<HeaderLimit>,
+        context: (&Limits, VerificationTime, bool),
+        recorder: &mut Recorder,
+    ) {
+        if let Dkim::Header = self {
+            let evaluation = Evaluation::start(header, header_limit, context, recorder);
+            *self = Dkim::Running(Box::new(evaluation));
+        }
+    }
+
+    /// The key names that the signatures ask about and that have no answer.
+    pub(crate) fn questions(&self) -> Vec<&str> {
+        match self {
+            Dkim::Header => Vec::new(),
+            Dkim::Running(evaluation) => evaluation.questions(),
+        }
+    }
+
+    /// Takes `lookup`, the answer to the key question `name`.
+    pub(crate) fn answer(
+        &mut self,
+        name: &str,
+        lookup: &Lookup<'_>,
+        limits: &Limits,
+        recorder: &mut Recorder,
+    ) {
+        if let Dkim::Running(evaluation) = self {
+            evaluation.answer(name, lookup, limits, recorder);
+        }
+    }
+}
+
 /// The DKIM evaluation of one message.
 pub(crate) struct Evaluation {
     /// Each DKIM-Signature field, in header order.

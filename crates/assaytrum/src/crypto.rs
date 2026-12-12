@@ -2,11 +2,6 @@
 //! and SHA-512 for DKIM2 (draft-09 §3.1, DK2-009). The protocol contexts feed a hash state the
 //! bytes they hash in order, in as many calls as they like, and take the digest at the end.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the checks and signings come later")
-)]
-
 pub(crate) mod ed25519;
 #[cfg(feature = "unstable-dkim2")]
 pub(crate) mod mldsa;
@@ -24,6 +19,7 @@ pub(crate) enum HashAlgorithm {
     Sha256,
     /// SHA-512 (FIPS 180-4), DKIM2's `sha512` (draft-09 §3.1).
     #[cfg(feature = "unstable-dkim2")]
+    #[cfg_attr(not(test), expect(dead_code, reason = "DKIM2 comes in phase 12"))]
     Sha512,
 }
 

@@ -2,11 +2,6 @@
 //! the names in `h=` select, from the bottom of the header section up (§5.4), then the
 //! DKIM-Signature field itself with its `b=` value deleted and no CRLF (HCN-003, HCN-004).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "verification and signing come later")
-)]
-
 use std::collections::BTreeMap;
 
 use crate::canonical::header::{HeaderMode, write_field};

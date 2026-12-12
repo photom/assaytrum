@@ -1,13 +1,16 @@
 //! The evaluations of a check, fixed when it is created
 //! ([ADR 0063](https://github.com/photom/assaytrum/blob/main/docs/adr/0063-checks-and-signings-fix-their-evaluations-when-created-and-each-input-once-it-arrives.md)).
 
+use super::inputs::HeaderInput;
 use super::{CheckOptions, Envelope, Kind};
 use crate::address::envelope::{ReversePath, helo, reverse_path};
 use crate::address::parts::{DomainName, Host};
+use crate::dkim::evaluation::Dkim;
 use crate::dns::codes::Lookup;
+use crate::limits::as_size;
 use crate::spf::evaluation::{Identity, NoDomain, Source, Spf};
 use crate::trace::recorder::Recorder;
-use crate::{Data, Domain, Parties, QuestionType, SpfIdentity, SpfResult};
+use crate::{Data, Domain, Limits, Parties, QuestionType, SpfIdentity, SpfResult};
 use std::net::IpAddr;
 
 /// The parties of a value from the envelope (TRC-013).
@@ -26,6 +29,7 @@ const POSTMASTER: &[u8] = b"postmaster";
 pub(super) struct Evaluations {
     spf_helo: Option<Spf>,
     spf_mail_from: Option<Spf>,
+    dkim: Option<Dkim>,
     /// The lookup form of the receiving host for SPF's `%{r}`, which
     /// `Check::new` worked out (VAL-215, REC-014).
     receiver: Option<Vec<u8>>,
@@ -38,6 +42,7 @@ impl Evaluations {
         let mut evaluations = Evaluations {
             spf_helo: None,
             spf_mail_from: None,
+            dkim: None,
             receiver,
         };
         if kinds.contains(&Kind::SpfHelo) {
@@ -45,6 +50,9 @@ impl Evaluations {
         }
         if kinds.contains(&Kind::SpfMailFrom) {
             evaluations.spf_mail_from = Some(Spf::Envelope);
+        }
+        if kinds.contains(&Kind::Dkim) {
+            evaluations.dkim = Some(Dkim::Header);
         }
         evaluations
     }
@@ -76,6 +84,21 @@ impl Evaluations {
         }
     }
 
+    /// Starts the evaluations that read the header section, once it is
+    /// complete.
+    pub(super) fn header(
+        &mut self,
+        header: &HeaderInput,
+        options: &CheckOptions,
+        recorder: &mut Recorder,
+    ) {
+        if let Some(dkim) = &mut self.dkim {
+            let split = (header.raw(), header.section());
+            let context = (&options.limits, options.time, options.time_checks);
+            dkim.start(split, header.limit(), context, recorder);
+        }
+    }
+
     /// The questions that the evaluations wait for, by type and name. Each
     /// evaluation moves on when it takes the answer to a question it lists,
     /// comparing names without regard to ASCII case (ADS-003), and lists none
@@ -87,6 +110,11 @@ impl Evaluations {
                 questions.push((record_type, name.to_owned()));
             }
         }
+        if let Some(dkim) = &self.dkim {
+            for name in dkim.questions() {
+                questions.push((QuestionType::Txt, name.to_owned()));
+            }
+        }
         questions
     }
 
@@ -94,9 +122,9 @@ impl Evaluations {
     /// to every evaluation. Only one that waits for it moves on.
     pub(super) fn answer(
         &mut self,
-        record_type: QuestionType,
-        name: &str,
+        (record_type, name): (QuestionType, &str),
         lookup: &Lookup<'_>,
+        limits: &Limits,
         recorder: &mut Recorder,
     ) {
         for spf in [&mut self.spf_helo, &mut self.spf_mail_from]
@@ -104,6 +132,9 @@ impl Evaluations {
             .flatten()
         {
             spf.answer(record_type, name, lookup, recorder);
+        }
+        if let (Some(dkim), QuestionType::Txt) = (&mut self.dkim, record_type) {
+            dkim.answer(name, lookup, limits, recorder);
         }
     }
 
@@ -147,7 +178,7 @@ fn mail_from_sender<'a>(
     helo_name: &[u8],
     options: &CheckOptions,
 ) -> (&'a [u8], Result<Domain, (Domain, NoDomain)>) {
-    match reverse_path(path, size(options.limits.address_size)) {
+    match reverse_path(path, as_size(options.limits.address_size)) {
         Ok(ReversePath::Null) => (POSTMASTER, helo_domain(helo_name, options)),
         Ok(ReversePath::Mailbox(mailbox)) => {
             let local = part(path, &mailbox.local_part.written);
@@ -162,7 +193,7 @@ fn mail_from_sender<'a>(
 
 /// The `<domain>` that the HELO name gives (ADS-022).
 fn helo_domain(name: &[u8], options: &CheckOptions) -> Result<Domain, (Domain, NoDomain)> {
-    match helo(name, size(options.limits.helo_size)) {
+    match helo(name, as_size(options.limits.helo_size)) {
         Ok(host) => host_domain(name, &host),
         Err(error) => Err((written(name), NoDomain::Malformed(Source::Helo, error))),
     }
@@ -204,14 +235,6 @@ fn part<'a>(input: &'a [u8], range: &core::ops::Range<usize>) -> &'a [u8] {
     match input.get(range.clone()) {
         Some(part) => part,
         None => input,
-    }
-}
-
-/// A limit as a size.
-fn size(limit: u32) -> usize {
-    match usize::try_from(limit) {
-        Ok(size) => size,
-        Err(_) => usize::MAX,
     }
 }
 
@@ -486,5 +509,69 @@ mod tests {
         assert_eq!(error, CheckError::ResultsTaken);
         assert_eq!(error.code(), "check.results_taken");
         assert!(read_all(&mut check).contains("spf.helo"));
+    }
+
+    /// A DKIM check that has taken the default envelope and the header
+    /// section `header`.
+    fn dkim_header(header: &str) -> Check {
+        let time = VerificationTime::from_unix_seconds(0).unwrap();
+        let mut check = Check::new(CheckOptions::new(vec![Kind::Dkim], time)).unwrap();
+        check.envelope(Envelope::default()).unwrap();
+        check.header_section(header.as_bytes()).unwrap();
+        check
+    }
+
+    /// CHK-001, DNS-005, RFC 6376 §3.6.2.1: DKIM asks its key question once
+    /// the header section ends, before any body chunk.
+    #[test]
+    fn run_002_dkim_asks_its_key_question_at_the_end_of_the_header() {
+        let tags = "v=1; a=rsa-sha256; d=void.test; s=sel; h=from; bh=YWJj; b=YWJj";
+        let header = format!("From: a@void.test\r\nDKIM-Signature: {tags}\r\n");
+        let mut check = dkim_header(&header);
+        let [question] = take_questions(&mut check).try_into().unwrap();
+        assert_eq!(question.record_type, QuestionType::Txt);
+        assert_eq!(question.name, b"sel._domainkey.void.test");
+    }
+
+    /// DNS-007, ADS-003, RFC 4343: signatures with the same key name, in any
+    /// ASCII case, share one key question.
+    #[test]
+    fn run_009_signatures_share_one_key_question() {
+        let lower = "v=1; a=rsa-sha256; d=void.test; s=sel; h=from; bh=YWJj; b=YWJj";
+        let upper = "v=1; a=rsa-sha256; d=void.test; s=SEL; h=from; bh=YWJj; b=YWJj";
+        let mut header = String::from("From: a@void.test\r\n");
+        for tags in [lower, lower, upper] {
+            header.push_str(&format!("DKIM-Signature: {tags}\r\n"));
+        }
+        let mut check = dkim_header(&header);
+        let questions = take_questions(&mut check);
+        assert_eq!(questions.len(), 1, "{questions:?}");
+    }
+
+    /// SAF-002: a raw header section over `header_section_size` stays in the
+    /// check only up to two octets past the limit, and its step names the
+    /// limit (FLD-064).
+    #[test]
+    fn fld_064_the_check_keeps_no_more_of_the_header_than_the_limit_allows() {
+        let time = VerificationTime::from_unix_seconds(0).unwrap();
+        let mut options = CheckOptions::new(vec![Kind::Dkim], time);
+        options.limits.header_section_size = 128;
+        options.limits.header_field_size = 128;
+        options.trace_level = Level::Full;
+        let mut check = Check::new(options).unwrap();
+        check.envelope(Envelope::default()).unwrap();
+        let mut header = String::new();
+        while header.len() < 10_000 {
+            header.push_str("X-Filler: abcdefghij\r\n");
+        }
+        check.header_section(header.as_bytes()).unwrap();
+        assert!(check.inputs.header().unwrap().raw().len() <= 130);
+        let trace = read_all(&mut check);
+        let limit = r#""outcome":"permerror","params":{"input":"header_section","#;
+        assert!(trace.contains(limit), "{trace}");
+        assert!(
+            trace.contains(r#""limit":"header_section_size""#),
+            "{trace}"
+        );
     }
 }

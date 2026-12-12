@@ -8,6 +8,12 @@
 //!
 //! [ADR 0071]: https://github.com/photom/assaytrum/blob/main/docs/adr/0071-signing-goes-through-a-signer-the-caller-supplies-the-caller-can-have-each-signature-verified-and-the-memory-signer-takes-random-values-from-the-caller.md
 
+// Without the fuzzing feature, the module `rsa` expects the dead code.
+#![cfg_attr(
+    all(not(test), feature = "fuzzing"),
+    expect(dead_code, reason = "signing comes in phase 14")
+)]
+
 use super::{PublicKey, bits, uint, values};
 use rsa::pkcs1::der::Decode as _;
 use rsa::pkcs1::{RsaPrivateKeyRef, Version};

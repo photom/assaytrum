@@ -4,11 +4,6 @@
 //! signature failed, `dkim.header_changed` and the hints of DKV-012 and DKV-014, and, when it
 //! passed with an RSA key under 2048 bits, `dkim.caution.short_key`.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM evaluation comes later")
-)]
-
 use super::codes::DkimCode;
 use super::field::Field;
 use super::key_check::VerifyingKey;

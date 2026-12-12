@@ -1,16 +1,19 @@
 //! The `Check` aggregate: its input, its requests, its options and its
 //! results.
 
+use crate::header::section::split_within;
+use crate::header::steps::{self, Given};
 use crate::idna::lookup::lookup_form;
-use crate::{Answer, Question, QuestionId, QuestionType, SpfIdentity, SuffixQuestion};
-use requests::Requests;
-// The doc comments link to items of other modules, and the items that come later use them.
+use crate::limits::as_size;
 use crate::trace::recorder::Recorder;
+use crate::{Answer, Question, QuestionId, QuestionType, SpfIdentity, SuffixQuestion};
+use evaluations::Evaluations;
+use inputs::{HeaderInput, Inputs};
+use requests::Requests;
+use std::net::IpAddr;
+// The doc comments link to items of other modules, and the items that come later use them.
 #[cfg(doc)]
 use crate::{Signing, SigningWaiting, SuffixAnswer};
-use evaluations::Evaluations;
-use inputs::Inputs;
-use std::net::IpAddr;
 
 mod evaluations;
 mod inputs;
@@ -22,6 +25,25 @@ pub use options::{
     CheckOptions, CheckOptionsError, DkimSource, DmarcMode, DmarcSource, Kind, SpfSource,
 };
 pub use results::CheckResults;
+
+/// Whether the raw header section `raw` holds an empty line before its last line (VAL-110).
+fn body_inside(raw: &[u8]) -> bool {
+    let mut empty = None;
+    if raw.starts_with(b"\r\n") {
+        empty = Some(0);
+    } else {
+        for (index, window) in raw.windows(4).enumerate() {
+            if window == b"\r\n\r\n" {
+                empty = Some(index + 2);
+                break;
+            }
+        }
+    }
+    match empty {
+        Some(start) => start + 2 < raw.len(),
+        None => false,
+    }
+}
 
 /// The most octets of [`CheckOptions::message_id`] (VAL-214).
 const MESSAGE_ID_SIZE: usize = 256;
@@ -93,6 +115,10 @@ enum State {
     Created,
     /// The check has the envelope and waits for the header section.
     Envelope,
+    /// Header fields arrive one at a time (STR-008).
+    Headers,
+    /// The header section is complete, and the body arrives.
+    Body,
     /// The input is complete, and requests wait for their answers.
     Ended,
     /// The input is complete, and every request has its answer.
@@ -272,9 +298,15 @@ impl Check {
     /// | VAL-107 | The call | The check is in Envelope or Headers | [`check.out_of_order`](CheckError::OutOfOrder) | CHK-004 | API-107 |
     ///
     /// Requirements: STR-008, HDR-005.
-    #[cfg(doc)]
     pub fn header_field(&mut self, name: &[u8], value: &[u8]) -> Result<(), CheckError> {
-        unimplemented!()
+        if !matches!(self.state, State::Envelope | State::Headers) {
+            return Err(CheckError::OutOfOrder);
+        }
+        let form = self.options.field_form;
+        let section_size = as_size(self.options.limits.header_section_size);
+        self.inputs.add_field(name, value, form, section_size);
+        self.state = State::Headers;
+        Ok(())
     }
 
     /// Ends the header fields that [`Check::header_field`] passed.
@@ -288,9 +320,13 @@ impl Check {
     /// | VAL-108 | The call | The check is in Envelope or Headers | [`check.out_of_order`](CheckError::OutOfOrder) | CHK-004 | API-108 |
     ///
     /// Requirements: CHK-001.
-    #[cfg(doc)]
     pub fn end_of_header_fields(&mut self) -> Result<(), CheckError> {
-        unimplemented!()
+        if !matches!(self.state, State::Envelope | State::Headers) {
+            return Err(CheckError::OutOfOrder);
+        }
+        let (raw, assumed) = self.inputs.take_fields();
+        let form = self.options.field_form;
+        self.finish_header(raw, Given::HeaderField { form, assumed })
     }
 
     /// Takes the raw header section in one piece.
@@ -311,9 +347,49 @@ impl Check {
     /// | VAL-110 | `raw` | No empty line before its last line. The empty line that ends the header section may be its last line, or may be left out | [`check.body_in_header_section`](CheckError::BodyInHeaderSection) | HDR-001 | API-110 |
     ///
     /// Requirements: HDR-001.
-    #[cfg(doc)]
     pub fn header_section(&mut self, raw: &[u8]) -> Result<(), CheckError> {
-        unimplemented!()
+        if self.state != State::Envelope {
+            return Err(CheckError::OutOfOrder);
+        }
+        if body_inside(raw) {
+            return Err(CheckError::BodyInHeaderSection);
+        }
+        // Two octets past the limit: the splitter reaches it, and the empty
+        // line that ends a section within it fits (SAF-002).
+        let keep = as_size(self.options.limits.header_section_size).saturating_add(2);
+        let kept = match raw.get(..keep) {
+            Some(kept) => kept,
+            None => raw,
+        };
+        self.finish_header(kept.to_vec(), Given::HeaderSection)
+    }
+
+    /// Takes the complete header section `raw`, which `given` gave: splits it
+    /// within the header limits, keeps it, records its steps when a kind reads
+    /// it, and starts the evaluations that read it (HDR-001, SAF-002).
+    fn finish_header(&mut self, raw: Vec<u8>, given: Given) -> Result<(), CheckError> {
+        let (section, limit) = split_within(&raw, &self.options.limits);
+        self.inputs
+            .set_header(HeaderInput::new(raw, section, limit))?;
+        if let Some(header) = self.inputs.header() {
+            let kinds = &self.options.kinds;
+            if kinds.contains(&Kind::Dkim) || kinds.contains(&Kind::Dmarc) {
+                let place_count = as_size(self.options.limits.trace_place_count);
+                let split = (header.raw(), header.section());
+                steps::record(
+                    &mut self.recorder,
+                    split,
+                    given,
+                    header.limit(),
+                    place_count,
+                );
+            }
+            let evaluations = &mut self.evaluations;
+            evaluations.header(header, &self.options, &mut self.recorder);
+        }
+        self.ask();
+        self.state = State::Body;
+        Ok(())
     }
 
     /// Takes the whole message in one piece: the header section, the empty
@@ -420,7 +496,8 @@ impl Check {
             && let Some(lookup) = self.requests.answered(record_type, name)
         {
             let evaluations = &mut self.evaluations;
-            evaluations.answer(record_type, name, &lookup, &mut self.recorder);
+            let limits = &self.options.limits;
+            evaluations.answer((record_type, name), &lookup, limits, &mut self.recorder);
         }
         self.ask();
         self.settle();
@@ -461,7 +538,8 @@ impl Check {
         for (record_type, name) in questions {
             if let Some(lookup) = self.requests.answered(*record_type, name) {
                 let evaluations = &mut self.evaluations;
-                evaluations.answer(*record_type, name, &lookup, &mut self.recorder);
+                let limits = &self.options.limits;
+                evaluations.answer((*record_type, name), &lookup, limits, &mut self.recorder);
                 return true;
             }
         }
@@ -538,6 +616,8 @@ impl Check {
         let input = match self.state {
             State::Created => Some(ExpectedInput::Envelope),
             State::Envelope => Some(ExpectedInput::Header),
+            State::Headers => Some(ExpectedInput::MoreHeaderFields),
+            State::Body => Some(ExpectedInput::Body),
             State::Ended | State::Finished => None,
         };
         Waiting {
@@ -1182,5 +1262,57 @@ mod tests {
         // A check whose kinds need no part of the envelope takes the default.
         let mut empty = Check::new(options(vec![Kind::Dkim])).unwrap();
         assert_eq!(empty.envelope(Envelope::default()), Ok(()));
+    }
+
+    /// A DKIM check that has taken the default envelope.
+    fn dkim_check() -> Check {
+        let mut check = Check::new(options(vec![Kind::Dkim])).unwrap();
+        check.envelope(Envelope::default()).unwrap();
+        check
+    }
+
+    /// CHK-004: a header field after the header section is out of order
+    /// (VAL-107).
+    #[test]
+    fn api_107_a_header_field_in_body_is_out_of_order() {
+        let mut check = dkim_check();
+        check.header_section(b"From: a@void.test\r\n").unwrap();
+        let error = check.header_field(b"Subject", b" Hi").unwrap_err();
+        assert_eq!(error, CheckError::OutOfOrder);
+    }
+
+    /// CHK-004: the end of header fields before the envelope is out of order
+    /// (VAL-108).
+    #[test]
+    fn api_108_the_end_of_header_fields_in_created_is_out_of_order() {
+        let mut check = Check::new(options(vec![Kind::Dkim])).unwrap();
+        assert_eq!(check.end_of_header_fields(), Err(CheckError::OutOfOrder));
+    }
+
+    /// CHK-004: a raw header section after one header field is out of order,
+    /// and the check keeps its field (VAL-109).
+    #[test]
+    fn api_109_a_header_section_after_a_field_is_out_of_order() {
+        let mut check = dkim_check();
+        check.header_field(b"From", b" a@void.test").unwrap();
+        let error = check.header_section(b"Subject: Hi\r\n").unwrap_err();
+        assert_eq!(error, CheckError::OutOfOrder);
+        check.end_of_header_fields().unwrap();
+        let header = check.inputs.header().unwrap();
+        assert_eq!(header.raw(), b"From: a@void.test\r\n");
+    }
+
+    /// HDR-001: a raw header section holds no empty line before its last line,
+    /// which may be the empty line that ends it (VAL-110).
+    #[test]
+    fn api_110_no_body_in_a_raw_header_section() {
+        let mut check = dkim_check();
+        let error = check
+            .header_section(b"From: a@void.test\r\n\r\nHello\r\n")
+            .unwrap_err();
+        assert_eq!(error, CheckError::BodyInHeaderSection);
+        assert_eq!(error.code(), "check.body_in_header_section");
+        assert_eq!(check.header_section(b"From: a@void.test\r\n\r\n"), Ok(()));
+        assert_eq!(check.state, State::Body);
     }
 }

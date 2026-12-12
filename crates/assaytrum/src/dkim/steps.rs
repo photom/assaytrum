@@ -3,11 +3,6 @@
 //! `dkim.timestamp` (TRC-002, TIM-004, PAR-001, PAR-002). Offsets count in the raw field: the
 //! caller gives where the field value starts in it.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM evaluation comes later")
-)]
-
 use super::codes::{DkimCode, sender_data};
 use super::field::FieldFailure;
 use super::result::{EXPIRATION, FIELDS, TAGS, TIMESTAMP};

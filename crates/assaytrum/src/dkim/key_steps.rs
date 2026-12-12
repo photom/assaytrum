@@ -1,11 +1,6 @@
 //! The trace step of one DKIM key record, `dkim.key_record` (TRC-008, REC-050 to REC-052): the
 //! record, its flags, the form and size of its key, and its own outcome and reason.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM evaluation comes later")
-)]
-
 use super::codes::{DkimCode, sender_data};
 use super::field::Field;
 use super::key::{Dropped, KeyFault, KeyRecord, KeyRule};

@@ -4,11 +4,6 @@
 //! when the hash didn't match `bh=`. A signature that passed with `l=` gets the caution
 //! `dkim.caution.l_tag` (DKV-010).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM evaluation comes later")
-)]
-
 use core::ops::Range;
 
 use super::codes::{DkimCode, sender_data};
