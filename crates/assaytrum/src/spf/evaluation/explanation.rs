@@ -14,7 +14,13 @@ use crate::spf::macros::explain_string;
 use crate::spf::{SpfOutcome, SpfReason};
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
-use crate::{Data, Parties, Value};
+use crate::{Data, Limit, Parties, Value};
+
+/// The reason of `spf.explanation`, and the limit it names, when the check
+/// refused a question of the explanation, past `dns_question_count`
+/// (SAF-002).
+pub(super) const REFUSED: (&Result<Data, &str>, Option<Limit>) =
+    (&Err("limit"), Some(Limit::DnsQuestionCount));
 
 /// A `fail` that waits for the TXT answer of its explanation.
 pub(super) struct Explaining {
@@ -77,7 +83,8 @@ impl Evaluation {
                 self.state = State::Explaining(explaining);
             }
             Target::Invalid(..) | Target::Broken => {
-                record_explanation(recorder, position, None, &Err("invalid_target"));
+                let invalid = (&Err("invalid_target"), None);
+                record_explanation(recorder, position, None, invalid);
                 self.explained(reason, None, recorder);
             }
         }
@@ -91,6 +98,11 @@ impl Evaluation {
         recorder: &mut Recorder,
     ) {
         let position = explaining.position.as_slice();
+        // The check refused the question, so it has no lookup step (SAF-002).
+        if let Lookup::Limited(Limit::DnsQuestionCount) = lookup {
+            record_explanation(recorder, position, None, REFUSED);
+            return self.explained(explaining.reason, None, recorder);
+        }
         let child = [position, &[EXPLANATION_LOOKUP]].concat();
         let asked = &explaining.asked;
         record_lookup(recorder, &child, QuestionType::Txt, asked, lookup, false);
@@ -104,7 +116,7 @@ impl Evaluation {
         let reason = explaining.reason;
         match fetched {
             Err((text, why)) => {
-                record_explanation(recorder, position, text.as_deref(), &Err(why));
+                record_explanation(recorder, position, text.as_deref(), (&Err(why), None));
                 self.explained(reason, None, recorder);
             }
             // `%{p}` in the text needs its lookups first (§7.3).
@@ -138,12 +150,17 @@ impl Evaluation {
                 },
             }),
         };
-        record_explanation(recorder, position, Some(text), &explanation);
+        record_explanation(recorder, position, Some(text), (&explanation, None));
         self.explained(reason, explanation.ok(), recorder);
     }
 
     /// Ends with the `fail` and its explanation, if it has one.
-    fn explained(&mut self, reason: SpfReason, explanation: Option<Data>, recorder: &mut Recorder) {
+    pub(super) fn explained(
+        &mut self,
+        reason: SpfReason,
+        explanation: Option<Data>,
+        recorder: &mut Recorder,
+    ) {
         let mut result = self.subject.finish(SpfOutcome::Fail, reason, recorder);
         result.explanation = explanation;
         self.state = State::Done(result);
@@ -183,11 +200,11 @@ pub(super) const TEXT_P_LOOKUP: u64 = 3;
 
 /// Records `spf.explanation` at `position`: the text as fetched, and the
 /// explanation or why there is none.
-fn record_explanation(
+pub(super) fn record_explanation(
     recorder: &mut Recorder,
     position: &[u64],
     text: Option<&[u8]>,
-    explanation: &Result<Data, &'static str>,
+    (explanation, limit): (&Result<Data, &'static str>, Option<Limit>),
 ) {
     if !recorder.records() {
         return;
@@ -203,6 +220,9 @@ fn record_explanation(
         }
         Err(reason) => {
             params.push(("reason", Value::Keyword((*reason).to_owned())));
+            if let Some(limit) = limit {
+                params.push(("limit", Value::Keyword(limit.name().to_owned())));
+            }
             ("unexplained", false)
         }
     };

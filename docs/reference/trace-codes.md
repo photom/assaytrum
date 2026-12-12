@@ -325,7 +325,7 @@ An answer that several steps read sits under each of them (TRC-008).
 | Field | Value |
 |---|---|
 | Kind | `fact` |
-| Position | Where the refused question's lookup would be: for a term's own question, a child of the term; for the TXT question of an `include` or `redirect` target, the place of the inner record's `dns.txt`; for the TXT question of the outermost record, the place of its `dns.txt` |
+| Position | Where the refused question's lookup would be: for a term's own question, an `mx` exchange's or a `ptr` name's, a child of the term; for the TXT question of an `include` or `redirect` target, the place of the inner record's `dns.txt`; for the TXT question of the outermost record, the place of its `dns.txt`. A question of `%{p}` in a term's or a `redirect`'s target leaves no target, so the step takes the place of the target's `spf.target`, and the `%{p}` lookups made before it stay under it. A refused question of an explanation gets no `spf.limit.check`: [`spf.explanation`](#spfexplanation) gives the reason `limit` |
 | Parameters | `term`: position, the term, or the `include` or `redirect` whose target's TXT question reached the limit, absent for the outermost record's TXT question; `limit`: keyword, the limit reached, such as `dns_question_count` ([Limits](design/limits.md)) |
 | Outcomes | `permerror` |
 | Cites | none |
@@ -350,7 +350,7 @@ An answer that several steps read sits under each of them (TRC-008).
 |---|---|
 | Kind | `fact` |
 | Position | Child 6 + n of the `spf.check_host` whose `exp=` applies |
-| Parameters | `text`: data, from DNS, the TXT record as fetched, when there was one record; `explanation`: data, the text after macro expansion, from DNS, and from the sender too when a macro expanded a value from the envelope; `reason`: keyword, when the outcome is `unexplained`: `invalid_target`, `dns_error`, `no_record`, `several_records`, `not_ascii` or `syntax` |
+| Parameters | `text`: data, from DNS, the TXT record as fetched, when there was one record; `explanation`: data, the text after macro expansion, from DNS, and from the sender too when a macro expanded a value from the envelope; `reason`: keyword, when the outcome is `unexplained`: `invalid_target`, `dns_error`, `limit`, `no_record`, `several_records`, `not_ascii` or `syntax`; `limit`: keyword, for the reason `limit`, the limit that refused a question of the explanation: `dns_question_count` ([Limits](design/limits.md)) |
 | Outcomes | `explained`, `unexplained` |
 | Cites | `RFC 7208 §6.2` |
 | English | "A third party explains the result: {explanation}" or "The result has no explanation ({reason})." |
