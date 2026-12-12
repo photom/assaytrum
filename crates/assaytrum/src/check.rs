@@ -6,14 +6,16 @@ use crate::header::steps::{self, Given};
 use crate::idna::lookup::lookup_form;
 use crate::limits::as_size;
 use crate::trace::recorder::Recorder;
-use crate::{Answer, Question, QuestionId, QuestionType, SpfIdentity, SuffixQuestion};
+use crate::{
+    Answer, Question, QuestionId, QuestionType, SpfIdentity, SuffixAnswer, SuffixQuestion,
+};
 use evaluations::Evaluations;
 use inputs::{HeaderInput, Inputs};
 use requests::Requests;
 use std::net::IpAddr;
 // The doc comments link to items of other modules, and the items that come later use them.
 #[cfg(doc)]
-use crate::{Signing, SigningWaiting, SuffixAnswer};
+use crate::{Signing, SigningWaiting};
 
 mod evaluations;
 mod identifiers;
@@ -561,8 +563,9 @@ impl Check {
     /// table already answered, such as one that SPF for HELO and SPF for MAIL
     /// FROM both ask, goes to the evaluations at once (DNS-007), one answer at
     /// a time, since each can change what they wait for. Once no question they
-    /// wait for has an answer, each becomes a request. An evaluation moves on
-    /// for every question it lists, so the loop ends.
+    /// wait for has an answer, each becomes a request: the DNS questions, then
+    /// the public suffix questions. An evaluation moves on for every question
+    /// it lists, so the loop ends.
     fn ask(&mut self) {
         loop {
             let sources = (&self.options.dmarc_spf, &self.options.dmarc_dkim);
@@ -571,8 +574,15 @@ impl Check {
             if self.pass_answered(&questions) {
                 continue;
             }
+            let domains = self.evaluations.suffix_questions();
+            if self.pass_suffix_answered(&domains) {
+                continue;
+            }
             for (record_type, name) in &questions {
                 self.requests.need(*record_type, name);
+            }
+            for domain in &domains {
+                self.requests.need_suffix(domain);
             }
             return;
         }
@@ -586,6 +596,19 @@ impl Check {
                 let evaluations = &mut self.evaluations;
                 let limits = &self.options.limits;
                 evaluations.answer((*record_type, name), &lookup, limits, &mut self.recorder);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Passes the public suffix answer for the first domain in `domains` that
+    /// the table answered to the evaluations, and says whether there was one.
+    fn pass_suffix_answered(&mut self, domains: &[String]) -> bool {
+        for domain in domains {
+            if let Some(lookup) = self.requests.suffix_answered(domain) {
+                let evaluations = &mut self.evaluations;
+                evaluations.answer_suffix(domain, &lookup, &mut self.recorder);
                 return true;
             }
         }
@@ -613,13 +636,22 @@ impl Check {
     /// | VAL-134 | `answer` | The description of [`SuffixAnswer::Unavailable`] holds at most `answer_size` octets | Not an error: the check takes the answer as unavailable without the description, and the trace names the limit | SAF-004, DMC-010 | API-134 |
     ///
     /// Requirements: DMC-010.
-    #[cfg(doc)]
     pub fn answer_suffix(
         &mut self,
         id: QuestionId,
         answer: SuffixAnswer,
     ) -> Result<(), CheckError> {
-        unimplemented!()
+        let answer_size = self.options.limits.answer_size;
+        self.requests.answer_suffix(id, answer, answer_size)?;
+        if let Some(domain) = self.requests.suffix_asked(id)
+            && let Some(lookup) = self.requests.suffix_answered(domain)
+        {
+            let evaluations = &mut self.evaluations;
+            evaluations.answer_suffix(domain, &lookup, &mut self.recorder);
+        }
+        self.ask();
+        self.settle();
+        Ok(())
     }
 
     /// Writes the next trace bytes into `buffer`.

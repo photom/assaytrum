@@ -6,11 +6,6 @@
 //! `dmarc.suffix` step at child 1 when discovery needed the organizational
 //! domain, and a `dmarc.query` for each name asked.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the check asks public suffix questions later")
-)]
-
 use super::{
     Asked, Cites, Discovered, FROM_SENDER, QUERY_BASE, Query, SUFFIX, deciding, dmarc_records,
     failure, last_labels, record_discovery, record_query, remember,

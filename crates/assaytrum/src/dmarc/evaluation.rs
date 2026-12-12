@@ -210,10 +210,6 @@ impl Evaluation {
     }
 
     /// The domains whose public suffix answer the evaluation waits for, in RFC 7489 mode.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the check asks public suffix questions later")
-    )]
     pub(crate) fn suffix_questions(&self) -> Vec<&str> {
         let mut domains = Vec::new();
         if let State::Aligning { alignment, .. } = &self.state {
@@ -258,10 +254,6 @@ impl Evaluation {
     }
 
     /// Takes the public suffix answer for `domain`, in RFC 7489 mode.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the check asks public suffix questions later")
-    )]
     pub(crate) fn answer_suffix(
         &mut self,
         domain: &str,
@@ -563,6 +555,29 @@ impl Dmarc {
             QuestionType::Txt => evaluation.answer(name, lookup, recorder),
             QuestionType::A => evaluation.answer_existence(name, lookup, recorder),
             QuestionType::Aaaa | QuestionType::Mx | QuestionType::Ptr => {}
+        }
+    }
+
+    /// The domains whose public suffix answer the evaluation waits for, in RFC 7489 mode.
+    pub(crate) fn suffix_questions(&self) -> Vec<String> {
+        let mut domains = Vec::new();
+        if let Dmarc::Running(evaluation) = self {
+            for domain in evaluation.suffix_questions() {
+                domains.push(domain.to_owned());
+            }
+        }
+        domains
+    }
+
+    /// Takes `lookup`, the public suffix answer for `domain`.
+    pub(crate) fn answer_suffix(
+        &mut self,
+        domain: &str,
+        lookup: &SuffixLookup<'_>,
+        recorder: &mut Recorder,
+    ) {
+        if let Dmarc::Running(evaluation) = self {
+            evaluation.answer_suffix(domain, lookup, recorder);
         }
     }
 
