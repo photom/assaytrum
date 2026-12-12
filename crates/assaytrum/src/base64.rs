@@ -155,10 +155,6 @@ enum Alphabet {
 
 /// Appends `bytes` to `out` in base64 with padding (RFC 4648 §4), as the
 /// trace format writes hashes (TRC-007).
-#[cfg_attr(
-    not(any(test, feature = "fuzzing")),
-    expect(dead_code, reason = "the SPF evaluation comes in a later change")
-)]
 pub(crate) fn encode(bytes: &[u8], out: &mut Vec<u8>) {
     encode_symbols(bytes, Alphabet::Standard, out);
     // RFC 4648 §4: a final group of one octet gets two `=`, and one of two

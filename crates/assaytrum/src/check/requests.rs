@@ -59,7 +59,6 @@ impl Requests {
     /// Adds the question of `record_type` at `name`, a name in lookup form,
     /// unless the table holds it under a name that differs only in ASCII case
     /// (INV-001, DNS-007).
-    #[cfg_attr(not(test), expect(dead_code, reason = "the evaluations come next"))]
     pub(super) fn need(&mut self, record_type: QuestionType, name: &str) {
         let key = (record_type, name.to_ascii_lowercase());
         if self.places.contains_key(&key) {
@@ -111,8 +110,27 @@ impl Requests {
         }
     }
 
+    /// The type and the name of the question `id`.
+    pub(super) fn asked(&self, id: QuestionId) -> Option<(QuestionType, &str)> {
+        let place = usize::try_from(id.number()).ok()?;
+        let entry = self.questions.get(place)?;
+        Some((entry.record_type, entry.name.as_str()))
+    }
+
+    /// What the check took for the question of `record_type` at `name`, once
+    /// it has an answer. Names compare without regard to ASCII case (ADS-003).
+    pub(super) fn answered(&self, record_type: QuestionType, name: &str) -> Option<Lookup<'_>> {
+        let key = (record_type, name.to_ascii_lowercase());
+        let place = *self.places.get(&key)?;
+        let entry = self.questions.get(place)?;
+        match entry.answer.get()? {
+            Stored::Answer(answer) => Some(Lookup::Answer(answer)),
+            Stored::Limited(limit) => Some(Lookup::Limited(*limit)),
+        }
+    }
+
     /// What the check took for the question `id`, once it has an answer.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the evaluations come next"))]
+    #[cfg(test)]
     pub(super) fn lookup(&self, id: QuestionId) -> Option<Lookup<'_>> {
         let place = usize::try_from(id.number()).ok()?;
         let entry = self.questions.get(place)?;

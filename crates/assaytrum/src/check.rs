@@ -2,14 +2,17 @@
 //! results.
 
 use crate::idna::lookup::lookup_form;
-use crate::{Answer, Question, QuestionId, SpfIdentity, SuffixQuestion};
+use crate::{Answer, Question, QuestionId, QuestionType, SpfIdentity, SuffixQuestion};
 use requests::Requests;
 // The doc comments link to items of other modules, and the items that come later use them.
+use crate::trace::recorder::Recorder;
 #[cfg(doc)]
 use crate::{Signing, SigningWaiting, SuffixAnswer};
+use evaluations::Evaluations;
 use inputs::Inputs;
 use std::net::IpAddr;
 
+mod evaluations;
 mod inputs;
 mod options;
 mod requests;
@@ -61,12 +64,27 @@ const MESSAGE_ID_SIZE: usize = 256;
 /// | An error of the verifying caller never becomes a protocol result, and a protocol result never comes back as an error | INV-010 |
 /// | A rule whose error code reads "Not an error" never stops the call. The check takes the input and applies the rule named | CHK-004 |
 /// | Syntax inside the message, the envelope and DNS records is no error of the verifying caller. The parsers read it, and the check applies the rule of the requirement that covers it | PAR-001, ADS-020 to ADS-023 |
-#[derive(Debug)]
 pub struct Check {
     options: CheckOptions,
     state: State,
     inputs: Inputs,
+    evaluations: Evaluations,
     requests: Requests,
+    recorder: Recorder,
+}
+
+impl core::fmt::Debug for Check {
+    /// The options, the state, the inputs and the request table. The
+    /// evaluations and the trace stay out, as their steps go to the trace
+    /// (TRC-001).
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Check")
+            .field("options", &self.options)
+            .field("state", &self.state)
+            .field("inputs", &self.inputs)
+            .field("requests", &self.requests)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Where a check stands in the order of its input
@@ -135,16 +153,26 @@ impl Check {
         {
             return Err(CheckOptionsError::MessageIdInvalid);
         }
-        if let Some(host) = &options.receiving_host
-            && lookup_form(host).is_err()
-        {
-            return Err(CheckOptionsError::ReceivingHostInvalid);
+        let mut receiver = None;
+        if let Some(host) = &options.receiving_host {
+            let Ok(lookup) = lookup_form(host) else {
+                return Err(CheckOptionsError::ReceivingHostInvalid);
+            };
+            receiver = Some(lookup.into_bytes());
         }
+        let evaluations = Evaluations::new(&options.kinds, receiver);
+        let recorder = Recorder::new(
+            options.trace_level,
+            options.message_id.as_deref(),
+            options.limits.trace_size,
+        );
         Ok(Check {
             options,
             state: State::Created,
             inputs: Inputs::new(),
+            evaluations,
             requests: Requests::new(),
+            recorder,
         })
     }
 
@@ -202,6 +230,11 @@ impl Check {
             return Err(CheckError::RcptToLimit);
         }
         self.inputs.set_envelope(envelope)?;
+        if let Some(kept) = self.inputs.envelope() {
+            let evaluations = &mut self.evaluations;
+            evaluations.envelope(kept, &self.options, &mut self.recorder);
+        }
+        self.ask();
         self.state = State::Envelope;
         let mut spf_only = true;
         for kind in &self.options.kinds {
@@ -382,7 +415,47 @@ impl Check {
     /// Requirements: DNS-002, DNS-007.
     pub fn answer(&mut self, id: QuestionId, answer: Answer) -> Result<(), CheckError> {
         let answer_size = self.options.limits.answer_size;
-        self.requests.answer(id, answer, answer_size)
+        self.requests.answer(id, answer, answer_size)?;
+        if let Some((record_type, name)) = self.requests.asked(id)
+            && let Some(lookup) = self.requests.answered(record_type, name)
+        {
+            let evaluations = &mut self.evaluations;
+            evaluations.answer(record_type, name, &lookup, &mut self.recorder);
+        }
+        self.ask();
+        Ok(())
+    }
+
+    /// Turns what the evaluations wait for into requests. A question that the
+    /// table already answered, such as one that SPF for HELO and SPF for MAIL
+    /// FROM both ask, goes to the evaluations at once (DNS-007), one answer at
+    /// a time, since each can change what they wait for. Once no question they
+    /// wait for has an answer, each becomes a request. An evaluation moves on
+    /// for every question it lists, so the loop ends.
+    fn ask(&mut self) {
+        loop {
+            let questions = self.evaluations.questions();
+            if self.pass_answered(&questions) {
+                continue;
+            }
+            for (record_type, name) in &questions {
+                self.requests.need(*record_type, name);
+            }
+            return;
+        }
+    }
+
+    /// Passes the answer of the first question in `questions` that the table
+    /// answered to the evaluations, and says whether there was one.
+    fn pass_answered(&mut self, questions: &[(QuestionType, String)]) -> bool {
+        for (record_type, name) in questions {
+            if let Some(lookup) = self.requests.answered(*record_type, name) {
+                let evaluations = &mut self.evaluations;
+                evaluations.answer(*record_type, name, &lookup, &mut self.recorder);
+                return true;
+            }
+        }
+        false
     }
 
     /// Takes the answer to a public suffix question.

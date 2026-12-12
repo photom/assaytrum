@@ -79,6 +79,53 @@ pub(crate) enum Source {
     Helo,
 }
 
+/// The SPF evaluation of one identity from its first state, in which it waits
+/// for the envelope that gives the identity (ADR 0063).
+pub(crate) enum Spf {
+    /// The envelope hasn't arrived.
+    Envelope,
+    /// `check_host()` runs, or has its result.
+    Running(Box<Evaluation>),
+}
+
+impl Spf {
+    /// Starts `check_host()` for `identity`, once the envelope gives it.
+    pub(crate) fn start(&mut self, identity: Identity, recorder: &mut Recorder) {
+        if let Spf::Envelope = self {
+            *self = Spf::Running(Box::new(Evaluation::start(identity, recorder)));
+        }
+    }
+
+    /// The questions the evaluation waits for, by type and name.
+    pub(crate) fn questions(&self) -> Vec<(QuestionType, &str)> {
+        match self {
+            Spf::Envelope => Vec::new(),
+            Spf::Running(evaluation) => evaluation.questions(),
+        }
+    }
+
+    /// Takes what the check got for the question of `record_type` at `name`.
+    pub(crate) fn answer(
+        &mut self,
+        record_type: QuestionType,
+        name: &str,
+        lookup: &Lookup<'_>,
+        recorder: &mut Recorder,
+    ) {
+        if let Spf::Running(evaluation) = self {
+            evaluation.answer(record_type, name, lookup, recorder);
+        }
+    }
+
+    /// The result, once there is one.
+    pub(crate) fn result(&self) -> Option<&SpfResult> {
+        match self {
+            Spf::Envelope => None,
+            Spf::Running(evaluation) => evaluation.result(),
+        }
+    }
+}
+
 /// The `spf::Evaluation` of one identity.
 pub(crate) struct Evaluation {
     subject: Subject,

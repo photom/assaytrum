@@ -3,11 +3,6 @@
 //! of [Domain name rules](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#domain-name-rules)
 //! (ADS-004, TRC-011).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the SPF evaluation comes in a later change")
-)]
-
 use super::label::Broken;
 use super::lookup::{LabelRule, NoLookupForm};
 use crate::Value;

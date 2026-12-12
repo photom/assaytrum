@@ -3,11 +3,6 @@
 //! other ASCII labels stay as written (ADR 0014), and the labels and the name must fit RFC 1035
 //! §2.3.4. The domain name rules of the trace codes give the order of the checks.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the address parsers come later")
-)]
-
 use super::label::{Broken, check, check_bidi, is_rtl};
 use super::punycode::{decode, encode};
 

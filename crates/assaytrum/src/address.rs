@@ -28,7 +28,6 @@ impl Domain {
     /// The domain that the input wrote as `written`, with `from` as the parties that control it,
     /// whose labels read as `value`. With no lookup form, gives the domain with the rule that
     /// `value` broke, for the trace (ADS-002 to ADS-004).
-    #[cfg_attr(not(test), expect(dead_code, reason = "the checks come later"))]
     pub(crate) fn new(
         written: &[u8],
         value: &str,

@@ -7,11 +7,6 @@
 //! and `exp` appear once. A syntax error anywhere refuses the whole record (§4.6). Each
 //! `domain-spec` and modifier value stays a range, which holds the macro grammar of §7.1.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the SPF evaluation comes later")
-)]
-
 use super::macros::{self, Place};
 use crate::ip::{self, Grammar, IpRule};
 use core::net::{Ipv4Addr, Ipv6Addr};
