@@ -7,16 +7,16 @@
 //! `spf.target` step of a term or an explanation, or for the text of an
 //! explanation, after its `dns.txt` step.
 
-use super::exchanges::{Exchange, keep, ptr_names, questions_of, validates, waits, within};
-use super::explanation::{EXPLANATION_TARGET, TEXT_P_LOOKUP};
-use super::lookups::{FIRST_P_LOOKUP, FROM_DNS, FROM_SENDER, reverse_name};
-use super::terms::{TERM_TARGET, Terms};
+use super::exchanges::{Exchange, Stored, keep, ptr_names, questions_of, validates, waits, within};
+use super::explanation::{EXPLANATION_TARGET, REFUSED, TEXT_P_LOOKUP, record_explanation};
+use super::lookups::{FIRST_P_LOOKUP, FROM_DNS, FROM_SENDER, record_check_limit, reverse_name};
+use super::terms::{TERM_TARGET, Terms, range, record_term};
 use super::{Evaluation, State};
-use crate::Data;
 use crate::dns::codes::{Lookup, record_lookup};
 use crate::dns::{Answer, QuestionType};
-use crate::spf::SpfReason;
+use crate::spf::{SpfOutcome, SpfReason};
 use crate::trace::recorder::Recorder;
+use crate::{Data, Limit, Position};
 
 /// A target or an explanation that waits for the lookups of `%{p}`.
 pub(super) struct Validation {
@@ -92,6 +92,10 @@ impl Evaluation {
         recorder: &mut Recorder,
     ) {
         let (record_type, mut names) = match validation.phase {
+            Phase::Reverse(_) if matches!(lookup, Lookup::Limited(Limit::DnsQuestionCount)) => {
+                let position = validation.position;
+                return self.refused(validation.resume, &position, recorder);
+            }
             Phase::Reverse(reverse) => {
                 let asked = Data {
                     bytes: reverse.into_bytes(),
@@ -104,9 +108,7 @@ impl Evaluation {
                     Lookup::Answer(Answer::Records(records)) => ptr_names(records),
                     // A PTR error, or no name, gives `unknown` (§7.3). An answer
                     // over a limit such as `answer_size` counts as an error,
-                    // as in `ptr`. `dns_question_count` ends the check through
-                    // `spf.limit.check` instead, but leaves an explanation
-                    // unexplained, as any problem does (SAF-002, §6.2).
+                    // as in `ptr`.
                     Lookup::Answer(_) | Lookup::Limited(_) => Vec::new(),
                 };
                 if names.is_empty() {
@@ -127,9 +129,74 @@ impl Evaluation {
         }
         let (parent, first) = steps(&validation.resume, &validation.position);
         record_names((&parent, first), record_type, &names, recorder);
-        let picked = self.pick(&names);
         let position = validation.position;
+        let picked = self.pick(&names);
+        // A refused name could change the pick, unless `<domain>` itself
+        // validated, which the pick takes first (§7.3).
+        let settled = match picked.as_deref() {
+            Some(name) => name.as_bytes().eq_ignore_ascii_case(self.domain()),
+            None => false,
+        };
+        if refused_any(&names) && !settled {
+            return self.refused(validation.resume, &position, recorder);
+        }
         self.resume(validation.resume, &position, picked.as_deref(), recorder);
+    }
+
+    /// `<domain>` as written, without a final dot.
+    fn domain(&self) -> &[u8] {
+        let written = self.frame.domain.bytes.as_slice();
+        match written.strip_suffix(b".") {
+            Some(relative) => relative,
+            None => written,
+        }
+    }
+
+    /// Ends the lookups of `%{p}` for what `resume` names, at `position`,
+    /// once the check refused one of their questions, past
+    /// `dns_question_count` (SAF-002). A target ends the evaluation with
+    /// `permerror` through `spf.limit.check`, in place of its `spf.target`
+    /// step, and an explanation leaves the `fail` without one (RFC 7208 §6.2).
+    fn refused(&mut self, resume: Resume, position: &[u64], recorder: &mut Recorder) {
+        let term = Position {
+            path: position.to_vec(),
+        };
+        let child = [position, &[TERM_TARGET]].concat();
+        match resume {
+            Resume::Directive(terms, index) => {
+                record_check_limit(recorder, &child, Some(&term));
+                if let Some(found) = terms.record.directives.get(index) {
+                    let text = range(&terms.text, &found.term);
+                    let (mechanism, qualifier) = (&found.mechanism, found.qualifier);
+                    let outcome = "permerror";
+                    let counters = self.counters;
+                    record_term(
+                        recorder, position, text, mechanism, qualifier, outcome, counters,
+                    );
+                }
+            }
+            Resume::Redirect(terms) => {
+                record_check_limit(recorder, &child, Some(&term));
+                if let Some((_, span, _)) = terms.redirect_term() {
+                    let text = range(&terms.text, &span).to_vec();
+                    self.record_redirect(position, &text, "permerror", recorder);
+                }
+            }
+            Resume::Explanation(reason, _) => {
+                record_explanation(recorder, position, None, REFUSED);
+                return self.explained(reason, None, recorder);
+            }
+            Resume::Text(reason, text) => {
+                record_explanation(recorder, position, Some(&text), REFUSED);
+                return self.explained(reason, None, recorder);
+            }
+        }
+        let limit = Limit::DnsQuestionCount;
+        let reason = SpfReason::CheckLimit {
+            limit,
+            term: Some(term),
+        };
+        self.end(SpfOutcome::Permerror, reason, recorder);
     }
 
     /// The name for `%{p}` among the validated ones: `<domain>`, then the
@@ -137,11 +204,7 @@ impl Evaluation {
     /// (RFC 7208 §7.3, REC-014).
     fn pick(&self, names: &[Exchange]) -> Option<String> {
         let client = self.subject.client.to_canonical();
-        let written = self.frame.domain.bytes.as_slice();
-        let domain = match written.strip_suffix(b".") {
-            Some(relative) => relative,
-            None => written,
-        };
+        let domain = self.domain();
         let mut below = None;
         let mut first = None;
         for exchange in names {
@@ -222,8 +285,20 @@ fn waits_for_any(names: &[Exchange]) -> bool {
     false
 }
 
+/// Whether the check refused the question of a name of `names`, past
+/// `dns_question_count` (SAF-002).
+fn refused_any(names: &[Exchange]) -> bool {
+    for exchange in names {
+        if let Some(Stored::Limited(Limit::DnsQuestionCount)) = &exchange.answer {
+            return true;
+        }
+    }
+    false
+}
+
 /// Records the address steps of the names under `parent`, in the order of
-/// the PTR answer, after its PTR step at `first`.
+/// the PTR answer, after its PTR step at `first`. A refused question has no
+/// lookup step (SAF-002).
 fn record_names(
     (parent, first): (&[u64], u64),
     record_type: QuestionType,
@@ -237,6 +312,9 @@ fn record_names(
         let Some(stored) = &exchange.answer else {
             continue;
         };
+        if let Stored::Limited(Limit::DnsQuestionCount) = stored {
+            continue;
+        }
         let j = exchange.index + 1;
         let child = [parent, &[first + j]].concat();
         let asked = Data {

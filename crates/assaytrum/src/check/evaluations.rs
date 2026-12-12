@@ -1221,4 +1221,232 @@ mod tests {
         let step = r#""pos":[2,1,5,2,2],"kind":"fact","code":"spf.limit.check","outcome":"permerror","params":{"term":[2,1,5],"limit":"dns_question_count"}"#;
         assert!(trace.contains(step), "{trace}");
     }
+
+    /// Answers every question of `check` until it asks no more: a question
+    /// whose type and name `answers` holds gets that answer, and any other
+    /// "name not found".
+    fn answer_typed(check: &mut Check, answers: &[(QuestionType, &str, Answer)]) {
+        loop {
+            let questions = take_questions(check);
+            if questions.is_empty() {
+                return;
+            }
+            for question in questions {
+                let answer = typed_answer(&question, answers);
+                check.answer(question.id, answer).unwrap();
+            }
+        }
+    }
+
+    /// The answer that `answers` holds for the type and name of `question`,
+    /// or "name not found".
+    fn typed_answer(question: &Question, answers: &[(QuestionType, &str, Answer)]) -> Answer {
+        for (record_type, name, given) in answers {
+            if question.record_type == *record_type && question.name == name.as_bytes() {
+                return given.clone();
+            }
+        }
+        Answer::NameNotFound
+    }
+
+    /// A TXT answer with the one record `record`.
+    fn txt_answer(record: &str) -> Answer {
+        Answer::Records(vec![Record::Txt(txt_strings(record))])
+    }
+
+    /// The SPF MAIL FROM check of `<x@void.test>` from 192.0.2.1 with the
+    /// limit `dns_question_count` set to `count`, once `answers` have answered
+    /// its questions, and its trace.
+    fn refused_run(answers: &[(QuestionType, &str, Answer)], count: u32) -> (SpfResult, String) {
+        let kinds = vec![Kind::SpfMailFrom];
+        let mut check = checking_limited(kinds, ("<x@void.test>", "mail.void.test"), count);
+        answer_typed(&mut check, answers);
+        let result = mail_from_result(&mut check);
+        (result, read_all(&mut check))
+    }
+
+    /// The reason that the term at `[2, 1, 5]` reached `dns_question_count`.
+    fn refused_at_first_term() -> SpfReason {
+        let limit = Limit::DnsQuestionCount;
+        let term = Some(Position {
+            path: vec![2, 1, 5],
+        });
+        SpfReason::CheckLimit { limit, term }
+    }
+
+    /// SAF-002, RFC 7208 §5.4: an `mx` exchange whose address question would
+    /// go past `dns_question_count` gives `permerror` through
+    /// `spf.limit.check`.
+    #[test]
+    fn step_174_an_exchange_past_dns_question_count() {
+        let mx = Record::Mx {
+            preference: 10,
+            exchange: b"e.void.test".to_vec(),
+        };
+        let answers = [
+            (
+                QuestionType::Txt,
+                "void.test",
+                txt_answer("v=spf1 mx:m.void.test -all"),
+            ),
+            (QuestionType::Mx, "m.void.test", Answer::Records(vec![mx])),
+        ];
+        let (result, trace) = refused_run(&answers, 2);
+        assert_eq!(result.outcome, SpfOutcome::Permerror);
+        assert_eq!(result.reason, refused_at_first_term());
+        let step = r#""pos":[2,1,5,3],"kind":"fact","code":"spf.limit.check","outcome":"permerror","params":{"term":[2,1,5],"limit":"dns_question_count"}"#;
+        assert!(trace.contains(step), "{trace}");
+        for event in trace.lines() {
+            let asked = event.contains(r#""code":"dns.a""#) && event.contains("e.void.test");
+            assert!(!asked, "{event}");
+        }
+    }
+
+    /// SAF-002, RFC 7208 §5.5: a `ptr` name whose address question would go
+    /// past `dns_question_count` gives `permerror`, where a DNS error would
+    /// skip the name.
+    #[test]
+    fn step_175_a_ptr_name_past_dns_question_count() {
+        let ptr = Record::Ptr(b"n.void.test".to_vec());
+        let answers = [
+            (
+                QuestionType::Txt,
+                "void.test",
+                txt_answer("v=spf1 ptr -all"),
+            ),
+            (
+                QuestionType::Ptr,
+                "1.2.0.192.in-addr.arpa",
+                Answer::Records(vec![ptr]),
+            ),
+        ];
+        let (result, trace) = refused_run(&answers, 2);
+        assert_eq!(result.outcome, SpfOutcome::Permerror);
+        assert_eq!(result.reason, refused_at_first_term());
+        let step = r#""pos":[2,1,5,3],"kind":"fact","code":"spf.limit.check","outcome":"permerror","params":{"term":[2,1,5],"limit":"dns_question_count"}"#;
+        assert!(trace.contains(step), "{trace}");
+    }
+
+    /// SAF-002, RFC 7208 §7.3: a refused PTR question of `%{p}` in a target
+    /// gives `permerror`, and `spf.limit.check` stands where the target's step
+    /// would be.
+    #[test]
+    fn step_176_a_p_macro_past_dns_question_count() {
+        let record = "v=spf1 exists:%{p}.void.test -all";
+        let answers = [(QuestionType::Txt, "void.test", txt_answer(record))];
+        let (result, trace) = refused_run(&answers, 1);
+        assert_eq!(result.outcome, SpfOutcome::Permerror);
+        assert_eq!(result.reason, refused_at_first_term());
+        let step = r#""pos":[2,1,5,1],"kind":"fact","code":"spf.limit.check","outcome":"permerror","params":{"term":[2,1,5],"limit":"dns_question_count"}"#;
+        assert!(trace.contains(step), "{trace}");
+        let term = r#""pos":[2,1,5],"kind":"fact","code":"spf.term","outcome":"permerror""#;
+        assert!(trace.contains(term), "{trace}");
+    }
+
+    /// SAF-002, RFC 7208 §6.2: a refused `exp=` question leaves the `fail`
+    /// without an explanation, and the trace names the limit.
+    #[test]
+    fn step_177_an_explanation_past_dns_question_count() {
+        let record = "v=spf1 -all exp=e.void.test";
+        let answers = [(QuestionType::Txt, "void.test", txt_answer(record))];
+        let (result, trace) = refused_run(&answers, 1);
+        assert_eq!(result.outcome, SpfOutcome::Fail);
+        assert_eq!(result.explanation, None);
+        let step = r#""pos":[2,1,8],"kind":"fact","code":"spf.explanation","outcome":"unexplained","params":{"reason":"limit","limit":"dns_question_count"}"#;
+        assert!(trace.contains(step), "{trace}");
+        for event in trace.lines() {
+            let name = r#""name":{"text":"e.void.test""#;
+            let asked = event.contains(r#""code":"dns.txt""#) && event.contains(name);
+            assert!(!asked, "{event}");
+        }
+    }
+
+    /// The PTR answer at the client's reverse name with `names`.
+    fn ptr_answer(names: &[&str]) -> (QuestionType, &'static str, Answer) {
+        let mut records = Vec::new();
+        for name in names {
+            records.push(Record::Ptr(name.as_bytes().to_vec()));
+        }
+        let reverse = "1.2.0.192.in-addr.arpa";
+        (QuestionType::Ptr, reverse, Answer::Records(records))
+    }
+
+    /// SAF-002, RFC 7208 §7.3: a refused address question of a `%{p}` name
+    /// that could change the pick ends the evaluation, and the lookups made
+    /// before stay under `spf.limit.check`.
+    #[test]
+    fn step_178_a_p_name_past_dns_question_count() {
+        let record = "v=spf1 exists:%{p}.void.test -all";
+        let answers = [
+            (QuestionType::Txt, "void.test", txt_answer(record)),
+            ptr_answer(&["n.void.test"]),
+        ];
+        let (result, trace) = refused_run(&answers, 2);
+        assert_eq!(result.reason, refused_at_first_term());
+        let step = r#""pos":[2,1,5,1],"kind":"fact","code":"spf.limit.check""#;
+        assert!(trace.contains(step), "{trace}");
+        let ptr = r#""pos":[2,1,5,1,1],"kind":"fact","code":"dns.ptr""#;
+        assert!(trace.contains(ptr), "{trace}");
+    }
+
+    /// SAF-002, RFC 7208 §7.3: a refused address question of a `%{p}` name
+    /// that can't change the pick, since `<domain>` itself validates, leaves
+    /// the evaluation going.
+    #[test]
+    fn step_179_a_p_name_that_cant_change_the_pick() {
+        let address = Record::A("192.0.2.1".parse().unwrap());
+        let answers = [
+            (
+                QuestionType::Txt,
+                "void.test",
+                txt_answer("v=spf1 exists:%{p} -all"),
+            ),
+            ptr_answer(&["void.test", "x.void.test"]),
+            (QuestionType::A, "void.test", Answer::Records(vec![address])),
+        ];
+        let (result, _) = refused_run(&answers, 3);
+        assert_eq!(result.outcome, SpfOutcome::Pass);
+    }
+
+    /// SAF-002, RFC 7208 §6.1: a refused question of `%{p}` in a `redirect`
+    /// target gives `permerror` that names the `redirect`.
+    #[test]
+    fn step_180_a_p_macro_in_a_redirect_past_dns_question_count() {
+        let record = "v=spf1 redirect=%{p}.void.test";
+        let answers = [(QuestionType::Txt, "void.test", txt_answer(record))];
+        let (result, trace) = refused_run(&answers, 1);
+        assert_eq!(result.reason, refused_at_first_term());
+        let step = r#""pos":[2,1,5,1],"kind":"fact","code":"spf.limit.check""#;
+        assert!(trace.contains(step), "{trace}");
+    }
+
+    /// SAF-002, RFC 7208 §6.2: a refused question of `%{p}` in an explanation,
+    /// in its target or in its fetched text, leaves the `fail` without one.
+    #[test]
+    fn step_181_a_p_macro_in_an_explanation_past_dns_question_count() {
+        let record = "v=spf1 -all exp=%{p}.void.test";
+        let answers = [(QuestionType::Txt, "void.test", txt_answer(record))];
+        let (result, trace) = refused_run(&answers, 1);
+        assert_eq!(
+            (result.outcome, result.explanation),
+            (SpfOutcome::Fail, None)
+        );
+        let step = r#""pos":[2,1,8],"kind":"fact","code":"spf.explanation","outcome":"unexplained","params":{"reason":"limit","limit":"dns_question_count"}"#;
+        assert!(trace.contains(step), "{trace}");
+        let answers = [
+            (
+                QuestionType::Txt,
+                "void.test",
+                txt_answer("v=spf1 -all exp=e.void.test"),
+            ),
+            (QuestionType::Txt, "e.void.test", txt_answer("from %{p}")),
+        ];
+        let (result, trace) = refused_run(&answers, 2);
+        assert_eq!(
+            (result.outcome, result.explanation),
+            (SpfOutcome::Fail, None)
+        );
+        let step = r#""outcome":"unexplained","params":{"text":{"text":"from %{p}","from":["dns"]},"reason":"limit","limit":"dns_question_count"}"#;
+        assert!(trace.contains(step), "{trace}");
+    }
 }

@@ -5,7 +5,7 @@
 //! wait until the term decides, so the result and the trace don't depend on
 //! the order in which they arrive (TRC-012).
 
-use super::lookups::Pending;
+use super::lookups::{Pending, record_check_limit};
 use super::terms::{
     EXCHANGE_BASE, EXCHANGE_LIMIT, TERM_LOOKUP, Terms, in_ip4, in_ip6, outcome_of, range,
     record_term,
@@ -94,6 +94,9 @@ enum Decision {
     /// The question of an `mx` exchange failed: the name, and the resolver's
     /// description or the limit. A failed `ptr` name is skipped instead.
     Failed(String, Option<Vec<u8>>, Option<Limit>),
+    /// The check refused the question of the name, past `dns_question_count`
+    /// (SAF-002).
+    Refused,
 }
 
 /// What a name's answer means for the term.
@@ -105,6 +108,8 @@ enum Outcome {
     /// The question of an `mx` exchange failed, with the resolver's
     /// description or the limit.
     Failed(Option<Vec<u8>>, Option<Limit>),
+    /// The check refused the question, as [`Decision::Refused`] says.
+    Refused,
 }
 
 impl Exchanges {
@@ -320,6 +325,16 @@ impl Evaluation {
                 self.record_host_term(&terms, directive, position, "match", recorder);
                 self.end(outcome_of(qualifier), SpfReason::Matched { term }, recorder);
             }
+            Some(Decision::Refused) => {
+                self.record_host_term(&terms, directive, position, "permerror", recorder);
+                let limit = Limit::DnsQuestionCount;
+                let term = Some(term);
+                self.end(
+                    SpfOutcome::Permerror,
+                    SpfReason::CheckLimit { limit, term },
+                    recorder,
+                );
+            }
             Some(Decision::Failed(name, description, limit)) => {
                 self.record_host_term(&terms, directive, position, "temperror", recorder);
                 let reason = SpfReason::TemporaryFailure {
@@ -374,6 +389,7 @@ fn decide(exchanges: &Exchanges, client: IpAddr) -> Verdict {
                 let name = exchange.name.clone();
                 return Verdict::Decided(place, Decision::Failed(name, description, limit));
             }
+            Outcome::Refused => return Verdict::Decided(place, Decision::Refused),
         }
     }
     Verdict::Miss
@@ -399,6 +415,16 @@ fn record_exchanges(exchanges: &Exchanges, deciding: Option<usize>, recorder: &m
         };
         let lookup = stored.lookup();
         let decided = deciding == Some(place);
+        // A refused question has no lookup step (SAF-002). `decide` stops at
+        // the first refused name, so it is the one that decides, and no step
+        // follows it, as after any name that decides.
+        if let Stored::Limited(Limit::DnsQuestionCount) = stored {
+            let term = Position {
+                path: position.to_vec(),
+            };
+            record_check_limit(recorder, &child, Some(&term));
+            return;
+        }
         record_lookup(
             recorder,
             &child,
@@ -469,6 +495,7 @@ fn classify(stored: &Stored, client: IpAddr, rule: &Rule, name: &str) -> Outcome
     let records = match stored {
         Stored::Answer(Answer::Records(records)) => records,
         Stored::Answer(Answer::NameNotFound | Answer::NoRecords) => return Outcome::Miss,
+        Stored::Limited(Limit::DnsQuestionCount) => return Outcome::Refused,
         // A DNS error skips a `ptr` name, and the search goes on (§5.5). An
         // answer over a limit counts as one.
         _ if matches!(rule, Rule::Validated { .. }) => return Outcome::Miss,
