@@ -59,23 +59,21 @@ pub(crate) fn record_key_lookup(
     let name = sender(field.key_name.as_bytes());
     let txt = [key.as_slice(), &[KEY_LOOKUP]].concat();
     // The answer decides the lookup when the question failed, the name has no records, or the
-    // records are too many, so the summary keeps it.
+    // records are too many, so the summary keeps it. The check refused no question that has an
+    // answer, and a refused one has no lookup step (SAF-002).
     let answer_decides = match found {
-        KeyLookup::Unavailable(_) | KeyLookup::TooMany => true,
-        KeyLookup::Records(records) => records.is_empty(),
+        KeyLookup::Unavailable(_) | KeyLookup::TooMany => Some(true),
+        KeyLookup::Records(records) => Some(records.is_empty()),
+        KeyLookup::Refused => None,
     };
-    record_lookup(
-        recorder,
-        &txt,
-        QuestionType::Txt,
-        &name,
-        lookup,
-        answer_decides,
-    );
+    if let Some(decides) = answer_decides {
+        record_lookup(recorder, &txt, QuestionType::Txt, &name, lookup, decides);
+    }
     let mut params = Vec::new();
     match found {
         KeyLookup::Unavailable(_) => {}
         KeyLookup::TooMany => params.push(("limit", keyword("key_record_count"))),
+        KeyLookup::Refused => params.push(("limit", keyword("dns_question_count"))),
         KeyLookup::Records(records) => {
             let selected = found.selected();
             params.push(("selected", count(selected)));

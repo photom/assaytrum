@@ -496,10 +496,10 @@ A `t=` or `x=` of more than 12 digits counts as infinite (HDR-013), and the para
 |---|---|
 | Kind | `fact` |
 | Position | Child 5 of `dkim.signature` |
-| Parameters | `selected`: count, the records left after assaytrum dropped those that don't apply, unless the key question failed or the answer has more records than the limit; `limit`: keyword, `key_record_count`, when there are more records than the limit |
-| Outcomes | `found`: at least one record passed its key checks; `no_key`: no record is left, because the name has none or every record was dropped; `tempfail`: the key question failed; `permfail`: the answer has more records than `key_record_count`, or records are left and every one failed its key checks |
+| Parameters | `selected`: count, the records left after assaytrum dropped those that don't apply, unless the key question failed, the answer has more records than the limit, or the check refused the question; `limit`: keyword, `key_record_count` when there are more records than the limit, or `dns_question_count` when the check refused the key question, which then has no `dns.txt` step ([Limits](design/limits.md)) |
+| Outcomes | `found`: at least one record passed its key checks; `no_key`: no record is left, because the name has none or every record was dropped; `tempfail`: the key question failed; `permfail`: the answer has more records than `key_record_count`, the check refused the key question past `dns_question_count`, or records are left and every one failed its key checks |
 | Cites | `RFC 6376 §3.6.2.2`, `RFC 6376 §6.1.2` |
-| English | "The key lookup: {outcome}, with {selected} records." When the key question failed: "The key question failed." When the limit stopped it: "The selector has more records than the limit {limit}." |
+| English | "The key lookup: {outcome}, with {selected} records." When the key question failed: "The key question failed." When the limit stopped it: "The selector has more records than the limit {limit}." When the check refused the question: "The key question reached the limit {limit}." |
 | Requirement | DKV-005, REC-050, REC-052, SAF-002 |
 
 ### `dkim.key_record`
@@ -734,8 +734,8 @@ An answer that several steps read sits under each of them (TRC-008). In RFC 9989
 |---|---|
 | Kind | `fact` |
 | Position | Child 1 of `dmarc.result` |
-| Parameters | `found_at`: data, from the sender, the domain whose `_dmarc` name held the record that applies, when the outcome is `found` |
-| Outcomes | `found`, `no_record`, `tempfail`, `several_records` for more than one record at a name in RFC 7489 mode, `suffix_unavailable` |
+| Parameters | `found_at`: data, from the sender, the domain whose `_dmarc` name held the record that applies, when the outcome is `found`; `limit`: keyword, when the outcome is `limit`: `dns_question_count` ([Limits](design/limits.md)) |
+| Outcomes | `found`, `no_record`, `tempfail`, `limit` when the check refused a question, past `dns_question_count`, `several_records` for more than one record at a name in RFC 7489 mode, `suffix_unavailable` |
 | Cites | `RFC 9989 §4.10.1`, `RFC 7489 §6.6.3` |
 | English | "Policy discovery: {outcome}." When a record applies: "The record at _dmarc.{found_at} applies." |
 | Requirement | DMC-003, REC-030, DMC-011 |
@@ -759,7 +759,7 @@ A snapshot takes its suffix answers from these steps ([Trace format](trace-forma
 | Field | Value |
 |---|---|
 | Kind | `fact` |
-| Position | Child 1 + j of `dmarc.discovery` or `dmarc.org_domain`, for the j-th name asked |
+| Position | Child 1 + j of `dmarc.discovery` or `dmarc.org_domain`, for the j-th name asked. A name whose question the check refused, past `dns_question_count`, has no step, and [`dmarc.result`](#dmarcresult) gives the reason `limit` |
 | Parameters | `name`: data, from the sender, `_dmarc.` and the domain; `psd`: keyword, `y` or `n`, when the record found has a valid `psd` tag with that value, which stops the tree walk (RFC 9989 mode) |
 | Outcomes | `found`, for one DMARC record; `none`, for no DMARC record; `discarded`, for several DMARC records in RFC 9989 mode, which the tree walk discards; `several`, for several DMARC records in RFC 7489 mode; `tempfail` |
 | Cites | `RFC 9989 §4.10`, `RFC 7489 §6.6.3` |
@@ -820,7 +820,7 @@ A snapshot takes its suffix answers from these steps ([Trace format](trace-forma
 |---|---|
 | Kind | `fact` |
 | Position | Child 1 of `dmarc.alignment` for the author domain, or child 1 of `dmarc.identifier` for the identifier's domain |
-| Parameters | `domain`: data, from the sender; `organizational`: data, from the sender, when the outcome is `found` |
+| Parameters | `domain`: data, from the sender; `organizational`: data, from the sender, when the outcome is `found`; `limit`: keyword, `dns_question_count`, when the outcome is `unknown` because the check refused a question of the walk ([Limits](design/limits.md)) |
 | Outcomes | `found`, `unknown` |
 | Cites | `RFC 9989 §4.10.2`, `RFC 7489 §3.2` |
 | English | "The organizational domain of {domain} is {organizational}." or "The organizational domain of {domain} is unknown." |
@@ -844,8 +844,8 @@ A snapshot takes its suffix answers from these steps ([Trace format](trace-forma
 |---|---|
 | Kind | `fact` |
 | Position | Child 4 of `dmarc.result`, when discovery found a record |
-| Parameters | `tag`: keyword, `p`, `sp` or `np`, the tag that applied, absent under the rule of RFC 9989 §4.10.1 and for `undetermined` and `temperror`; `value`: data, from DNS, the tag's value as published, when `tag` is present; `policy`: keyword, `none`, `quarantine` or `reject`, when the outcome is `applied`: the tag's value in lowercase, or `none` under the rule of RFC 9989 §4.10.1; `rule`: keyword, `author_domain` for the author domain's own record, `subdomain` for a subdomain that exists or whose record has no `np` that applies, `nonexistent` for a subdomain that doesn't exist and whose record has a valid `np`, or `invalid_tag` for the rule of RFC 9989 §4.10.1, absent for `undetermined` and `temperror`; `test_mode`: keyword, `t` or `pct`, when the record asks for test mode |
-| Outcomes | `applied`; `undetermined`, when the question whether the author domain exists failed and the result doesn't rest on its answer: an identifier aligned and passed, or an organizational domain that relaxed alignment needed is unknown; `temperror`, when that question failed, no identifier aligned and passed, and every organizational domain that alignment needed is known ([ADR 0076](../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md)); `not_applied`, under the rule of RFC 9989 §4.10.1 with no valid `rua` |
+| Parameters | `tag`: keyword, `p`, `sp` or `np`, the tag that applied, absent under the rule of RFC 9989 §4.10.1 and for `undetermined`, `temperror` and `limit`; `value`: data, from DNS, the tag's value as published, when `tag` is present; `policy`: keyword, `none`, `quarantine` or `reject`, when the outcome is `applied`: the tag's value in lowercase, or `none` under the rule of RFC 9989 §4.10.1; `rule`: keyword, `author_domain` for the author domain's own record, `subdomain` for a subdomain that exists or whose record has no `np` that applies, `nonexistent` for a subdomain that doesn't exist and whose record has a valid `np`, or `invalid_tag` for the rule of RFC 9989 §4.10.1, absent for `undetermined` and `temperror`; `test_mode`: keyword, `t` or `pct`, when the record asks for test mode; `limit`: keyword, `dns_question_count`, when the check refused the question whether the author domain exists, for the outcomes `limit` and `undetermined` ([Limits](design/limits.md)) |
+| Outcomes | `applied`; `undetermined`, when the question whether the author domain exists failed and the result doesn't rest on its answer: an identifier aligned and passed, or an organizational domain that relaxed alignment needed is unknown; `temperror`, when that question failed, no identifier aligned and passed, and every organizational domain that alignment needed is known; `limit`, in that case when the check refused that question, past `dns_question_count` ([ADR 0076](../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md)); `not_applied`, under the rule of RFC 9989 §4.10.1 with no valid `rua` |
 | Cites | `RFC 9989 §4.10.1`, `RFC 7489 §6.6.3`, `RFC 9989 §3.2.13` for `nonexistent`, `RFC 9989 §5.3.6` for `undetermined` and `temperror`, and `RFC 9989 §4.7` for `test_mode` |
 | English | "The policy {policy}, from {tag}={value} by the rule {rule}: {outcome}." For the rule `invalid_tag`: "The record has no valid policy tag, so the rule for an invalid policy tag applies: {outcome}." For `undetermined`: "The question whether the author domain exists failed, and the result doesn't rest on its answer, because an identifier aligned and passed, or alignment can't tell whether one did." For `temperror`: "The question whether the author domain exists failed, and the result needs its answer, because no identifier aligned and passed." |
 | Requirement | DMC-006, DMC-007, REC-032, [ADR 0023](../adr/0023-dmarc-follows-rfc-9989-section-4-10-1-for-invalid-policy-tags-and-section-4-7-for-nonexistent-subdomains.md), [ADR 0076](../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md) |

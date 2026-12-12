@@ -13,7 +13,7 @@ use crate::dns::QuestionType;
 use crate::dns::codes::{Lookup, dns_data, record_lookup};
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
-use crate::{Data, EventKind, Value};
+use crate::{Data, EventKind, Limit, Value};
 
 /// `dns.a`, the question whether the author domain exists, child 1 of `dmarc.policy`
 /// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
@@ -213,8 +213,17 @@ pub(crate) fn policy_steps(
         Mode::Rfc9989 => "RFC 9989 §4.10.1",
         Mode::Rfc7489 => "RFC 7489 §6.6.3",
     }];
-    // A policy step that leaves DMARC unapplied, or gives `temperror`,
-    // decides the result.
+    // The check refused the existence question, past `dns_question_count`,
+    // so it has no lookup step, and the step names the limit (SAF-002).
+    let refused = matches!(asked, Some(Lookup::Limited(Limit::DnsQuestionCount)));
+    if refused {
+        params.push((
+            "limit",
+            Value::Keyword(Limit::DnsQuestionCount.name().to_owned()),
+        ));
+    }
+    // A policy step that leaves DMARC unapplied, or gives `temperror` or
+    // `limit`, decides the result.
     let (outcome, deciding) = match decision {
         Decision::Applied {
             tag, policy, rule, ..
@@ -239,6 +248,7 @@ pub(crate) fn policy_steps(
             cite.push("RFC 9989 §5.3.6");
             ("undetermined", false)
         }
+        Decision::Temperror if refused => ("limit", true),
         Decision::Temperror => {
             cite.push("RFC 9989 §5.3.6");
             ("temperror", true)
@@ -259,17 +269,7 @@ pub(crate) fn policy_steps(
     }
     let code = &DmarcCode::Policy;
     recorder.record(&step(position, code, outcome, &params, &cite, deciding));
-    // The answer to the existence question decided the policy, unless the
-    // result didn't need it (ADR 0076).
-    let needed = !matches!(decision, Decision::Undetermined { .. });
-    if let Some(lookup) = asked {
-        let name = Data {
-            bytes: author.as_bytes().to_vec(),
-            from: FROM_SENDER,
-        };
-        let child = [position, &[EXISTENCE]].concat();
-        record_lookup(recorder, &child, QuestionType::A, &name, lookup, needed);
-    }
+    record_existence(recorder, position, (author, asked), decision);
     if let Some(pct) = record::ignored_pct(text, record) {
         let params = [("pct", dns_data(pct))];
         let child = [position, &[PCT_IGNORED]].concat();
@@ -283,6 +283,31 @@ pub(crate) fn policy_steps(
             decided: false,
         });
     }
+}
+
+/// Records the `dns.a` of the question whether `author`, in lookup form,
+/// exists, under the `dmarc.policy` step at `position`, when the check asked
+/// it: a refused question has no step (SAF-002). Its answer decided the
+/// policy, unless the result didn't need it (ADR 0076).
+fn record_existence(
+    recorder: &mut Recorder,
+    position: &[u64],
+    (author, asked): (&str, Option<&Lookup<'_>>),
+    decision: Decision,
+) {
+    let Some(lookup) = asked else {
+        return;
+    };
+    if let Lookup::Limited(Limit::DnsQuestionCount) = lookup {
+        return;
+    }
+    let needed = !matches!(decision, Decision::Undetermined { .. });
+    let name = Data {
+        bytes: author.as_bytes().to_vec(),
+        from: FROM_SENDER,
+    };
+    let child = [position, &[EXISTENCE]].concat();
+    record_lookup(recorder, &child, QuestionType::A, &name, lookup, needed);
 }
 
 /// Adds the cite of the rule of RFC 9989 §4.10.1 for an invalid policy tag,

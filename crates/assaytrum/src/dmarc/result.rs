@@ -12,7 +12,7 @@ use super::record::{Mode, Record, TestMode, published_values, valid_value};
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
 use crate::{
-    Data, DmarcOutcome, DmarcReason, DmarcResult, Domain, EventKind, FromThreat, NotApplied,
+    Data, DmarcOutcome, DmarcReason, DmarcResult, Domain, EventKind, FromThreat, Limit, NotApplied,
     Parties, PolicyTag, PolicyTagName, Position, PublishedPolicy, QuestionType, TestModeTag, Value,
 };
 
@@ -77,10 +77,7 @@ pub(crate) fn from_discovery(
             DmarcOutcome::Temperror,
             suffix_unavailable(author, &unavailable),
         ),
-        Discovered::Tempfail { name, cause } => {
-            let reason = temporary_failure(QuestionType::Txt, &name, &cause);
-            (DmarcOutcome::Temperror, reason)
-        }
+        Discovered::Tempfail { name, cause } => failed(QuestionType::Txt, &name, &cause),
     };
     let result = unevaluated(Some(author.clone()), outcome, reason, position);
     AfterDiscovery::Result(Box::new(result))
@@ -163,14 +160,14 @@ pub(crate) fn evaluated(applied: &Applied<'_>, position: &Position) -> Option<Dm
                 Some(relative) => relative,
                 None => name,
             };
-            let reason = temporary_failure(QuestionType::A, name, cause);
-            (DmarcOutcome::Temperror, reason, false)
+            let (outcome, reason) = failed(QuestionType::A, name, cause);
+            (outcome, reason, false)
         }
         (Decision::Temperror, Outcome::NoAlignedPass, None) => return None,
         (_, Outcome::NoAlignedPass, _) => (DmarcOutcome::Fail, DmarcReason::NoAlignedPass, false),
         (_, Outcome::Unknown(org), _) => {
-            let reason = unknown_org(&org, applied)?;
-            (DmarcOutcome::Temperror, reason, false)
+            let (outcome, reason) = unknown_org(&org, applied)?;
+            (outcome, reason, false)
         }
     };
     let test_mode = match applied.record.test_mode {
@@ -233,24 +230,40 @@ fn published_policy(applied: &Applied<'_>) -> PublishedPolicy {
 /// The reason for an organizational domain that relaxed alignment needed and that is unknown
 /// (RFC 9989 §4.10.2, DMC-011). A missing suffix names the domain as the input wrote it: the
 /// author domain, or the first identifier with that domain (ADS-002, TRC-013).
-fn unknown_org(org: &OrgDomain, applied: &Applied<'_>) -> Option<DmarcReason> {
+fn unknown_org(org: &OrgDomain, applied: &Applied<'_>) -> Option<(DmarcOutcome, DmarcReason)> {
     let author = applied.author;
-    match org {
-        OrgDomain::Unknown { name, cause } => {
-            Some(temporary_failure(QuestionType::Txt, name, cause))
-        }
+    let reason = match org {
+        OrgDomain::Unknown { name, cause } => return Some(failed(QuestionType::Txt, name, cause)),
         OrgDomain::SuffixUnavailable {
             domain,
             unavailable,
         } => {
             if is_author(author, domain) {
-                return Some(suffix_unavailable(author, unavailable));
+                suffix_unavailable(author, unavailable)
+            } else {
+                let written = applied.alignment.written_of(domain)?.clone();
+                let lookup = Some(domain.clone());
+                suffix_unavailable(&Domain { written, lookup }, unavailable)
             }
-            let written = applied.alignment.written_of(domain)?.clone();
-            let lookup = Some(domain.clone());
-            Some(suffix_unavailable(&Domain { written, lookup }, unavailable))
         }
-        OrgDomain::Found(_) => None,
+        OrgDomain::Found(_) => return None,
+    };
+    Some((DmarcOutcome::Temperror, reason))
+}
+
+/// The outcome and reason for a question of `record_type` at `name` that failed with
+/// `cause`: `permerror` when the check refused it, past `dns_question_count` (SAF-002), and
+/// otherwise `temperror` (GEN-005).
+fn failed(record_type: QuestionType, name: &str, cause: &Failure) -> (DmarcOutcome, DmarcReason) {
+    match cause {
+        Failure::Limited(Limit::DnsQuestionCount) => (
+            DmarcOutcome::Permerror,
+            DmarcReason::Limit(Limit::DnsQuestionCount),
+        ),
+        Failure::Dns(_) | Failure::Limited(_) => (
+            DmarcOutcome::Temperror,
+            temporary_failure(record_type, name, cause),
+        ),
     }
 }
 
@@ -385,6 +398,9 @@ pub(crate) fn record_result(recorder: &mut Recorder, mode: Mode, result: &DmarcR
     params.push(("reason", reason));
     if let DmarcReason::AlignedPass { identifier } = &result.reason {
         params.push(("identifier", Value::Position(identifier.clone())));
+    }
+    if let DmarcReason::Limit(limit) = &result.reason {
+        params.push(("limit", Value::Keyword(limit.name().to_owned())));
     }
     if result.outcome == DmarcOutcome::Pass {
         let testing = Value::Boolean(result.rests_on_testing_keys);

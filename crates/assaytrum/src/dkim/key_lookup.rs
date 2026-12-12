@@ -41,6 +41,8 @@ pub(crate) enum KeyLookup {
     /// The answer has more records than `key_record_count`: PERMFAIL before any is read
     /// (REC-052, SAF-002).
     TooMany,
+    /// The check refused the key question, past `dns_question_count`: PERMFAIL (SAF-002).
+    Refused,
     /// The records of the answer, each read and checked, in ascending order of their octets. No
     /// records when the name doesn't exist or has none (RFC 6376 §6.1.2 step 3).
     Records(Vec<Answered>),
@@ -78,6 +80,8 @@ pub(crate) enum LookupFailure<'a> {
     NoKey,
     /// The answer has more records than `key_record_count`.
     TooMany,
+    /// The check refused the key question, past `dns_question_count`.
+    Refused,
     /// Every record left failed its key checks, and the signature takes the reason of the first
     /// record tried (ADR 0056).
     Record {
@@ -99,6 +103,7 @@ pub(crate) fn look_up_key(lookup: &Lookup<'_>, field: &Field, limits: &Limits) -
         Lookup::Answer(Answer::TemporaryFailure(description)) => {
             return KeyLookup::Unavailable(Unavailable::Failed(description.clone()));
         }
+        Lookup::Limited(Limit::DnsQuestionCount) => return KeyLookup::Refused,
         Lookup::Limited(limit) => return KeyLookup::Unavailable(Unavailable::Limited(*limit)),
     };
     // REC-052, SAF-002: every record of the answer counts, before any is read.
@@ -136,7 +141,9 @@ impl KeyLookup {
             None => LookupOutcome::Found,
             Some(LookupFailure::NoKey) => LookupOutcome::NoKey,
             Some(LookupFailure::Unavailable(_)) => LookupOutcome::Tempfail,
-            Some(LookupFailure::TooMany | LookupFailure::Record { .. }) => LookupOutcome::Permfail,
+            Some(
+                LookupFailure::TooMany | LookupFailure::Refused | LookupFailure::Record { .. },
+            ) => LookupOutcome::Permfail,
         }
     }
 
@@ -159,6 +166,7 @@ impl KeyLookup {
         let records = match self {
             KeyLookup::Unavailable(why) => return Some(LookupFailure::Unavailable(why)),
             KeyLookup::TooMany => return Some(LookupFailure::TooMany),
+            KeyLookup::Refused => return Some(LookupFailure::Refused),
             KeyLookup::Records(records) => records,
         };
         // ADR 0056: with no key, the signature takes the reason of the first record tried. A
