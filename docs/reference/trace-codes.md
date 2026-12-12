@@ -192,7 +192,7 @@ An answer that several steps read sits under each of them (TRC-008).
 |---|---|
 | Kind | `fact` |
 | Position | `[1]` for `spf.helo`, `[2]` for `spf.mail_from` |
-| Parameters | `ip`: address, the client; `sender`: data, from the sender, the `<sender>` of `check_host()`; `domain`: data, from the sender, its `<domain>` |
+| Parameters | `ip`: address, the client; `sender`: data, from the sender, the `<sender>` of `check_host()`; `domain`: data, from the sender, its `<domain>`. When MAIL FROM doesn't parse, both give it as written, and when the HELO name doesn't parse, `domain` gives it as written |
 | Outcomes | `none`, `neutral`, `pass`, `fail`, `softfail`, `temperror`, `permerror` |
 | Cites | `RFC 7208 §2.3` for `spf.helo`, `RFC 7208 §2.4` for `spf.mail_from` |
 | English | "SPF for the HELO identity {sender}, from {ip}: {outcome}." and "SPF for the MAIL FROM identity {sender}, from {ip}: {outcome}." |
@@ -204,7 +204,7 @@ An answer that several steps read sits under each of them (TRC-008).
 |---|---|
 | Kind | `fact` |
 | Position | Child 1 of `spf.helo` or `spf.mail_from`, or a child of the `include` or `redirect` term that started it |
-| Parameters | `domain`: data, the `<domain>`, from the sender at the top and from the parties of its target name below an `include` or a `redirect` |
+| Parameters | `domain`: data, the `<domain>`, from the sender at the top and from the parties of its target name below an `include` or a `redirect`. At the top, MAIL FROM or the HELO name as written when it doesn't parse |
 | Outcomes | `none`, `neutral`, `pass`, `fail`, `softfail`, `temperror`, `permerror` |
 | Cites | `RFC 7208 §4` |
 | English | "check_host() for {domain}: {outcome}." |
@@ -216,11 +216,11 @@ An answer that several steps read sits under each of them (TRC-008).
 |---|---|
 | Kind | `fact` |
 | Position | Child 1 of `spf.check_host` |
-| Parameters | `rule`: keyword, `single_label` for a `<domain>` that isn't a multi-label domain name, whether the HELO name, the MAIL FROM domain or the target of an `include` or `redirect`, or a keyword of [Domain name rules](#domain-name-rules); `label` and `code_point`: counts, as [Domain name rules](#domain-name-rules) gives them |
+| Parameters | `rule`: keyword, `single_label` for a `<domain>` that isn't a multi-label domain name, whether the HELO name, the MAIL FROM domain or the target of an `include` or `redirect`; `domain_literal` for a HELO name or MAIL FROM domain that is an address literal; for MAIL FROM or a HELO name that doesn't parse, the rule of the envelope parser that failed: `path`, `mailbox`, `dot_string`, `quoted_string`, `domain`, `address_literal` or `ehlo`, or `address_size` or `helo_size` for one longer than its limit; or a keyword of [Domain name rules](#domain-name-rules); `offset`: count, for a rule of the envelope parser, the octet of the value as written where the parser stopped, from 0, or for a limit the first octet past it; `label` and `code_point`: counts, as [Domain name rules](#domain-name-rules) gives them |
 | Outcomes | `none` |
-| Cites | `RFC 7208 §4.3`, then `RFC 7208 §2.3` for `single_label` on the HELO identity, or the cites of the rule |
-| English | "The domain isn't a valid domain name ({rule}), so the result is none." |
-| Requirement | ADS-002, ADS-004, ADS-023 |
+| Cites | `RFC 7208 §4.3`, then `RFC 7208 §2.3` on the HELO identity for `single_label`, `domain_literal` or a rule of the envelope parser, then `RFC 5321 §4.1.3` for `domain_literal`, `RFC 5321 §4.1.1.2` for a rule of the envelope parser on MAIL FROM or `RFC 5321 §4.1.1.1` on a HELO name, or the cites of the rule |
+| English | "The domain isn't a valid domain name ({rule}), so the result is none.", "The value doesn't parse ({rule} at octet {offset}), so the result is none." for a rule of the envelope parser, and "The domain is an address literal, so the result is none." for `domain_literal` |
+| Requirement | ADS-002, ADS-004, ADS-020, ADS-022, ADS-023 |
 
 ### `spf.records`
 

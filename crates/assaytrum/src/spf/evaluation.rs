@@ -10,6 +10,7 @@
 use super::codes::SpfCode;
 use super::record::{self, Record, RecordError, Rule, Selection};
 use super::{SpfIdentity, SpfOutcome, SpfReason, SpfResult};
+use crate::address::envelope::{PathError, Rule as PathRule};
 use crate::dns::codes::{Lookup, dns_data, record_lookup};
 use crate::dns::{Answer, QuestionType, Record as DnsRecord};
 use crate::idna::lookup::NoLookupForm;
@@ -40,9 +41,9 @@ pub(crate) struct Identity {
     pub(crate) client: IpAddr,
     /// The local part as written, or `postmaster` (RFC 7208 §4.3).
     pub(crate) local: Vec<u8>,
-    /// The `<domain>`, or the domain and the rule it broke when it has no
-    /// lookup form, as [`Domain::new`] gives them.
-    pub(crate) domain: Result<Domain, (Domain, NoLookupForm)>,
+    /// The `<domain>`, or the domain as written and why `check_host()` can't
+    /// look it up.
+    pub(crate) domain: Result<Domain, (Domain, NoDomain)>,
     /// The HELO name as the client sent it, for `%{h}` (RFC 7208 §7.3).
     pub(crate) helo: Vec<u8>,
     /// The receiving host, for `%{r}`, when the caller gave one (REC-014).
@@ -51,6 +52,31 @@ pub(crate) struct Identity {
     pub(crate) time: u64,
     /// The limit `spf_void_lookup_count` (SPF-006).
     pub(crate) void_limit: u32,
+}
+
+/// Why an identity's `<domain>` can't be looked up, besides a single label,
+/// so that `check_host()` gives `none` (RFC 7208 §4.3, ADS-023).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoDomain {
+    /// The name has no lookup form, for the rule it broke, as [`Domain::new`]
+    /// gives it (ADS-002 to ADS-004).
+    Name(NoLookupForm),
+    /// MAIL FROM or the HELO name doesn't parse, with the parser's error
+    /// (ADS-020, ADS-022). The domain is the value as written. The HELO
+    /// identity takes only the HELO name, and the MAIL FROM identity takes the
+    /// HELO name when MAIL FROM is `<>`.
+    Malformed(Source, PathError),
+    /// The domain is an address literal (RFC 5321 §4.1.3).
+    Literal,
+}
+
+/// The envelope value that a `<domain>` comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Source {
+    /// MAIL FROM (RFC 5321 §4.1.1.2).
+    MailFrom,
+    /// The HELO or EHLO name (RFC 5321 §4.1.1.1).
+    Helo,
 }
 
 /// The `spf::Evaluation` of one identity.
@@ -75,6 +101,9 @@ struct Subject {
     /// The local part of `<sender>`, for the identity step and the macros.
     local: Vec<u8>,
     domain: Domain,
+    /// MAIL FROM didn't parse, so the identity step gives it as written for
+    /// `<sender>` as well as for `<domain>`.
+    unparsed: bool,
     helo: Vec<u8>,
     receiver: Option<Vec<u8>>,
     time: u64,
@@ -115,8 +144,10 @@ enum State {
 }
 
 impl Evaluation {
-    /// Starts `check_host()` for `identity` (RFC 7208 §4.3). A `<domain>`
-    /// without a lookup form, or with a single label, gives `none` at once.
+    /// Starts `check_host()` for `identity` (RFC 7208 §4.3). A `<domain>` that
+    /// it can't look up gives `none` at once: MAIL FROM or a HELO name that
+    /// doesn't parse, an address literal, a name with no lookup form, or a
+    /// single label (RFC 7208 §2.3 for the HELO identity).
     pub(crate) fn start(identity: Identity, recorder: &mut Recorder) -> Evaluation {
         let Identity {
             kind,
@@ -132,11 +163,13 @@ impl Evaluation {
             Ok(domain) => (domain, None),
             Err((domain, rule)) => (domain, Some(rule)),
         };
+        let unparsed = matches!(broken, Some(NoDomain::Malformed(Source::MailFrom, _)));
         let subject = Subject {
             kind,
             client,
             local,
             domain,
+            unparsed,
             helo,
             receiver,
             time,
@@ -418,19 +451,39 @@ const CHECK_HOST: u64 = 1;
 
 impl Subject {
     /// Ends with `none` for a `<domain>` that fails initial processing: the
-    /// rule it broke, or `single_label` (RFC 7208 §4.3, ADS-004), which cites
-    /// §2.3 on HELO: only the outermost `check_host()` gets here so far.
-    fn invalid(&self, broken: Option<NoLookupForm>, recorder: &mut Recorder) -> SpfResult {
+    /// rule it broke, `single_label` (RFC 7208 §4.3, ADS-004), which cites
+    /// §2.3 on HELO, the envelope parser's rule and offset, or
+    /// `domain_literal`: only the outermost `check_host()` gets here so far.
+    fn invalid(&self, broken: Option<NoDomain>, recorder: &mut Recorder) -> SpfResult {
         if !recorder.records() {
             return self.finish(SpfOutcome::None, SpfReason::NoValidDomain, recorder);
         }
         let mut cites = vec!["RFC 7208 §4.3"];
         let mut params = Vec::new();
         match broken {
-            Some(rule) => {
+            Some(NoDomain::Name(rule)) => {
                 let facts = rule.facts();
                 facts.push_params(&mut params);
                 cites.extend_from_slice(facts.cites);
+            }
+            Some(NoDomain::Malformed(source, error)) => {
+                let (rule, offset) = parse_facts(source, error);
+                params.push(("rule", Value::Keyword(rule.to_owned())));
+                params.push(("offset", Value::Count(wide(offset))));
+                if self.kind == SpfIdentity::Helo {
+                    cites.push("RFC 7208 §2.3");
+                }
+                cites.push(match source {
+                    Source::MailFrom => "RFC 5321 §4.1.1.2",
+                    Source::Helo => "RFC 5321 §4.1.1.1",
+                });
+            }
+            Some(NoDomain::Literal) => {
+                params.push(("rule", Value::Keyword("domain_literal".to_owned())));
+                if self.kind == SpfIdentity::Helo {
+                    cites.push("RFC 7208 §2.3");
+                }
+                cites.push("RFC 5321 §4.1.3");
             }
             None => {
                 params.push(("rule", Value::Keyword("single_label".to_owned())));
@@ -500,6 +553,9 @@ impl Subject {
     /// `<sender>` (ADS-023), with the parties of `<domain>`: the trace has no
     /// party for the `postmaster` that assaytrum puts in (RFC 7208 §4.3).
     fn sender(&self) -> Data {
+        if self.unparsed {
+            return self.domain.written.clone();
+        }
         let domain = self.domain_data();
         let bytes = [self.local.as_slice(), b"@", &domain.bytes].concat();
         Data { bytes, ..domain }
@@ -556,6 +612,32 @@ fn record_step(recorder: &mut Recorder, position: &[u64], text: &[u8], spf: bool
     recorder.record(&Step { decided, ..record });
 }
 
+/// The keyword and the offset of an envelope parse error for `spf.domain_invalid`:
+/// the rule of RFC 5321 that failed, or the limit that a value from `source`
+/// went over, with the offset where the parser stopped (ADS-020, ADS-022).
+fn parse_facts(source: Source, error: PathError) -> (&'static str, usize) {
+    let (rule, offset) = match error {
+        PathError::Syntax(rule, offset) => (rule, offset),
+        PathError::TooLong(limit) => {
+            let name = match source {
+                Source::MailFrom => "address_size",
+                Source::Helo => "helo_size",
+            };
+            return (name, limit);
+        }
+    };
+    let keyword = match rule {
+        PathRule::Path => "path",
+        PathRule::Mailbox => "mailbox",
+        PathRule::DotString => "dot_string",
+        PathRule::QuotedString => "quoted_string",
+        PathRule::Domain => "domain",
+        PathRule::AddressLiteral | PathRule::Ip(_) => "address_literal",
+        PathRule::Ehlo => "ehlo",
+    };
+    (keyword, offset)
+}
+
 /// The cites of a parse error: RFC 7208 §4.6, and the section of the rule.
 fn parse_cites(rule: Rule) -> &'static [&'static str] {
     match rule {
@@ -605,13 +687,15 @@ fn wide(count: usize) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Evaluation, Identity};
+    use super::{Evaluation, Identity, NoDomain, Source};
+    use crate::address::envelope::{helo, reverse_path};
     use crate::dns::codes::Lookup;
     use crate::dns::{Answer, QuestionType, Record};
     use crate::trace::recorder::Recorder;
     use crate::trace::{event_position, split_records};
     use crate::{
-        Domain, Level, Limit, Parties, Position, SpfIdentity, SpfOutcome, SpfReason, SpfResult,
+        Data, Domain, Level, Limit, Limits, Parties, Position, SpfIdentity, SpfOutcome, SpfReason,
+        SpfResult,
     };
 
     /// The sender as the party that controls envelope values.
@@ -627,11 +711,30 @@ mod tests {
             kind,
             client: "192.0.2.1".parse().unwrap(),
             local: local.as_bytes().to_vec(),
-            domain: Domain::new(domain.as_bytes(), domain, SENDER),
+            domain: match Domain::new(domain.as_bytes(), domain, SENDER) {
+                Ok(domain) => Ok(domain),
+                Err((domain, rule)) => Err((domain, NoDomain::Name(rule))),
+            },
             helo: b"mail.void.test".to_vec(),
             receiver: None,
             time: 0,
             void_limit: 2,
+        }
+    }
+
+    /// The identity `kind` whose `<domain>` is `written` as written, which
+    /// `check_host()` can't look up for the reason `broken`.
+    fn unusable(kind: SpfIdentity, written: &str, broken: NoDomain) -> Identity {
+        let domain = Domain {
+            written: Data {
+                bytes: written.as_bytes().to_vec(),
+                from: SENDER,
+            },
+            lookup: None,
+        };
+        Identity {
+            domain: Err((domain, broken)),
+            ..identity(kind, "postmaster", "void.test")
         }
     }
 
@@ -2421,5 +2524,75 @@ mod tests {
         assert!(target.contains(spec), "{target}");
         let expected = r#""name":{"text":"user.void.test","from":["dns","sender"]}"#;
         assert!(target.contains(expected), "{target}");
+    }
+
+    /// RFC 7208 §4.3, ADS-020: a MAIL FROM that doesn't parse gives `none`, and
+    /// the step names the parser's rule and offset (STEP-168).
+    #[test]
+    fn step_168_a_mail_from_that_doesnt_parse() {
+        let path = "<a..b@void.test>";
+        let error = reverse_path(path.as_bytes(), 1024).unwrap_err();
+        let broken = NoDomain::Malformed(Source::MailFrom, error);
+        let (mail, events) = run(unusable(SpfIdentity::MailFrom, path, broken), None);
+        let none = (SpfOutcome::None, &SpfReason::NoValidDomain);
+        assert_eq!(outcome(&mail), none);
+        assert!(mail.questions().is_empty());
+        assert!(event(&events, &[2, 1, 2]).is_none());
+        let invalid = event(&events, &[2, 1, 1]).unwrap();
+        let facts = r#""params":{"rule":"dot_string","offset":3},"cite":["RFC 7208 §4.3","RFC 5321 §4.1.1.2"]"#;
+        assert!(invalid.contains(facts), "{invalid}");
+        let top = event(&events, &[2]).unwrap();
+        let sender = r#""sender":{"text":"<a..b@void.test>","from":["sender"]}"#;
+        let domain = r#""domain":{"text":"<a..b@void.test>","from":["sender"]}"#;
+        assert!(top.contains(sender) && top.contains(domain), "{top}");
+    }
+
+    /// RFC 7208 §4.3, ADS-022: a HELO name that doesn't parse, or that goes
+    /// over `helo_size`, gives `none` with the parser's rule and offset
+    /// (STEP-169).
+    #[test]
+    fn step_169_a_helo_name_that_doesnt_parse() {
+        let limit = Limits::default().helo_size;
+        let long = "a".repeat(usize::try_from(limit).unwrap() + 1);
+        let cases = [
+            (
+                "mail..void.test",
+                r#""rule":"domain","offset":5"#.to_owned(),
+            ),
+            (
+                long.as_str(),
+                format!(r#""rule":"helo_size","offset":{limit}"#),
+            ),
+        ];
+        for (name, facts) in cases {
+            let size = usize::try_from(limit).unwrap();
+            let error = helo(name.as_bytes(), size).unwrap_err();
+            let broken = NoDomain::Malformed(Source::Helo, error);
+            let (check, events) = run(unusable(SpfIdentity::Helo, name, broken), None);
+            assert_eq!(outcome(&check).0, SpfOutcome::None);
+            assert!(event(&events, &[1, 1, 2]).is_none());
+            let invalid = event(&events, &[1, 1, 1]).unwrap();
+            let cites = r#"},"cite":["RFC 7208 §4.3","RFC 7208 §2.3","RFC 5321 §4.1.1.1"]"#;
+            let expected = format!("{facts}{cites}");
+            assert!(invalid.contains(&expected), "{invalid}");
+        }
+    }
+
+    /// RFC 7208 §4.3, ADS-022: an address literal isn't a domain name, so the
+    /// HELO identity gives `none` with the rule `domain_literal` (STEP-170).
+    #[test]
+    fn step_170_a_helo_name_that_is_an_address_literal() {
+        let literal = "[192.0.2.1]";
+        let identity = unusable(SpfIdentity::Helo, literal, NoDomain::Literal);
+        let (check, events) = run(identity, None);
+        let none = (SpfOutcome::None, &SpfReason::NoValidDomain);
+        assert_eq!(outcome(&check), none);
+        assert!(event(&events, &[1, 1, 2]).is_none());
+        let invalid = event(&events, &[1, 1, 1]).unwrap();
+        let facts = r#""params":{"rule":"domain_literal"},"cite":["RFC 7208 §4.3","RFC 7208 §2.3","RFC 5321 §4.1.3"]"#;
+        assert!(invalid.contains(facts), "{invalid}");
+        let top = event(&events, &[1]).unwrap();
+        let domain = r#""domain":{"text":"[192.0.2.1]","from":["sender"]}"#;
+        assert!(top.contains(domain), "{top}");
     }
 }

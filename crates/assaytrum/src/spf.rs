@@ -20,7 +20,8 @@ use crate::{Data, Domain, Limit, ParseError, Position, QuestionType};
 pub struct SpfResult {
     /// The identity checked (SPF-001, SPF-002).
     pub identity: SpfIdentity,
-    /// The `<domain>` of `check_host()` (ADS-023).
+    /// The `<domain>` of `check_host()` (ADS-023), or MAIL FROM or the HELO
+    /// name as written when it doesn't parse (ADS-020, ADS-022).
     pub domain: Domain,
     /// The result of RFC 7208 §2.6 (SPF-003).
     pub outcome: SpfOutcome,
