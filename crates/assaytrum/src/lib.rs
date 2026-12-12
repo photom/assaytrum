@@ -181,7 +181,6 @@ mod base64;
 mod canonical;
 #[cfg(doc)]
 mod canonicalizer;
-#[cfg(doc)]
 mod check;
 mod crypto;
 mod dkim;
@@ -223,10 +222,12 @@ pub use authres::{AuthResError, AuthenticationResults, AuthservId, MethodResult,
 pub use canonicalizer::{
     Canonicalizer, CanonicalizerError, CanonicalizerMode, Finish, Progress, Rebuild,
 };
+pub use check::{
+    Check, CheckOptions, CheckOptionsError, DkimSource, DmarcMode, DmarcSource, Kind, SpfSource,
+};
 #[cfg(doc)]
 pub use check::{
-    Check, CheckError, CheckOptions, CheckOptionsError, CheckResults, DkimSource, DmarcMode,
-    Envelope, EnvelopeField, ExpectedInput, Kind, Request, SpfSource, TraceRead, Waiting,
+    CheckError, CheckResults, Envelope, EnvelopeField, ExpectedInput, Request, TraceRead, Waiting,
 };
 pub use dkim::{DkimFieldCheck, DkimKeyCheck};
 pub use dkim::{DkimKeyRecord, DkimOutcome, DkimReason, DkimResult, DkimResults};
