@@ -30,7 +30,6 @@ impl Inputs {
     }
 
     /// The envelope, once the check has taken it.
-    #[cfg_attr(not(test), expect(dead_code, reason = "SPF reads it next"))]
     pub(super) fn envelope(&self) -> Option<&Envelope> {
         self.envelope.get()
     }

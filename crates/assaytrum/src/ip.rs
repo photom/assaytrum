@@ -1,11 +1,6 @@
 //! The IPv4 and IPv6 text forms of address literals (RFC 5321 §4.1.3) and of the SPF `ip4` and
 //! `ip6` terms (RFC 7208 §5.6, with RFC 4291 §2.2).
 
-#![cfg_attr(
-    not(any(test, feature = "fuzzing")),
-    expect(dead_code, reason = "the address and SPF parsers come later")
-)]
-
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 /// The grammar that reads the text.
