@@ -9,6 +9,7 @@
     expect(dead_code, reason = "the check and the signing come later")
 )]
 
+use crate::{HeaderLimit, Limits};
 use core::ops::Range;
 
 /// A raw header section, split into lines (HDR-001).
@@ -101,10 +102,97 @@ impl HeaderLine {
     }
 }
 
+/// Splits `input` as [`split`] does, and stops at the first header limit of
+/// `limits` that it reaches, which it gives (SAF-002). The splitter reads no
+/// more of a line than the limits leave, so a hostile line costs no more
+/// than the limits allow. A stopped section holds the lines before the one
+/// that went over the limit, and no body offset, so a caller reads the limit
+/// before it reads the section.
+pub(crate) fn split_within(input: &[u8], limits: &Limits) -> (HeaderSection, Option<HeaderLimit>) {
+    let bounds = Bounds {
+        count: size(limits.header_field_count),
+        field: size(limits.header_field_size),
+        section: size(limits.header_section_size),
+    };
+    run(input, Some(&bounds))
+}
+
+/// The header limits as sizes (SAF-002).
+struct Bounds {
+    /// `header_field_count`.
+    count: usize,
+    /// `header_field_size`.
+    field: usize,
+    /// `header_section_size`.
+    section: usize,
+}
+
+/// The first header limit that `section`, read up to `end`, goes over: more
+/// lines than the count, a last line longer than one field may be, or more
+/// octets than the section may hold.
+fn over(section: &HeaderSection, end: usize, bounds: &Bounds) -> Option<HeaderLimit> {
+    if section.lines.len() > bounds.count {
+        return Some(HeaderLimit::HeaderFieldCount);
+    }
+    if let Some(last) = section.lines.last()
+        && last.raw.len() > bounds.field
+    {
+        return Some(HeaderLimit::HeaderFieldSize);
+    }
+    if end > bounds.section {
+        return Some(HeaderLimit::HeaderSectionSize);
+    }
+    None
+}
+
+/// The part of `rest`, which starts at `start` in the input, that the limits
+/// let the splitter read for one line: one octet more than a field or the
+/// rest of the section may hold, so a line that reaches the end of it goes
+/// over a limit.
+fn budget<'a>(rest: &'a [u8], start: usize, bounds: &Bounds) -> &'a [u8] {
+    let room = bounds.section.saturating_sub(start).min(bounds.field);
+    match rest.get(..room.saturating_add(1)) {
+        Some(part) => part,
+        None => rest,
+    }
+}
+
+/// Drops the last line of `section`, which went over a limit, and the bare
+/// CR and LF offsets in it.
+fn cut(section: &mut HeaderSection) {
+    section.lines.pop();
+    let mut kept_end = 0;
+    if let Some(last) = section.lines.last() {
+        kept_end = last.raw.end;
+    }
+    let mut kept = 0;
+    for offset in &section.bare_cr_lf {
+        if *offset >= kept_end {
+            break;
+        }
+        kept += 1;
+    }
+    section.bare_cr_lf.truncate(kept);
+}
+
+/// A limit as a size.
+fn size(limit: u32) -> usize {
+    match usize::try_from(limit) {
+        Ok(size) => size,
+        Err(_) => usize::MAX,
+    }
+}
+
 /// Splits `input` into header fields and malformed lines, up to the first
 /// empty line or the end of the input (HDR-001). A line ends at CRLF and
 /// nowhere else, so a bare CR or LF is an octet of its line (HDR-012).
 pub(crate) fn split(input: &[u8]) -> HeaderSection {
+    run(input, None).0
+}
+
+/// Splits `input`, and stops after the line that goes over a limit of
+/// `bounds`, when it gets some.
+fn run(input: &[u8], bounds: Option<&Bounds>) -> (HeaderSection, Option<HeaderLimit>) {
     let mut section = HeaderSection {
         lines: Vec::new(),
         body: None,
@@ -117,7 +205,11 @@ pub(crate) fn split(input: &[u8]) -> HeaderSection {
             section.body = Some(start + 2);
             break;
         }
-        let length = line_length(rest, start, &mut section.bare_cr_lf);
+        let mut scan = rest;
+        if let Some(bounds) = bounds {
+            scan = budget(rest, start, bounds);
+        }
+        let length = line_length(scan, start, &mut section.bare_cr_lf);
         let Some((bytes, after)) = rest.split_at_checked(length) else {
             break;
         };
@@ -138,10 +230,16 @@ pub(crate) fn split(input: &[u8]) -> HeaderSection {
             };
             section.lines.push(line);
         }
+        if let Some(bounds) = bounds
+            && let Some(limit) = over(&section, end, bounds)
+        {
+            cut(&mut section);
+            return (section, Some(limit));
+        }
         start = end;
         rest = after;
     }
-    section
+    (section, None)
 }
 
 /// The length of the line that starts `bytes`, its CRLF included, or of all
@@ -215,7 +313,7 @@ fn classify(content: &[u8], start: usize) -> LineKind {
 #[cfg(test)]
 mod tests {
     use super::Malformed::{Colon, FieldName, NoField};
-    use super::{HeaderLine, LineKind, Malformed, Range, split};
+    use super::{HeaderLimit, HeaderLine, LineKind, Malformed, Range, split, split_within};
 
     /// The raw bytes of `line`.
     fn raw<'a>(input: &'a [u8], line: &HeaderLine) -> &'a [u8] {
@@ -389,5 +487,81 @@ mod tests {
             }
             assert_eq!(joined, &input[..end]);
         }
+    }
+
+    /// SAF-002: each header limit stops the splitter, and the splitter names
+    /// it (the splitter part of FLD-056).
+    #[test]
+    fn fld_056_each_header_limit_stops_the_splitter() {
+        let from = "From: a@void.test\r\n";
+        let count = format!("{from}A: 1\r\nB: 2\r\n\r\n");
+        let long = format!("{from}Subject: {}\r\n\r\n", "a".repeat(89));
+        let sixty = format!("X: {}\r\n", "a".repeat(55));
+        let size = format!("{from}{sixty}{sixty}\r\n");
+        let limits = crate::Limits {
+            header_field_count: 2,
+            ..crate::Limits::default()
+        };
+        let (_, stopped) = split_within(count.as_bytes(), &limits);
+        assert_eq!(stopped, Some(HeaderLimit::HeaderFieldCount));
+        let limits = crate::Limits {
+            header_field_size: 64,
+            ..crate::Limits::default()
+        };
+        let (_, stopped) = split_within(long.as_bytes(), &limits);
+        assert_eq!(stopped, Some(HeaderLimit::HeaderFieldSize));
+        let limits = crate::Limits {
+            header_section_size: 128,
+            header_field_size: 128,
+            ..crate::Limits::default()
+        };
+        let (_, stopped) = split_within(size.as_bytes(), &limits);
+        assert_eq!(stopped, Some(HeaderLimit::HeaderSectionSize));
+        let (section, stopped) = split_within(count.as_bytes(), &crate::Limits::default());
+        assert_eq!((section.lines.len(), stopped), (3, None));
+    }
+
+    /// SAF-002: a stopped section holds the lines before the one that went
+    /// over the limit, and a section at a limit isn't over it.
+    #[test]
+    fn fld_056_the_splitter_stops_before_the_line_over_the_limit() {
+        let input = "From: a@void.test\r\nA: 1\r\nB: 2\r\n\r\n";
+        let at_count = crate::Limits {
+            header_field_count: 3,
+            ..crate::Limits::default()
+        };
+        assert_eq!(split_within(input.as_bytes(), &at_count).1, None);
+        let over_count = crate::Limits {
+            header_field_count: 2,
+            ..crate::Limits::default()
+        };
+        let (section, _) = split_within(input.as_bytes(), &over_count);
+        assert_eq!((section.lines.len(), section.body), (2, None));
+        // The From field takes 19 octets, the next two 6 each.
+        let at_size = crate::Limits {
+            header_field_size: 19,
+            header_section_size: 31,
+            ..crate::Limits::default()
+        };
+        assert_eq!(split_within(input.as_bytes(), &at_size).1, None);
+        let over_size = crate::Limits {
+            header_field_size: 18,
+            ..crate::Limits::default()
+        };
+        let (section, stopped) = split_within(input.as_bytes(), &over_size);
+        assert_eq!(
+            (section.lines.len(), stopped),
+            (0, Some(HeaderLimit::HeaderFieldSize))
+        );
+        // A hostile line of bare LF: the splitter reads one octet past the
+        // limit and keeps no offset of the line it drops.
+        let hostile = format!("X: {}", "\n".repeat(100_000));
+        let small = crate::Limits {
+            header_field_size: 64,
+            ..crate::Limits::default()
+        };
+        let (section, stopped) = split_within(hostile.as_bytes(), &small);
+        assert_eq!(stopped, Some(HeaderLimit::HeaderFieldSize));
+        assert!(section.lines.is_empty() && section.bare_cr_lf.is_empty());
     }
 }
