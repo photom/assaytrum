@@ -3,8 +3,8 @@
 //! (DMC-005,
 //! [Modules](https://github.com/photom/assaytrum/blob/main/docs/reference/design/modules.md#inside-the-check)).
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the check runs DMARC next"))]
-
+use super::{DkimSource, SpfSource};
+use crate::dkim::evaluation::Dkim;
 use crate::dmarc::alignment::{Identifier, Kind};
 use crate::{DkimOutcome, DkimResult, Domain, Position, SpfIdentity, SpfOutcome, SpfResult};
 
@@ -16,6 +16,34 @@ use crate::{DkimOutcome, DkimResult, Domain, Position, SpfIdentity, SpfOutcome, 
 pub(super) struct Authenticated {
     pub(super) list: Vec<Identifier>,
     pub(super) spf_failure: Option<Position>,
+}
+
+/// The identifiers from DMARC's sources (`dmarc_spf`, `dmarc_dkim`): `spf`,
+/// the SPF MAIL FROM result of this check, and the results of `dkim`, its DKIM
+/// evaluation, or the earlier results the verifying caller passed, or none
+/// (DMC-005, GEN-001). `None` while a source in this check has no result yet.
+/// The DKIM results are built only for `SameCheck`, once SPF's source has its
+/// result.
+pub(super) fn from_sources(
+    (spf_source, dkim_source): (&SpfSource, &DkimSource),
+    spf: Option<&SpfResult>,
+    dkim: Option<&Dkim>,
+) -> Option<Authenticated> {
+    let spf = match spf_source {
+        SpfSource::SameCheck => Some(spf?),
+        SpfSource::Earlier(result) => Some(result),
+        SpfSource::Absent => None,
+    };
+    let built;
+    let dkim: &[DkimResult] = match dkim_source {
+        DkimSource::SameCheck => {
+            built = dkim?.results()?;
+            &built.signatures
+        }
+        DkimSource::Earlier(results) => results,
+        DkimSource::Absent => &[],
+    };
+    Some(authenticated(spf, dkim))
 }
 
 /// The identifiers of `spf`, the SPF result for MAIL FROM when there is one,

@@ -17,7 +17,7 @@ use crate::address::header::ListLimits;
 use crate::dns::Answer;
 use crate::dns::codes::Lookup;
 use crate::trace::recorder::Recorder;
-use crate::{DmarcResult, Domain, HeaderLimit, Limit, Position};
+use crate::{DmarcResult, Domain, HeaderLimit, Limit, Position, QuestionType};
 
 /// The position of the `dmarc` slot under the root.
 pub(crate) const SLOT: u64 = 5;
@@ -210,6 +210,10 @@ impl Evaluation {
     }
 
     /// The domains whose public suffix answer the evaluation waits for, in RFC 7489 mode.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the check asks public suffix questions later")
+    )]
     pub(crate) fn suffix_questions(&self) -> Vec<&str> {
         let mut domains = Vec::new();
         if let State::Aligning { alignment, .. } = &self.state {
@@ -254,6 +258,10 @@ impl Evaluation {
     }
 
     /// Takes the public suffix answer for `domain`, in RFC 7489 mode.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the check asks public suffix questions later")
+    )]
     pub(crate) fn answer_suffix(
         &mut self,
         domain: &str,
@@ -477,6 +485,93 @@ fn without_dot(domain: &str) -> &str {
     match domain.strip_suffix('.') {
         Some(relative) => relative,
         None => domain,
+    }
+}
+
+/// The DMARC evaluation of a message from its first state, in which it waits for the end of
+/// the header section (ADR 0063).
+pub(crate) enum Dmarc {
+    /// The header section hasn't ended.
+    Header,
+    /// The evaluation runs, or has its result.
+    Running(Box<Evaluation>),
+}
+
+impl Dmarc {
+    /// Starts the evaluation once the header section ends, as [`Evaluation::start`] does.
+    pub(crate) fn start(
+        &mut self,
+        values: &[&[u8]],
+        header_limit: Option<HeaderLimit>,
+        context: (&ListLimits, Mode),
+        recorder: &mut Recorder,
+    ) {
+        if let Dmarc::Header = self {
+            let evaluation = Evaluation::start(values, header_limit, context, recorder);
+            *self = Dmarc::Running(Box::new(evaluation));
+        }
+    }
+
+    /// Whether the evaluation runs and waits for the authenticated identifiers.
+    pub(crate) fn waits_for_identifiers(&self) -> bool {
+        match self {
+            Dmarc::Header => false,
+            Dmarc::Running(evaluation) => {
+                matches!(evaluation.identifiers, Identifiers::Waiting)
+            }
+        }
+    }
+
+    /// Takes the authenticated identifiers, as [`Evaluation::identifiers`] does.
+    pub(crate) fn identifiers(
+        &mut self,
+        list: Vec<Identifier>,
+        spf_failure: Option<Position>,
+        recorder: &mut Recorder,
+    ) {
+        if let Dmarc::Running(evaluation) = self {
+            evaluation.identifiers(list, spf_failure, recorder);
+        }
+    }
+
+    /// The questions the evaluation waits for, by type and name: TXT for discovery and
+    /// alignment, and A at the author domain for the policy (REC-032).
+    pub(crate) fn questions(&self) -> Vec<(QuestionType, String)> {
+        let mut questions = Vec::new();
+        if let Dmarc::Running(evaluation) = self {
+            for name in evaluation.questions() {
+                questions.push((QuestionType::Txt, name));
+            }
+            if let Some(name) = evaluation.existence_question() {
+                questions.push((QuestionType::A, name.to_owned()));
+            }
+        }
+        questions
+    }
+
+    /// Takes `lookup`, the answer to the question of `record_type` at `name`.
+    pub(crate) fn answer(
+        &mut self,
+        (record_type, name): (QuestionType, &str),
+        lookup: &Lookup<'_>,
+        recorder: &mut Recorder,
+    ) {
+        let Dmarc::Running(evaluation) = self else {
+            return;
+        };
+        match record_type {
+            QuestionType::Txt => evaluation.answer(name, lookup, recorder),
+            QuestionType::A => evaluation.answer_existence(name, lookup, recorder),
+            QuestionType::Aaaa | QuestionType::Mx | QuestionType::Ptr => {}
+        }
+    }
+
+    /// The result, once the evaluation has one.
+    pub(crate) fn result(&self) -> Option<&DmarcResult> {
+        match self {
+            Dmarc::Header => None,
+            Dmarc::Running(evaluation) => evaluation.result(),
+        }
     }
 }
 

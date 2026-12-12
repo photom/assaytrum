@@ -53,11 +53,13 @@ stateDiagram-v2
     Envelope --> Ended : whole message
     Body --> Body : body chunk
     Body --> Ended : end of message
-    Ended --> Finished : no request waiting or taken
+    Ended --> Finished : no request waiting or taken, and every evaluation has its result
     Finished --> [*] : verifying caller takes the results
 ```
 
 A check whose kinds are all SPF needs only the envelope, so it moves from Created to Ended when the envelope arrives (CHK-001, DNS-005).
+
+An evaluation without a result still needs an answer, even when no request is open, so the check stays in Ended until each evaluation has its result (CHK-002).
 
 | State | Input it accepts | Next state | Requests that can appear |
 |---|---|---|---|

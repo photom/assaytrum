@@ -3,7 +3,7 @@
 
 use super::{CheckError, Envelope};
 use crate::header::rebuild::Rebuilt;
-use crate::header::section::HeaderSection;
+use crate::header::section::{HeaderSection, LineKind};
 use crate::write_once::WriteOnce;
 use crate::{FieldForm, HeaderLimit};
 
@@ -57,6 +57,21 @@ impl HeaderInput {
     /// The header limit that stopped the splitter, if one did.
     pub(super) fn limit(&self) -> Option<HeaderLimit> {
         self.limit
+    }
+
+    /// The values of the fields named `name`, compared without regard to
+    /// ASCII case, in header order, as the splitter gave them (HDR-002).
+    pub(super) fn values(&self, name: &str) -> Vec<&[u8]> {
+        let mut values = Vec::new();
+        for line in &self.section.lines {
+            if let LineKind::Field { value, .. } = &line.kind
+                && line.has_name(&self.raw, name)
+                && let Some(bytes) = self.raw.get(value.clone())
+            {
+                values.push(bytes);
+            }
+        }
+        values
     }
 }
 

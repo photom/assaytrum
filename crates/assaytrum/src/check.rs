@@ -60,8 +60,9 @@ const MESSAGE_ID_SIZE: usize = 256;
 /// The verifying caller creates a check with [`Check::new`], passes it the
 /// envelope, the header fields, the body and the end of the message, and
 /// answers the requests that [`Check::take_requests`] hands out. When the
-/// input is complete and every request has its answer, the check is Finished,
-/// and [`Check::take_results`] gives the results.
+/// input is complete, every request has its answer and every evaluation has
+/// its result, the check is Finished, and [`Check::take_results`] gives the
+/// results.
 /// [Lifecycle](https://github.com/photom/assaytrum/blob/main/docs/reference/design/lifecycle.md#check)
 /// draws the states: Created, Envelope, Headers, Body, Ended and Finished.
 ///
@@ -125,7 +126,8 @@ enum State {
     Body,
     /// The input is complete, and requests wait for their answers.
     Ended,
-    /// The input is complete, and every request has its answer.
+    /// The input is complete, every request has its answer, and every
+    /// evaluation has its result.
     Finished,
 }
 
@@ -541,10 +543,15 @@ impl Check {
         Ok(())
     }
 
-    /// Moves an Ended check to Finished once every request has its answer, and
-    /// ends the trace (CHK-002, TRC-004).
+    /// Moves an Ended check to Finished once every request has its answer and
+    /// every evaluation has its result, and ends the trace (CHK-002, TRC-004).
+    /// An evaluation without a result still needs an answer, whether or not
+    /// it is a request.
     fn settle(&mut self) {
-        if self.state == State::Ended && self.requests.open().is_empty() {
+        if self.state == State::Ended
+            && self.requests.open().is_empty()
+            && self.evaluations.finished()
+        {
             self.state = State::Finished;
             self.recorder.finish();
         }
@@ -558,6 +565,8 @@ impl Check {
     /// for every question it lists, so the loop ends.
     fn ask(&mut self) {
         loop {
+            let sources = (&self.options.dmarc_spf, &self.options.dmarc_dkim);
+            self.evaluations.identify(sources, &mut self.recorder);
             let questions = self.evaluations.questions();
             if self.pass_answered(&questions) {
                 continue;
@@ -688,7 +697,7 @@ impl Check {
             spf_helo: evaluations.spf_result(SpfIdentity::Helo).cloned(),
             spf_mail_from: evaluations.spf_result(SpfIdentity::MailFrom).cloned(),
             dkim: evaluations.dkim_results(),
-            dmarc: None,
+            dmarc: evaluations.dmarc_result().cloned(),
             time_checks: self.options.time_checks,
         })
     }

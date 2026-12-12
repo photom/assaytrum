@@ -1,16 +1,22 @@
 //! The evaluations of a check, fixed when it is created
 //! ([ADR 0063](https://github.com/photom/assaytrum/blob/main/docs/adr/0063-checks-and-signings-fix-their-evaluations-when-created-and-each-input-once-it-arrives.md)).
 
+use super::identifiers::from_sources;
 use super::inputs::HeaderInput;
-use super::{CheckOptions, Envelope, Kind};
+use super::{CheckOptions, DkimSource, DmarcMode, Envelope, Kind, SpfSource};
 use crate::address::envelope::{ReversePath, helo, reverse_path};
+use crate::address::header::ListLimits;
 use crate::address::parts::{DomainName, Host};
 use crate::dkim::evaluation::Dkim;
+use crate::dmarc::evaluation::Dmarc;
+use crate::dmarc::record::Mode;
 use crate::dns::codes::Lookup;
 use crate::limits::as_size;
 use crate::spf::evaluation::{Identity, NoDomain, Source, Spf};
 use crate::trace::recorder::Recorder;
-use crate::{Data, DkimResults, Domain, Limits, Parties, QuestionType, SpfIdentity, SpfResult};
+use crate::{
+    Data, DkimResults, DmarcResult, Domain, Limits, Parties, QuestionType, SpfIdentity, SpfResult,
+};
 use std::net::IpAddr;
 
 /// The parties of a value from the envelope (TRC-013).
@@ -30,6 +36,7 @@ pub(super) struct Evaluations {
     spf_helo: Option<Spf>,
     spf_mail_from: Option<Spf>,
     dkim: Option<Dkim>,
+    dmarc: Option<Dmarc>,
     /// The lookup form of the receiving host for SPF's `%{r}`, which
     /// `Check::new` worked out (VAL-215, REC-014).
     receiver: Option<Vec<u8>>,
@@ -43,6 +50,7 @@ impl Evaluations {
             spf_helo: None,
             spf_mail_from: None,
             dkim: None,
+            dmarc: None,
             receiver,
         };
         if kinds.contains(&Kind::SpfHelo) {
@@ -53,6 +61,9 @@ impl Evaluations {
         }
         if kinds.contains(&Kind::Dkim) {
             evaluations.dkim = Some(Dkim::Header);
+        }
+        if kinds.contains(&Kind::Dmarc) {
+            evaluations.dmarc = Some(Dmarc::Header);
         }
         evaluations
     }
@@ -97,6 +108,20 @@ impl Evaluations {
             let context = (&options.limits, options.time, options.time_checks);
             dkim.start(split, header.limit(), context, recorder);
         }
+        if let Some(dmarc) = &mut self.dmarc {
+            let limits = &options.limits;
+            let list = ListLimits {
+                comment_depth: as_size(limits.comment_depth),
+                mailbox_count: as_size(limits.mailbox_count),
+                address_size: as_size(limits.address_size),
+            };
+            let mode = match options.dmarc_mode {
+                DmarcMode::Rfc9989 => Mode::Rfc9989,
+                DmarcMode::Rfc7489 => Mode::Rfc7489,
+            };
+            let values = header.values("From");
+            dmarc.start(&values, header.limit(), (&list, mode), recorder);
+        }
     }
 
     /// Passes the next chunk of the body to the evaluations that hash it.
@@ -134,6 +159,9 @@ impl Evaluations {
                 questions.push((QuestionType::Txt, name.to_owned()));
             }
         }
+        if let Some(dmarc) = &self.dmarc {
+            questions.extend(dmarc.questions());
+        }
         questions
     }
 
@@ -155,6 +183,51 @@ impl Evaluations {
         if let (Some(dkim), QuestionType::Txt) = (&mut self.dkim, record_type) {
             dkim.answer(name, lookup, limits, recorder);
         }
+        if let Some(dmarc) = &mut self.dmarc {
+            dmarc.answer((record_type, name), lookup, recorder);
+        }
+    }
+
+    /// Gives DMARC its authenticated identifiers once it runs and each of its
+    /// `sources` has its results (DMC-005).
+    pub(super) fn identify(&mut self, sources: (&SpfSource, &DkimSource), recorder: &mut Recorder) {
+        let waits = match &self.dmarc {
+            Some(dmarc) => dmarc.waits_for_identifiers(),
+            None => false,
+        };
+        if !waits {
+            return;
+        }
+        let spf = self.spf_result(SpfIdentity::MailFrom);
+        let Some(authenticated) = from_sources(sources, spf, self.dkim.as_ref()) else {
+            return;
+        };
+        if let Some(dmarc) = &mut self.dmarc {
+            dmarc.identifiers(authenticated.list, authenticated.spf_failure, recorder);
+        }
+    }
+
+    /// Whether every evaluation has its result (CHK-002).
+    pub(super) fn finished(&self) -> bool {
+        for spf in [&self.spf_helo, &self.spf_mail_from].into_iter().flatten() {
+            if spf.result().is_none() {
+                return false;
+            }
+        }
+        if let Some(dkim) = &self.dkim
+            && dkim.results().is_none()
+        {
+            return false;
+        }
+        match &self.dmarc {
+            Some(dmarc) => dmarc.result().is_some(),
+            None => true,
+        }
+    }
+
+    /// The DMARC result, once there is one.
+    pub(super) fn dmarc_result(&self) -> Option<&DmarcResult> {
+        self.dmarc.as_ref()?.result()
     }
 
     /// The SPF result for `identity`, once there is one.
@@ -260,10 +333,12 @@ fn part<'a>(input: &'a [u8], range: &core::ops::Range<usize>) -> &'a [u8] {
 #[cfg(test)]
 mod tests {
     use super::super::{
-        Check, CheckError, CheckOptions, CheckResults, Envelope, Kind, Request, Waiting,
+        Check, CheckError, CheckOptions, CheckResults, DkimSource, DmarcMode, Envelope, Kind,
+        Request, SpfSource, Waiting,
     };
     use crate::{
-        Answer, Level, Question, QuestionType, Record, SpfIdentity, SpfOutcome, VerificationTime,
+        Answer, DmarcOutcome, DmarcReason, Domain, Level, Parties, Position, Question,
+        QuestionType, Record, SpfIdentity, SpfOutcome, SpfReason, SpfResult, VerificationTime,
     };
 
     /// A check of `kinds` at the full trace level that has taken an envelope
@@ -705,5 +780,144 @@ mod tests {
             passed += usize::from(signature.outcome == crate::DkimOutcome::Success);
         }
         assert_eq!(passed, 2);
+    }
+
+    /// How a test answers the open questions of a check (RUN-008).
+    #[derive(Clone, Copy)]
+    enum Order {
+        /// Every open question, in the order asked.
+        AllAtOnce,
+        /// The first open question. The check's new questions join the rest.
+        OneAtATime,
+        /// Every open question, the last asked first.
+        Reverse,
+    }
+
+    /// Answers the questions of `check` from `records` in `order` until it
+    /// asks no more.
+    fn answer_in(check: &mut Check, records: &[(&str, &str)], order: Order) {
+        let mut open = Vec::new();
+        loop {
+            open.extend(take_questions(check));
+            let answering = match order {
+                Order::AllAtOnce => core::mem::take(&mut open),
+                Order::OneAtATime if open.is_empty() => Vec::new(),
+                Order::OneAtATime => vec![open.remove(0)],
+                Order::Reverse => {
+                    let mut all = core::mem::take(&mut open);
+                    all.reverse();
+                    all
+                }
+            };
+            if answering.is_empty() {
+                return;
+            }
+            for question in answering {
+                let answer = answer_for(&question, records);
+                check.answer(question.id, answer).unwrap();
+            }
+        }
+    }
+
+    /// The snapshot of RUN-008. Every other question gets "name not found".
+    const RUN_008: [(&str, &str); 2] = [
+        ("void.test", "v=spf1 ip4:192.0.2.1 -all"),
+        ("_dmarc.void.test", "v=DMARC1; p=reject; np=reject"),
+    ];
+
+    /// CHK-003, GEN-001: the results of a DMARC check with SPF MAIL FROM and
+    /// DKIM in one call don't depend on the order of the answers.
+    #[test]
+    fn run_008_the_order_of_the_answers_changes_no_result() {
+        let tags =
+            "v=1; a=rsa-sha256; c=simple/simple; d=void.test; s=sel; h=from; bh=YWJj; b=YWJj";
+        let message = format!("From: a@mail.void.test\r\nDKIM-Signature: {tags}\r\n\r\nHi.\r\n");
+        let mut results = Vec::new();
+        for order in [Order::AllAtOnce, Order::OneAtATime, Order::Reverse] {
+            let kinds = vec![Kind::SpfMailFrom, Kind::Dkim, Kind::Dmarc];
+            let mut check = checking(kinds, "<b@void.test>", "mail.void.test");
+            check.whole_message(message.as_bytes()).unwrap();
+            answer_in(&mut check, &RUN_008, order);
+            results.push(check.take_results().unwrap());
+        }
+        let dmarc = results[0].dmarc.as_ref().unwrap();
+        assert_eq!(dmarc.outcome, DmarcOutcome::Pass);
+        assert_eq!(results[0], results[1]);
+        assert_eq!(results[1], results[2]);
+    }
+
+    /// A DMARC check of `options` that has taken the default envelope,
+    /// `header` and the end of the message.
+    fn ended(options: CheckOptions, header: &str) -> Check {
+        let mut check = Check::new(options).unwrap();
+        check.envelope(Envelope::default()).unwrap();
+        check.header_section(header.as_bytes()).unwrap();
+        check.end_of_message().unwrap();
+        check
+    }
+
+    /// DMC-001, RFC 9989 §4.10: DMARC runs in RFC 9989 mode unless the
+    /// options say otherwise.
+    #[test]
+    fn run_017_dmarc_runs_in_rfc_9989_mode_by_default() {
+        let time = VerificationTime::from_unix_seconds(0).unwrap();
+        let mut options = CheckOptions::new(vec![Kind::Dmarc], time);
+        options.dmarc_spf = SpfSource::Absent;
+        options.dmarc_dkim = DkimSource::Absent;
+        let mut check = ended(options, "From: a@void.test\r\n\r\n");
+        answer_all(&mut check, &[]);
+        assert!(check.take_results().unwrap().dmarc.is_some());
+        let trace = read_all(&mut check);
+        let event = r#""pos":[5],"kind":"fact","code":"dmarc","params":{"mode":"rfc9989"}"#;
+        assert!(trace.contains(event), "{trace}");
+    }
+
+    /// DMC-005, GEN-001, RFC 9989 §4.4.2: an SPF result from an earlier check
+    /// gives DMARC its SPF identifier, and the result names it by its
+    /// position in that check.
+    #[test]
+    fn run_020_an_earlier_spf_result_gives_the_identifier() {
+        let from = Parties {
+            caller: true,
+            dns: false,
+            sender: true,
+        };
+        let earlier = SpfResult {
+            identity: SpfIdentity::MailFrom,
+            domain: Domain::new(b"void.test", "void.test", from).unwrap(),
+            outcome: SpfOutcome::Pass,
+            reason: SpfReason::Default,
+            explanation: None,
+            position: Position { path: vec![2] },
+        };
+        let time = VerificationTime::from_unix_seconds(0).unwrap();
+        let mut options = CheckOptions::new(vec![Kind::Dmarc], time);
+        options.dmarc_spf = SpfSource::Earlier(earlier);
+        options.dmarc_dkim = DkimSource::Absent;
+        let mut check = ended(options, "From: a@void.test\r\n\r\n");
+        answer_all(&mut check, &[("_dmarc.void.test", "v=DMARC1; p=reject")]);
+        let dmarc = check.take_results().unwrap().dmarc.unwrap();
+        assert_eq!(dmarc.outcome, DmarcOutcome::Pass);
+        let identifier = Position { path: vec![2] };
+        assert_eq!(dmarc.reason, DmarcReason::AlignedPass { identifier });
+    }
+
+    /// CHK-002, DMC-010, RFC 7489 §6.6.3: a check whose DMARC evaluation
+    /// needs a public suffix answer isn't finished once its DNS questions have
+    /// their answers.
+    #[test]
+    fn run_021_dmarc_without_its_result_keeps_the_check_from_finishing() {
+        let time = VerificationTime::from_unix_seconds(0).unwrap();
+        let mut options = CheckOptions::new(vec![Kind::Dmarc], time);
+        options.dmarc_mode = DmarcMode::Rfc7489;
+        options.dmarc_spf = SpfSource::Absent;
+        options.dmarc_dkim = DkimSource::Absent;
+        let mut check = ended(options, "From: a@mail.void.test\r\n\r\n");
+        answer_all(&mut check, &[("_dmarc.void.test", "v=DMARC1; p=reject")]);
+        let result = check.take_results();
+        assert!(
+            matches!(result, Err(CheckError::NotFinished(_))),
+            "{result:?}"
+        );
     }
 }
