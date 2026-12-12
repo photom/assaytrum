@@ -68,6 +68,7 @@ The source decides the grammar. DKIM lists follow RFC 6376 §3.2 as erratum 5070
 | An empty value differs from an omitted tag | `a=;` | HDR-006 | TAG-005 |
 | A VALCHAR is `%x21-3A / %x3C-7E`. In a DKIM-Signature of an internationalized message, well-formed UTF-8 is allowed too | `d=例え.test` | HDR-006, RFC 3629 §4 | TAG-008, TAG-017 |
 | DKIM2 values stay ASCII | `d=例え.test` in a DKIM2-Signature is a syntax error | HDR-006 | TAG-009, TAG-016 |
+| Tag names in Message-Instance and DKIM2-Signature fields are lowercase (draft-09 §9, §10). A name with an uppercase letter makes the field a syntax error, though §8 ignores a tag it doesn't know | `M=1` and `Foo=x` in a Message-Instance | HDR-006, [ADR 0079](../../adr/0079-a-tag-name-with-an-uppercase-letter-makes-a-dkim2-header-field-a-syntax-error.md) | TAG-058 |
 
 ## Value decoders
 
