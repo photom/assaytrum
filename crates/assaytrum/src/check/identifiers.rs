@@ -6,16 +6,17 @@
 use super::{DkimSource, SpfSource};
 use crate::dkim::evaluation::Dkim;
 use crate::dmarc::alignment::{Identifier, Kind};
+use crate::trace::TraceOnly;
 use crate::{DkimOutcome, DkimResult, Domain, Position, SpfIdentity, SpfOutcome, SpfResult};
 
 /// What DMARC takes from SPF and DKIM: the authenticated identifiers, the SPF
 /// one first and then the DKIM ones in the order of their positions, and the
 /// SPF result for MAIL FROM when it gave `fail` or `softfail`, for the hint of
-/// DMC-009.
+/// DMC-009, which only the trace reads.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Authenticated {
     pub(super) list: Vec<Identifier>,
-    pub(super) spf_failure: Option<Position>,
+    pub(super) spf_failure: TraceOnly<Option<Position>>,
 }
 
 /// The identifiers from DMARC's sources (`dmarc_spf`, `dmarc_dkim`): `spf`,
@@ -23,11 +24,11 @@ pub(super) struct Authenticated {
 /// evaluation, or the earlier results the verifying caller passed, or none
 /// (DMC-005, GEN-001). `None` while a source in this check has no result yet.
 /// The DKIM results are built only for `SameCheck`, once SPF's source has its
-/// result.
+/// result. The SPF failure for the hint comes only when `recording`.
 pub(super) fn from_sources(
     (spf_source, dkim_source): (&SpfSource, &DkimSource),
-    spf: Option<&SpfResult>,
-    dkim: Option<&Dkim>,
+    (spf, dkim): (Option<&SpfResult>, Option<&Dkim>),
+    recording: bool,
 ) -> Option<Authenticated> {
     let spf = match spf_source {
         SpfSource::SameCheck => Some(spf?),
@@ -43,12 +44,17 @@ pub(super) fn from_sources(
         DkimSource::Earlier(results) => results,
         DkimSource::Absent => &[],
     };
-    Some(authenticated(spf, dkim))
+    Some(authenticated(spf, dkim, recording))
 }
 
 /// The identifiers of `spf`, the SPF result for MAIL FROM when there is one,
-/// and of `dkim`, the DKIM results in header order.
-pub(super) fn authenticated(spf: Option<&SpfResult>, dkim: &[DkimResult]) -> Authenticated {
+/// and of `dkim`, the DKIM results in header order. The SPF failure for the
+/// hint, which only the trace reads, comes only when `recording` (TRC-004).
+pub(super) fn authenticated(
+    spf: Option<&SpfResult>,
+    dkim: &[DkimResult],
+    recording: bool,
+) -> Authenticated {
     let mut list = Vec::new();
     let mut spf_failure = None;
     if let Some(result) = spf
@@ -58,7 +64,7 @@ pub(super) fn authenticated(spf: Option<&SpfResult>, dkim: &[DkimResult]) -> Aut
             SpfOutcome::Pass => {
                 list.extend(identifier(Kind::Spf, &result.domain, &result.position))
             }
-            SpfOutcome::Fail | SpfOutcome::Softfail => spf_failure = Some(result.position.clone()),
+            SpfOutcome::Fail | SpfOutcome::Softfail => spf_failure = Some(&result.position),
             SpfOutcome::None
             | SpfOutcome::Neutral
             | SpfOutcome::Temperror
@@ -77,6 +83,10 @@ pub(super) fn authenticated(spf: Option<&SpfResult>, dkim: &[DkimResult]) -> Aut
             list.extend(identifier(kind, domain, &signature.position));
         }
     }
+    let spf_failure = match (recording, spf_failure) {
+        (true, failure) => TraceOnly::Kept(failure.cloned()),
+        (false, _) => TraceOnly::Dropped,
+    };
     Authenticated { list, spf_failure }
 }
 
@@ -97,6 +107,7 @@ fn identifier(kind: Kind, domain: &Domain, position: &Position) -> Option<Identi
 mod tests {
     use super::authenticated;
     use crate::dmarc::alignment::Kind;
+    use crate::trace::TraceOnly;
     use crate::{
         DkimOutcome, DkimReason, DkimResult, Domain, Limit, Parties, Position, SpfIdentity,
         SpfOutcome, SpfReason, SpfResult,
@@ -162,17 +173,17 @@ mod tests {
     #[test]
     fn path_045_the_spf_identifier_is_the_domain_spf_checked() {
         let pass = spf(SpfIdentity::MailFrom, SpfOutcome::Pass, "mail.void.test");
-        let found = authenticated(Some(&pass), &[]);
+        let found = authenticated(Some(&pass), &[], true);
         let [identifier] = found.list.as_slice() else {
             panic!("one identifier: {found:?}");
         };
         assert_eq!(identifier.kind, Kind::Spf);
         assert_eq!(identifier.domain, "mail.void.test");
         assert_eq!(identifier.result, Position { path: vec![2] });
-        assert_eq!(found.spf_failure, None);
+        assert_eq!(found.spf_failure, TraceOnly::Kept(None));
         // The HELO identity gives no identifier.
         let helo = spf(SpfIdentity::Helo, SpfOutcome::Pass, "mail.void.test");
-        assert!(authenticated(Some(&helo), &[]).list.is_empty());
+        assert!(authenticated(Some(&helo), &[], true).list.is_empty());
     }
 
     /// DMC-008, RFC 9989 §4.4.1: each DKIM signature that passed gives its
@@ -185,7 +196,7 @@ mod tests {
             dkim(DkimOutcome::Success, "void.test", 2, true),
             dkim(DkimOutcome::Success, "other.test", 3, false),
         ];
-        let found = authenticated(None, &signatures);
+        let found = authenticated(None, &signatures, true);
         let [first, second] = found.list.as_slice() else {
             panic!("two identifiers: {found:?}");
         };
@@ -202,11 +213,17 @@ mod tests {
     fn step_074_the_spf_failure_for_the_hint() {
         for outcome in [SpfOutcome::Fail, SpfOutcome::Softfail] {
             let failed = spf(SpfIdentity::MailFrom, outcome, "void.test");
-            let found = authenticated(Some(&failed), &[]);
+            let found = authenticated(Some(&failed), &[], true);
             assert!(found.list.is_empty());
-            assert_eq!(found.spf_failure, Some(Position { path: vec![2] }));
+            let failure = TraceOnly::Kept(Some(Position { path: vec![2] }));
+            assert_eq!(found.spf_failure, failure);
+            // Only the trace reads it, so a check that doesn't record gets
+            // none (TRC-004).
+            let dropped = authenticated(Some(&failed), &[], false).spf_failure;
+            assert_eq!(dropped, TraceOnly::Dropped);
         }
         let none = spf(SpfIdentity::MailFrom, SpfOutcome::None, "void.test");
-        assert_eq!(authenticated(Some(&none), &[]).spf_failure, None);
+        let none = authenticated(Some(&none), &[], true).spf_failure;
+        assert_eq!(none, TraceOnly::Kept(None));
     }
 }

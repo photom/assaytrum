@@ -318,7 +318,7 @@ mod tests {
                 alignment.answer(&name, &Lookup::Answer(&answer), &recorder);
             }
             for domain in domains {
-                alignment.answer_suffix(&domain, &SuffixLookup::Answer(&suffix));
+                alignment.answer_suffix(&domain, &SuffixLookup::Answer(&suffix), true);
             }
         }
         alignment.record(&mut recorder, &ALIGNMENT, spf_failure);

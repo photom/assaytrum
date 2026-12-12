@@ -112,6 +112,28 @@ struct Record<'a> {
     bytes: &'a [u8],
 }
 
+/// A value that only the trace reads. A check keeps it only while the recorder
+/// records, which goes from true to false at most once, so a step that
+/// records it finds it kept, and a check that doesn't record builds none
+/// (TRC-004).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TraceOnly<T> {
+    /// The recorder records, so the check kept the value.
+    Kept(T),
+    /// The recorder doesn't record, so nothing reads the value.
+    Dropped,
+}
+
+impl<T> TraceOnly<Option<T>> {
+    /// The value, when the check kept it and there is one.
+    pub(crate) fn kept(&self) -> Option<&T> {
+        match self {
+            TraceOnly::Kept(Some(value)) => Some(value),
+            TraceOnly::Kept(None) | TraceOnly::Dropped => None,
+        }
+    }
+}
+
 /// Splits `trace` into its records, each with the offset of its RS (VAL-502 of
 /// [`sort_trace`]).
 pub(crate) fn split_records(trace: &[u8]) -> Result<Vec<(u64, &[u8])>, TraceError> {

@@ -14,6 +14,7 @@ use crate::dmarc::codes::{DmarcCode, step};
 use crate::dmarc::record::Mode;
 use crate::dns::Answer;
 use crate::dns::codes::Lookup;
+use crate::trace::TraceOnly;
 use crate::trace::recorder::Recorder;
 use crate::{Data, Limit, Parties, SuffixAnswer, Value};
 
@@ -48,8 +49,9 @@ pub(crate) struct Discovery {
     /// The organizational domain from the public suffix answer.
     organizational: Organizational,
     stage: Stage,
-    /// The position of the `dmarc.discovery` step.
-    position: Vec<u64>,
+    /// The position of the `dmarc.discovery` step, fixed for the evaluation, so a check that
+    /// doesn't record builds nothing for it (TRC-004).
+    position: &'static [u64],
     /// The author domain's answer and outcome, then the organizational
     /// domain's, for the trace.
     queries: Vec<Asked>,
@@ -66,11 +68,12 @@ enum Organizational {
 /// What a public suffix answer gives for a domain.
 pub(super) enum Suffix {
     /// The organizational domain (§3.2 step 4), for a suffix of this many
-    /// labels from the list with this name.
+    /// labels from the list with this name, which only the trace reads, so it
+    /// is kept only when the recorder records (TRC-004).
     Known {
         domain: String,
         labels: u8,
-        list: Option<String>,
+        list: TraceOnly<Option<String>>,
     },
     /// The verifying caller had no suffix (DMC-011).
     Unavailable(Unavailable),
@@ -102,7 +105,7 @@ enum Stage {
 impl Discovery {
     /// Starts policy discovery for `author`, the author domain in lookup form,
     /// with its steps below `position`, the place of `dmarc.discovery`.
-    pub(crate) fn start(author: &str, position: Vec<u64>) -> Discovery {
+    pub(crate) fn start(author: &str, position: &'static [u64]) -> Discovery {
         let author = match author.strip_suffix('.') {
             Some(relative) => relative,
             None => author,
@@ -191,7 +194,8 @@ impl Discovery {
         if !matches!(self.organizational, Organizational::Pending) {
             return None;
         }
-        self.organizational = Organizational::Answered(suffix_of(&self.author, lookup));
+        let suffix = suffix_of(&self.author, lookup, recorder.records());
+        self.organizational = Organizational::Answered(suffix);
         if matches!(self.stage, Stage::Suffix) {
             return self.organizational(recorder);
         }
@@ -234,7 +238,7 @@ impl Discovery {
     /// Records the `dmarc.suffix` step at child 1 (RFC 7489 §3.2).
     fn record_suffix(&self, recorder: &mut Recorder) {
         if let Organizational::Answered(suffix) = &self.organizational {
-            let position = [self.position.as_slice(), &[SUFFIX]].concat();
+            let position = [self.position, &[SUFFIX]].concat();
             record_suffix(recorder, &position, &self.author, suffix, true);
         }
     }
@@ -251,7 +255,7 @@ impl Discovery {
             };
             // The name at `place`, counted from 0, is the j-th asked, with j = place + 1.
             let j = crate::trace::wide(place) + 1;
-            let position = [self.position.as_slice(), &[QUERY_BASE + j]].concat();
+            let position = [self.position, &[QUERY_BASE + j]].concat();
             let deciding = deciding(domain, asked, ended);
             record_query(
                 recorder,
@@ -261,18 +265,21 @@ impl Discovery {
                 &RFC_7489_CITES,
             );
         }
-        record_discovery(recorder, &self.position, ended, RFC_7489_CITES.discovery);
+        record_discovery(recorder, self.position, ended, RFC_7489_CITES.discovery);
     }
 }
 
 /// What the public suffix answer in `lookup` gives for `domain` (DMC-010,
 /// DMC-011).
-pub(super) fn suffix_of(domain: &str, lookup: &SuffixLookup<'_>) -> Suffix {
+pub(super) fn suffix_of(domain: &str, lookup: &SuffixLookup<'_>, recording: bool) -> Suffix {
     match lookup {
         SuffixLookup::Answer(SuffixAnswer::Suffix { labels, list }) => Suffix::Known {
             domain: organizational(domain, *labels),
             labels: *labels,
-            list: list.clone(),
+            list: match recording {
+                true => TraceOnly::Kept(list.clone()),
+                false => TraceOnly::Dropped,
+            },
         },
         SuffixLookup::Answer(SuffixAnswer::Unavailable(None)) => {
             Suffix::Unavailable(Unavailable::Silent)
@@ -302,7 +309,7 @@ pub(super) fn record_suffix(
             list,
         } => {
             params.push(("labels", Value::Count(u64::from(*labels))));
-            if let Some(list) = list {
+            if let Some(list) = list.kept() {
                 let list = Data {
                     bytes: list.as_bytes().to_vec(),
                     from: FROM_CALLER,
@@ -356,7 +363,7 @@ mod tests {
     use crate::dns::codes::Lookup;
     use crate::dns::{Answer, Record};
     use crate::trace::recorder::Recorder;
-    use crate::trace::{event_position, split_records};
+    use crate::trace::{TraceOnly, event_position, split_records};
     use crate::{Level, Limit, SuffixAnswer};
 
     /// The events of a trace, by position.
@@ -373,7 +380,7 @@ mod tests {
         suffix_first: bool,
     ) -> (Vec<String>, Discovered, Events) {
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
-        let mut discovery = Discovery::start(author, vec![5, 2, 1]);
+        let mut discovery = Discovery::start(author, &[5, 2, 1]);
         assert_eq!(discovery.suffix_question(), Some(author));
         let mut ended = None;
         if suffix_first {
@@ -435,6 +442,20 @@ mod tests {
     fn suffix(labels: u8) -> SuffixAnswer {
         let list = Some("test-1".to_owned());
         SuffixAnswer::Suffix { labels, list }
+    }
+
+    /// TRC-004: only the trace reads the list's name, so a check that doesn't
+    /// record keeps none (part of STEP-003).
+    #[test]
+    fn step_003_the_list_name_only_when_recording() {
+        let answer = suffix(1);
+        let lookup = SuffixLookup::Answer(&answer);
+        let kept = super::suffix_of("a.void.test", &lookup, true);
+        let list = TraceOnly::Kept(Some("test-1".to_owned()));
+        assert!(matches!(kept, super::Suffix::Known { list: found, .. } if found == list));
+        let dropped = super::suffix_of("a.void.test", &lookup, false);
+        let list = TraceOnly::Dropped;
+        assert!(matches!(dropped, super::Suffix::Known { list: found, .. } if found == list));
     }
 
     /// RFC 7489 §6.6.3: several records at the author domain apply no DMARC,
@@ -544,7 +565,7 @@ mod tests {
         let suffix = suffix(1);
         let lookup = SuffixLookup::Answer(&suffix);
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
-        let mut discovery = Discovery::start("a.b.void.test", vec![5, 2, 1]);
+        let mut discovery = Discovery::start("a.b.void.test", &[5, 2, 1]);
         let failure = Answer::TemporaryFailure(None);
         let ended = discovery.answer(&Lookup::Answer(&failure), &mut recorder);
         let name = "_dmarc.a.b.void.test".to_owned();
@@ -570,7 +591,7 @@ mod tests {
         let (asked, ended, _) = run("a.b.void.test", &lookup, &[], true);
         assert_eq!((asked.len(), ended), (2, Discovered::NoRecord));
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
-        let mut discovery = Discovery::start("a.b.void.test", vec![5, 2, 1]);
+        let mut discovery = Discovery::start("a.b.void.test", &[5, 2, 1]);
         assert_eq!(discovery.answer_suffix(&lookup, &mut recorder), None);
         let none = Answer::NoRecords;
         assert_eq!(

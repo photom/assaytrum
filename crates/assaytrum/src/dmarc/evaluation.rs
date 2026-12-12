@@ -16,11 +16,15 @@ use super::result::{
 use crate::address::header::ListLimits;
 use crate::dns::Answer;
 use crate::dns::codes::Lookup;
+use crate::trace::TraceOnly;
 use crate::trace::recorder::Recorder;
 use crate::{DmarcResult, Domain, HeaderLimit, Limit, Position, QuestionType};
 
 /// The position of the `dmarc` slot under the root.
 pub(crate) const SLOT: u64 = 5;
+
+/// The position of `dmarc.discovery`.
+const DISCOVERY_POSITION: [u64; 3] = [SLOT, RESULT, DISCOVERY];
 
 /// Policy discovery in the mode in use.
 enum Discovery {
@@ -71,7 +75,7 @@ enum State {
         applying: Applying,
         policy: Tags,
         alignment: Alignment,
-        spf_failure: Option<Position>,
+        spf_failure: TraceOnly<Option<Position>>,
     },
     /// The result, with its steps recorded.
     Done(DmarcResult),
@@ -86,7 +90,7 @@ enum Identifiers {
     /// `fail` or `softfail`, for the hint of DMC-009.
     Given {
         list: Vec<Identifier>,
-        spf_failure: Option<Position>,
+        spf_failure: TraceOnly<Option<Position>>,
     },
 }
 
@@ -112,7 +116,7 @@ impl Evaluation {
         let state = match from_author(author.found(), &result_position()) {
             FromFields::Result(result) => finish(recorder, mode, *result),
             FromFields::Domain { domain, lookup } => {
-                let position = vec![SLOT, RESULT, DISCOVERY];
+                let position = &DISCOVERY_POSITION;
                 let discovery = match mode {
                     Mode::Rfc9989 => Discovery::Walk(TreeWalk::start(lookup, position)),
                     Mode::Rfc7489 => {
@@ -140,7 +144,7 @@ impl Evaluation {
     pub(crate) fn identifiers(
         &mut self,
         list: Vec<Identifier>,
-        spf_failure: Option<Position>,
+        spf_failure: TraceOnly<Option<Position>>,
         recorder: &mut Recorder,
     ) {
         if let Identifiers::Waiting = self.identifiers {
@@ -261,7 +265,7 @@ impl Evaluation {
         recorder: &mut Recorder,
     ) {
         if let State::Aligning { alignment, .. } = &mut self.state {
-            alignment.answer_suffix(domain, lookup);
+            alignment.answer_suffix(domain, lookup, recorder.records());
             self.advance(recorder);
             return;
         }
@@ -334,14 +338,14 @@ impl Evaluation {
                 let alignment =
                     Alignment::start(&applying.lookup, Vec::new(), &applying.record, self.mode);
                 let policy = Tags::Decided(Decision::NotApplied);
-                self.aligned(applying, policy, (alignment, None), recorder)
+                self.aligned(applying, policy, (alignment, TraceOnly::Dropped), recorder)
             }
             State::Found(applying, policy) => match &mut self.identifiers {
                 Identifiers::Given { list, spf_failure } => {
                     let list = core::mem::take(list);
                     let alignment =
                         Alignment::start(&applying.lookup, list, &applying.record, self.mode);
-                    let spf_failure = spf_failure.take();
+                    let spf_failure = core::mem::replace(spf_failure, TraceOnly::Dropped);
                     self.aligned(applying, policy, (alignment, spf_failure), recorder)
                 }
                 Identifiers::Waiting => State::Found(applying, policy),
@@ -363,7 +367,7 @@ impl Evaluation {
         &self,
         applying: Applying,
         policy: Tags,
-        (alignment, spf_failure): (Alignment, Option<Position>),
+        (alignment, spf_failure): (Alignment, TraceOnly<Option<Position>>),
         recorder: &mut Recorder,
     ) -> State {
         let failure = match &policy {
@@ -408,7 +412,7 @@ impl Evaluation {
         };
         let ran = match decision {
             Decision::NotApplied => None,
-            _ => Some((&alignment, spf_failure.as_ref())),
+            _ => Some((&alignment, spf_failure.kept())),
         };
         let asked = match &policy {
             Tags::Answered(_, Asked::Answer(answer)) => Some(Lookup::Answer(answer)),
@@ -518,7 +522,7 @@ impl Dmarc {
     pub(crate) fn identifiers(
         &mut self,
         list: Vec<Identifier>,
-        spf_failure: Option<Position>,
+        spf_failure: TraceOnly<Option<Position>>,
         recorder: &mut Recorder,
     ) {
         if let Dmarc::Running(evaluation) = self {
@@ -614,7 +618,7 @@ mod tests {
     use crate::dns::codes::Lookup;
     use crate::dns::{Answer, Record};
     use crate::trace::recorder::Recorder;
-    use crate::trace::{event_position, split_records};
+    use crate::trace::{TraceOnly, event_position, split_records};
     use crate::{
         Data, DmarcOutcome, DmarcReason, Level, Limit, NotApplied, Position, QuestionType,
         SuffixAnswer,
@@ -665,7 +669,7 @@ mod tests {
         let later = match given {
             Given::Never => None,
             Given::Before(list) => {
-                evaluation.identifiers(list, None, &mut recorder);
+                evaluation.identifiers(list, TraceOnly::Kept(None), &mut recorder);
                 None
             }
             Given::After(list) => Some(list),
@@ -706,7 +710,7 @@ mod tests {
         }
         if let Some(list) = later {
             assert_eq!(evaluation.result(), None);
-            evaluation.identifiers(list, None, &mut recorder);
+            evaluation.identifiers(list, TraceOnly::Kept(None), &mut recorder);
         }
         recorder.finish();
         let mut buffer = vec![0_u8; 1 << 16];

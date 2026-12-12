@@ -200,7 +200,8 @@ impl Evaluations {
             return;
         }
         let spf = self.spf_result(SpfIdentity::MailFrom);
-        let Some(authenticated) = from_sources(sources, spf, self.dkim.as_ref()) else {
+        let results = (spf, self.dkim.as_ref());
+        let Some(authenticated) = from_sources(sources, results, recorder.records()) else {
             return;
         };
         if let Some(dmarc) = &mut self.dmarc {
