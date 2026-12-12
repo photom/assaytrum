@@ -5,7 +5,7 @@
 //! A record that passed gets its step when the signature is verified, since only then is its
 //! outcome known.
 
-use super::codes::{DkimCode, sender};
+use super::codes::{DkimCode, FROM_SENDER};
 use super::field::Field;
 use super::key_lookup::{Answered, Checked, KeyLookup, LookupFailure, LookupOutcome};
 use super::key_steps::{RecordOutcome, record_key_record};
@@ -55,9 +55,6 @@ pub(crate) fn record_key_lookup(
     }
     let key = [signature, &[KEY]].concat();
     let outcome = found.outcome();
-    // The key name is built from d= and s=, which the sender controls (DNS-008).
-    let name = sender(field.key_name.as_bytes());
-    let txt = [key.as_slice(), &[KEY_LOOKUP]].concat();
     // The answer decides the lookup when the question failed, the name has no records, or the
     // records are too many, so the summary keeps it. The check refused no question that has an
     // answer, and a refused one has no lookup step (SAF-002).
@@ -66,8 +63,10 @@ pub(crate) fn record_key_lookup(
         KeyLookup::Records(records) => Some(records.is_empty()),
         KeyLookup::Refused => None,
     };
+    // The key name is built from d= and s=, which the sender controls (DNS-008).
+    let asked = (QuestionType::Txt, field.key_name.as_bytes(), FROM_SENDER);
     if let Some(decides) = answer_decides {
-        record_lookup(recorder, &txt, QuestionType::Txt, &name, lookup, decides);
+        record_lookup(recorder, (&key, KEY_LOOKUP), asked, lookup, decides);
     }
     let mut params = Vec::new();
     match found {

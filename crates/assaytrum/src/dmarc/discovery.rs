@@ -348,12 +348,12 @@ pub(super) fn record_query(
         bytes: format!("_dmarc.{domain}").into_bytes(),
         from: FROM_SENDER,
     };
-    let txt = [position, &[QUERY_LOOKUP]].concat();
     let lookup = match &asked.answer {
         Stored::Answer(answer) => Lookup::Answer(answer),
         Stored::Limited(limit) => Lookup::Limited(*limit),
     };
-    record_lookup(recorder, &txt, QuestionType::Txt, &name, &lookup, deciding);
+    let txt = (QuestionType::Txt, name.bytes.as_slice(), FROM_SENDER);
+    record_lookup(recorder, (position, QUERY_LOOKUP), txt, &lookup, deciding);
     if let Stored::Answer(Answer::Records(records)) = &asked.answer {
         record_txt_records(recorder, position, records, deciding, cites.txt);
     }

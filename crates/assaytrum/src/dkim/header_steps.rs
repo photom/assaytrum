@@ -47,14 +47,14 @@ const OWN_FIELD_CITES: &[&str] = &["RFC 6376 §3.5", "RFC 6376 §3.7", "RFC 6376
 /// The cites of `dkim.caution.from_not_oversigned`.
 const FROM_CITES: &[&str] = &["RFC 6376 §5.4", "RFC 6376 §8.15"];
 
-/// Records the steps of the header hash at `header_hash`, the position of its
-/// `dkim.header_hash` step under the signature: `signed` is its field, `picks` what each name in its `h=` selected, `hashed` the header hash input that
+/// Records the steps of the header hash at child `child` of `signature`, the
+/// position of its `dkim.header_hash` step: `signed` is its field, `picks` what each name in its `h=` selected, `hashed` the header hash input that
 /// `hash_input` built from `input` and its `lines`, and `digest` the SHA-256 hash of it.
 /// Records nothing more once the inputs disagree with what `hash_input` gave: `picks` of
 /// another length than the names, or a selected field that doesn't write.
 pub(crate) fn record_header_hash(
     recorder: &mut Recorder,
-    header_hash: &[u64],
+    (signature, child): (&[u64], u64),
     (input, lines): (&[u8], &[HeaderLine]),
     (signed, picks): (&Signature<'_>, &[Pick]),
     (hashed, digest): (&[u8], &[u8; 32]),
@@ -62,6 +62,8 @@ pub(crate) fn record_header_hash(
     if !recorder.records() || signed.names.len() != picks.len() {
         return;
     }
+    let header_hash = [signature, &[child]].concat();
+    let header_hash = header_hash.as_slice();
     let (mode, canonicalization) = match signed.header {
         Algorithm::Simple => (HeaderMode::Simple, "simple"),
         Algorithm::Relaxed => (HeaderMode::Relaxed, "relaxed"),
@@ -120,17 +122,19 @@ pub(crate) fn record_header_hash(
     recorder.record(&step(header_hash, code, None, &params, HASH_CITES, false));
 }
 
-/// Records `dkim.caution.from_not_oversigned` under `header_hash`, the position of the
-/// `dkim.header_hash` step of a signature that passed, when the `h=` of `signed` names `from`
+/// Records `dkim.caution.from_not_oversigned` under the `dkim.header_hash` step at child
+/// `child` of `signature`, a signature that passed, when the `h=` of `signed` names `from`
 /// and every `from` selected a field, as `picks` say.
 pub(crate) fn record_from_not_oversigned(
     recorder: &mut Recorder,
-    header_hash: &[u64],
+    (signature, child): (&[u64], u64),
     (signed, picks): (&Signature<'_>, &[Pick]),
 ) {
     if !recorder.records() || signed.names.len() != picks.len() {
         return;
     }
+    let header_hash = [signature, &[child]].concat();
+    let header_hash = header_hash.as_slice();
     let mut named = false;
     for (name, pick) in signed.names.iter().zip(picks) {
         if name.eq_ignore_ascii_case(b"from") {
@@ -255,14 +259,15 @@ mod tests {
         let built = (hashed.as_slice(), &digest);
         record_header_hash(
             &mut recorder,
-            &HEADER_HASH_STEP,
+            (&HEADER_HASH_STEP[..2], HEADER_HASH_STEP[2]),
             (input, &lines),
             (&signed, &picks),
             built,
         );
         if passed {
             let read = (&signed, &picks[..]);
-            record_from_not_oversigned(&mut recorder, &HEADER_HASH_STEP, read);
+            let at = (&HEADER_HASH_STEP[..2], HEADER_HASH_STEP[2]);
+            record_from_not_oversigned(&mut recorder, at, read);
         }
         recorder.finish();
         let mut buffer = vec![0_u8; 1 << 16];

@@ -318,23 +318,22 @@ impl Evaluation {
     /// `<domain>` (RFC 7208 §4.4).
     fn answer_record(&mut self, asked: &str, lookup: &Lookup<'_>, recorder: &mut Recorder) {
         let record_type = QuestionType::Txt;
-        let asked = Data {
-            bytes: asked.as_bytes().to_vec(),
-            from: self.frame.domain.from,
-        };
-        let txt = self.frame.at(&[RECORD_LOOKUP]);
+        // The trace takes the name and its place by reference, so the off
+        // level builds nothing for them (TRC-004).
+        let txt = (record_type, asked.as_bytes(), self.frame.domain.from);
+        let place = (self.frame.base.as_slice(), RECORD_LOOKUP);
         let records = match lookup {
             Lookup::Answer(Answer::Records(records)) => records,
             Lookup::Answer(Answer::NameNotFound | Answer::NoRecords) => {
-                record_lookup(recorder, &txt, record_type, &asked, lookup, true);
+                record_lookup(recorder, place, txt, lookup, true);
                 let reason = self.void_record(recorder);
                 return self.end(SpfOutcome::None, reason, recorder);
             }
             Lookup::Answer(Answer::TemporaryFailure(description)) => {
-                record_lookup(recorder, &txt, record_type, &asked, lookup, true);
+                record_lookup(recorder, place, txt, lookup, true);
                 let reason = SpfReason::TemporaryFailure {
                     record_type,
-                    name: asked.bytes,
+                    name: asked.as_bytes().to_vec(),
                     description: description.clone(),
                     limit: None,
                 };
@@ -347,23 +346,23 @@ impl Evaluation {
                     }),
                     None => None,
                 };
-                record_check_limit(recorder, &txt, term.as_ref());
+                record_check_limit(recorder, place, term.as_ref());
                 let limit = Limit::DnsQuestionCount;
                 let reason = SpfReason::CheckLimit { limit, term };
                 return self.end(SpfOutcome::Permerror, reason, recorder);
             }
             Lookup::Limited(limit) => {
-                record_lookup(recorder, &txt, record_type, &asked, lookup, true);
+                record_lookup(recorder, place, txt, lookup, true);
                 let reason = SpfReason::TemporaryFailure {
                     record_type,
-                    name: asked.bytes,
+                    name: asked.as_bytes().to_vec(),
                     description: None,
                     limit: Some(*limit),
                 };
                 return self.end(SpfOutcome::Temperror, reason, recorder);
             }
         };
-        record_lookup(recorder, &txt, record_type, &asked, lookup, false);
+        record_lookup(recorder, place, txt, lookup, false);
         self.select(records, recorder);
     }
 
@@ -418,11 +417,13 @@ impl Evaluation {
     /// Parses the SPF record: a syntax error anywhere gives `permerror`
     /// (RFC 7208 §4.6, REC-010).
     fn parse(&mut self, text: &[u8], recorder: &mut Recorder) {
-        let position = self.frame.at(&[PARSE]);
         match Record::parse(text) {
             Ok(parsed) => {
-                let cite = ["RFC 7208 §4.6"];
-                recorder.record(&step(&position, &SpfCode::Parse, "parsed", &[], &cite));
+                if recorder.records() {
+                    let position = self.frame.at(&[PARSE]);
+                    let cite = ["RFC 7208 §4.6"];
+                    recorder.record(&step(&position, &SpfCode::Parse, "parsed", &[], &cite));
+                }
                 let terms = Terms::new(text.to_vec(), parsed);
                 // The explanation of a `fail` may need the `exp=` (§6.2).
                 self.frame.exp = terms.exp();
@@ -430,6 +431,7 @@ impl Evaluation {
             }
             Err(RecordError { rule, at }) => {
                 if recorder.records() {
+                    let position = self.frame.at(&[PARSE]);
                     let params = [
                         ("rule", Value::Keyword(rule.name().to_owned())),
                         ("offset", Value::Count(wide(at))),
@@ -460,12 +462,12 @@ impl Evaluation {
         let Some(outer) = self.outer.last() else {
             return SpfReason::NoRecord;
         };
-        let term = outer.position().to_vec();
         let over = self.counters.void_lookups >= u64::from(self.subject.void_limit);
         self.counters.void_lookups += 1;
         if !over {
             return SpfReason::NoRecord;
         }
+        let term = outer.position().to_vec();
         self.record_void_limit(&term, recorder);
         SpfReason::VoidLookupLimit {
             term: Position { path: term },

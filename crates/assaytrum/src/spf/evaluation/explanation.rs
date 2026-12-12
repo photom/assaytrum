@@ -71,8 +71,8 @@ impl Evaluation {
         recorder: &mut Recorder,
     ) {
         let letters = macro_letters(spec);
-        let child = [position, &[EXPLANATION_TARGET]].concat();
-        match self.target(spec, false, &letters, &child, validated, recorder) {
+        let child = (position, EXPLANATION_TARGET);
+        match self.target(spec, false, &letters, child, validated, recorder) {
             Target::Valid(name, asked) => {
                 let explaining = Explaining {
                     reason,
@@ -103,9 +103,9 @@ impl Evaluation {
             record_explanation(recorder, position, None, REFUSED);
             return self.explained(explaining.reason, None, recorder);
         }
-        let child = [position, &[EXPLANATION_LOOKUP]].concat();
         let asked = &explaining.asked;
-        record_lookup(recorder, &child, QuestionType::Txt, asked, lookup, false);
+        let txt = (QuestionType::Txt, asked.bytes.as_slice(), asked.from);
+        record_lookup(recorder, (position, EXPLANATION_LOOKUP), txt, lookup, false);
         let fetched = match lookup {
             Lookup::Answer(Answer::Records(records)) => fetched(records),
             Lookup::Answer(Answer::NameNotFound | Answer::NoRecords) => Err((None, "no_record")),
