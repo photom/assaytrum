@@ -3,6 +3,7 @@ members = [
     "crates/assaytrum",
     "crates/assaytrum-conformance",
     "crates/assaytrum-tables",
+    "crates/assaytrum-test-alloc",
     "crates/assaytrum-wasm",
 ]
 resolver = "3"
@@ -18,6 +19,8 @@ unsafe_code = "forbid"
 missing_docs = "warn"
 
 [workspace.lints.clippy]
+# crates/assaytrum-test-alloc copies this table into lints of its own (ADR
+# 0078), so a change here goes there too.
 # The Clippy lints are denied, so cargo clippy fails on any of them without
 # -D warnings. Clippy lints don't run in cargo build or cargo test (ADR 0064).
 all = { level = "deny", priority = -1 }

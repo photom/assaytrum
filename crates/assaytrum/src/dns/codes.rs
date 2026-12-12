@@ -261,4 +261,17 @@ mod tests {
         );
         assert!(text.contains(expected), "{text}");
     }
+
+    /// TRC-004: at the off level, a lookup step builds nothing: its place and
+    /// its name are built only once the recorder records (part of STEP-003).
+    #[test]
+    fn step_003_a_lookup_step_allocates_nothing_at_the_off_level() {
+        let answer = Answer::Records(vec![Record::Txt(vec![b"v=spf1 -all".to_vec()])]);
+        let lookup = Lookup::Answer(&answer);
+        let mut recorder = Recorder::new(Level::Off, None, 1 << 20);
+        let question = (QuestionType::Txt, b"void.test".as_slice(), SENDER);
+        let before = assaytrum_test_alloc::allocations();
+        record_lookup(&mut recorder, (&[2, 1], 2), question, &lookup, true);
+        assert_eq!(assaytrum_test_alloc::allocations() - before, 0);
+    }
 }

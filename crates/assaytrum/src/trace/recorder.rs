@@ -421,4 +421,25 @@ mod tests {
             assert!(texts[root_at].contains(&root(keyword, events as u64, true)));
         }
     }
+
+    /// TRC-004: at the off level the recorder allocates nothing, whatever
+    /// steps it takes, and however its trace is read (part of STEP-003).
+    #[test]
+    fn step_003_the_recorder_allocates_nothing_at_the_off_level() {
+        let code = Test::Long;
+        let before = assaytrum_test_alloc::allocations();
+        let mut recorder = Recorder::new(Level::Off, Some("<a@void.test>"), 1 << 20);
+        recorder.record(&step(&[1], EventKind::Fact, true, &code));
+        recorder.record(&step(&[1, 1], EventKind::Caution, false, &code));
+        recorder.finish();
+        let mut buffer = [0_u8; 64];
+        let written = recorder.read(&mut buffer);
+        let made = assaytrum_test_alloc::allocations() - before;
+        assert_eq!((written, made), (0, 0));
+        // The counter sees what the full level allocates for the same step.
+        let before = assaytrum_test_alloc::allocations();
+        let mut full = Recorder::new(Level::Full, None, 1 << 20);
+        full.record(&step(&[1], EventKind::Fact, true, &code));
+        assert!(assaytrum_test_alloc::allocations() > before);
+    }
 }

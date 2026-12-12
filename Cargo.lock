@@ -6,6 +6,7 @@ version = 4
 name = "assaytrum"
 version = "0.1.0"
 dependencies = [
+ "assaytrum-test-alloc",
  "crypto-bigint",
  "ed25519-dalek",
  "ml-dsa",
@@ -23,6 +24,10 @@ dependencies = [
 
 [[package]]
 name = "assaytrum-tables"
+version = "0.1.0"
+
+[[package]]
+name = "assaytrum-test-alloc"
 version = "0.1.0"
 
 [[package]]

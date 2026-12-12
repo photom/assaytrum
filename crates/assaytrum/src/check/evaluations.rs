@@ -1585,4 +1585,101 @@ mod tests {
         let policy = r#""code":"dmarc.policy","outcome":"undetermined","params":{"limit":"dns_question_count"}"#;
         assert!(trace.contains(policy), "{trace}");
     }
+
+    /// The tags of a DKIM-Signature with `c=` set to `canon` and the
+    /// `extra` tags, whose `bh=` matches no body.
+    fn signature(canon: &str, extra: &str) -> String {
+        format!("v=1; a=rsa-sha256; c={canon};{extra} d=void.test; s=sel; h=from; bh=YWJj; b=YWJj")
+    }
+
+    /// TRC-004, RFC 6376 §6.1.3: the message of STEP-001, whose one DKIM
+    /// signature fails because its body hash doesn't match `bh=`, verified at
+    /// the off level, gives the same result as at the full level, and no
+    /// trace (STEP-003).
+    #[test]
+    fn step_003_the_off_level_gives_the_same_result_and_no_trace() {
+        // RFC 8463 Appendix A.3 with its Ed25519 signature alone and a
+        // changed body, as STEP-001 has it.
+        let header = crate::dkim::header_hash::tests::RFC_8463;
+        let (ed25519, rest) = header
+            .split_once("DKIM-Signature: v=1; a=rsa-sha256")
+            .unwrap();
+        let (_, fields) = rest.split_once("From: ").unwrap();
+        let body = RFC_8463_BODY.replace("Joe.", "Jim.");
+        let message = format!("{ed25519}From: {fields}\r\n{body}");
+        let key = "v=DKIM1; k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=";
+        let mut runs = Vec::new();
+        for level in [Level::Full, Level::Off] {
+            let time = VerificationTime::from_unix_seconds(1_700_000_000).unwrap();
+            let mut options = CheckOptions::new(vec![Kind::Dkim], time);
+            options.trace_level = level;
+            let mut check = Check::new(options).unwrap();
+            check.envelope(Envelope::default()).unwrap();
+            check.whole_message(message.as_bytes()).unwrap();
+            answer_all(
+                &mut check,
+                &[("brisbane._domainkey.football.example.com", key)],
+            );
+            let results = check.take_results().unwrap();
+            runs.push((results, read_all(&mut check)));
+        }
+        let [(full, full_trace), (off, off_trace)] = runs.as_slice() else {
+            panic!("two runs");
+        };
+        assert_eq!(full, off);
+        let signatures = &full.dkim.as_ref().unwrap().signatures;
+        assert_eq!(signatures[0].outcome, crate::DkimOutcome::Permfail);
+        assert!(full_trace.contains(r#""code":"dkim.body_hash","outcome":"mismatch""#));
+        assert!(off_trace.is_empty(), "{off_trace}");
+    }
+
+    /// The trace of a DKIM check of `header`, `body` and the key `key`, with
+    /// the body passed in chunks of `size` bytes, or in one chunk. Each chunk
+    /// sits in one buffer, which the test overwrites as soon as the call
+    /// that passed it returns.
+    fn body_trace(header: &str, body: &str, key: &str, size: Option<usize>) -> String {
+        let mut check = dkim_at(0);
+        check.header_section(header.as_bytes()).unwrap();
+        match size {
+            None => check.body_chunk(body.as_bytes()).unwrap(),
+            Some(size) => {
+                let mut buffer = Vec::with_capacity(size);
+                for part in body.as_bytes().chunks(size) {
+                    buffer.clear();
+                    buffer.extend_from_slice(part);
+                    check.body_chunk(&buffer).unwrap();
+                    buffer.fill(0xff);
+                }
+            }
+        }
+        check.end_of_message().unwrap();
+        answer_all(&mut check, &[("sel._domainkey.void.test", key)]);
+        check.take_results().unwrap();
+        read_all(&mut check)
+    }
+
+    /// STR-010, STR-007, STR-001, RFC 6376 §3.4.3, §3.4.4 and §3.5: the body
+    /// passed once, in chunks of 7 bytes whose buffer is overwritten after
+    /// each call, gives each signature the body hash that its mode and `l=`
+    /// give for the whole body in one chunk (RUN-018).
+    #[test]
+    fn run_018_each_chunk_is_read_once_during_its_call() {
+        let mut header = String::from("From: a@void.test\r\n");
+        let tags = [
+            signature("simple/simple", ""),
+            signature("relaxed/relaxed", ""),
+            signature("relaxed/relaxed", " l=10;"),
+        ];
+        for each in tags {
+            header.push_str(&format!("DKIM-Signature: {each}\r\n"));
+        }
+        let mut body = String::new();
+        for line in 0..100 {
+            body.push_str(&format!("Line  {line}\t of the body \r\n"));
+        }
+        let key = crate::dkim::lookup_steps::tests::rsa_record(0xc0);
+        let whole = body_trace(&header, &body, &key, None);
+        assert_eq!(body_trace(&header, &body, &key, Some(7)), whole);
+        assert_eq!(whole.matches(r#""code":"dkim.body_hash""#).count(), 3);
+    }
 }

@@ -174,6 +174,11 @@
 // which a forbidden lint rejects.
 #![forbid(clippy::disallowed_methods)]
 
+// The tests count the allocations of their own thread (STEP-003).
+#[cfg(test)]
+#[global_allocator]
+static ALLOCATOR: assaytrum_test_alloc::Counting = assaytrum_test_alloc::Counting;
+
 mod address;
 #[cfg(doc)]
 mod authres;

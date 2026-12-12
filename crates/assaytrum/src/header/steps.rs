@@ -467,4 +467,22 @@ mod tests {
         let places = r#""cr":1,"lf":0,"places":[{"offset":9,"line":1}]"#;
         assert!(bare.contains(places), "{bare}");
     }
+
+    /// TRC-004: at the off level, the header steps build nothing, the bare CR
+    /// and LF offsets included (part of STEP-003).
+    #[test]
+    fn step_003_the_header_steps_allocate_nothing_at_the_off_level() {
+        let input = b"A: 1\nB: 2\r\nC\r\n";
+        let section = split(input);
+        let mut recorder = Recorder::new(Level::Off, None, 1 << 20);
+        let before = assaytrum_test_alloc::allocations();
+        record(
+            &mut recorder,
+            (input, &section),
+            Given::HeaderSection,
+            None,
+            8,
+        );
+        assert_eq!(assaytrum_test_alloc::allocations() - before, 0);
+    }
 }
