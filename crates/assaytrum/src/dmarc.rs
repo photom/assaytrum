@@ -7,41 +7,15 @@ use crate::CheckResults;
 
 use crate::{Data, Domain, HeaderLimit, Limit, Position, QuestionType};
 
-// The evaluation uses every module below, and the check runs the evaluation in a later
-// change (phase 13), so until then only the tests, and for the record and its URIs the fuzz
-// entry points, use them.
-#[cfg_attr(
-    not(any(test, feature = "fuzzing")),
-    expect(dead_code, reason = "the check comes later")
-)]
-pub(crate) mod uri;
-
-#[cfg_attr(
-    not(any(test, feature = "fuzzing")),
-    expect(dead_code, reason = "the check comes later")
-)]
-pub(crate) mod record;
-
-#[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
-pub(crate) mod codes;
-
-#[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
-pub(crate) mod author;
-
-#[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
-pub(crate) mod result;
-
-#[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
-pub(crate) mod evaluation;
-
-#[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
-pub(crate) mod discovery;
-
-#[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
 pub(crate) mod alignment;
-
-#[cfg_attr(not(test), expect(dead_code, reason = "the check comes later"))]
+pub(crate) mod author;
+pub(crate) mod codes;
+pub(crate) mod discovery;
+pub(crate) mod evaluation;
 pub(crate) mod policy;
+pub(crate) mod record;
+pub(crate) mod result;
+pub(crate) mod uri;
 
 /// The result of DMARC for the message (DMC-002, DMC-006).
 ///

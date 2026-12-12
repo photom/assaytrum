@@ -208,6 +208,10 @@ impl Alignment {
     }
 
     /// The domains whose public suffix answer alignment waits for.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the check asks public suffix questions later")
+    )]
     pub(crate) fn suffix_questions(&self) -> Vec<&str> {
         let mut found = Vec::new();
         for compared in &self.compared {
@@ -240,6 +244,10 @@ impl Alignment {
     }
 
     /// Takes the public suffix answer for `domain`.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the check asks public suffix questions later")
+    )]
     pub(crate) fn answer_suffix(&mut self, domain: &str, lookup: &SuffixLookup<'_>) {
         for compared in &mut self.compared {
             if let Finding::Suffix(answered @ None) = &mut compared.finding
