@@ -1,15 +1,17 @@
 //! The `Check` aggregate: its input, its requests, its options and its
 //! results.
 
-use crate::SpfIdentity;
 use crate::idna::lookup::lookup_form;
+use crate::{Answer, Question, QuestionId, SpfIdentity, SuffixQuestion};
+use requests::Requests;
 // The doc comments link to items of other modules, and the items that come later use them.
 #[cfg(doc)]
-use crate::{Answer, Question, QuestionId, Signing, SigningWaiting, SuffixAnswer, SuffixQuestion};
+use crate::{Signing, SigningWaiting, SuffixAnswer};
 #[cfg(doc)]
 use std::net::IpAddr;
 
 mod options;
+mod requests;
 #[cfg(doc)]
 mod results;
 
@@ -58,6 +60,7 @@ const MESSAGE_ID_SIZE: usize = 256;
 #[derive(Debug)]
 pub struct Check {
     options: CheckOptions,
+    requests: Requests,
 }
 
 impl Check {
@@ -118,7 +121,8 @@ impl Check {
         {
             return Err(CheckOptionsError::ReceivingHostInvalid);
         }
-        Ok(Check { options })
+        let requests = Requests::new();
+        Ok(Check { options, requests })
     }
 
     /// Takes the SMTP envelope.
@@ -294,9 +298,8 @@ impl Check {
     /// input, so it has no rule to check (RUN-001).
     ///
     /// Requirements: CHK-001.
-    #[cfg(doc)]
     pub fn take_requests(&mut self) -> Vec<Request> {
-        unimplemented!()
+        self.requests.take()
     }
 
     /// Takes the answer to a DNS question.
@@ -320,9 +323,9 @@ impl Check {
     /// | VAL-125 | `answer` | The record data and the description hold at most `answer_size` octets in total | Not an error: the check takes the answer as a temporary failure that names the limit | SAF-004, GEN-005 | API-125 |
     ///
     /// Requirements: DNS-002, DNS-007.
-    #[cfg(doc)]
     pub fn answer(&mut self, id: QuestionId, answer: Answer) -> Result<(), CheckError> {
-        unimplemented!()
+        let answer_size = self.options.limits.answer_size;
+        self.requests.answer(id, answer, answer_size)
     }
 
     /// Takes the answer to a public suffix question.
@@ -444,7 +447,6 @@ pub struct Envelope {
 /// One thing a check needs from the verifying caller.
 ///
 /// [`Check::take_requests`] gives them.
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Request {
@@ -470,7 +472,6 @@ pub struct TraceRead {
 /// What a check still waits for (CHK-002).
 ///
 /// [`Check::waiting`] gives it, and [`CheckError::NotFinished`] carries it.
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Waiting {
@@ -486,7 +487,6 @@ pub struct Waiting {
 ///
 /// [`Waiting`] and [`SigningWaiting`] hold it. The methods named are those of
 /// [`Check`] and of [`Signing`] alike.
-#[cfg(doc)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExpectedInput {
     /// A check in Created: `envelope`. A signing never expects it.
@@ -517,7 +517,6 @@ pub enum ExpectedInput {
 /// | `check.buffer_empty` | [`BufferEmpty`](Self::BufferEmpty) | [`Check::read_trace`] | VAL-150 | STR-002 |
 /// | `check.not_finished` | [`NotFinished`](Self::NotFinished) | [`Check::take_results`] | VAL-160 | CHK-002 |
 /// | `check.results_taken` | [`ResultsTaken`](Self::ResultsTaken) | [`Check::take_results`] | VAL-161 | CHK-002 |
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CheckError {
@@ -558,26 +557,73 @@ pub enum CheckError {
     ResultsTaken,
 }
 
-#[cfg(doc)]
 impl CheckError {
     /// The error's code, such as `check.out_of_order` (STB-001).
     pub fn code(&self) -> &'static str {
-        unimplemented!()
+        match self {
+            CheckError::OutOfOrder => "check.out_of_order",
+            CheckError::EnvelopeIncomplete { .. } => "check.envelope_incomplete",
+            CheckError::RcptToLimit => "check.rcpt_to_limit",
+            CheckError::BodyInHeaderSection => "check.body_in_header_section",
+            CheckError::UnknownQuestion => "check.unknown_question",
+            CheckError::AlreadyAnswered => "check.already_answered",
+            CheckError::AnswerTypeMismatch => "check.answer_type_mismatch",
+            CheckError::AnswerMalformed => "check.answer_malformed",
+            CheckError::SuffixOutOfRange => "check.suffix_out_of_range",
+            CheckError::ListNameInvalid => "check.list_name_invalid",
+            CheckError::BufferEmpty => "check.buffer_empty",
+            CheckError::NotFinished(_) => "check.not_finished",
+            CheckError::ResultsTaken => "check.results_taken",
+        }
     }
 }
 
-#[cfg(doc)]
 impl core::fmt::Display for CheckError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        unimplemented!()
+        let code = self.code();
+        match self {
+            CheckError::OutOfOrder => {
+                write!(f, "{code}: message input in a state that doesn't accept it")
+            }
+            CheckError::EnvelopeIncomplete { field } => {
+                let name = match field {
+                    EnvelopeField::ClientIp => "client_ip",
+                    EnvelopeField::Helo => "helo",
+                    EnvelopeField::MailFrom => "mail_from",
+                    EnvelopeField::RcptTo => "rcpt_to",
+                };
+                write!(f, "{code}: the envelope lacks {name}")
+            }
+            CheckError::RcptToLimit => write!(f, "{code}: more RCPT TO paths than rcpt_to_count"),
+            CheckError::BodyInHeaderSection => {
+                write!(f, "{code}: an empty line inside the raw header section")
+            }
+            CheckError::UnknownQuestion => {
+                write!(f, "{code}: no question with that ID was handed out")
+            }
+            CheckError::AlreadyAnswered => write!(f, "{code}: the request has its answer"),
+            CheckError::AnswerTypeMismatch => {
+                write!(f, "{code}: a record of another type than the question's")
+            }
+            CheckError::AnswerMalformed => write!(
+                f,
+                "{code}: an empty list of records, or a TXT string over 255 octets"
+            ),
+            CheckError::SuffixOutOfRange => write!(
+                f,
+                "{code}: a suffix of 0 labels, or of more labels than the domain"
+            ),
+            CheckError::ListNameInvalid => write!(f, "{code}: a list name of 0 octets or over 256"),
+            CheckError::BufferEmpty => write!(f, "{code}: a buffer of 0 bytes"),
+            CheckError::NotFinished(_) => write!(f, "{code}: the check isn't Finished"),
+            CheckError::ResultsTaken => write!(f, "{code}: the results were taken before"),
+        }
     }
 }
 
-#[cfg(doc)]
 impl std::error::Error for CheckError {}
 
 /// The part of the envelope that [`CheckError::EnvelopeIncomplete`] names.
-#[cfg(doc)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum EnvelopeField {
@@ -593,10 +639,14 @@ pub enum EnvelopeField {
 
 #[cfg(test)]
 mod tests {
-    use super::{Check, CheckOptions, CheckOptionsError, DkimSource, DmarcSource, Kind, SpfSource};
+    use super::{
+        Check, CheckError, CheckOptions, CheckOptionsError, DkimSource, DmarcSource, Kind, Request,
+        SpfSource,
+    };
+    use crate::dns::codes::Lookup;
     use crate::{
-        Data, Domain, LimitsError, Parties, Position, SpfIdentity, SpfOutcome, SpfReason,
-        SpfResult, VerificationTime,
+        Answer, Data, Domain, Limit, LimitsError, Parties, Position, QuestionId, QuestionType,
+        Record, SpfIdentity, SpfOutcome, SpfReason, SpfResult, VerificationTime,
     };
 
     /// Options with `kinds` and the time 0.
@@ -706,5 +756,154 @@ mod tests {
         spf.receiving_host = Some("mx.void.test".to_owned());
         let check = Check::new(spf.clone()).unwrap();
         assert_eq!(check.options(), &spf);
+    }
+
+    /// A check of `kind` that has handed out one question, `record_type` at
+    /// `name`, and its ID. The test adds the question to the table, since no
+    /// evaluation asks one yet.
+    fn asking(kind: Kind, record_type: QuestionType, name: &str) -> (Check, QuestionId) {
+        let mut check = Check::new(options(vec![kind])).unwrap();
+        check.requests.need(record_type, name);
+        let requests = check.take_requests();
+        let [Request::Question(question)] = requests.as_slice() else {
+            panic!("one question: {requests:?}");
+        };
+        assert_eq!(question.name, name.as_bytes());
+        (check, question.id)
+    }
+
+    /// One TXT record with `strings`.
+    fn txt(strings: &[&[u8]]) -> Answer {
+        let mut record = Vec::new();
+        for string in strings {
+            record.push(string.to_vec());
+        }
+        Answer::Records(vec![Record::Txt(record)])
+    }
+
+    #[test]
+    fn run_006_an_unknown_id_leaves_the_question_open() {
+        let (mut check, id) = asking(Kind::SpfMailFrom, QuestionType::Txt, "void.test");
+        let unknown = QuestionId::of(id.number() + 1);
+        let error = check.answer(unknown, Answer::NoRecords).unwrap_err();
+        assert_eq!(error, CheckError::UnknownQuestion);
+        assert_eq!(error.code(), "check.unknown_question");
+        assert!(check.requests.lookup(id).is_none());
+        // A question that waits to be taken has an ID the caller can't know yet.
+        check.requests.need(QuestionType::Txt, "a.void.test");
+        let error = check.answer(unknown, Answer::NoRecords).unwrap_err();
+        assert_eq!(error, CheckError::UnknownQuestion);
+        assert_eq!(check.answer(id, Answer::NoRecords), Ok(()));
+        assert_eq!(check.take_requests().len(), 1);
+        assert!(check.take_requests().is_empty());
+    }
+
+    #[test]
+    fn run_007_a_second_answer_keeps_the_first() {
+        let (mut check, id) = asking(Kind::SpfMailFrom, QuestionType::Txt, "void.test");
+        assert_eq!(check.answer(id, txt(&[b"v=spf1 -all"])), Ok(()));
+        let error = check.answer(id, Answer::NoRecords).unwrap_err();
+        assert_eq!(error, CheckError::AlreadyAnswered);
+        assert_eq!(error.code(), "check.already_answered");
+        let kept = check.requests.lookup(id);
+        assert!(matches!(kept, Some(Lookup::Answer(Answer::Records(_)))));
+    }
+
+    #[test]
+    fn run_009_names_that_differ_in_case_share_a_question() {
+        let mut check = Check::new(options(vec![Kind::Dkim])).unwrap();
+        check
+            .requests
+            .need(QuestionType::Txt, "sel._domainkey.void.test");
+        check
+            .requests
+            .need(QuestionType::Txt, "SEL._domainkey.void.test");
+        check
+            .requests
+            .need(QuestionType::A, "sel._domainkey.void.test");
+        let requests = check.take_requests();
+        let [Request::Question(text), Request::Question(address)] = requests.as_slice() else {
+            panic!("two questions: {requests:?}");
+        };
+        assert_eq!(text.name, b"sel._domainkey.void.test");
+        let types = (text.record_type, address.record_type);
+        assert_eq!(types, (QuestionType::Txt, QuestionType::A));
+        assert_ne!(text.id, address.id);
+    }
+
+    #[test]
+    fn api_122_records_have_the_type_of_the_question() {
+        let (mut check, id) = asking(Kind::SpfMailFrom, QuestionType::Txt, "void.test");
+        let address = Answer::Records(vec![Record::A("192.0.2.1".parse().unwrap())]);
+        let error = check.answer(id, address).unwrap_err();
+        assert_eq!(error, CheckError::AnswerTypeMismatch);
+        assert_eq!(error.code(), "check.answer_type_mismatch");
+        assert!(check.requests.lookup(id).is_none());
+        assert_eq!(check.answer(id, txt(&[b"v=spf1 -all"])), Ok(()));
+        // The type comes before the length of a TXT string (VAL-122, VAL-124).
+        let (mut a_check, a_id) = asking(Kind::SpfMailFrom, QuestionType::A, "void.test");
+        let error = a_check.answer(a_id, txt(&[&[b'a'; 256]])).unwrap_err();
+        assert_eq!(error, CheckError::AnswerTypeMismatch);
+    }
+
+    #[test]
+    fn api_123_records_hold_at_least_one_record() {
+        let (mut check, id) = asking(Kind::SpfMailFrom, QuestionType::Txt, "void.test");
+        let error = check.answer(id, Answer::Records(Vec::new())).unwrap_err();
+        assert_eq!(error, CheckError::AnswerMalformed);
+        assert_eq!(error.code(), "check.answer_malformed");
+        assert!(check.requests.lookup(id).is_none());
+    }
+
+    #[test]
+    fn api_124_a_txt_string_holds_at_most_255_octets() {
+        let (mut check, id) = asking(Kind::SpfMailFrom, QuestionType::Txt, "void.test");
+        let long = [b'a'; 256];
+        let error = check.answer(id, txt(&[&long])).unwrap_err();
+        assert_eq!(error, CheckError::AnswerMalformed);
+        assert!(check.requests.lookup(id).is_none());
+        let longest = [b'a'; 255];
+        assert_eq!(check.answer(id, txt(&[&longest])), Ok(()));
+    }
+
+    /// The part of API-125 that the question table holds: the call succeeds,
+    /// and the answer stays as the temporary failure that names `answer_size`.
+    /// The signature's `tempfail` and its trace step come with the DKIM
+    /// evaluation.
+    #[test]
+    fn api_125_an_answer_over_answer_size_is_a_temporary_failure() {
+        let mut dkim = options(vec![Kind::Dkim]);
+        dkim.limits.answer_size = 512;
+        let mut check = Check::new(dkim).unwrap();
+        let keys = [
+            "sel._domainkey.void.test",
+            "failed._domainkey.void.test",
+            "within._domainkey.void.test",
+        ];
+        for name in keys {
+            check.requests.need(QuestionType::Txt, name);
+        }
+        let requests = check.take_requests();
+        let [
+            Request::Question(over),
+            Request::Question(failed),
+            Request::Question(within),
+        ] = requests.as_slice()
+        else {
+            panic!("three questions: {requests:?}");
+        };
+        let part = [b'a'; 200];
+        assert_eq!(check.answer(over.id, txt(&[&part, &part, &part])), Ok(()));
+        let limited = check.requests.lookup(over.id);
+        assert!(matches!(limited, Some(Lookup::Limited(Limit::AnswerSize))));
+        let description = Answer::TemporaryFailure(Some(vec![b'a'; 513]));
+        assert_eq!(check.answer(failed.id, description), Ok(()));
+        let limited = check.requests.lookup(failed.id);
+        assert!(matches!(limited, Some(Lookup::Limited(Limit::AnswerSize))));
+        let full = [b'a'; 255];
+        let rest = [b'a'; 2];
+        assert_eq!(check.answer(within.id, txt(&[&full, &full, &rest])), Ok(()));
+        let kept = check.requests.lookup(within.id);
+        assert!(matches!(kept, Some(Lookup::Answer(_))));
     }
 }

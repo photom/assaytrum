@@ -214,6 +214,7 @@ mod suffix;
 mod tags;
 mod time;
 mod trace;
+mod write_once;
 
 pub use address::Domain;
 #[cfg(doc)]
@@ -223,12 +224,11 @@ pub use canonicalizer::{
     Canonicalizer, CanonicalizerError, CanonicalizerMode, Finish, Progress, Rebuild,
 };
 pub use check::{
-    Check, CheckOptions, CheckOptionsError, DkimSource, DmarcMode, DmarcSource, Kind, SpfSource,
+    Check, CheckError, CheckOptions, CheckOptionsError, DkimSource, DmarcMode, DmarcSource,
+    EnvelopeField, ExpectedInput, Kind, Request, SpfSource, Waiting,
 };
 #[cfg(doc)]
-pub use check::{
-    CheckError, CheckResults, Envelope, EnvelopeField, ExpectedInput, Request, TraceRead, Waiting,
-};
+pub use check::{CheckResults, Envelope, TraceRead};
 pub use dkim::{DkimFieldCheck, DkimKeyCheck};
 pub use dkim::{DkimKeyRecord, DkimOutcome, DkimReason, DkimResult, DkimResults};
 pub use dmarc::{
