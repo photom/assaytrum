@@ -1449,4 +1449,139 @@ mod tests {
         let step = r#""outcome":"unexplained","params":{"text":{"text":"from %{p}","from":["dns"]},"reason":"limit","limit":"dns_question_count"}"#;
         assert!(trace.contains(step), "{trace}");
     }
+
+    /// A DMARC check with `spf` as its SPF source and no DKIM source, with
+    /// the limit `dns_question_count` set to `count`, whose message
+    /// `From: a@{domain}` has ended.
+    fn dmarc_limited(spf: SpfSource, domain: &str, count: u32) -> Check {
+        let time = VerificationTime::from_unix_seconds(0).unwrap();
+        let mut options = CheckOptions::new(vec![Kind::Dmarc], time);
+        options.trace_level = Level::Full;
+        options.limits.dns_question_count = count;
+        options.dmarc_spf = spf;
+        options.dmarc_dkim = DkimSource::Absent;
+        ended(options, &format!("From: a@{domain}\r\n\r\n"))
+    }
+
+    /// SAF-002: a question of DMARC's tree walk past `dns_question_count`
+    /// gives `permerror` with the reason `limit`, and no `dmarc.query` step
+    /// for it.
+    #[test]
+    fn step_150_a_dmarc_question_past_dns_question_count() {
+        let mut check = dmarc_limited(SpfSource::Absent, "mail.void.test", 1);
+        answer_all(&mut check, &[]);
+        let dmarc = check.take_results().unwrap().dmarc.unwrap();
+        assert_eq!(dmarc.outcome, DmarcOutcome::Permerror);
+        assert_eq!(dmarc.reason, DmarcReason::Limit(Limit::DnsQuestionCount));
+        let trace = read_all(&mut check);
+        let result = r#""reason":"limit","limit":"dns_question_count""#;
+        assert!(trace.contains(result), "{trace}");
+        let discovery = r#""pos":[5,2,1],"kind":"fact","code":"dmarc.discovery","outcome":"limit","params":{"limit":"dns_question_count"}"#;
+        assert!(trace.contains(discovery), "{trace}");
+        let query = r#""pos":[5,2,1,2],"kind":"fact","code":"dmarc.query""#;
+        assert!(trace.contains(query), "{trace}");
+        assert!(!trace.contains(r#""pos":[5,2,1,3]"#), "{trace}");
+    }
+
+    /// SAF-002: a DKIM key question past `dns_question_count` gives PERMFAIL
+    /// with the reason that names the limit, and no `dns.txt` step for it.
+    #[test]
+    fn step_182_a_key_question_past_dns_question_count() {
+        let kinds = vec![Kind::SpfMailFrom, Kind::Dkim];
+        let mut check = checking_limited(kinds, ("<x@void.test>", "mail.void.test"), 1);
+        let tags =
+            "v=1; a=rsa-sha256; c=simple/simple; d=void.test; s=sel; h=from; bh=YWJj; b=YWJj";
+        let message = format!("From: a@void.test\r\nDKIM-Signature: {tags}\r\n\r\nHi.\r\n");
+        check.whole_message(message.as_bytes()).unwrap();
+        answer_all(&mut check, &[]);
+        let dkim = check.take_results().unwrap().dkim.unwrap();
+        let signature = &dkim.signatures[0];
+        assert_eq!(signature.outcome, crate::DkimOutcome::Permfail);
+        let reason = crate::DkimReason::Limit(Limit::DnsQuestionCount);
+        assert_eq!(signature.reason, reason);
+        let trace = read_all(&mut check);
+        let key =
+            r#""code":"dkim.key","outcome":"permfail","params":{"limit":"dns_question_count"}"#;
+        assert!(trace.contains(key), "{trace}");
+        for event in trace.lines() {
+            let name = r#""name":{"text":"sel._domainkey.void.test""#;
+            assert!(!event.contains(name), "{event}");
+        }
+    }
+
+    /// SAF-002, REC-032: a refused A question at the author domain, which the
+    /// policy needs, gives `permerror` with the reason `limit`.
+    #[test]
+    fn step_183_an_existence_question_past_dns_question_count() {
+        let mut check = dmarc_limited(SpfSource::Absent, "mail.void.test", 3);
+        let record = "v=DMARC1; p=reject; np=reject";
+        answer_all(&mut check, &[("_dmarc.void.test", record)]);
+        let dmarc = check.take_results().unwrap().dmarc.unwrap();
+        assert_eq!(dmarc.outcome, DmarcOutcome::Permerror);
+        assert_eq!(dmarc.reason, DmarcReason::Limit(Limit::DnsQuestionCount));
+        let trace = read_all(&mut check);
+        let policy =
+            r#""code":"dmarc.policy","outcome":"limit","params":{"limit":"dns_question_count"}"#;
+        assert!(trace.contains(policy), "{trace}");
+        for event in trace.lines() {
+            let asked = event.contains(r#""code":"dns.a""#);
+            assert!(!asked, "{event}");
+        }
+    }
+
+    /// SAF-002, DMC-012: a refused question of a walk for an organizational
+    /// domain that relaxed alignment needs gives `permerror` with the reason
+    /// `limit`.
+    #[test]
+    fn step_184_an_alignment_question_past_dns_question_count() {
+        let from = Parties {
+            caller: true,
+            dns: false,
+            sender: true,
+        };
+        let earlier = SpfResult {
+            identity: SpfIdentity::MailFrom,
+            domain: Domain::new(b"mail.void.test", "mail.void.test", from).unwrap(),
+            outcome: SpfOutcome::Pass,
+            reason: SpfReason::Default,
+            explanation: None,
+            position: Position { path: vec![2] },
+        };
+        let mut check = dmarc_limited(SpfSource::Earlier(earlier), "void.test", 1);
+        answer_all(&mut check, &[("_dmarc.void.test", "v=DMARC1; p=reject")]);
+        let dmarc = check.take_results().unwrap().dmarc.unwrap();
+        assert_eq!(dmarc.outcome, DmarcOutcome::Permerror);
+        assert_eq!(dmarc.reason, DmarcReason::Limit(Limit::DnsQuestionCount));
+        let trace = read_all(&mut check);
+        let org = r#""code":"dmarc.org_domain","outcome":"unknown","params":{"domain":{"text":"void.test","from":["sender"]},"limit":"dns_question_count"}"#;
+        assert!(trace.contains(org), "{trace}");
+    }
+
+    /// SAF-002, ADR 0076: a refused A question at the author domain that the
+    /// result doesn't rest on, since an identifier aligned and passed, leaves
+    /// `pass`, and the policy names the limit.
+    #[test]
+    fn step_185_a_refused_question_the_result_doesnt_rest_on() {
+        let from = Parties {
+            caller: true,
+            dns: false,
+            sender: true,
+        };
+        let earlier = SpfResult {
+            identity: SpfIdentity::MailFrom,
+            domain: Domain::new(b"void.test", "void.test", from).unwrap(),
+            outcome: SpfOutcome::Pass,
+            reason: SpfReason::Default,
+            explanation: None,
+            position: Position { path: vec![2] },
+        };
+        let mut check = dmarc_limited(SpfSource::Earlier(earlier), "mail.void.test", 3);
+        let record = "v=DMARC1; p=reject; np=reject";
+        answer_all(&mut check, &[("_dmarc.void.test", record)]);
+        let dmarc = check.take_results().unwrap().dmarc.unwrap();
+        assert_eq!(dmarc.outcome, DmarcOutcome::Pass);
+        let trace = read_all(&mut check);
+        let policy = r#""code":"dmarc.policy","outcome":"undetermined","params":{"limit":"dns_question_count"}"#;
+        assert!(trace.contains(policy), "{trace}");
+    }
 }

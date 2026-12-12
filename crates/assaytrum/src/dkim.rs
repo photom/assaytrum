@@ -147,8 +147,9 @@ pub enum DkimReason {
         /// [`DkimKeyRecord::reason`].
         step: Position,
     },
-    /// The signature reached a limit, such as `dkim_signature_count` or
-    /// `key_record_count`, for `Permfail` (SAF-002).
+    /// The signature reached a limit, such as `dkim_signature_count`,
+    /// `key_record_count`, or `dns_question_count` when the check refused its
+    /// key question, for `Permfail` (SAF-002).
     Limit(Limit),
     /// The key question failed, for `Tempfail` (GEN-005, DNS-009).
     KeyTemporaryFailure {

@@ -301,6 +301,8 @@ pub(super) fn remember(
     }
     let answer = match lookup {
         Lookup::Answer(answer) => Stored::Answer((*answer).clone()),
+        // The check refused the question, so it has no `dmarc.query` step (SAF-002).
+        Lookup::Limited(Limit::DnsQuestionCount) => return,
         Lookup::Limited(limit) => Stored::Limited(*limit),
     };
     queries.push(Asked { answer, outcome });
@@ -389,6 +391,17 @@ pub(super) fn record_discovery(
             "found"
         }
         Discovered::NoRecord => "no_record",
+        // The check refused a question, past `dns_question_count` (SAF-002).
+        Discovered::Tempfail {
+            cause: Failure::Limited(Limit::DnsQuestionCount),
+            ..
+        } => {
+            params.push((
+                "limit",
+                Value::Keyword(Limit::DnsQuestionCount.name().to_owned()),
+            ));
+            "limit"
+        }
         Discovered::Tempfail { .. } => "tempfail",
         // RFC 7489 mode alone gives these two.
         Discovered::SeveralRecords => "several_records",

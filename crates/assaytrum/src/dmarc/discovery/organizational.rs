@@ -22,7 +22,7 @@ use crate::dmarc::record::{Mode, Psd};
 use crate::dns::Answer;
 use crate::dns::codes::Lookup;
 use crate::trace::recorder::Recorder;
-use crate::{Data, Value};
+use crate::{Data, Limit, Value};
 
 /// What finding the organizational domain gave, in either mode. A tree walk
 /// gives `Found` or `Unknown`, and a public suffix answer gives `Found` or
@@ -134,6 +134,11 @@ impl OrgWalk {
     /// organizational domain, or that ended the walk with a failure.
     fn deciding(&self, ended: &OrgDomain) -> Option<usize> {
         match ended {
+            // A refused question has no `dmarc.query` step, so no step decided.
+            OrgDomain::Unknown {
+                cause: Failure::Limited(Limit::DnsQuestionCount),
+                ..
+            } => None,
             OrgDomain::Unknown { .. } => self.queries.len().checked_sub(1),
             // Only RFC 7489 mode, which asks for a suffix, ends so.
             OrgDomain::SuffixUnavailable { .. } => None,
@@ -236,6 +241,16 @@ fn record_org_domain(
         OrgDomain::Found(organizational) => {
             params.push(("organizational", sender_data(organizational)));
             "found"
+        }
+        OrgDomain::Unknown {
+            cause: Failure::Limited(Limit::DnsQuestionCount),
+            ..
+        } => {
+            params.push((
+                "limit",
+                Value::Keyword(Limit::DnsQuestionCount.name().to_owned()),
+            ));
+            "unknown"
         }
         OrgDomain::Unknown { .. } | OrgDomain::SuffixUnavailable { .. } => "unknown",
     };

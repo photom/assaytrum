@@ -174,6 +174,10 @@ pub(crate) fn key_failed(
             let reason = DkimReason::Limit(Limit::KeyRecordCount);
             (DkimOutcome::Permfail, reason)
         }
+        LookupFailure::Refused => {
+            let reason = DkimReason::Limit(Limit::DnsQuestionCount);
+            (DkimOutcome::Permfail, reason)
+        }
         LookupFailure::NoKey => {
             let check = DkimKeyCheck::NoKey;
             let step = Position { path: key };

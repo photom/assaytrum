@@ -65,7 +65,7 @@ pub(crate) fn record_verification(
     }
     let records = match found {
         KeyLookup::Records(records) => records.as_slice(),
-        KeyLookup::Unavailable(_) | KeyLookup::TooMany => &[],
+        KeyLookup::Unavailable(_) | KeyLookup::TooMany | KeyLookup::Refused => &[],
     };
     let key = [signature, &[KEY]].concat();
     let (decider, why) = match checked.outcome {
