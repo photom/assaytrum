@@ -20,24 +20,28 @@ use crate::{Limit, Position};
 
 /// A target or an explanation that waits for the lookups of `%{p}`.
 pub(super) struct Validation {
-    /// What goes on once the name is known.
+    /// What goes on once the name is known, and where.
     resume: Resume,
-    /// The position of the term or of the `spf.explanation` step.
-    position: Vec<u64>,
     /// The lookups under way.
     phase: Phase,
 }
 
-/// What holds `%{p}`.
+/// What holds `%{p}`. A term's position is the result's too. An explanation
+/// reaches no result, so it holds only the child of the frame at which its
+/// `spf.explanation` step goes, and its place is built only when the
+/// recorder records (TRC-004).
 pub(super) enum Resume {
-    /// The target of the directive at this index, in this walk.
-    Directive(Terms, usize),
-    /// The target of the record's `redirect`, in this walk.
-    Redirect(Terms),
-    /// The `exp=` target of a `fail` with this reason (RFC 7208 §6.2).
-    Explanation(SpfReason, Vec<u8>),
-    /// The fetched text of an explanation, for a `fail` with this reason.
-    Text(SpfReason, Vec<u8>),
+    /// The target of the directive at this index, in this walk, of the term
+    /// at this position.
+    Directive(Terms, usize, Vec<u64>),
+    /// The target of the record's `redirect`, in this walk, at this position.
+    Redirect(Terms, Vec<u64>),
+    /// The `exp=` target of a `fail` with this reason, at this child of the
+    /// frame (RFC 7208 §6.2).
+    Explanation(SpfReason, Vec<u8>, u64),
+    /// The fetched text of an explanation, for a `fail` with this reason, at
+    /// this child of the frame.
+    Text(SpfReason, Vec<u8>, u64),
 }
 
 /// The lookups under way.
@@ -69,17 +73,11 @@ impl Validation {
 }
 
 impl Evaluation {
-    /// Starts the lookups of `%{p}` for what `resume` names, at `position`:
-    /// the term, or the `spf.explanation` step. The PTR question at the
-    /// client's reverse name goes first (RFC 7208 §7.3).
-    pub(super) fn start_validation(&mut self, resume: Resume, position: &[u64]) {
+    /// Starts the lookups of `%{p}` for what `resume` names. The PTR question
+    /// at the client's reverse name goes first (RFC 7208 §7.3).
+    pub(super) fn start_validation(&mut self, resume: Resume) {
         let phase = Phase::Reverse(reverse_name(self.subject.client));
-        let validation = Validation {
-            resume,
-            position: position.to_vec(),
-            phase,
-        };
-        self.state = State::Validating(validation);
+        self.state = State::Validating(Validation { resume, phase });
     }
 
     /// Takes an answer for the lookups of `%{p}`. Once every answer is in,
@@ -93,14 +91,13 @@ impl Evaluation {
     ) {
         let (record_type, mut names) = match validation.phase {
             Phase::Reverse(_) if matches!(lookup, Lookup::Limited(Limit::DnsQuestionCount)) => {
-                let position = validation.position;
-                return self.refused(validation.resume, &position, recorder);
+                return self.refused(validation.resume, recorder);
             }
             Phase::Reverse(reverse) => {
                 // The place of the step is one level down, so it is built
                 // only when the recorder records (TRC-004).
                 if recorder.records() {
-                    let (parent, first) = steps(&validation.resume, &validation.position);
+                    let (parent, first) = self.steps(&validation.resume);
                     let asked = (QuestionType::Ptr, reverse.as_bytes(), FROM_SENDER);
                     record_lookup(recorder, (&parent, first), asked, lookup, false);
                 }
@@ -112,8 +109,7 @@ impl Evaluation {
                     Lookup::Answer(_) | Lookup::Limited(_) => Vec::new(),
                 };
                 if names.is_empty() {
-                    let position = validation.position;
-                    return self.resume(validation.resume, &position, None, recorder);
+                    return self.resume(validation.resume, None, recorder);
                 }
                 validation.phase = Phase::Names(self.address_type(), names);
                 self.state = State::Validating(validation);
@@ -127,9 +123,7 @@ impl Evaluation {
             self.state = State::Validating(validation);
             return;
         }
-        let at = (&validation.resume, validation.position.as_slice());
-        record_names(at, record_type, &names, recorder);
-        let position = validation.position;
+        self.record_names(&validation.resume, record_type, &names, recorder);
         let picked = self.pick(&names);
         // A refused name could change the pick, unless `<domain>` itself
         // validated, which the pick takes first (§7.3).
@@ -138,9 +132,9 @@ impl Evaluation {
             None => false,
         };
         if refused_any(&names) && !settled {
-            return self.refused(validation.resume, &position, recorder);
+            return self.refused(validation.resume, recorder);
         }
-        self.resume(validation.resume, &position, picked.as_deref(), recorder);
+        self.resume(validation.resume, picked.as_deref(), recorder);
     }
 
     /// `<domain>` as written, without a final dot.
@@ -157,40 +151,41 @@ impl Evaluation {
     /// `dns_question_count` (SAF-002). A target ends the evaluation with
     /// `permerror` through `spf.limit.check`, in place of its `spf.target`
     /// step, and an explanation leaves the `fail` without one (RFC 7208 §6.2).
-    fn refused(&mut self, resume: Resume, position: &[u64], recorder: &mut Recorder) {
-        let term = Position {
-            path: position.to_vec(),
-        };
-        let child = (position, TERM_TARGET);
-        match resume {
-            Resume::Directive(terms, index) => {
-                record_check_limit(recorder, child, Some(&term));
+    fn refused(&mut self, resume: Resume, recorder: &mut Recorder) {
+        let term = match resume {
+            Resume::Explanation(reason, _, child) => {
+                record_explanation(recorder, (&self.frame.base, child), None, REFUSED);
+                return self.explained(reason, None, recorder);
+            }
+            Resume::Text(reason, text, child) => {
+                let at = (self.frame.base.as_slice(), child);
+                record_explanation(recorder, at, Some(&text), REFUSED);
+                return self.explained(reason, None, recorder);
+            }
+            // The limit's step goes out before its term's, as a child's does.
+            Resume::Directive(terms, index, position) => {
+                let term = Position { path: position };
+                record_check_limit(recorder, (&term.path, TERM_TARGET), Some(&term));
                 if let Some(found) = terms.record.directives.get(index) {
                     let text = range(&terms.text, &found.term);
                     let (mechanism, qualifier) = (&found.mechanism, found.qualifier);
-                    let outcome = "permerror";
-                    let counters = self.counters;
+                    let (outcome, counters) = ("permerror", self.counters);
                     record_term(
-                        recorder, position, text, mechanism, qualifier, outcome, counters,
+                        recorder, &term.path, text, mechanism, qualifier, outcome, counters,
                     );
                 }
+                term
             }
-            Resume::Redirect(terms) => {
-                record_check_limit(recorder, child, Some(&term));
+            Resume::Redirect(terms, position) => {
+                let term = Position { path: position };
+                record_check_limit(recorder, (&term.path, TERM_TARGET), Some(&term));
                 if let Some((_, span, _)) = terms.redirect_term() {
                     let text = range(&terms.text, &span);
-                    self.record_redirect(position, text, "permerror", recorder);
+                    self.record_redirect(&term.path, text, "permerror", recorder);
                 }
+                term
             }
-            Resume::Explanation(reason, _) => {
-                record_explanation(recorder, position, None, REFUSED);
-                return self.explained(reason, None, recorder);
-            }
-            Resume::Text(reason, text) => {
-                record_explanation(recorder, position, Some(&text), REFUSED);
-                return self.explained(reason, None, recorder);
-            }
-        }
+        };
         let limit = Limit::DnsQuestionCount;
         let reason = SpfReason::CheckLimit {
             limit,
@@ -233,45 +228,56 @@ impl Evaluation {
 
     /// Expands what waited, with `validated` for `%{p}`, or `unknown` without
     /// one, and goes on.
-    fn resume(
-        &mut self,
-        resume: Resume,
-        position: &[u64],
-        validated: Option<&str>,
-        recorder: &mut Recorder,
-    ) {
+    fn resume(&mut self, resume: Resume, validated: Option<&str>, recorder: &mut Recorder) {
         match resume {
-            Resume::Redirect(terms) => self.expand_redirect(terms, validated, recorder),
-            Resume::Explanation(reason, spec) => {
-                self.explain_target(reason, position, &spec, validated, recorder);
+            Resume::Redirect(terms, _) => self.expand_redirect(terms, validated, recorder),
+            Resume::Explanation(reason, spec, child) => {
+                self.explain_target(reason, child, &spec, validated, recorder);
             }
-            Resume::Text(reason, text) => {
-                self.explain_text(reason, position, &text, validated, recorder);
+            Resume::Text(reason, text, child) => {
+                self.explain_text(reason, child, &text, validated, recorder);
             }
-            Resume::Directive(terms, index) => {
-                let start = self.expand_term(&terms, index, position, validated, recorder);
-                if let Some(terms) = self.follow(terms, start, position, recorder) {
+            Resume::Directive(terms, index, position) => {
+                let start = self.expand_term(&terms, index, &position, validated, recorder);
+                if let Some(terms) = self.follow(terms, start, &position, recorder) {
                     self.run_terms(terms, recorder);
                 }
             }
         }
     }
-}
 
-/// Where the steps of the lookups go, for what `resume` names at `position`:
-/// after `dns.txt` from child 3 for the text of an explanation, and under
-/// `spf.target` from child 1 for a target.
-fn steps(resume: &Resume, position: &[u64]) -> (Vec<u64>, u64) {
-    match resume {
-        Resume::Text(..) => (position.to_vec(), TEXT_P_LOOKUP),
-        Resume::Explanation(..) => {
-            let target = [position, &[EXPLANATION_TARGET]].concat();
-            (target, FIRST_P_LOOKUP)
+    /// Where the steps of the lookups go, for what `resume` names: after
+    /// `dns.txt` from child 3 for the text of an explanation, and under
+    /// `spf.target` from child 1 for a target. Only the trace reads it.
+    fn steps(&self, resume: &Resume) -> (Vec<u64>, u64) {
+        match resume {
+            Resume::Text(_, _, child) => (self.frame.at(&[*child]), TEXT_P_LOOKUP),
+            Resume::Explanation(_, _, child) => {
+                (self.frame.at(&[*child, EXPLANATION_TARGET]), FIRST_P_LOOKUP)
+            }
+            Resume::Directive(_, _, position) | Resume::Redirect(_, position) => (
+                [position.as_slice(), &[TERM_TARGET]].concat(),
+                FIRST_P_LOOKUP,
+            ),
         }
-        Resume::Directive(..) | Resume::Redirect(..) => {
-            let target = [position, &[TERM_TARGET]].concat();
-            (target, FIRST_P_LOOKUP)
+    }
+
+    /// Records the address steps of the names, in the order of the PTR answer,
+    /// after the PTR step of the lookups of `%{p}` for what `resume` names. It
+    /// builds their place only when the recorder records (TRC-004). A refused
+    /// question has no lookup step (SAF-002).
+    fn record_names(
+        &self,
+        resume: &Resume,
+        record_type: QuestionType,
+        names: &[Exchange],
+        recorder: &mut Recorder,
+    ) {
+        if !recorder.records() {
+            return;
         }
+        let (parent, first) = self.steps(resume);
+        record_name_steps((&parent, first), record_type, names, recorder);
     }
 }
 
@@ -296,21 +302,15 @@ fn refused_any(names: &[Exchange]) -> bool {
     false
 }
 
-/// Records the address steps of the names, in the order of the PTR answer,
-/// after the PTR step of the lookups of `%{p}` for what `resume` names at
-/// `position`. It builds their place only when the recorder records
-/// (TRC-004). A refused question has no lookup step (SAF-002).
-fn record_names(
-    (resume, position): (&Resume, &[u64]),
+/// Records the address steps of `names` under `parent`, in the order of the
+/// PTR answer, after the PTR step at `first`. A refused question has no
+/// lookup step (SAF-002).
+fn record_name_steps(
+    (parent, first): (&[u64], u64),
     record_type: QuestionType,
     names: &[Exchange],
     recorder: &mut Recorder,
 ) {
-    if !recorder.records() {
-        return;
-    }
-    let (parent, first) = steps(resume, position);
-    let parent = parent.as_slice();
     for exchange in names {
         let Some(stored) = &exchange.answer else {
             continue;

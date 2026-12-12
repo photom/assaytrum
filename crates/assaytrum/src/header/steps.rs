@@ -134,7 +134,7 @@ pub(crate) fn record(
         return;
     }
     let lines = Lines::of(input);
-    record_bare(recorder, (input, &lines), &section.bare_cr_lf, place_count);
+    record_bare(recorder, (input, &lines, section), place_count);
     if let Some(last) = section.lines.last()
         && !last.line_ending
     {
@@ -193,21 +193,51 @@ fn record_rebuilt(recorder: &mut Recorder, form: FieldForm, assumed: u64) {
     recorder.record(&fact(&position, &HeaderCode::Rebuilt, None, &params, &[]));
 }
 
-/// Records `header.bare_cr_lf` for the bare CR and LF octets at `offsets` in
-/// `input`, with the first `place_count` places (HDR-012).
+/// The offsets of the CR and LF octets that no CRLF holds in the lines of
+/// `section`, split from `input` (HDR-012). A line ends at CRLF and nowhere
+/// else, so inside a field a CRLF is a fold. Only the trace reads them, so
+/// they are found only when it records (TRC-004).
+pub(super) fn bare_offsets(input: &[u8], section: &HeaderSection) -> Vec<usize> {
+    let end = match section.lines.last() {
+        Some(last) => last.raw.end,
+        None => 0,
+    };
+    let Some(scanned) = input.get(..end) else {
+        return Vec::new();
+    };
+    let mut bare = Vec::new();
+    for (index, byte) in scanned.iter().enumerate() {
+        let paired = match byte {
+            b'\r' => scanned.get(index + 1) == Some(&b'\n'),
+            b'\n' => match index.checked_sub(1) {
+                Some(before) => scanned.get(before) == Some(&b'\r'),
+                None => false,
+            },
+            _ => continue,
+        };
+        if !paired {
+            bare.push(index);
+        }
+    }
+    bare
+}
+
+/// Records `header.bare_cr_lf` for the bare CR and LF octets in the lines of
+/// `section`, split from `input`, with the first `place_count` places
+/// (HDR-012).
 fn record_bare(
     recorder: &mut Recorder,
-    (input, lines): (&[u8], &Lines),
-    offsets: &[usize],
+    (input, lines, section): (&[u8], &Lines, &HeaderSection),
     place_count: usize,
 ) {
+    let offsets = bare_offsets(input, section);
     if offsets.is_empty() {
         return;
     }
     let (mut cr, mut lf) = (0, 0);
     let mut places = Vec::new();
-    for offset in offsets {
-        // The splitter gave the offsets of CR and LF octets in `input`.
+    for offset in &offsets {
+        // `bare_offsets` gave the offsets of CR and LF octets in `input`.
         match input.get(*offset) {
             Some(b'\r') => cr += 1,
             Some(b'\n') => lf += 1,

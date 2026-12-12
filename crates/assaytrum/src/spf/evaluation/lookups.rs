@@ -5,7 +5,7 @@
 //! frames `frames` runs. A target that holds `%{p}` waits for the lookups
 //! that `validation` runs before it expands.
 
-use super::frames::{Waits, term_child};
+use super::frames::{Inner, Waits, term_child};
 use super::terms::{
     TERM_LIMIT, TERM_LOOKUP, TERM_TARGET, Terms, VOID_LIMIT, in_ip4, in_ip6, outcome_of, range,
     record_term,
@@ -18,6 +18,7 @@ use crate::spf::codes::SpfCode;
 use crate::spf::macros::{self, NameProblem, Values};
 use crate::spf::record::Mechanism;
 use crate::spf::{SpfOutcome, SpfReason};
+use crate::trace::TraceOnly;
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
 use crate::{Data, Limit, Parties, Position, Value};
@@ -37,7 +38,7 @@ pub(super) struct Pending {
     /// The name asked, in lookup form without a final dot.
     pub(super) name: String,
     /// The name as the trace gives it, after the cut, with its parties.
-    pub(super) asked: Data,
+    pub(super) asked: Shown,
     /// The term's position in the trace.
     pub(super) position: Vec<u64>,
     /// The term's directive in the record.
@@ -65,6 +66,33 @@ enum Test {
     Ptr,
 }
 
+/// A name as the trace shows it, after the cut, with the parties of its
+/// value. Only the trace reads the bytes, so the check keeps them only when
+/// the recorder records (TRC-004).
+pub(super) struct Shown {
+    pub(super) from: Parties,
+    pub(super) bytes: TraceOnly<Vec<u8>>,
+}
+
+impl Shown {
+    /// `bytes` with the parties `from`, keeping the bytes when `recording`.
+    pub(super) fn new(bytes: &[u8], from: Parties, recording: bool) -> Shown {
+        let bytes = match recording {
+            true => TraceOnly::Kept(bytes.to_vec()),
+            false => TraceOnly::Dropped,
+        };
+        Shown { from, bytes }
+    }
+
+    /// The bytes, when the check kept them.
+    pub(super) fn bytes(&self) -> Option<&[u8]> {
+        match &self.bytes {
+            TraceOnly::Kept(bytes) => Some(bytes),
+            TraceOnly::Dropped => None,
+        }
+    }
+}
+
 /// What the walk does after it starts a term that asks DNS questions.
 pub(super) enum Start {
     /// Go on with the next term.
@@ -77,7 +105,7 @@ pub(super) enum Start {
     /// Start the inner `check_host()` of the `include` at this directive, for
     /// its target in lookup form or the rule the target broke, and the target
     /// as the trace gives it (RFC 7208 §5.2).
-    Include(usize, Result<String, &'static str>, Data),
+    Include(usize, Inner),
     /// End with this result.
     End(SpfOutcome, SpfReason),
 }
@@ -86,8 +114,11 @@ pub(super) enum Start {
 pub(super) enum Target {
     /// The name to ask, in lookup form without a final dot, and as the trace
     /// gives it.
-    Valid(String, Data),
+    Valid(String, Shown),
     /// The name broke this rule, after the cut, and the term matches nothing.
+    /// An invalid `include` or `redirect` target is still the `<domain>` of
+    /// its inner `check_host()` (RFC 7208 §4.3), so the name comes at every
+    /// level.
     Invalid(&'static str, Data),
     /// The domain-spec doesn't expand. The parse accepted it, so this doesn't
     /// happen.
@@ -174,20 +205,22 @@ impl Evaluation {
             None => Vec::new(),
         };
         let text = range(&terms.text, &found.term);
-        let child = (position, TERM_TARGET);
+        let child = (position, &[TERM_TARGET][..]);
         let record_type = question_type(test, self.subject.client);
         let default = written.is_none();
         match (
             self.target(spec, default, &letters, child, validated, recorder),
             test,
         ) {
-            (Target::Valid(name, asked), Test::Include) => Start::Include(index, Ok(name), asked),
-            (Target::Invalid(rule, asked), Test::Include) => {
-                Start::Include(index, Err(rule), asked)
+            (Target::Valid(name, asked), Test::Include) => {
+                Start::Include(index, Inner::Valid(name, asked.from))
+            }
+            (Target::Invalid(rule, domain), Test::Include) => {
+                Start::Include(index, Inner::Invalid(rule, domain))
             }
             (Target::Valid(target, asked), _) => {
                 let (name, asked) = match test {
-                    Test::Ptr => self.reverse(),
+                    Test::Ptr => self.reverse(recorder.records()),
                     _ => (target.clone(), asked),
                 };
                 Start::Ask(Pending {
@@ -218,13 +251,11 @@ impl Evaluation {
     }
 
     /// The client's reverse name, which `ptr` asks at, and the name as the
-    /// trace gives it, from the sender's address (DNS-008).
-    fn reverse(&self) -> (String, Data) {
+    /// trace gives it, from the sender's address (DNS-008), kept when
+    /// `recording`.
+    fn reverse(&self, recording: bool) -> (String, Shown) {
         let name = reverse_name(self.subject.client);
-        let asked = Data {
-            bytes: name.as_bytes().to_vec(),
-            from: FROM_SENDER,
-        };
+        let asked = Shown::new(name.as_bytes(), FROM_SENDER, recording);
         (name, asked)
     }
 
@@ -251,7 +282,7 @@ impl Evaluation {
             );
         }
         if macro_letters(range(&terms.text, &value)).contains(&b'p') {
-            return self.start_validation(Resume::Redirect(terms), &position);
+            return self.start_validation(Resume::Redirect(terms, position));
         }
         self.expand_redirect(terms, None, recorder);
     }
@@ -269,27 +300,26 @@ impl Evaluation {
             return;
         };
         let position = self.frame.at(&[term_child(index)]);
-        let text = range(&terms.text, &span).to_vec();
+        let text = range(&terms.text, &span);
         let spec = range(&terms.text, &value);
         let letters = macro_letters(spec);
-        let child = (position.as_slice(), TERM_TARGET);
+        let child = (position.as_slice(), &[TERM_TARGET][..]);
         let target = self.target(spec, false, &letters, child, validated, recorder);
-        let (target, domain) = match target {
-            Target::Valid(name, asked) => (Ok(name), asked),
-            Target::Invalid(rule, asked) => (Err(rule), asked),
+        let inner = match target {
+            Target::Valid(name, asked) => Inner::Valid(name, asked.from),
+            Target::Invalid(rule, domain) => Inner::Invalid(rule, domain),
             Target::Broken => {
-                self.record_redirect(&position, &text, "permerror", recorder);
+                self.record_redirect(&position, text, "permerror", recorder);
                 let term = Position { path: position };
                 return self.end(SpfOutcome::Permerror, SpfReason::Nested { term }, recorder);
             }
         };
-        self.push_frame(
-            Waits::Redirect { text },
-            &position,
-            target,
-            domain,
-            recorder,
-        );
+        // Only the trace reads the text, when the inner check_host() returns.
+        let text = match recorder.records() {
+            true => TraceOnly::Kept(text.to_vec()),
+            false => TraceOnly::Dropped,
+        };
+        self.push_frame(Waits::Redirect { text }, &position, inner, recorder);
     }
 
     /// Records `spf.limit.lookups` for the term at `term`, as its first child.
@@ -321,15 +351,15 @@ impl Evaluation {
     }
 
     /// Expands the target of a term, cuts it to 253 characters and checks it
-    /// (RFC 7208 §7.3, REC-015, ADS-023), and records `spf.target` at child
-    /// `child` of `parent` with the name after the cut. Only the local part
-    /// and the HELO name can bring a byte outside ASCII.
+    /// (RFC 7208 §7.3, REC-015, ADS-023), and records `spf.target` at `tail`
+    /// below `parent` with the name after the cut. Only the local part and the
+    /// HELO name can bring a byte outside ASCII.
     pub(super) fn target(
         &self,
         spec: &[u8],
         default: bool,
         letters: &[u8],
-        (parent, child): (&[u64], u64),
+        (parent, tail): (&[u64], &[u64]),
         validated: Option<&str>,
         recorder: &mut Recorder,
     ) -> Target {
@@ -372,10 +402,7 @@ impl Evaluation {
             Ok(name) => name,
             Err(_) => macros::cut(&expanded),
         };
-        let asked = Data {
-            bytes: name.to_vec(),
-            from,
-        };
+        let asked = Shown::new(name, from, recorder.records());
         if recorder.records() {
             let mut params = vec![
                 (
@@ -385,7 +412,7 @@ impl Evaluation {
                         from: if default { domain.from } else { FROM_DNS },
                     }),
                 ),
-                ("name", Value::Data(asked.clone())),
+                ("name", Value::Data(data(name, from))),
             ];
             let (outcome, cites) = match checked {
                 Ok(_) => ("valid", vec!["RFC 7208 §7.3"]),
@@ -394,12 +421,12 @@ impl Evaluation {
                     ("invalid", vec!["RFC 7208 §7.3", cite])
                 }
             };
-            let position = [parent, &[child]].concat();
+            let position = [parent, tail].concat();
             recorder.record(&step(&position, &SpfCode::Target, outcome, &params, &cites));
         }
         let name = match checked {
             Ok(name) => name,
-            Err((rule, _)) => return Target::Invalid(rule, asked),
+            Err((rule, _)) => return Target::Invalid(rule, data(name, from)),
         };
         let lookup = match name.strip_suffix(b".") {
             Some(relative) => relative,
@@ -475,9 +502,8 @@ impl Evaluation {
         let child = (position, TERM_LOOKUP);
         if let Kind::Refused = kind {
             record_check_limit(recorder, child, Some(&term));
-        } else {
-            let asked = &pending.asked;
-            let question = (pending.record_type, asked.bytes.as_slice(), asked.from);
+        } else if let Some(bytes) = pending.asked.bytes() {
+            let question = (pending.record_type, bytes, pending.asked.from);
             record_lookup(recorder, child, question, lookup, decided);
         }
         if over {
@@ -557,6 +583,14 @@ impl Evaluation {
             decided: true,
             ..limit
         });
+    }
+}
+
+/// `bytes` with the parties `from`.
+fn data(bytes: &[u8], from: Parties) -> Data {
+    Data {
+        bytes: bytes.to_vec(),
+        from,
     }
 }
 

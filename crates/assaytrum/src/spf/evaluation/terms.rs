@@ -177,10 +177,11 @@ impl Evaluation {
         match start {
             Start::Next => return Some(terms),
             Start::Validate(directive) => {
-                self.start_validation(Resume::Directive(terms, directive), position);
+                let resume = Resume::Directive(terms, directive, position.to_vec());
+                self.start_validation(resume);
             }
-            Start::Include(directive, target, domain) => {
-                self.start_include(terms, directive, position, target, domain, recorder);
+            Start::Include(directive, inner) => {
+                self.start_include(terms, directive, position, inner, recorder);
             }
             Start::Ask(pending) => self.state = State::Waiting(terms, pending),
             Start::End(outcome, reason) => self.end(outcome, reason, recorder),

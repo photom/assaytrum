@@ -4,7 +4,7 @@
 //! record's `spf.check_host`, for a record of n terms.
 
 use super::frames::{EXPLANATION_BASE, Frame};
-use super::lookups::{Target, envelope, macro_letters};
+use super::lookups::{Shown, Target, envelope, macro_letters};
 use super::validation::Resume;
 use super::{Evaluation, State, step};
 use crate::dns::codes::{Lookup, dns_data, record_lookup};
@@ -26,11 +26,12 @@ pub(super) const REFUSED: (&Result<Data, &str>, Option<Limit>) =
 pub(super) struct Explaining {
     /// The reason of the `fail`.
     reason: SpfReason,
-    /// The position of the `spf.explanation` step.
-    position: Vec<u64>,
+    /// The child of the frame at which the `spf.explanation` step goes. Only
+    /// the trace reads its place, which it builds when it records (TRC-004).
+    child: u64,
     /// The TXT question in lookup form, and as the trace gives it.
     pub(super) name: String,
-    asked: Data,
+    asked: Shown,
 }
 
 impl Evaluation {
@@ -53,11 +54,11 @@ impl Evaluation {
             domain,
             exp: None,
         };
-        let position = self.frame.at(&[EXPLANATION_BASE + terms]);
+        let child = EXPLANATION_BASE + terms;
         if macro_letters(&spec).contains(&b'p') {
-            return self.start_validation(Resume::Explanation(reason, spec), &position);
+            return self.start_validation(Resume::Explanation(reason, spec, child));
         }
-        self.explain_target(reason, &position, &spec, None, recorder);
+        self.explain_target(reason, child, &spec, None, recorder);
     }
 
     /// Expands the `exp=` target `spec`, with `validated` for `%{p}`, and asks
@@ -65,18 +66,18 @@ impl Evaluation {
     pub(super) fn explain_target(
         &mut self,
         reason: SpfReason,
-        position: &[u64],
+        child: u64,
         spec: &[u8],
         validated: Option<&str>,
         recorder: &mut Recorder,
     ) {
         let letters = macro_letters(spec);
-        let child = (position, EXPLANATION_TARGET);
-        match self.target(spec, false, &letters, child, validated, recorder) {
+        let place = (self.frame.base.as_slice(), &[child, EXPLANATION_TARGET][..]);
+        match self.target(spec, false, &letters, place, validated, recorder) {
             Target::Valid(name, asked) => {
                 let explaining = Explaining {
                     reason,
-                    position: position.to_vec(),
+                    child,
                     name,
                     asked,
                 };
@@ -84,7 +85,7 @@ impl Evaluation {
             }
             Target::Invalid(..) | Target::Broken => {
                 let invalid = (&Err("invalid_target"), None);
-                record_explanation(recorder, position, None, invalid);
+                record_explanation(recorder, (&self.frame.base, child), None, invalid);
                 self.explained(reason, None, recorder);
             }
         }
@@ -97,15 +98,24 @@ impl Evaluation {
         lookup: &Lookup<'_>,
         recorder: &mut Recorder,
     ) {
-        let position = explaining.position.as_slice();
+        let child = explaining.child;
         // The check refused the question, so it has no lookup step (SAF-002).
         if let Lookup::Limited(Limit::DnsQuestionCount) = lookup {
-            record_explanation(recorder, position, None, REFUSED);
+            record_explanation(recorder, (&self.frame.base, child), None, REFUSED);
             return self.explained(explaining.reason, None, recorder);
         }
-        let asked = &explaining.asked;
-        let txt = (QuestionType::Txt, asked.bytes.as_slice(), asked.from);
-        record_lookup(recorder, (position, EXPLANATION_LOOKUP), txt, lookup, false);
+        // The check kept the name only when the recorder records.
+        if let Some(bytes) = explaining.asked.bytes() {
+            let position = self.frame.at(&[child]);
+            let txt = (QuestionType::Txt, bytes, explaining.asked.from);
+            record_lookup(
+                recorder,
+                (&position, EXPLANATION_LOOKUP),
+                txt,
+                lookup,
+                false,
+            );
+        }
         let fetched = match lookup {
             Lookup::Answer(Answer::Records(records)) => fetched(records),
             Lookup::Answer(Answer::NameNotFound | Answer::NoRecords) => Err((None, "no_record")),
@@ -116,14 +126,15 @@ impl Evaluation {
         let reason = explaining.reason;
         match fetched {
             Err((text, why)) => {
-                record_explanation(recorder, position, text.as_deref(), (&Err(why), None));
+                let at = (self.frame.base.as_slice(), child);
+                record_explanation(recorder, at, text.as_deref(), (&Err(why), None));
                 self.explained(reason, None, recorder);
             }
             // `%{p}` in the text needs its lookups first (§7.3).
             Ok(text) if macro_letters(&text).contains(&b'p') => {
-                self.start_validation(Resume::Text(reason, text), position);
+                self.start_validation(Resume::Text(reason, text, child));
             }
-            Ok(text) => self.explain_text(reason, position, &text, None, recorder),
+            Ok(text) => self.explain_text(reason, child, &text, None, recorder),
         }
     }
 
@@ -133,7 +144,7 @@ impl Evaluation {
     pub(super) fn explain_text(
         &mut self,
         reason: SpfReason,
-        position: &[u64],
+        child: u64,
         text: &[u8],
         validated: Option<&str>,
         recorder: &mut Recorder,
@@ -150,7 +161,8 @@ impl Evaluation {
                 },
             }),
         };
-        record_explanation(recorder, position, Some(text), (&explanation, None));
+        let at = (self.frame.base.as_slice(), child);
+        record_explanation(recorder, at, Some(text), (&explanation, None));
         self.explained(reason, explanation.ok(), recorder);
     }
 
@@ -202,13 +214,14 @@ pub(super) const TEXT_P_LOOKUP: u64 = 3;
 /// explanation or why there is none.
 pub(super) fn record_explanation(
     recorder: &mut Recorder,
-    position: &[u64],
+    (parent, child): (&[u64], u64),
     text: Option<&[u8]>,
     (explanation, limit): (&Result<Data, &'static str>, Option<Limit>),
 ) {
     if !recorder.records() {
         return;
     }
+    let position = [parent, &[child]].concat();
     let mut params = Vec::new();
     if let Some(text) = text {
         params.push(("text", dns_data(text)));
@@ -227,7 +240,7 @@ pub(super) fn record_explanation(
         }
     };
     let cite = ["RFC 7208 §6.2"];
-    let explanation = step(position, &SpfCode::Explanation, outcome, &params, &cite);
+    let explanation = step(&position, &SpfCode::Explanation, outcome, &params, &cite);
     // Only an explanation that the result carries is on its decided path.
     recorder.record(&Step {
         decided,
