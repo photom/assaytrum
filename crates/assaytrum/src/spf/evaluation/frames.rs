@@ -235,8 +235,12 @@ impl Evaluation {
         recorder: &mut Recorder,
     ) {
         let keyword = outcome_keyword(outcome);
-        // A void lookup over the limit keeps its own reason.
-        let keep = matches!(reason, SpfReason::VoidLookupLimit { .. });
+        // A void lookup over its limit, and a question past a limit of the
+        // check, keep their own reason.
+        let keep = matches!(
+            reason,
+            SpfReason::VoidLookupLimit { .. } | SpfReason::CheckLimit { .. }
+        );
         let (term_outcome, mapped) = match outcome {
             SpfOutcome::Pass => ("match", None),
             SpfOutcome::Fail | SpfOutcome::Softfail | SpfOutcome::Neutral => ("no_match", None),
@@ -271,7 +275,9 @@ impl Evaluation {
 
     /// Goes back from the inner `check_host()` of a `redirect`, whose result
     /// becomes the outer one (RFC 7208 §6.1): `none` gives `permerror`, and a
-    /// `temperror` or `permerror` names the term.
+    /// `temperror` or `permerror` names the term, except a void lookup over its
+    /// limit and a question past a limit of the check, which keep their own
+    /// reason.
     fn return_redirect(
         &mut self,
         frame: Frame,
@@ -287,7 +293,11 @@ impl Evaluation {
             path: position.to_vec(),
         };
         let (mapped, reason, term_outcome) = match outcome {
-            _ if matches!(reason, SpfReason::VoidLookupLimit { .. }) => {
+            _ if matches!(
+                reason,
+                SpfReason::VoidLookupLimit { .. } | SpfReason::CheckLimit { .. }
+            ) =>
+            {
                 (SpfOutcome::Permerror, reason, "permerror")
             }
             SpfOutcome::None | SpfOutcome::Permerror => (

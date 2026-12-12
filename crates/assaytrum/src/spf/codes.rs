@@ -33,6 +33,9 @@ pub(crate) enum SpfCode {
     LimitVoidLookups,
     /// `spf.limit.mx`: an MX answer of more than 10 records.
     LimitMx,
+    /// `spf.limit.check`: a DNS question past a limit of the check, such as
+    /// `dns_question_count`.
+    LimitCheck,
     /// `spf.explanation`: the explanation of a `fail` (RFC 7208 §6.2).
     Explanation,
 }
@@ -53,6 +56,7 @@ impl Code for SpfCode {
             SpfCode::LimitLookups => "spf.limit.lookups",
             SpfCode::LimitVoidLookups => "spf.limit.void_lookups",
             SpfCode::LimitMx => "spf.limit.mx",
+            SpfCode::LimitCheck => "spf.limit.check",
             SpfCode::Explanation => "spf.explanation",
         }
     }

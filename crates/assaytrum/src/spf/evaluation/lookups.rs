@@ -473,14 +473,12 @@ impl Evaluation {
             self.counters.void_lookups += 1;
         }
         let decided = matches!(kind, Kind::Found | Kind::Failed(..)) || over;
-        record_lookup(
-            recorder,
-            &child,
-            pending.record_type,
-            &pending.asked,
-            lookup,
-            decided,
-        );
+        if let Kind::Refused = kind {
+            record_check_limit(recorder, &child, Some(&term));
+        } else {
+            let asked = (pending.record_type, &pending.asked);
+            record_lookup(recorder, &child, asked.0, asked.1, lookup, decided);
+        }
         if over {
             self.record_void_limit(position, recorder);
         }
@@ -502,6 +500,14 @@ impl Evaluation {
                     limit,
                 };
                 ("temperror", Some((SpfOutcome::Temperror, reason)))
+            }
+            Kind::Refused => {
+                let limit = Limit::DnsQuestionCount;
+                let reason = SpfReason::CheckLimit {
+                    limit,
+                    term: Some(term),
+                };
+                ("permerror", Some((SpfOutcome::Permerror, reason)))
             }
         };
         let text = range(&terms.text, &found.term);
@@ -553,6 +559,30 @@ impl Evaluation {
     }
 }
 
+/// Records `spf.limit.check` at `position`, where the DNS question that went
+/// past `dns_question_count` would have its lookup, for the term at `term`, or
+/// for the record's own TXT question when `term` is `None` (SAF-002).
+pub(super) fn record_check_limit(
+    recorder: &mut Recorder,
+    position: &[u64],
+    term: Option<&Position>,
+) {
+    if !recorder.records() {
+        return;
+    }
+    let mut params = Vec::new();
+    if let Some(term) = term {
+        params.push(("term", Value::Position(term.clone())));
+    }
+    let limit = Limit::DnsQuestionCount.name().to_owned();
+    params.push(("limit", Value::Keyword(limit)));
+    let limit = step(position, &SpfCode::LimitCheck, "permerror", &params, &[]);
+    recorder.record(&Step {
+        decided: true,
+        ..limit
+    });
+}
+
 /// What an answer means for a term (RFC 7208 §4.6.4, §5).
 enum Kind {
     /// Records found that make the term match.
@@ -564,6 +594,8 @@ enum Kind {
     /// A temporary failure, with the resolver's description or the limit the
     /// answer went over.
     Failed(Option<Vec<u8>>, Option<Limit>),
+    /// The check refused the question, past `dns_question_count` (SAF-002).
+    Refused,
 }
 
 impl Kind {
@@ -580,6 +612,7 @@ impl Kind {
             Lookup::Answer(Answer::Records(_) | Answer::NameNotFound | Answer::NoRecords) => {
                 Kind::Void
             }
+            Lookup::Limited(Limit::DnsQuestionCount) => Kind::Refused,
             // A DNS error on the PTR question makes `ptr` match nothing (§5.5),
             // and an answer over a limit counts as one.
             Lookup::Answer(Answer::TemporaryFailure(_)) | Lookup::Limited(_)

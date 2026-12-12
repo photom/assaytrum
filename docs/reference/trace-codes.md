@@ -325,11 +325,11 @@ An answer that several steps read sits under each of them (TRC-008).
 | Field | Value |
 |---|---|
 | Kind | `fact` |
-| Position | A child of the term that reached the limit, where the limit stopped it |
-| Parameters | `term`: position, the term; `limit`: keyword, the limit reached, such as `dns_question_count` ([Limits](design/limits.md)) |
+| Position | Where the refused question's lookup would be: for a term's own question, a child of the term; for the TXT question of an `include` or `redirect` target, the place of the inner record's `dns.txt`; for the TXT question of the outermost record, the place of its `dns.txt` |
+| Parameters | `term`: position, the term, or the `include` or `redirect` whose target's TXT question reached the limit, absent for the outermost record's TXT question; `limit`: keyword, the limit reached, such as `dns_question_count` ([Limits](design/limits.md)) |
 | Outcomes | `permerror` |
 | Cites | none |
-| English | "The term reached the limit {limit}." |
+| English | "The DNS question reached the limit {limit}." |
 | Requirement | SAF-002 |
 
 ### `spf.default`

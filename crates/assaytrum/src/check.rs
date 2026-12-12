@@ -1,13 +1,14 @@
 //! The `Check` aggregate: its input, its requests, its options and its
 //! results.
 
+use crate::dns::codes::Lookup;
 use crate::header::section::split_within;
 use crate::header::steps::{self, Given};
 use crate::idna::lookup::lookup_form;
 use crate::limits::as_size;
 use crate::trace::recorder::Recorder;
 use crate::{
-    Answer, Question, QuestionId, QuestionType, SpfIdentity, SuffixAnswer, SuffixQuestion,
+    Answer, Limit, Question, QuestionId, QuestionType, SpfIdentity, SuffixAnswer, SuffixQuestion,
 };
 use evaluations::Evaluations;
 use inputs::{HeaderInput, Inputs};
@@ -578,8 +579,8 @@ impl Check {
             if self.pass_suffix_answered(&domains) {
                 continue;
             }
-            for (record_type, name) in &questions {
-                self.requests.need(*record_type, name);
+            if self.need_all(&questions) {
+                continue;
             }
             for domain in &domains {
                 self.requests.need_suffix(domain);
@@ -596,6 +597,23 @@ impl Check {
                 let evaluations = &mut self.evaluations;
                 let limits = &self.options.limits;
                 evaluations.answer((*record_type, name), &lookup, limits, &mut self.recorder);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Adds `questions` to the table, and passes the first one it refuses,
+    /// past `dns_question_count`, to the evaluations as a lookup that reached
+    /// that limit. Says whether it refused one (SAF-002).
+    fn need_all(&mut self, questions: &[(QuestionType, String)]) -> bool {
+        let count = self.options.limits.dns_question_count;
+        for (record_type, name) in questions {
+            if !self.requests.need(*record_type, name, count) {
+                let refused = Lookup::Limited(Limit::DnsQuestionCount);
+                let evaluations = &mut self.evaluations;
+                let limits = &self.options.limits;
+                evaluations.answer((*record_type, name), &refused, limits, &mut self.recorder);
                 return true;
             }
         }
@@ -1093,7 +1111,7 @@ mod tests {
     /// evaluation asks one yet.
     fn asking(kind: Kind, record_type: QuestionType, name: &str) -> (Check, QuestionId) {
         let mut check = Check::new(options(vec![kind])).unwrap();
-        check.requests.need(record_type, name);
+        check.requests.need(record_type, name, 512);
         let requests = check.take_requests();
         let [Request::Question(question)] = requests.as_slice() else {
             panic!("one question: {requests:?}");
@@ -1122,7 +1140,7 @@ mod tests {
         assert_eq!(error.code(), "check.unknown_question");
         assert!(check.requests.lookup(id).is_none());
         // A question that waits to be taken has an ID the caller can't know yet.
-        check.requests.need(QuestionType::Txt, "a.void.test");
+        check.requests.need(QuestionType::Txt, "a.void.test", 512);
         let error = check.answer(unknown, Answer::NoRecords).unwrap_err();
         assert_eq!(error, CheckError::UnknownQuestion);
         assert_eq!(check.answer(id, Answer::NoRecords), Ok(()));
@@ -1147,15 +1165,10 @@ mod tests {
     #[test]
     fn run_009_names_that_differ_in_case_share_a_question() {
         let mut check = Check::new(options(vec![Kind::Dkim])).unwrap();
-        check
-            .requests
-            .need(QuestionType::Txt, "sel._domainkey.void.test");
-        check
-            .requests
-            .need(QuestionType::Txt, "SEL._domainkey.void.test");
-        check
-            .requests
-            .need(QuestionType::A, "sel._domainkey.void.test");
+        let requests = &mut check.requests;
+        requests.need(QuestionType::Txt, "sel._domainkey.void.test", 512);
+        requests.need(QuestionType::Txt, "SEL._domainkey.void.test", 512);
+        requests.need(QuestionType::A, "sel._domainkey.void.test", 512);
         let requests = check.take_requests();
         let [Request::Question(text), Request::Question(address)] = requests.as_slice() else {
             panic!("two questions: {requests:?}");
@@ -1220,7 +1233,7 @@ mod tests {
             "within._domainkey.void.test",
         ];
         for name in keys {
-            check.requests.need(QuestionType::Txt, name);
+            check.requests.need(QuestionType::Txt, name, 512);
         }
         let requests = check.take_requests();
         let [
