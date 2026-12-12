@@ -50,18 +50,18 @@ impl Evaluations {
     }
 
     /// Starts SPF for each identity from `envelope`, which `Check::envelope`
-    /// checked: the SPF kinds have the parts they need (VAL-102 to VAL-104).
+    /// checked: when the kinds hold SPF, the envelope has the client address
+    /// and the HELO name, and MAIL FROM for SPF MAIL FROM (VAL-102 to VAL-104).
     pub(super) fn envelope(
         &mut self,
         envelope: &Envelope,
         options: &CheckOptions,
         recorder: &mut Recorder,
     ) {
-        let Some(client) = envelope.client_ip else {
+        let (Some(client), Some(name)) = (envelope.client_ip, envelope.helo.as_deref()) else {
             return;
         };
-        let name = envelope.helo.as_deref();
-        if let (Some(spf), Some(name)) = (&mut self.spf_helo, name) {
+        if let Some(spf) = &mut self.spf_helo {
             let domain = helo_domain(name, options);
             let sender = (POSTMASTER, domain);
             let context = (options, &self.receiver);
@@ -69,18 +69,17 @@ impl Evaluations {
             spf.start(helo, recorder);
         }
         if let (Some(spf), Some(path)) = (&mut self.spf_mail_from, envelope.mail_from.as_deref()) {
-            let mut helo_name: &[u8] = b"";
-            if let Some(name) = name {
-                helo_name = name;
-            }
-            let sender = mail_from_sender(path, helo_name, options);
+            let sender = mail_from_sender(path, name, options);
             let context = (options, &self.receiver);
-            let mail_from = identity(SpfIdentity::MailFrom, client, sender, helo_name, context);
+            let mail_from = identity(SpfIdentity::MailFrom, client, sender, name, context);
             spf.start(mail_from, recorder);
         }
     }
 
-    /// The questions that the evaluations wait for, by type and name.
+    /// The questions that the evaluations wait for, by type and name. Each
+    /// evaluation moves on when it takes the answer to a question it lists,
+    /// comparing names without regard to ASCII case (ADS-003), and lists none
+    /// once it has its result: `Check::ask` relies on both to end.
     pub(super) fn questions(&self) -> Vec<(QuestionType, String)> {
         let mut questions = Vec::new();
         for spf in [&self.spf_helo, &self.spf_mail_from].into_iter().flatten() {
@@ -109,7 +108,6 @@ impl Evaluations {
     }
 
     /// The SPF result for `identity`, once there is one.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the results come next"))]
     pub(super) fn spf_result(&self, identity: SpfIdentity) -> Option<&SpfResult> {
         let spf = match identity {
             SpfIdentity::Helo => &self.spf_helo,
@@ -219,7 +217,7 @@ fn size(limit: u32) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Check, CheckOptions, Envelope, Kind, Request};
+    use super::super::{Check, CheckError, CheckOptions, Envelope, Kind, Request, Waiting};
     use crate::{
         Answer, Level, Question, QuestionType, Record, SpfIdentity, SpfOutcome, VerificationTime,
     };
@@ -285,6 +283,8 @@ mod tests {
         Some(result.outcome)
     }
 
+    /// CHK-001, DNS-005, RFC 7208 §4.4: SPF asks its TXT question once the
+    /// envelope arrives.
     #[test]
     fn run_001_spf_asks_once_the_envelope_arrives() {
         let mut check = checking(vec![Kind::SpfMailFrom], "<a@void.test>", "mail.void.test");
@@ -296,6 +296,8 @@ mod tests {
         assert_eq!(question.name, b"void.test");
     }
 
+    /// DNS-007, RFC 7208 §4.6.4: a target named twice is asked once and
+    /// counts twice.
     #[test]
     fn run_010_one_question_for_a_target_named_twice() {
         let mut check = checking(vec![Kind::SpfMailFrom], "<a@void.test>", "mail.void.test");
@@ -320,6 +322,7 @@ mod tests {
         assert!(trace.contains(r#""lookups":2"#), "{trace}");
     }
 
+    /// ADS-022, RFC 7208 §2.3: SPF checks a HELO name that is a domain name.
     #[test]
     fn path_020_spf_checks_a_helo_domain_name() {
         let mut check = checking(vec![Kind::SpfHelo], "<a@void.test>", "mail.void.test");
@@ -329,6 +332,8 @@ mod tests {
         assert_eq!(outcome(&check, SpfIdentity::Helo), fail);
     }
 
+    /// ADS-022, ADS-023, RFC 7208 §2.3 and §4.3, RFC 8616 §4: a single label,
+    /// an address literal and U-labels give `none`.
     #[test]
     fn path_021_to_023_helo_names_that_give_none() {
         for helo in ["localhost", "[192.0.2.1]", "例え.test"] {
@@ -339,6 +344,8 @@ mod tests {
         }
     }
 
+    /// SPF-001, ADS-023, RFC 7208 §2.4: a null MAIL FROM takes `postmaster` at
+    /// the HELO name.
     #[test]
     fn path_040_a_null_mail_from_takes_the_helo_name() {
         let mut check = checking(vec![Kind::SpfMailFrom], "<>", "mail.void.test");
@@ -353,6 +360,8 @@ mod tests {
         assert!(trace.contains(sender), "{trace}");
     }
 
+    /// ADS-023, RFC 7208 §4.3: a null MAIL FROM with a literal HELO name gives
+    /// `none`.
     #[test]
     fn path_044_a_null_mail_from_with_a_literal_helo_name() {
         let mut check = checking(vec![Kind::SpfMailFrom], "<>", "[192.0.2.1]");
@@ -361,6 +370,8 @@ mod tests {
         assert_eq!(outcome(&check, SpfIdentity::MailFrom), none);
     }
 
+    /// DNS-007, CHK-003, RFC 7208 §4.6.4: an answer that came first serves
+    /// both identities.
     #[test]
     fn run_019_both_identities_share_an_answer_that_came_first() {
         let kinds = vec![Kind::SpfHelo, Kind::SpfMailFrom];
@@ -378,5 +389,102 @@ mod tests {
         let fail = Some(SpfOutcome::Fail);
         assert_eq!(outcome(&check, SpfIdentity::Helo), fail);
         assert_eq!(outcome(&check, SpfIdentity::MailFrom), fail);
+    }
+
+    /// The questions of `check` that wait for an answer, taken from it.
+    fn take_questions(check: &mut Check) -> Vec<Question> {
+        let mut questions = Vec::new();
+        for request in check.take_requests() {
+            if let Request::Question(question) = request {
+                questions.push(question);
+            }
+        }
+        questions
+    }
+
+    /// Every trace byte that `check` has for the verifying caller, read with
+    /// `read_trace`.
+    fn read_all(check: &mut Check) -> String {
+        let mut trace = Vec::new();
+        let mut buffer = [0_u8; 64];
+        loop {
+            let read = check.read_trace(&mut buffer).unwrap();
+            trace.extend_from_slice(&buffer[..read.written]);
+            if read.written == 0 {
+                return String::from_utf8(trace).unwrap();
+            }
+        }
+    }
+
+    /// CHK-002: the check gives no result while a question waits.
+    #[test]
+    fn run_003_results_wait_for_an_open_question() {
+        let mut check = checking(vec![Kind::SpfMailFrom], "<a@void.test>", "mail.void.test");
+        let [question] = take_questions(&mut check).try_into().unwrap();
+        let waiting = Waiting {
+            input: None,
+            questions: vec![question.id],
+        };
+        assert_eq!(check.waiting(), waiting);
+        let error = check.take_results().unwrap_err();
+        assert_eq!(error, CheckError::NotFinished(waiting));
+        assert_eq!(error.code(), "check.not_finished");
+    }
+
+    /// CHK-002, DNS-009, GEN-005, RFC 7208 §4.4: a temporary failure gives
+    /// `temperror`, and the trace keeps the description.
+    #[test]
+    fn run_004_a_temporary_failure_gives_temperror_and_its_description() {
+        let time = VerificationTime::from_unix_seconds(0).unwrap();
+        let mut check = Check::new(CheckOptions::new(vec![Kind::SpfMailFrom], time)).unwrap();
+        let envelope = Envelope {
+            client_ip: Some("192.0.2.1".parse().unwrap()),
+            helo: Some(b"mail.void.test".to_vec()),
+            mail_from: Some(b"<a@void.test>".to_vec()),
+            ..Envelope::default()
+        };
+        check.envelope(envelope).unwrap();
+        let [question] = take_questions(&mut check).try_into().unwrap();
+        let failure = Answer::TemporaryFailure(Some(b"timeout".to_vec()));
+        check.answer(question.id, failure).unwrap();
+        assert_eq!(check.waiting().questions, Vec::new());
+        let results = check.take_results().unwrap();
+        let spf = results.spf_mail_from.unwrap();
+        assert_eq!(spf.outcome, SpfOutcome::Temperror);
+        assert!(results.spf_helo.is_none() && results.dkim.is_none());
+        let trace = read_all(&mut check);
+        assert!(
+            trace.contains(r#""description":{"text":"timeout""#),
+            "{trace}"
+        );
+        let done = check.read_trace(&mut [0_u8; 8]).unwrap();
+        assert!(done.complete && done.written == 0);
+    }
+
+    /// STR-002: a trace buffer holds at least one byte (VAL-150).
+    #[test]
+    fn api_150_a_buffer_holds_at_least_one_byte() {
+        let mut check = checking(vec![Kind::SpfHelo], "<a@void.test>", "localhost");
+        assert_eq!(check.waiting().input, None);
+        let error = check.read_trace(&mut []).unwrap_err();
+        assert_eq!(error, CheckError::BufferEmpty);
+        assert_eq!(error.code(), "check.buffer_empty");
+        let mut buffer = [0_u8; 1024];
+        let read = check.read_trace(&mut buffer).unwrap();
+        assert!(read.written > 0);
+        assert_eq!(buffer[0], 0x1E);
+    }
+
+    /// CHK-002: the results come once, and the trace stays readable
+    /// (VAL-161).
+    #[test]
+    fn api_161_results_come_once() {
+        let mut check = checking(vec![Kind::SpfHelo], "<a@void.test>", "localhost");
+        let results = check.take_results().unwrap();
+        assert_eq!(results.spf_helo.unwrap().outcome, SpfOutcome::None);
+        let error = check.take_results().unwrap_err();
+        assert_eq!(error, CheckError::ResultsTaken);
+        assert_eq!(error.code(), "check.results_taken");
+        assert!(read_all(&mut check).contains("spf.helo"));
     }
 }

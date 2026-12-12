@@ -224,11 +224,10 @@ pub use canonicalizer::{
     Canonicalizer, CanonicalizerError, CanonicalizerMode, Finish, Progress, Rebuild,
 };
 pub use check::{
-    Check, CheckError, CheckOptions, CheckOptionsError, DkimSource, DmarcMode, DmarcSource,
-    Envelope, EnvelopeField, ExpectedInput, Kind, Request, SpfSource, Waiting,
+    Check, CheckError, CheckOptions, CheckOptionsError, CheckResults, DkimSource, DmarcMode,
+    DmarcSource, Envelope, EnvelopeField, ExpectedInput, Kind, Request, SpfSource, TraceRead,
+    Waiting,
 };
-#[cfg(doc)]
-pub use check::{CheckResults, TraceRead};
 pub use dkim::{DkimFieldCheck, DkimKeyCheck};
 pub use dkim::{DkimKeyRecord, DkimOutcome, DkimReason, DkimResult, DkimResults};
 pub use dmarc::{
