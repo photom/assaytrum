@@ -186,10 +186,6 @@ pub(crate) struct SuffixOrg {
 impl SuffixOrg {
     /// The organizational domain of `domain`, in lookup form, from the public
     /// suffix answer in `lookup` (DMC-010, DMC-011).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the check asks public suffix questions later")
-    )]
     pub(crate) fn answer(domain: &str, lookup: &SuffixLookup<'_>) -> SuffixOrg {
         let domain = match domain.strip_suffix('.') {
             Some(relative) => relative,

@@ -8,6 +8,7 @@ use crate::address::envelope::{ReversePath, helo, reverse_path};
 use crate::address::header::ListLimits;
 use crate::address::parts::{DomainName, Host};
 use crate::dkim::evaluation::Dkim;
+use crate::dmarc::discovery::rfc7489::SuffixLookup;
 use crate::dmarc::evaluation::Dmarc;
 use crate::dmarc::record::Mode;
 use crate::dns::codes::Lookup;
@@ -225,6 +226,28 @@ impl Evaluations {
         }
     }
 
+    /// The domains whose public suffix answer the evaluations wait for. Each
+    /// moves on when it takes the answer for a domain it lists, as for
+    /// [`Evaluations::questions`] (DMC-010).
+    pub(super) fn suffix_questions(&self) -> Vec<String> {
+        match &self.dmarc {
+            Some(dmarc) => dmarc.suffix_questions(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Passes `lookup`, the public suffix answer for `domain`, to DMARC.
+    pub(super) fn answer_suffix(
+        &mut self,
+        domain: &str,
+        lookup: &SuffixLookup<'_>,
+        recorder: &mut Recorder,
+    ) {
+        if let Some(dmarc) = &mut self.dmarc {
+            dmarc.answer_suffix(domain, lookup, recorder);
+        }
+    }
+
     /// The DMARC result, once there is one.
     pub(super) fn dmarc_result(&self) -> Option<&DmarcResult> {
         self.dmarc.as_ref()?.result()
@@ -336,9 +359,11 @@ mod tests {
         Check, CheckError, CheckOptions, CheckResults, DkimSource, DmarcMode, Envelope, Kind,
         Request, SpfSource, Waiting,
     };
+    use crate::dmarc::discovery::rfc7489::SuffixLookup;
     use crate::{
         Answer, DmarcOutcome, DmarcReason, Domain, Level, Parties, Position, Question,
-        QuestionType, Record, SpfIdentity, SpfOutcome, SpfReason, SpfResult, VerificationTime,
+        QuestionType, Record, SpfIdentity, SpfOutcome, SpfReason, SpfResult, SuffixAnswer,
+        SuffixQuestion, VerificationTime,
     };
 
     /// A check of `kinds` at the full trace level that has taken an envelope
@@ -902,22 +927,202 @@ mod tests {
         assert_eq!(dmarc.reason, DmarcReason::AlignedPass { identifier });
     }
 
-    /// CHK-002, DMC-010, RFC 7489 §6.6.3: a check whose DMARC evaluation
-    /// needs a public suffix answer isn't finished once its DNS questions have
-    /// their answers.
-    #[test]
-    fn run_021_dmarc_without_its_result_keeps_the_check_from_finishing() {
+    /// Options for a DMARC check in RFC 7489 mode with no SPF or DKIM source,
+    /// at the full trace level.
+    fn rfc_7489_options() -> CheckOptions {
         let time = VerificationTime::from_unix_seconds(0).unwrap();
         let mut options = CheckOptions::new(vec![Kind::Dmarc], time);
         options.dmarc_mode = DmarcMode::Rfc7489;
         options.dmarc_spf = SpfSource::Absent;
         options.dmarc_dkim = DkimSource::Absent;
-        let mut check = ended(options, "From: a@mail.void.test\r\n\r\n");
-        answer_all(&mut check, &[("_dmarc.void.test", "v=DMARC1; p=reject")]);
+        options.trace_level = Level::Full;
+        options
+    }
+
+    /// The new requests of `check`: its DNS questions and its public suffix
+    /// questions.
+    fn take_both(check: &mut Check) -> (Vec<Question>, Vec<SuffixQuestion>) {
+        let mut questions = Vec::new();
+        let mut suffixes = Vec::new();
+        for request in check.take_requests() {
+            match request {
+                Request::Question(question) => questions.push(question),
+                Request::Suffix(suffix) => suffixes.push(suffix),
+            }
+        }
+        (questions, suffixes)
+    }
+
+    /// Answers the DNS questions of `check` from `records` until it asks no
+    /// more, and gives the public suffix questions it asked meanwhile.
+    fn answer_dns(check: &mut Check, records: &[(&str, &str)]) -> Vec<SuffixQuestion> {
+        let mut suffixes = Vec::new();
+        loop {
+            let (questions, asked) = take_both(check);
+            suffixes.extend(asked);
+            if questions.is_empty() {
+                return suffixes;
+            }
+            for question in questions {
+                let answer = answer_for(&question, records);
+                check.answer(question.id, answer).unwrap();
+            }
+        }
+    }
+
+    /// The public suffix answer of `labels` labels, with no list name.
+    fn suffix(labels: u8) -> SuffixAnswer {
+        SuffixAnswer::Suffix { labels, list: None }
+    }
+
+    /// CHK-002, DMC-010, RFC 7489 §6.6.3: a check whose DMARC evaluation
+    /// needs a public suffix answer isn't finished once its DNS questions have
+    /// their answers.
+    #[test]
+    fn run_021_dmarc_without_its_result_keeps_the_check_from_finishing() {
+        let mut check = ended(rfc_7489_options(), "From: a@mail.void.test\r\n\r\n");
+        let suffixes = answer_dns(&mut check, &[("_dmarc.void.test", "v=DMARC1; p=reject")]);
+        assert_eq!(suffixes.len(), 1);
+        assert_eq!(suffixes[0].domain, b"mail.void.test");
         let result = check.take_results();
         assert!(
             matches!(result, Err(CheckError::NotFinished(_))),
             "{result:?}"
         );
+        assert_eq!(check.waiting().questions, vec![suffixes[0].id]);
+    }
+
+    /// CHK-001, DMC-010, DMC-012, DNS-005, RFC 7489 §3.1.2, §3.2 and
+    /// §6.6.3: in RFC 7489 mode the check asks the public suffix of the author
+    /// domain at the end of the header section, and that of the
+    /// SPF-authenticated domain once relaxed alignment needs it (ADR 0077).
+    #[test]
+    fn run_014_public_suffix_questions_when_dmarc_needs_them() {
+        let mut options = rfc_7489_options();
+        options.kinds = vec![Kind::SpfMailFrom, Kind::Dmarc];
+        options.dmarc_spf = SpfSource::SameCheck;
+        let mut check = Check::new(options).unwrap();
+        let envelope = Envelope {
+            client_ip: Some("192.0.2.1".parse().unwrap()),
+            helo: Some(b"mail.void.test".to_vec()),
+            mail_from: Some(b"<b@mail.void.test>".to_vec()),
+            rcpt_to: Vec::new(),
+        };
+        check.envelope(envelope).unwrap();
+        let records = [
+            ("mail.void.test", "v=spf1 ip4:192.0.2.1 -all"),
+            ("_dmarc.void.test", "v=DMARC1; p=reject"),
+        ];
+        let (questions, suffixes) = take_both(&mut check);
+        assert!(suffixes.is_empty());
+        for question in questions {
+            check
+                .answer(question.id, answer_for(&question, &records))
+                .unwrap();
+        }
+        check
+            .whole_message(b"From: a@void.test\r\n\r\nHi.\r\n")
+            .unwrap();
+        let author = answer_dns(&mut check, &records);
+        assert_eq!(author.len(), 1);
+        assert_eq!(author[0].domain, b"void.test");
+        check.answer_suffix(author[0].id, suffix(1)).unwrap();
+        let spf = answer_dns(&mut check, &records);
+        assert_eq!(spf.len(), 1);
+        assert_eq!(spf[0].domain, b"mail.void.test");
+        check.answer_suffix(spf[0].id, suffix(1)).unwrap();
+        let dmarc = check.take_results().unwrap().dmarc.unwrap();
+        assert_eq!(dmarc.outcome, DmarcOutcome::Pass);
+    }
+
+    /// CHK-004: a public suffix answer with the ID of a DNS question is an
+    /// error, as is a DNS answer with the ID of a public suffix question, and
+    /// both questions stay open (VAL-130, VAL-120).
+    #[test]
+    fn api_130_a_suffix_answer_needs_a_suffix_question() {
+        let mut check = ended(rfc_7489_options(), "From: a@void.test\r\n\r\n");
+        let (questions, suffixes) = take_both(&mut check);
+        assert_eq!(questions[0].name, b"_dmarc.void.test");
+        let id = questions[0].id;
+        let error = check.answer_suffix(id, suffix(1));
+        assert_eq!(error, Err(CheckError::UnknownQuestion));
+        let error = check.answer(suffixes[0].id, Answer::NameNotFound);
+        assert_eq!(error, Err(CheckError::UnknownQuestion));
+        assert_eq!(check.waiting().questions, vec![id, suffixes[0].id]);
+    }
+
+    /// CHK-004: a second answer to a public suffix question is an error, and
+    /// the check keeps the first (VAL-131).
+    #[test]
+    fn api_131_a_second_suffix_answer_keeps_the_first() {
+        let mut check = ended(rfc_7489_options(), "From: a@void.test\r\n\r\n");
+        let (_, suffixes) = take_both(&mut check);
+        let id = suffixes[0].id;
+        assert_eq!(check.answer_suffix(id, suffix(1)), Ok(()));
+        let again = check.answer_suffix(id, suffix(2));
+        assert_eq!(again, Err(CheckError::AlreadyAnswered));
+        let kept = check.requests.suffix_answered("void.test");
+        let first = SuffixAnswer::Suffix {
+            labels: 1,
+            list: None,
+        };
+        assert!(matches!(kept, Some(SuffixLookup::Answer(answer)) if *answer == first));
+    }
+
+    /// DMC-011, CHK-004, RFC 7489 §3.2: a public suffix of 0 labels, or of
+    /// more labels than the domain has, is an error, and the question stays
+    /// open (VAL-132).
+    #[test]
+    fn dmr_067_a_suffix_outside_the_labels_of_the_domain() {
+        let mut check = ended(rfc_7489_options(), "From: a@a.void.test\r\n\r\n");
+        let (_, suffixes) = take_both(&mut check);
+        let id = suffixes[0].id;
+        for labels in [0, 4] {
+            let error = check.answer_suffix(id, suffix(labels));
+            assert_eq!(error, Err(CheckError::SuffixOutOfRange));
+        }
+        assert!(check.waiting().questions.contains(&id));
+        assert_eq!(check.answer_suffix(id, suffix(3)), Ok(()));
+    }
+
+    /// DMC-010, RFC 7493 §2.1: a list name holds 1 to 256 octets, and the
+    /// question stays open after a list name outside that range (VAL-133).
+    #[test]
+    fn api_133_a_list_name_holds_1_to_256_octets() {
+        let mut check = ended(rfc_7489_options(), "From: a@void.test\r\n\r\n");
+        let (_, suffixes) = take_both(&mut check);
+        let id = suffixes[0].id;
+        for list in [String::new(), "x".repeat(257)] {
+            let named = SuffixAnswer::Suffix {
+                labels: 1,
+                list: Some(list),
+            };
+            let error = check.answer_suffix(id, named);
+            assert_eq!(error, Err(CheckError::ListNameInvalid));
+        }
+        assert!(check.waiting().questions.contains(&id));
+        let named = SuffixAnswer::Suffix {
+            labels: 1,
+            list: Some("x".repeat(256)),
+        };
+        assert_eq!(check.answer_suffix(id, named), Ok(()));
+    }
+
+    /// SAF-004, DMC-010, RFC 7489 §3.2: an unavailable suffix whose
+    /// description goes over `answer_size` isn't an error. The check takes it as unavailable
+    /// without the description, and the trace names the limit (VAL-134).
+    #[test]
+    fn api_134_a_description_over_answer_size() {
+        let mut options = rfc_7489_options();
+        options.limits.answer_size = 512;
+        let mut check = ended(options, "From: a@a.void.test\r\n\r\n");
+        let suffixes = answer_dns(&mut check, &[]);
+        let unavailable = SuffixAnswer::Unavailable(Some(vec![b'x'; 600]));
+        assert_eq!(check.answer_suffix(suffixes[0].id, unavailable), Ok(()));
+        let dmarc = check.take_results().unwrap().dmarc.unwrap();
+        assert_eq!(dmarc.outcome, DmarcOutcome::Temperror);
+        let trace = read_all(&mut check);
+        let step = r#""outcome":"unavailable","params":{"domain":{"text":"a.void.test","from":["sender"]},"limit":"answer_size"}"#;
+        assert!(trace.contains(step), "{trace}");
     }
 }

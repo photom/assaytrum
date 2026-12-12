@@ -1,48 +1,67 @@
-//! The question table of a check: the DNS questions that the evaluations
-//! need, numbered in the order they appear, each with its answer in a
-//! write-once slot (DNS-007, INV-001 to INV-003).
+//! The question table of a check: the DNS and public suffix questions that
+//! the evaluations need, numbered in the order they appear, each with its
+//! answer in a write-once slot (DNS-007, INV-001 to INV-003).
 
 use super::{CheckError, Request};
+use crate::dmarc::discovery::rfc7489::SuffixLookup;
 use crate::dns::codes::Lookup;
 use crate::write_once::WriteOnce;
-use crate::{Answer, Limit, Question, QuestionId, QuestionType, Record};
+use crate::{
+    Answer, Limit, Question, QuestionId, QuestionType, Record, SuffixAnswer, SuffixQuestion,
+};
 use std::collections::HashMap;
 
 /// The most octets of one TXT character-string (RFC 1035 §3.3).
 const TXT_STRING_SIZE: usize = 255;
 
+/// The most octets of a list name (VAL-133).
+const LIST_NAME_SIZE: usize = 256;
+
 /// The requests of a check, in the order they appeared. A request's ID is
 /// its place in that order, from 0 (INV-002). DNS questions and public
-/// suffix questions share one ID space, so the public suffix questions of
-/// RFC 7489 mode join this list when they come (DMC-010).
+/// suffix questions share one ID space (DMC-010).
 #[derive(Debug)]
 pub(super) struct Requests {
     questions: Vec<Entry>,
-    /// The place of each question by its type and its name in ASCII lowercase,
-    /// since names compare without regard to ASCII case (INV-001, ADS-003).
-    places: HashMap<(QuestionType, String), usize>,
+    /// The place of each question by what it asks.
+    places: HashMap<Key, usize>,
     /// How many requests [`Requests::take`] has handed out. The ones before
     /// this place are Taken or Answered, and the rest are Waiting
     /// ([Lifecycle](https://github.com/photom/assaytrum/blob/main/docs/reference/design/lifecycle.md#requests)).
     taken: usize,
 }
 
-/// One DNS question and what the check took for it.
-#[derive(Debug)]
-struct Entry {
-    record_type: QuestionType,
-    /// The name in lookup form, as the first evaluation that needed it wrote it.
-    name: String,
-    answer: WriteOnce<Stored>,
+/// What a question asks, with its name in ASCII lowercase, since names
+/// compare without regard to ASCII case (INV-001, ADS-003).
+#[derive(Debug, PartialEq, Eq, Hash)]
+enum Key {
+    Dns(QuestionType, String),
+    Suffix(String),
 }
 
-/// What the check took for one question (VAL-125).
+/// One question and what the check took for it. Each name is in lookup form,
+/// as the first evaluation that needed it wrote it.
 #[derive(Debug)]
-enum Stored {
+enum Entry {
+    Dns {
+        record_type: QuestionType,
+        name: String,
+        answer: WriteOnce<Stored<Answer>>,
+    },
+    /// A public suffix question (DMC-010).
+    Suffix {
+        domain: String,
+        answer: WriteOnce<Stored<SuffixAnswer>>,
+    },
+}
+
+/// What the check took for one question (VAL-125, VAL-134).
+#[derive(Debug)]
+enum Stored<T> {
     /// The answer as the verifying caller gave it.
-    Answer(Answer),
+    Answer(T),
     /// The answer went over this limit, which the check takes as a temporary
-    /// failure (GEN-005, SAF-004).
+    /// failure, or as no suffix available (GEN-005, SAF-004).
     Limited(Limit),
 }
 
@@ -60,14 +79,28 @@ impl Requests {
     /// unless the table holds it under a name that differs only in ASCII case
     /// (INV-001, DNS-007).
     pub(super) fn need(&mut self, record_type: QuestionType, name: &str) {
-        let key = (record_type, name.to_ascii_lowercase());
+        let key = Key::Dns(record_type, name.to_ascii_lowercase());
         if self.places.contains_key(&key) {
             return;
         }
         self.places.insert(key, self.questions.len());
-        self.questions.push(Entry {
+        self.questions.push(Entry::Dns {
             record_type,
             name: name.to_owned(),
+            answer: WriteOnce::empty(),
+        });
+    }
+
+    /// Adds the public suffix question for `domain`, in lookup form, as
+    /// [`Requests::need`] adds a DNS question.
+    pub(super) fn need_suffix(&mut self, domain: &str) {
+        let key = Key::Suffix(domain.to_ascii_lowercase());
+        if self.places.contains_key(&key) {
+            return;
+        }
+        self.places.insert(key, self.questions.len());
+        self.questions.push(Entry::Suffix {
+            domain: domain.to_owned(),
             answer: WriteOnce::empty(),
         });
     }
@@ -77,11 +110,20 @@ impl Requests {
     pub(super) fn take(&mut self) -> Vec<Request> {
         let mut requests = Vec::new();
         for (place, entry) in self.questions.iter().enumerate().skip(self.taken) {
-            requests.push(Request::Question(Question {
-                id: QuestionId::of(crate::trace::wide(place)),
-                record_type: entry.record_type,
-                name: entry.name.as_bytes().to_vec(),
-            }));
+            let id = QuestionId::of(crate::trace::wide(place));
+            requests.push(match entry {
+                Entry::Dns {
+                    record_type, name, ..
+                } => Request::Question(Question {
+                    id,
+                    record_type: *record_type,
+                    name: name.as_bytes().to_vec(),
+                }),
+                Entry::Suffix { domain, .. } => Request::Suffix(SuffixQuestion {
+                    id,
+                    domain: domain.as_bytes().to_vec(),
+                }),
+            });
         }
         self.taken = self.questions.len();
         requests
@@ -97,14 +139,45 @@ impl Requests {
         answer: Answer,
         answer_size: u32,
     ) -> Result<(), CheckError> {
-        let Some(entry) = self.handed_out(id) else {
+        let Some(Entry::Dns {
+            record_type,
+            answer: slot,
+            ..
+        }) = self.handed_out(id)
+        else {
             return Err(CheckError::UnknownQuestion);
         };
-        if entry.answer.get().is_some() {
+        if slot.get().is_some() {
             return Err(CheckError::AlreadyAnswered);
         }
-        let stored = checked(entry.record_type, answer, answer_size)?;
-        match entry.answer.set(stored) {
+        let stored = checked(*record_type, answer, answer_size)?;
+        match slot.set(stored) {
+            Ok(()) => Ok(()),
+            Err(_) => Err(CheckError::AlreadyAnswered),
+        }
+    }
+
+    /// Checks `answer` for the public suffix question `id` by the rules
+    /// VAL-130 to VAL-134, and keeps it, as [`Requests::answer`] does. An
+    /// error changes nothing.
+    pub(super) fn answer_suffix(
+        &mut self,
+        id: QuestionId,
+        answer: SuffixAnswer,
+        answer_size: u32,
+    ) -> Result<(), CheckError> {
+        let Some(Entry::Suffix {
+            domain,
+            answer: slot,
+        }) = self.handed_out(id)
+        else {
+            return Err(CheckError::UnknownQuestion);
+        };
+        if slot.get().is_some() {
+            return Err(CheckError::AlreadyAnswered);
+        }
+        let stored = suffix_checked(domain, answer, answer_size)?;
+        match slot.set(stored) {
             Ok(()) => Ok(()),
             Err(_) => Err(CheckError::AlreadyAnswered),
         }
@@ -115,7 +188,11 @@ impl Requests {
     pub(super) fn open(&self) -> Vec<QuestionId> {
         let mut open = Vec::new();
         for (place, entry) in self.questions.iter().enumerate() {
-            if entry.answer.get().is_none() {
+            let answered = match entry {
+                Entry::Dns { answer, .. } => answer.get().is_some(),
+                Entry::Suffix { answer, .. } => answer.get().is_some(),
+            };
+            if !answered {
                 open.push(QuestionId::of(crate::trace::wide(place)));
             }
         }
@@ -125,31 +202,55 @@ impl Requests {
     /// The type and the name of the question `id`.
     pub(super) fn asked(&self, id: QuestionId) -> Option<(QuestionType, &str)> {
         let place = usize::try_from(id.number()).ok()?;
-        let entry = self.questions.get(place)?;
-        Some((entry.record_type, entry.name.as_str()))
+        match self.questions.get(place)? {
+            Entry::Dns {
+                record_type, name, ..
+            } => Some((*record_type, name.as_str())),
+            Entry::Suffix { .. } => None,
+        }
+    }
+
+    /// The domain of the public suffix question `id`.
+    pub(super) fn suffix_asked(&self, id: QuestionId) -> Option<&str> {
+        let place = usize::try_from(id.number()).ok()?;
+        match self.questions.get(place)? {
+            Entry::Suffix { domain, .. } => Some(domain.as_str()),
+            Entry::Dns { .. } => None,
+        }
     }
 
     /// What the check took for the question of `record_type` at `name`, once
     /// it has an answer. Names compare without regard to ASCII case (ADS-003).
     pub(super) fn answered(&self, record_type: QuestionType, name: &str) -> Option<Lookup<'_>> {
-        let key = (record_type, name.to_ascii_lowercase());
+        let key = Key::Dns(record_type, name.to_ascii_lowercase());
         let place = *self.places.get(&key)?;
-        let entry = self.questions.get(place)?;
-        match entry.answer.get()? {
+        let Entry::Dns { answer, .. } = self.questions.get(place)? else {
+            return None;
+        };
+        match answer.get()? {
             Stored::Answer(answer) => Some(Lookup::Answer(answer)),
             Stored::Limited(limit) => Some(Lookup::Limited(*limit)),
+        }
+    }
+
+    /// What the check took for the public suffix question for `domain`, once
+    /// it has an answer, as [`Requests::answered`] gives a DNS answer.
+    pub(super) fn suffix_answered(&self, domain: &str) -> Option<SuffixLookup<'_>> {
+        let place = *self.places.get(&Key::Suffix(domain.to_ascii_lowercase()))?;
+        let Entry::Suffix { answer, .. } = self.questions.get(place)? else {
+            return None;
+        };
+        match answer.get()? {
+            Stored::Answer(answer) => Some(SuffixLookup::Answer(answer)),
+            Stored::Limited(limit) => Some(SuffixLookup::Limited(*limit)),
         }
     }
 
     /// What the check took for the question `id`, once it has an answer.
     #[cfg(test)]
     pub(super) fn lookup(&self, id: QuestionId) -> Option<Lookup<'_>> {
-        let place = usize::try_from(id.number()).ok()?;
-        let entry = self.questions.get(place)?;
-        match entry.answer.get()? {
-            Stored::Answer(answer) => Some(Lookup::Answer(answer)),
-            Stored::Limited(limit) => Some(Lookup::Limited(*limit)),
-        }
+        let (record_type, name) = self.asked(id)?;
+        self.answered(record_type, name)
     }
 
     /// The question `id`, when [`Requests::take`] has handed it out (VAL-120).
@@ -169,7 +270,7 @@ fn checked(
     record_type: QuestionType,
     answer: Answer,
     answer_size: u32,
-) -> Result<Stored, CheckError> {
+) -> Result<Stored<Answer>, CheckError> {
     let (data, description) = match &answer {
         Answer::Records(records) => (data_size(record_type, records)?, 0),
         Answer::TemporaryFailure(Some(description)) => (0, description.len()),
@@ -178,6 +279,35 @@ fn checked(
     let size = data.saturating_add(description);
     match usize::try_from(answer_size) {
         Ok(limit) if size > limit => Ok(Stored::Limited(Limit::AnswerSize)),
+        _ => Ok(Stored::Answer(answer)),
+    }
+}
+
+/// `answer` checked for the public suffix question for `domain`: a suffix of
+/// 1 to the number of labels of `domain` (VAL-132), a list name of 1 to 256
+/// octets (VAL-133), and a description within `answer_size` (VAL-134).
+fn suffix_checked(
+    domain: &str,
+    answer: SuffixAnswer,
+    answer_size: u32,
+) -> Result<Stored<SuffixAnswer>, CheckError> {
+    let description = match &answer {
+        SuffixAnswer::Suffix { labels, list } => {
+            if *labels == 0 || usize::from(*labels) > domain.split('.').count() {
+                return Err(CheckError::SuffixOutOfRange);
+            }
+            if let Some(list) = list
+                && (list.is_empty() || list.len() > LIST_NAME_SIZE)
+            {
+                return Err(CheckError::ListNameInvalid);
+            }
+            0
+        }
+        SuffixAnswer::Unavailable(Some(description)) => description.len(),
+        SuffixAnswer::Unavailable(None) => 0,
+    };
+    match usize::try_from(answer_size) {
+        Ok(limit) if description > limit => Ok(Stored::Limited(Limit::AnswerSize)),
         _ => Ok(Stored::Answer(answer)),
     }
 }
