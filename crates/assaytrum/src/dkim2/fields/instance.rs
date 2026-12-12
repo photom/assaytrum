@@ -3,7 +3,7 @@
 
 use core::ops::Range;
 
-use super::{Decimal, number, uppercase_name};
+use super::{Decimal, number, permerror, uppercase_name};
 use crate::Limits;
 use crate::json::Json;
 use crate::tags::groups::{GroupsError, HashValues, hashes};
@@ -153,16 +153,14 @@ impl Invalid {
     /// The string of draft-09 §14.2 for the field `field`, or `None` when the field has no
     /// `m=` digits to name it by (ADR 0080).
     pub(crate) fn draft_text(&self, field: &[u8]) -> Option<String> {
-        let digits = field.get(self.number.clone()?)?;
-        // The range holds digits alone, which are ASCII.
-        let digits = core::str::from_utf8(digits).ok()?;
+        let missing;
         let problem = match &self.fault {
             Fault::Missing(tag) => {
-                let text = format!("PERMERROR: Message-Instance m={digits} tag={tag} missing");
-                return Some(text);
+                missing = format!("tag={tag} missing");
+                missing.as_str()
             }
-            // A list that doesn't parse and an m= that isn't digits leave no digits, so the
-            // `?` above returns first for them (ADR 0080).
+            // A fault that leaves no m= digits, such as a list that doesn't parse, gets no
+            // string from `permerror` (ADR 0080).
             Fault::List(_) | Fault::UppercaseName(_) | Fault::Number(_) => "syntax error",
             Fault::Hashes { error, .. } => match error {
                 GroupsError::Repeat(_) => "has a duplicate hash algorithm",
@@ -179,7 +177,7 @@ impl Invalid {
                 RecipeError::Size(_) | RecipeError::Depth(_) => "JSON is unacceptably complex",
             },
         };
-        Some(format!("PERMERROR: Message-Instance m={digits} {problem}"))
+        permerror(field, "Message-Instance m", self.number.clone(), problem)
     }
 }
 

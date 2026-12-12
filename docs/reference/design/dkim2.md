@@ -7,6 +7,7 @@ The steps of DKIM2 verification and signing (draft-09, behind `unstable-dkim2`):
 - [Verification](#verification)
 - [Steps](#steps)
 - [Message-Instance fields](#message-instance-fields)
+- [DKIM2-Signature fields](#dkim2-signature-fields)
 - [Recipe rebuilds](#recipe-rebuilds)
 - [Output states](#output-states)
 - [Signing](#signing)
@@ -68,6 +69,22 @@ The checks of one Message-Instance field run in this order, and the first that f
 | Required tags | `h=` is missing | `tag=h missing` | draft-09 §9 |
 
 The checks across fields, such as a missing or repeated `m=`, and the checks of the recipe steps are in [Steps](#steps).
+
+## DKIM2-Signature fields
+
+The checks of one DKIM2-Signature field run in this order, and the first that fails gives its string. The string names the field by its `i=` digits whenever the tag list parses and `i=` holds digits, even when another tag fails. Otherwise the result carries no string ([ADR 0080](../../adr/0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md)). Tags that the draft doesn't define are ignored (draft-09 §8).
+
+| Check | Fault | String after `PERMERROR: DKIM2-Signature i=<x>` | Requirements |
+|---|---|---|---|
+| Tag list | The list breaks draft-09 §8, or a value holds an octet outside ASCII | None, because no `i=` digits can be read | HDR-006 |
+| Tag names | A name holds an uppercase letter | `syntax error` | HDR-006, [ADR 0079](../../adr/0079-a-tag-name-with-an-uppercase-letter-makes-a-dkim2-header-field-a-syntax-error.md) |
+| Values, in the order of the field | `i=` isn't `1*DIGIT` | None, because `i=` holds no digits | HDR-013, draft-09 §10.1 |
+| Values, in the order of the field | `m=` or `t=` isn't `1*DIGIT` | `syntax error` | HDR-013, draft-09 §10.2, §10.4 |
+| Values, in the order of the field | `d=` isn't an RFC 5321 Domain, which may have one label | `syntax error` | ADS-008, draft-09 §2.13, §10.8 |
+| Values, in the order of the field | `s=` breaks sig-any, or a signature breaks the base64 rules | `syntax error` | HDR-007, ADR 0066 |
+| Values, in the order of the field | `s=` names a selector twice | `has a duplicate selector` | HDR-007, draft-09 §10.9 |
+| Required tags | `i=` is missing, which is checked first | None, because there is no `i=` | draft-09 §10 |
+| Required tags | `m=`, `t=`, `d=` or `s=` is missing, checked in that order | `tag=m missing`, `tag=t missing`, `tag=d missing` or `tag=s missing` | draft-09 §10 |
 
 ## Recipe rebuilds
 
