@@ -12,7 +12,7 @@ use crate::{DkimResult, FieldForm, Level, Limits, LimitsError, SpfResult, Verifi
 /// the kinds and the time and sets every other field to its default, and then
 /// sets the other public fields. `CheckOptions` checks nothing while the
 /// verifying caller builds it: [`Check::new`] checks every rule at once,
-/// VAL-209 to VAL-215, the rules of [`Limits`] included. Signing has options
+/// VAL-209 to VAL-216, the rules of [`Limits`] included. Signing has options
 /// of its own, [`SigningOptions`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -46,6 +46,14 @@ pub struct CheckOptions {
     /// The source of DMARC's DKIM identifiers. Default
     /// [`DkimSource::SameCheck`] (DMC-005).
     pub dmarc_dkim: DkimSource,
+    /// The domains that the verifying caller signs as next, as UTF-8
+    /// text. A highest DKIM2-Signature whose `nd=` names one of them, in
+    /// lookup form and without regard to ASCII case, leaves the message
+    /// awaiting the caller's signature, which isn't a failure of the chain
+    /// of custody (draft-09 §12.3, ADR 0086). Default empty. Available with
+    /// the `unstable-dkim2` feature.
+    #[cfg(all(doc, feature = "unstable-dkim2"))]
+    pub dkim2_next_domains: Vec<String>,
 }
 
 impl CheckOptions {
@@ -74,6 +82,8 @@ impl CheckOptions {
             dmarc_mode: DmarcMode::Rfc9989,
             dmarc_spf: SpfSource::SameCheck,
             dmarc_dkim: DkimSource::SameCheck,
+            #[cfg(all(doc, feature = "unstable-dkim2"))]
+            dkim2_next_domains: Vec::new(),
         }
     }
 }
@@ -159,6 +169,7 @@ pub enum DmarcSource {
 /// | `check_options.earlier_result_invalid` | [`EarlierResultInvalid`](Self::EarlierResultInvalid) | [`Check::new`] | VAL-213 | DMC-005 |
 /// | `check_options.message_id_invalid` | [`MessageIdInvalid`](Self::MessageIdInvalid) | [`Check::new`] | VAL-214 | TRC-014 |
 /// | `check_options.receiving_host_invalid` | [`ReceivingHostInvalid`](Self::ReceivingHostInvalid) | [`Check::new`] | VAL-215 | REC-014 |
+/// | `check_options.dkim2_next_domain_invalid` | `Dkim2NextDomainInvalid`, with `unstable-dkim2` | [`Check::new`] | VAL-216 | ADS-002 |
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CheckOptionsError {
@@ -181,6 +192,15 @@ pub enum CheckOptionsError {
     /// `check_options.receiving_host_invalid`: a receiving host with no lookup
     /// form.
     ReceivingHostInvalid,
+    /// `check_options.dkim2_next_domain_invalid`: a domain of
+    /// `dkim2_next_domains` with no lookup form. Available with the
+    /// `unstable-dkim2` feature.
+    #[cfg(all(doc, feature = "unstable-dkim2"))]
+    Dkim2NextDomainInvalid {
+        /// The place in `dkim2_next_domains`, from 0, of the first such
+        /// domain.
+        index: usize,
+    },
 }
 
 impl CheckOptionsError {
@@ -193,6 +213,10 @@ impl CheckOptionsError {
             CheckOptionsError::EarlierResultInvalid => "check_options.earlier_result_invalid",
             CheckOptionsError::MessageIdInvalid => "check_options.message_id_invalid",
             CheckOptionsError::ReceivingHostInvalid => "check_options.receiving_host_invalid",
+            #[cfg(all(doc, feature = "unstable-dkim2"))]
+            CheckOptionsError::Dkim2NextDomainInvalid { .. } => {
+                "check_options.dkim2_next_domain_invalid"
+            }
         }
     }
 }
@@ -218,6 +242,10 @@ impl core::fmt::Display for CheckOptionsError {
             }
             CheckOptionsError::ReceivingHostInvalid => {
                 write!(f, "{code}: a receiving host with no lookup form")
+            }
+            #[cfg(all(doc, feature = "unstable-dkim2"))]
+            CheckOptionsError::Dkim2NextDomainInvalid { index } => {
+                write!(f, "{code}: dkim2_next_domains[{index}] has no lookup form")
             }
         }
     }

@@ -88,6 +88,15 @@ pub enum Dkim2Reason {
         /// The trace step that decided the state.
         step: Position,
     },
+    /// The chain of custody found that the highest DKIM2-Signature has
+    /// `nd=` naming a domain of `CheckOptions::dkim2_next_domains`, and
+    /// every other check passed: the message isn't yet Fully Verified and
+    /// awaits the verifying caller's signature, for `Fail` with no draft
+    /// text (draft-09 §12.3, §14.1, §14.4, ADR 0086).
+    AwaitingSignature {
+        /// The trace step that found the `nd=`.
+        step: Position,
+    },
     /// A public key couldn't be fetched, or its key record can't be used,
     /// for `Temperror` or `Permerror` (draft-09 §14.5, REC-053).
     Keys {

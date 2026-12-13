@@ -156,6 +156,7 @@ impl Check {
     /// | VAL-213 | `dmarc_spf` | When the kinds hold DMARC, an `Earlier` result is for the MAIL FROM identity | [`check_options.earlier_result_invalid`](CheckOptionsError::EarlierResultInvalid) | DMC-005 | API-213 |
     /// | VAL-214 | `message_id` | 1 to 256 octets, when given | [`check_options.message_id_invalid`](CheckOptionsError::MessageIdInvalid) | TRC-014, RFC 7493 §2.1 | API-214 |
     /// | VAL-215 | `receiving_host` | A domain name with a lookup form | [`check_options.receiving_host_invalid`](CheckOptionsError::ReceivingHostInvalid) | REC-014, ADS-002 | API-215 |
+    /// | VAL-216 | `dkim2_next_domains`, with `unstable-dkim2` | Each a domain name with a lookup form | `check_options.dkim2_next_domain_invalid`, with the place of the first that breaks it | ADS-002, ADR 0086 | API-218 |
     ///
     /// Requirements: GEN-001, PAR-004.
     pub fn new(options: CheckOptions) -> Result<Check, CheckOptionsError> {
