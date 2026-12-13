@@ -113,6 +113,12 @@ impl SecretKey {
     }
 }
 
+impl core::fmt::Debug for PublicKey {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.debug_struct("PublicKey").finish_non_exhaustive()
+    }
+}
+
 impl core::fmt::Debug for SecretKey {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         formatter.debug_struct("SecretKey").finish_non_exhaustive()

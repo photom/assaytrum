@@ -125,8 +125,11 @@ The key question of a selector gives TXT records, each with its strings joined (
 | The records | More than one record left | `has multiple records` | REC-053, dns-03 §3 |
 | The record's tags, in the order of the record | A tag list that breaks draft-09 §8, a `v=` that isn't the first tag, a `k=` that isn't a hyphenated-word, a `p=` that isn't a base64string, or no `p=` | `has a syntax error` | REC-053, dns-03 §2.4, §4.1 to §4.3 |
 | The key | An empty `p=` | `has been revoked` | REC-053, dns-03 §4.3 |
+| The key, for the signature's algorithm | A `k=` that doesn't fit the algorithm: `rsa` for `rsa-sha256`, `ed25519` for `ed25519-sha256`, `mldsa44` for `mldsa44` | `algorithm mismatch` | REC-053, draft-09 §14.5 |
+| The key, for the signature's algorithm | Key data of the wrong form or size, or with values that no key of its type has: RSA key data that is neither an RSAPublicKey nor a SubjectPublicKeyInfo of `rsaEncryption` holding one, or whose modulus or exponent no RSA key has, such as an exponent of 1; an Ed25519 key that isn't 32 octets or isn't a point of the curve; or an ML-DSA-44 key that isn't 1,312 octets | `is malformed` | REC-053, DK2-011, dns-03 §4.2, §4.3, ADR 0026, RFC 8017 §3.1, RFC 8032 §5.1.3 |
+| The key, for the signature's algorithm | An RSA key that passed the row above, whose public exponent isn't 65537 | `algorithm mismatch` | REC-053, draft-09 §3.2, ADR 0043 |
 
-`k=` defaults to `rsa`, and a type that the reader doesn't know fits no signature algorithm. DKIM2 ignores `h=`, `n=`, `s=` and `t=` whatever they hold (dns-03 §4).
+`k=` defaults to `rsa`, and a type that the reader doesn't know fits no signature algorithm. The size of an RSA key is the signature's to check (draft-09 §3.2, §14.6). DKIM2 ignores `h=`, `n=`, `s=` and `t=` whatever they hold (dns-03 §4).
 
 ## Recipe rebuilds
 
