@@ -3,6 +3,8 @@
 
 #![cfg_attr(not(test), expect(dead_code, reason = "the checks come later"))]
 
+#[cfg(feature = "unstable-dkim2")]
+use crate::idna::lookup::lookup_form;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::ops::Range;
 
@@ -26,6 +28,16 @@ pub(crate) struct DomainName {
     /// The labels joined by dots, without the comments and folding white space of an obsolete
     /// domain (RFC 5322 §4.4).
     pub(crate) value: Vec<u8>,
+}
+
+impl DomainName {
+    /// The lookup form of the domain (ADS-002), or `None` when it has none. The address parsers
+    /// read the labels as UTF-8.
+    #[cfg(feature = "unstable-dkim2")]
+    pub(crate) fn lookup(&self) -> Option<String> {
+        let text = core::str::from_utf8(&self.value).ok()?;
+        lookup_form(text).ok()
+    }
 }
 
 /// What an address literal (RFC 5321 §4.1.3) or a domain literal (RFC 5322 §3.4.1) holds.

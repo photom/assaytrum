@@ -24,7 +24,13 @@ pub(crate) enum Relaxed {
 
 /// The relaxed domain match of `first`, Parameter1, with `second`, Parameter2 (draft-09 §7.2).
 pub(crate) fn relaxed(first: &Domain, second: &Domain) -> Relaxed {
-    let (Some(first), Some(second)) = (&first.lookup, &second.lookup) else {
+    relaxed_forms(first.lookup.as_deref(), second.lookup.as_deref())
+}
+
+/// The relaxed domain match of the lookup forms `first`, Parameter1, and `second`, Parameter2,
+/// each `None` for a domain with none (draft-09 §7.2).
+pub(crate) fn relaxed_forms(first: Option<&str>, second: Option<&str>) -> Relaxed {
+    let (Some(first), Some(second)) = (first, second) else {
         return Relaxed::NoLookupForm;
     };
     // Domains compare without regard to a final dot (ADS-003).
