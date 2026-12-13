@@ -78,8 +78,9 @@ pub(crate) fn read(records: &[&[u8]]) -> KeyRead {
     for record in records {
         // dns-03 §3, §4.1: a record that begins with `v=` and another value than `DKIM1` is
         // ignored, whatever the rest of it holds.
-        if other_version(record) {
-            continue;
+        match version(record) {
+            None | Some(b"DKIM1") => {}
+            Some(_) => continue,
         }
         if left.is_some() {
             return KeyRead::Problem(Problem::Multiple);
@@ -141,22 +142,9 @@ fn read_record(record: &[u8]) -> Result<KeyRecord, Problem> {
 /// Reads `k=`, a hyphenated-word (dns-03 §2.3, §4.2), whose value starts at `start` in the
 /// record, and compares it as written.
 fn read_key_type(value: &[u8], start: usize) -> Result<KeyType, Problem> {
-    for (index, octet) in value.iter().enumerate() {
-        let fits = match index {
-            0 => octet.is_ascii_alphabetic(),
-            _ => octet.is_ascii_alphanumeric() || *octet == b'-',
-        };
-        if !fits {
-            return Err(Problem::Syntax(KeyRule::KeyType, start + index));
-        }
-    }
-    // A hyphenated-word ends with a letter or a digit, and has one at least.
-    match value.last() {
-        Some(last) if last.is_ascii_alphanumeric() => {}
-        _ => {
-            let at = start + value.len().saturating_sub(1);
-            return Err(Problem::Syntax(KeyRule::KeyType, at));
-        }
+    match hyphenated_word(value, 0) {
+        Ok(end) if end == value.len() => {}
+        Ok(at) | Err(at) => return Err(Problem::Syntax(KeyRule::KeyType, start + at)),
     }
     Ok(match value {
         b"rsa" => KeyType::Rsa,
@@ -180,16 +168,40 @@ fn read_data(value: &[u8], start: usize) -> Result<Vec<u8>, Problem> {
     }
 }
 
-/// Whether `record` begins with a `v=` whose value isn't `DKIM1`, read without the tag-list
-/// grammar, so a record that breaks it is still dropped (dns-03 §3, §4.1).
-fn other_version(record: &[u8]) -> bool {
+/// Reads the hyphenated-word at `at` in `value` (dns-03 §2.3) and gives the offset after it, or
+/// the offset of the first octet that breaks the rule: the octet at `at` when it isn't a letter,
+/// the octet after a `-` when it can't go on with the word, or a `-` that ends the value.
+pub(super) fn hyphenated_word(value: &[u8], at: usize) -> Result<usize, usize> {
+    match value.get(at) {
+        Some(octet) if octet.is_ascii_alphabetic() => {}
+        _ => return Err(at),
+    }
+    let mut end = at + 1;
+    while let Some(octet) = value.get(end) {
+        if !octet.is_ascii_alphanumeric() && *octet != b'-' {
+            break;
+        }
+        end += 1;
+    }
+    // A hyphenated-word ends with a letter or a digit.
+    match (value.get(end - 1), value.get(end)) {
+        (Some(b'-'), Some(_)) => Err(end),
+        (Some(b'-'), None) => Err(end - 1),
+        _ => Ok(end),
+    }
+}
+
+/// The value of the `v=` that `record` begins with, past FWS, or `None` when its first tag
+/// isn't `v=`. It's read without the tag-list grammar, so a record that breaks the grammar
+/// still has one (dns-03 §3, §4.1, §5).
+pub(super) fn version(record: &[u8]) -> Option<&[u8]> {
     let name = fws(record, 0);
     if record.get(name) != Some(&b'v') {
-        return false;
+        return None;
     }
     let equals = fws(record, name + 1);
     if record.get(equals) != Some(&b'=') {
-        return false;
+        return None;
     }
     let start = fws(record, equals + 1);
     let mut end = start;
@@ -202,12 +214,12 @@ fn other_version(record: &[u8]) -> bool {
     while end > start && matches!(record.get(end - 1), Some(b' ' | b'\t' | b'\r' | b'\n')) {
         end -= 1;
     }
-    record.get(start..end) != Some(b"DKIM1")
+    record.get(start..end)
 }
 
 /// The offset after the FWS at `at` in `record`: WSP, and a CRLF only before WSP
 /// (draft-09 §2.12).
-fn fws(record: &[u8], mut at: usize) -> usize {
+pub(super) fn fws(record: &[u8], mut at: usize) -> usize {
     loop {
         match record.get(at..) {
             Some([b' ' | b'\t', ..]) => at += 1,
@@ -372,6 +384,7 @@ mod tests {
         let cases = [
             ("k=ed25519; v=DKIM1; p=AAAA", KeyRule::VersionPlace, 11),
             ("v=DKIM1; k=-x; p=AAAA", KeyRule::KeyType, 11),
+            ("v=DKIM1; k=ab-_; p=AAAA", KeyRule::KeyType, 14),
             ("v=DKIM1; p=QQ", KeyRule::KeyData, 13),
             ("v=DKIM1; k=ed25519", KeyRule::KeyData, 18),
             ("v=DKIM1; p=AAAA; p=BBBB", KeyRule::Duplicate, 17),

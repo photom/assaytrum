@@ -5,6 +5,7 @@
 pub(crate) mod fields;
 pub(crate) mod header_hash;
 pub(crate) mod key;
+pub(crate) mod policy;
 pub(crate) mod recipe;
 pub(crate) mod signing_input;
 
