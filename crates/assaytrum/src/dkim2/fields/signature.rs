@@ -53,8 +53,10 @@ pub(crate) enum Custody {
     Next(DomainName),
 }
 
-/// A path of `mf=` or `rt=`, with the decoded octets of its base64string, in which the ranges
-/// of the path count. The chain of custody reads a local part as written (ADR 0016).
+/// A path with the octets it was read from, in which the ranges of the path count: a path of
+/// `mf=` or `rt=` with the decoded octets of its base64string, or a path of the envelope with
+/// the octets that the verifying caller gave. The chain of custody reads a local part as written
+/// (ADR 0016).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Recorded<T> {
     /// The decoded octets.

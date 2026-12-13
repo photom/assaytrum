@@ -1,8 +1,6 @@
-//! The chain of custody across the DKIM2-Signature fields of a message (draft-09 §7.1, §14.4):
-//! `d=` against `mf=` for each signature, then the walk from `i=2` up, in the order of §14.4,
-//! the lowest `i=` first within each check (ADR 0085). These checks don't look at the envelope,
-//! so a highest signature with `nd=` passes them: the envelope check, which runs before them,
-//! judges it.
+//! The chain of custody of a message (draft-09 §7.1, §12.2, §12.3, §14.4), in the order of
+//! §14.4, the lowest `i=` first within each check (ADR 0085): the envelope against the highest
+//! DKIM2-Signature, then `d=` against `mf=` for each signature, then the walk from `i=2` up.
 
 #![cfg_attr(
     not(test),
@@ -10,16 +8,36 @@
 )]
 
 use super::domain_match::{Relaxed, relaxed_forms};
+use super::envelope_match::{self, PathMatch};
 use super::fields::set::Fields;
 use super::fields::signature::{Custody, Recorded, Signature};
 use crate::address::envelope::{ForwardPath, ReversePath};
 use crate::address::parts::{DomainName, Host};
-use crate::address::without_root;
+use crate::address::{Domain, without_root};
 
-/// A rule of the chain of custody across signatures that the fields broke (draft-09 §14.4).
-/// Each index is a place in [`Fields::signatures`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A rule of the chain of custody that the fields broke (draft-09 §14.4). Each `at` and `below`
+/// is a place in [`Fields::signatures`].
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Broken {
+    /// MAIL FROM, whose octets `sent` holds, doesn't match `mf=` of the highest signature
+    /// (§12.2). `quoting` is the hint of ADS-024.
+    MailFrom {
+        at: usize,
+        quoting: bool,
+        sent: Vec<u8>,
+    },
+    /// The RCPT TO at `index` of the envelope, whose octets `sent` holds, matches no path of
+    /// `rt=` of the highest signature (§12.2). `quoting` is set when a path differs from it
+    /// only in the quoting of the local part.
+    RcptTo {
+        at: usize,
+        index: usize,
+        quoting: bool,
+        sent: Vec<u8>,
+    },
+    /// The highest signature has `nd=`, and the verifying caller doesn't sign as that domain
+    /// (§12.3, ADR 0085).
+    UnexpectedNext { at: usize },
     /// The domain of `mf=` doesn't match `d=` under the relaxed domain match (§7.1 item 2).
     MailFromDomain { at: usize },
     /// The signature at `at` has `nd=`, and the signature above it has another `d=` (§7.1
@@ -32,12 +50,105 @@ pub(crate) enum Broken {
     DomainLink { at: usize, below: usize },
 }
 
-/// Checks `d=` against `mf=` for each signature of `fields`, then walks the chain from `i=2` up.
-/// It leaves the envelope, and an `nd=` in the highest signature, to the envelope check.
-pub(crate) fn across(fields: &Fields) -> Result<(), Broken> {
+/// The SMTP envelope, each path with the octets that the verifying caller gave (ADS-020,
+/// ADS-021).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Sent<'a> {
+    /// MAIL FROM.
+    pub(crate) mail_from: &'a Recorded<ReversePath>,
+    /// The first RCPT TO and the rest, in the caller's order: SMTP has one at least, and
+    /// VAL-105 checks it.
+    pub(crate) rcpt_to: (&'a Recorded<ForwardPath>, &'a [Recorded<ForwardPath>]),
+}
+
+/// A chain of custody that no rule breaks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Chain {
+    /// Every check passed.
+    Holds,
+    /// The highest signature, at `at`, has `nd=` naming a domain that the verifying caller signs
+    /// as, and the other checks passed: the message isn't yet Fully Verified and awaits the
+    /// caller's signature (§12.3, §14.4, ADR 0085). When every other check of §14 passes too,
+    /// the result is FAIL with a reason of its own (ADR 0086).
+    Awaiting { at: usize },
+}
+
+/// Checks the chain of custody of `fields` against the envelope `sent`, for a verifying caller
+/// that signs as the domains `signs_as`, which the check options name (ADR 0086).
+pub(crate) fn check(
+    fields: &Fields,
+    sent: &Sent<'_>,
+    signs_as: &[Domain],
+) -> Result<Chain, Broken> {
     let order = ascending(fields);
+    // Valid fields hold the i=1 signature at least (§14.2), and the last in ascending order is
+    // the highest. A set with no signature has no envelope to check and no rule to break.
+    let mut chain = Chain::Holds;
+    if let Some(&(at, highest)) = order.last() {
+        chain = envelope(at, highest, sent, signs_as)?;
+    }
+    across(&order)?;
+    Ok(chain)
+}
+
+/// Checks the envelope `sent` against `highest`, the highest signature, at `at` (§12.2, §12.3).
+fn envelope(
+    at: usize,
+    highest: &Signature,
+    sent: &Sent<'_>,
+    signs_as: &[Domain],
+) -> Result<Chain, Broken> {
+    let recipients = match &highest.custody {
+        // ADR 0085: the system that nd= names awaits its own signature, and the envelope can't
+        // be checked against a signature with no mf= or rt=.
+        Custody::Next(next) => {
+            let next = next.lookup();
+            for domain in signs_as {
+                if same_form(next.as_deref(), domain.lookup.as_deref()) {
+                    return Ok(Chain::Awaiting { at });
+                }
+            }
+            return Err(Broken::UnexpectedNext { at });
+        }
+        Custody::Envelope {
+            mail_from,
+            recipients,
+        } => {
+            let from = sent.mail_from;
+            let found = envelope_match::mail_from(&from.octets, &from.path, mail_from);
+            if let PathMatch::NoMatch { quoting } = found {
+                let sent = from.octets.clone();
+                return Err(Broken::MailFrom { at, quoting, sent });
+            }
+            recipients
+        }
+    };
+    // §12.2: rt= may hold more paths than RCPT TO uses, and each RCPT TO has to be in it.
+    let (first, rest) = sent.rcpt_to;
+    'sent: for (index, sent) in core::iter::once(first).chain(rest).enumerate() {
+        let mut quoting = false;
+        for recorded in recipients {
+            match envelope_match::rcpt_to(&sent.octets, &sent.path, recorded) {
+                PathMatch::Match => continue 'sent,
+                PathMatch::NoMatch { quoting: hint } => quoting |= hint,
+            }
+        }
+        let sent = sent.octets.clone();
+        return Err(Broken::RcptTo {
+            at,
+            index,
+            quoting,
+            sent,
+        });
+    }
+    Ok(Chain::Holds)
+}
+
+/// Checks `d=` against `mf=` for each signature of `order`, in ascending order of `i=`, then
+/// walks the chain from `i=2` up: the checks of §14.4 that follow the envelope.
+fn across(order: &[(usize, &Signature)]) -> Result<(), Broken> {
     // §7.1 item 2: no match is sought when `mf=` is `<>` or the signature has `nd=`.
-    for (at, signature) in &order {
+    for (at, signature) in order {
         if let Custody::Envelope { mail_from, .. } = &signature.custody
             && let ReversePath::Mailbox(mailbox) = &mail_from.path
         {
@@ -153,30 +264,49 @@ fn address_name(path: &ForwardPath) -> Option<&DomainName> {
 /// Whether two domains have the same lookup form, without regard to ASCII case (ADS-003,
 /// ADS-008). A domain with no lookup form equals no domain.
 fn same_name(first: &DomainName, second: &DomainName) -> bool {
-    let (Some(first), Some(second)) = (first.lookup(), second.lookup()) else {
+    same_form(first.lookup().as_deref(), second.lookup().as_deref())
+}
+
+/// Whether the lookup forms `first` and `second` name one domain, without regard to ASCII case
+/// and to a final dot. `None`, for a domain with no lookup form, equals nothing.
+fn same_form(first: Option<&str>, second: Option<&str>) -> bool {
+    let (Some(first), Some(second)) = (first, second) else {
         return false;
     };
-    without_root(&first).eq_ignore_ascii_case(without_root(&second))
+    without_root(first).eq_ignore_ascii_case(without_root(second))
 }
 
 impl Broken {
     /// The string of draft-09 §14.4, with the `i=` digits as written in the header section
-    /// `raw` (ADR 0080).
+    /// `raw` (ADR 0080), and a path of the envelope as the verifying caller gave it.
     pub(crate) fn draft_text(&self, raw: &[u8], fields: &Fields) -> Option<String> {
-        let text = match *self {
-            Broken::MailFromDomain { at } => {
-                format!("i={} mf= and d= do not match", digits(raw, fields, at)?)
+        let text = match self {
+            Broken::MailFrom { at, sent, .. } => format!(
+                "i={} MAIL FROM {} did not match",
+                digits(raw, fields, *at)?,
+                String::from_utf8_lossy(sent)
+            ),
+            Broken::RcptTo { at, sent, .. } => format!(
+                "i={} RCPT TO {} did not match",
+                digits(raw, fields, *at)?,
+                String::from_utf8_lossy(sent)
+            ),
+            Broken::UnexpectedNext { at } => {
+                format!("i={} unexpected nd= tag", digits(raw, fields, *at)?)
             }
-            Broken::Next { at } => format!("i={} nd= does not match", digits(raw, fields, at)?),
+            Broken::MailFromDomain { at } => {
+                format!("i={} mf= and d= do not match", digits(raw, fields, *at)?)
+            }
+            Broken::Next { at } => format!("i={} nd= does not match", digits(raw, fields, *at)?),
             Broken::MailFromLink { at, below } => format!(
                 "i={} mf= does not match the rt= of i={}",
-                digits(raw, fields, at)?,
-                digits(raw, fields, below)?
+                digits(raw, fields, *at)?,
+                digits(raw, fields, *below)?
             ),
             Broken::DomainLink { at, below } => format!(
                 "i={} d= does not match the rt= of i={}",
-                digits(raw, fields, at)?,
-                digits(raw, fields, below)?
+                digits(raw, fields, *at)?,
+                digits(raw, fields, *below)?
             ),
         };
         Some(format!("FAIL: DKIM2-Signature {text}"))
@@ -193,11 +323,24 @@ fn digits<'a>(raw: &'a [u8], fields: &Fields, at: usize) -> Option<&'a str> {
 
 #[cfg(test)]
 mod tests {
-    use super::across;
-    use crate::Limits;
+    use super::{Broken, Chain, Sent, across, ascending, check};
+    use crate::address::Domain;
+    use crate::address::envelope::{ForwardPath, ReversePath, forward_path, reverse_path};
     use crate::base64;
-    use crate::dkim2::fields::set::read;
+    use crate::dkim2::fields::set::{Fields, read};
+    use crate::dkim2::fields::signature::Recorded;
     use crate::header::section::split;
+    use crate::{Limits, Parties};
+
+    /// The default `address_size`.
+    const SIZE: usize = 1024;
+
+    /// The caller as the only party.
+    const CALLER: Parties = Parties {
+        caller: true,
+        dns: false,
+        sender: false,
+    };
 
     /// The base64 of `path`.
     fn encoded(path: &str) -> String {
@@ -221,9 +364,9 @@ mod tests {
         envelope("<>", &["<b@void.test>"])
     }
 
-    /// The string the chain of custody gives for DKIM2-Signature fields with the `i=`, `d=` and
-    /// custody tags of `signatures`, or `None` when it holds.
-    fn chain(signatures: &[(&str, &str, String)]) -> Option<String> {
+    /// A header section with DKIM2-Signature fields with the `i=`, `d=` and custody tags of
+    /// `signatures`, from the top.
+    fn header(signatures: &[(&str, &str, String)]) -> String {
         let mut raw = String::from("From: a@void.test\r\n");
         raw.push_str("Message-Instance: m=1; h=sha256:AAAA:BBBB\r\n");
         for (sequence, domain, custody) in signatures {
@@ -235,13 +378,81 @@ mod tests {
             raw.push_str(custody);
             raw.push_str("\r\n");
         }
+        raw
+    }
+
+    /// The DKIM2 fields of the header section `raw`, which must be valid.
+    fn fields(raw: &str) -> Fields {
         let bytes = raw.as_bytes();
-        let fields = read(bytes, &split(bytes), &Limits::default())
+        read(bytes, &split(bytes), &Limits::default())
             .unwrap()
-            .unwrap();
-        match across(&fields) {
+            .unwrap()
+    }
+
+    /// The envelope paths of MAIL FROM `mail_from` and RCPT TO `rcpt_to`.
+    fn paths(
+        mail_from: &str,
+        rcpt_to: &[&str],
+    ) -> (Recorded<ReversePath>, Vec<Recorded<ForwardPath>>) {
+        let octets = mail_from.as_bytes().to_vec();
+        let from = Recorded {
+            path: reverse_path(&octets, SIZE).unwrap(),
+            octets,
+        };
+        let mut to = Vec::new();
+        for path in rcpt_to {
+            let octets = path.as_bytes().to_vec();
+            to.push(Recorded {
+                path: forward_path(&octets, SIZE).unwrap(),
+                octets,
+            });
+        }
+        (from, to)
+    }
+
+    /// The string the checks after the envelope give for DKIM2-Signature fields with the `i=`,
+    /// `d=` and custody tags of `signatures`, or `None` when they hold.
+    fn chain(signatures: &[(&str, &str, String)]) -> Option<String> {
+        let raw = header(signatures);
+        let fields = fields(&raw);
+        match across(&ascending(&fields)) {
             Ok(()) => None,
-            Err(broken) => Some(broken.draft_text(bytes, &fields).unwrap()),
+            Err(broken) => Some(broken.draft_text(raw.as_bytes(), &fields).unwrap()),
+        }
+    }
+
+    /// The outcome of the whole chain of custody for `signatures`, MAIL FROM `mail_from`, RCPT
+    /// TO `rcpt_to`, which holds one path at least, and a caller that signs as `signs_as`: the
+    /// chain, or the string of the failure and the failure.
+    fn custody(
+        signatures: &[(&str, &str, String)],
+        mail_from: &str,
+        rcpt_to: &[&str],
+        signs_as: &[&str],
+    ) -> Result<Chain, (String, Broken)> {
+        let raw = header(signatures);
+        let fields = fields(&raw);
+        let (from, to) = paths(mail_from, rcpt_to);
+        let (first, rest) = to.split_first().unwrap();
+        let sent = Sent {
+            mail_from: &from,
+            rcpt_to: (first, rest),
+        };
+        let mut domains = Vec::new();
+        for name in signs_as {
+            domains.push(Domain::new(name.as_bytes(), name, CALLER).unwrap());
+        }
+        match check(&fields, &sent, &domains) {
+            Ok(chain) => Ok(chain),
+            Err(broken) => Err((broken.draft_text(raw.as_bytes(), &fields).unwrap(), broken)),
+        }
+    }
+
+    /// The chain that `outcome` holds, or the string of its failure.
+    fn text(outcome: Result<Chain, (String, Broken)>) -> Result<Chain, String> {
+        match outcome {
+            Ok(chain) => Ok(chain),
+            Err((text, _)) => Err(text),
         }
     }
 
@@ -328,5 +539,83 @@ mod tests {
         assert_eq!(chain(&fields), text);
         fields[0].1 = "sub.next.void.test";
         assert_eq!(chain(&fields), text);
+    }
+
+    /// draft-09 §12.2, §14.4, ADR 0016, ADR 0085: MAIL FROM against `mf=` of the highest
+    /// signature, before `d=` against `mf=`.
+    #[test]
+    fn dv2_014_mail_from() {
+        let mail = envelope("<a@void.test>", &["<b@void.test>"]);
+        let mut fields = [("2", "void.test", mail), ("1", "void.test", null())];
+        let to = ["<b@void.test>"];
+        let holds = Ok(Chain::Holds);
+        assert_eq!(text(custody(&fields, "<a@void.test>", &to, &[])), holds);
+        assert_eq!(text(custody(&fields, "<a@VOID.test>", &to, &[])), holds);
+        let line = "FAIL: DKIM2-Signature i=2 MAIL FROM <A@void.test> did not match";
+        let broken = Broken::MailFrom {
+            at: 0,
+            quoting: false,
+            sent: b"<A@void.test>".to_vec(),
+        };
+        let found = custody(&fields, "<A@void.test>", &to, &[]);
+        assert_eq!(found, Err((String::from(line), broken)));
+        fields[0].2 = envelope("<a@other.test>", &["<b@void.test>"]);
+        let line = "FAIL: DKIM2-Signature i=2 MAIL FROM <z@void.test> did not match";
+        let found = custody(&fields, "<z@void.test>", &to, &[]);
+        assert_eq!(text(found), Err(String::from(line)));
+    }
+
+    /// draft-09 §12.2, §14.4, ADS-024, ADR 0085: each RCPT TO against `rt=` of the highest
+    /// signature.
+    #[test]
+    fn dv2_015_rcpt_to() {
+        let both = envelope("<>", &["<b@void.test>", "<c@void.test>"]);
+        let fields = [("1", "void.test", both)];
+        let holds = Ok(Chain::Holds);
+        assert_eq!(text(custody(&fields, "<>", &["<c@void.test>"], &[])), holds);
+        assert_eq!(text(custody(&fields, "<>", &["<c@VOID.test>"], &[])), holds);
+        let line = "FAIL: DKIM2-Signature i=1 RCPT TO <d@void.test> did not match";
+        let broken = Broken::RcptTo {
+            at: 0,
+            index: 1,
+            quoting: false,
+            sent: b"<d@void.test>".to_vec(),
+        };
+        let two = ["<b@void.test>", "<d@void.test>"];
+        let found = custody(&fields, "<>", &two, &[]);
+        assert_eq!(found, Err((String::from(line), broken)));
+        let quoted = "<\"b\"@void.test>";
+        let line = format!("FAIL: DKIM2-Signature i=1 RCPT TO {quoted} did not match");
+        let broken = Broken::RcptTo {
+            at: 0,
+            index: 0,
+            quoting: true,
+            sent: quoted.as_bytes().to_vec(),
+        };
+        let found = custody(&fields, "<>", &[quoted], &[]);
+        assert_eq!(found, Err((line, broken)));
+    }
+
+    /// draft-09 §12.3, §14.4, ADR 0085: an `nd=` in the highest signature, for a caller that
+    /// signs as its domain and for one that doesn't.
+    #[test]
+    fn dv2_016_an_nd_in_the_highest_signature() {
+        let next = String::from("nd=next.void.test");
+        let mut fields = [("2", "void.test", next), ("1", "void.test", null())];
+        // An envelope that matches nothing, which the check doesn't compare.
+        let (from, to) = ("<z@void.test>", ["<q@other.test>"]);
+        let awaiting = Ok(Chain::Awaiting { at: 0 });
+        let lower = custody(&fields, from, &to, &["next.void.test"]);
+        assert_eq!(text(lower), awaiting);
+        let upper = custody(&fields, from, &to, &["NEXT.void.test"]);
+        assert_eq!(text(upper), awaiting);
+        let line = String::from("FAIL: DKIM2-Signature i=2 unexpected nd= tag");
+        assert_eq!(text(custody(&fields, from, &to, &[])), Err(line.clone()));
+        let other = custody(&fields, from, &to, &["other.test"]);
+        assert_eq!(text(other), Err(line));
+        fields[0].1 = "other.test";
+        let line = String::from("FAIL: DKIM2-Signature i=2 d= does not match the rt= of i=1");
+        let after = custody(&fields, from, &to, &["next.void.test"]);
+        assert_eq!(text(after), Err(line));
     }
 }
