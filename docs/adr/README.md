@@ -90,6 +90,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0084](0084-dkim2-compares-address-literals-in-the-chain-of-custody-as-written-without-regard-to-case.md) | DKIM2 compares address literals in the chain of custody as written, without regard to case | Accepted |
 | [0085](0085-the-dkim2-chain-of-custody-follows-the-order-of-section-14-4-and-an-nd-in-the-highest-signature-awaits-a-caller-that-signs-as-it.md) | The DKIM2 chain of custody follows the order of §14.4, and an nd= in the highest signature awaits a caller that signs as it | Accepted |
 | [0086](0086-a-dkim2-message-that-awaits-the-callers-signature-is-fail-with-a-reason-of-its-own-and-the-check-options-name-the-domains-the-caller-signs-as.md) | A DKIM2 message that awaits the caller's signature is FAIL with a reason of its own, and the check options name the domains the caller signs as | Accepted |
+| [0087](0087-a-dkim2-copy-step-emits-each-line-with-crlf-also-a-last-line-that-has-none.md) | A DKIM2 copy step emits each line with CRLF, also a last line that has none | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.
