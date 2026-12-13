@@ -1,6 +1,6 @@
 //! DKIM2 key records (dns-03 §3, §4, REC-053): the TXT records at a selector, the one record
-//! that applies, and its tags. Each problem names the string of draft-09 §14.5 for it. The key
-//! data of `p=` decodes in the key check.
+//! that applies, its tags, and the key check, which decodes the key data of `p=` for the
+//! signature's algorithm. Each problem names the string of draft-09 §14.5 for it.
 
 #![cfg_attr(
     not(test),
@@ -8,6 +8,8 @@
 )]
 
 use crate::base64::{self, Base64Error};
+use crate::crypto::rsa::KeyData;
+use crate::crypto::{ed25519, mldsa};
 use crate::tags::{Grammar, Rule, TagList, TagListError};
 
 /// What the TXT records at a selector gave.
@@ -215,6 +217,92 @@ fn fws(record: &[u8], mut at: usize) -> usize {
     }
 }
 
+/// A signature algorithm that DKIM2 verifies (draft-09 §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Algorithm {
+    /// `rsa-sha256`.
+    RsaSha256,
+    /// `ed25519-sha256`.
+    Ed25519Sha256,
+    /// `mldsa44`.
+    MlDsa44,
+}
+
+/// A key, decoded for its type, that fits the signature algorithm it was checked for.
+#[derive(Debug, Clone)]
+pub(crate) enum Key {
+    /// An RSA key in one of the two forms of ADR 0026, whose public exponent is 65537. The
+    /// signature step checks the size of the modulus before it builds the key.
+    Rsa {
+        /// The key data, DER.
+        der: Vec<u8>,
+        /// The bits of the modulus.
+        modulus_bits: u64,
+    },
+    /// An Ed25519 key.
+    Ed25519(ed25519::PublicKey),
+    /// An ML-DSA-44 key, boxed: its expanded form is far larger than the other keys.
+    MlDsa44(Box<mldsa::PublicKey>),
+}
+
+/// Why a key record's key can't verify a signature, with the string of draft-09 §14.5.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeyFault {
+    /// `k=` names another type than the signature's algorithm takes: `algorithm mismatch`.
+    Type,
+    /// An RSA key whose public exponent isn't 65537 (draft-09 §3.2, ADR 0043): `algorithm
+    /// mismatch`. Only key data that passes the checks of [`KeyFault::Malformed`] gets here.
+    Exponent,
+    /// Key data of the wrong form or size for its type, or with values that no key of the type
+    /// has (dns-03 §4.2, §4.3, RFC 8017 §3.1, RFC 8032 §5.1.3): `is malformed`.
+    Malformed,
+}
+
+/// Checks the key of `record` for a signature made with `algorithm`.
+pub(crate) fn check(record: KeyRecord, algorithm: Algorithm) -> Result<Key, KeyFault> {
+    match (record.key_type, algorithm) {
+        (KeyType::Rsa, Algorithm::RsaSha256) => check_rsa(record.data),
+        (KeyType::Ed25519, Algorithm::Ed25519Sha256) => {
+            match ed25519::PublicKey::from_bytes(&record.data) {
+                Ok(key) => Ok(Key::Ed25519(key)),
+                Err(_) => Err(KeyFault::Malformed),
+            }
+        }
+        (KeyType::MlDsa44, Algorithm::MlDsa44) => {
+            match mldsa::PublicKey::from_bytes(&record.data) {
+                Ok(key) => Ok(Key::MlDsa44(Box::new(key))),
+                Err(_) => Err(KeyFault::Malformed),
+            }
+        }
+        (KeyType::Rsa | KeyType::Ed25519 | KeyType::MlDsa44 | KeyType::Other, _) => {
+            Err(KeyFault::Type)
+        }
+    }
+}
+
+/// Checks `der`, the key data of an `rsa` record: one of the two forms of ADR 0026, with the
+/// public exponent 65537 (draft-09 §3.2, ADR 0043).
+fn check_rsa(der: Vec<u8>) -> Result<Key, KeyFault> {
+    let (modulus_bits, exponent) = match KeyData::decode(&der) {
+        Ok(data) => (data.modulus_bits(), data.exponent_is_65537()),
+        Err(_) => return Err(KeyFault::Malformed),
+    };
+    if !exponent {
+        return Err(KeyFault::Exponent);
+    }
+    Ok(Key::Rsa { der, modulus_bits })
+}
+
+impl KeyFault {
+    /// The string of draft-09 §14.5 that follows `public key <s1>`.
+    pub(crate) fn text(self) -> &'static str {
+        match self {
+            KeyFault::Type | KeyFault::Exponent => "algorithm mismatch",
+            KeyFault::Malformed => "is malformed",
+        }
+    }
+}
+
 impl Problem {
     /// The string of draft-09 §14.5 that follows `public key <s1>`.
     pub(crate) fn text(self) -> &'static str {
@@ -229,7 +317,10 @@ impl Problem {
 
 #[cfg(test)]
 mod tests {
-    use super::{KeyRead, KeyRecord, KeyRule, KeyType, Problem, read};
+    use super::{Algorithm, Key, KeyRead, KeyRecord, KeyRule, KeyType, Problem, check, read};
+    use crate::base64;
+    use crate::crypto::mldsa::SecretKey;
+    use crate::crypto::rsa::tests::{RFC_8463, SPKI_HEAD, key as rsa_key};
 
     /// The string for `records`, which must give a problem.
     fn text(records: &[&str]) -> &'static str {
@@ -314,5 +405,105 @@ mod tests {
         );
         let ignored = key(&["v=DKIM1; k=ed25519; h=:; n==; s=@; t=*; p=AAAA"]);
         assert_eq!(ignored.key_type, KeyType::Ed25519);
+    }
+
+    /// The key record of type `key_type` with the octets `data`.
+    fn record(key_type: KeyType, data: Vec<u8>) -> KeyRecord {
+        KeyRecord { key_type, data }
+    }
+
+    /// The Ed25519 public key of RFC 8463 Appendix A.2.
+    const ED25519: &str = "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=";
+
+    /// DK2-011, ADR 0026, dns-03 §4.2, §4.3: keys of each type that fit their algorithms.
+    #[test]
+    fn key_065_keys_of_each_type() {
+        let spki = base64::decode(RFC_8463.as_bytes()).unwrap();
+        let bare = spki[SPKI_HEAD..].to_vec();
+        for data in [spki, bare] {
+            let key = check(record(KeyType::Rsa, data.clone()), Algorithm::RsaSha256);
+            let Ok(Key::Rsa { der, modulus_bits }) = key else {
+                panic!("{key:?}");
+            };
+            assert_eq!((der, modulus_bits), (data, 1024));
+        }
+        let ed25519 = base64::decode(ED25519.as_bytes()).unwrap();
+        let key = check(
+            record(KeyType::Ed25519, ed25519.clone()),
+            Algorithm::Ed25519Sha256,
+        );
+        let Ok(Key::Ed25519(public)) = key else {
+            panic!("{key:?}");
+        };
+        assert_eq!(public.to_bytes().to_vec(), ed25519);
+        let mldsa = SecretKey::from_seed(&[7; 32])
+            .public_key()
+            .to_bytes()
+            .to_vec();
+        let key = check(record(KeyType::MlDsa44, mldsa.clone()), Algorithm::MlDsa44);
+        let Ok(Key::MlDsa44(public)) = key else {
+            panic!("{key:?}");
+        };
+        assert_eq!(public.to_bytes().to_vec(), mldsa);
+    }
+
+    /// REC-053, DK2-011, dns-03 §4.2, §4.3, draft-09 §14.5, RFC 8017 §3.1, RFC 8032 §5.1.3:
+    /// key data of the wrong form or size, or values that no key of its type has.
+    #[test]
+    fn key_066_malformed_key_data() {
+        // y = 2 has no x on the curve (RFC 8032 §5.1.3).
+        let mut no_point = vec![0; 32];
+        no_point[0] = 2;
+        // The last octet of the rsaEncryption OID, 1.2.840.113549.1.1.1, made 11.
+        let mut other_oid = base64::decode(RFC_8463.as_bytes()).unwrap();
+        assert_eq!(other_oid[15], 1);
+        other_oid[15] = 11;
+        let cases = [
+            (
+                "short",
+                KeyType::Ed25519,
+                vec![1; 31],
+                Algorithm::Ed25519Sha256,
+            ),
+            (
+                "no point",
+                KeyType::Ed25519,
+                no_point,
+                Algorithm::Ed25519Sha256,
+            ),
+            ("short", KeyType::MlDsa44, vec![1; 1311], Algorithm::MlDsa44),
+            ("no DER", KeyType::Rsa, vec![0; 3], Algorithm::RsaSha256),
+            ("other OID", KeyType::Rsa, other_oid, Algorithm::RsaSha256),
+            (
+                "exponent 1",
+                KeyType::Rsa,
+                rsa_key(&[0xff; 128], &[1]),
+                Algorithm::RsaSha256,
+            ),
+        ];
+        for (label, key_type, data, algorithm) in cases {
+            let fault = check(record(key_type, data), algorithm).unwrap_err();
+            assert_eq!(fault.text(), "is malformed", "{label} {key_type:?}");
+        }
+    }
+
+    /// REC-053, ADR 0043, draft-09 §3.2, §14.5: a key type that doesn't fit, and an RSA key
+    /// whose exponent isn't 65537.
+    #[test]
+    fn key_067_algorithm_mismatches() {
+        let ed25519 = base64::decode(ED25519.as_bytes()).unwrap();
+        let cases = [
+            (KeyType::Ed25519, ed25519, Algorithm::MlDsa44),
+            (KeyType::Other, vec![1; 32], Algorithm::RsaSha256),
+            (
+                KeyType::Rsa,
+                rsa_key(&[0xff; 128], &[3]),
+                Algorithm::RsaSha256,
+            ),
+        ];
+        for (key_type, data, algorithm) in cases {
+            let fault = check(record(key_type, data), algorithm).unwrap_err();
+            assert_eq!(fault.text(), "algorithm mismatch", "{key_type:?}");
+        }
     }
 }
