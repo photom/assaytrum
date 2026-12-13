@@ -67,7 +67,7 @@ impl Domain {
 }
 
 /// `name` without the final dot that writes the root, if it has one (RFC 1034 §3.1).
-fn without_root(name: &str) -> &str {
+pub(crate) fn without_root(name: &str) -> &str {
     match name.strip_suffix('.') {
         Some(relative) => relative,
         None => name,

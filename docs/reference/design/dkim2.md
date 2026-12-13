@@ -11,6 +11,7 @@ The steps of DKIM2 verification and signing (draft-09, behind `unstable-dkim2`):
 - [The DKIM2 fields of a message](#the-dkim2-fields-of-a-message)
 - [DKIM2 key records](#dkim2-key-records)
 - [Domain Policy Records](#domain-policy-records)
+- [The relaxed domain match](#the-relaxed-domain-match)
 - [Recipe rebuilds](#recipe-rebuilds)
 - [Output states](#output-states)
 - [Signing](#signing)
@@ -144,6 +145,19 @@ The From check of a signature whose domain matches the From domain only as its s
 | `f=` | `strict` among the flags | The subdomains aren't authorized, and the From check gives FAIL `From <value> forbids subdomain signing` | DK2-012, dns-03 §5.2, draft-09 §14.8 |
 
 The reader finds the first tag past FWS, and FWS may stand on each side of `=` (dns-03 §5.1). `f=` may be empty. The reader ignores a flag it doesn't know (dns-03 §5.2) and a tag it doesn't know (draft-09 §8). Tag names and flags are compared as written, so `F=strict` and `f=STRICT` set no flag. A temporary failure of the question gives TEMPERROR `policy for <value> unavailable` (draft-09 §14.8), and the reader doesn't run.
+
+## The relaxed domain match
+
+Draft-09 §7.2 compares two domains, Parameter1 and Parameter2, in their lookup forms (ADS-002, ADS-003). Each use in §7.1 says which value comes first. The use reads the domain part of an address before the match, and gives a literal no match itself (§7.2 step 2), since the From check and the chain of custody each have their own outcome for it.
+
+| Step | Case | Outcome | Requirements |
+|---|---|---|---|
+| The lookup forms | Either domain has no lookup form | No match, kept apart from the no match of step 4 so the trace can name it. The match removes no label from such a domain, so `Bücher.void.test`, whose U-label has an uppercase letter, never reaches `void.test` | ADS-002, ADS-003, DK2-012 |
+| Compare | Parameter1 equals Parameter2 without regard to ASCII case | A match, with the number of leftmost labels gone from Parameter1 | draft-09 §7.2 step 3 |
+| Remove a label | Parameter1 has a dot | Its leftmost label and that dot go, and the comparison runs again | draft-09 §7.2 step 5 |
+| Remove a label | Parameter1 has no dot | No match | draft-09 §7.2 step 4 |
+
+Only Parameter1 loses labels, so the match depends on the order. The From check runs it in both directions (§7.1 item 3), and the number of labels gone tells the trace how far up Parameter1 had to go.
 
 ## Recipe rebuilds
 
