@@ -4,6 +4,7 @@
 
 pub(crate) mod fields;
 pub(crate) mod header_hash;
+pub(crate) mod recipe;
 pub(crate) mod signing_input;
 
 // The public items wait for verification and stay in the docs until then.
