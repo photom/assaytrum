@@ -88,6 +88,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0082](0082-a-null-body-recipe-gives-permerror-only-above-the-first-message-instance.md) | A null body recipe gives PERMERROR only above the first Message-Instance | Accepted |
 | [0083](0083-a-dkim2-domain-policy-record-applies-only-when-its-first-tag-is-v-dkim1.md) | A DKIM2 Domain Policy Record applies only when its first tag is v=DKIM1 | Accepted |
 | [0084](0084-dkim2-compares-address-literals-in-the-chain-of-custody-as-written-without-regard-to-case.md) | DKIM2 compares address literals in the chain of custody as written, without regard to case | Accepted |
+| [0085](0085-the-dkim2-chain-of-custody-follows-the-order-of-section-14-4-and-an-nd-in-the-highest-signature-awaits-a-caller-that-signs-as-it.md) | The DKIM2 chain of custody follows the order of §14.4, and an nd= in the highest signature awaits a caller that signs as it | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

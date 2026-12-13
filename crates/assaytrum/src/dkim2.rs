@@ -2,6 +2,7 @@
 //! records, verification, signing and revisions stay crate-private. The whole
 //! module exists only with the `unstable-dkim2` feature.
 
+pub(crate) mod custody;
 pub(crate) mod domain_match;
 pub(crate) mod envelope_match;
 pub(crate) mod fields;

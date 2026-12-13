@@ -13,6 +13,7 @@ The steps of DKIM2 verification and signing (draft-09, behind `unstable-dkim2`):
 - [Domain Policy Records](#domain-policy-records)
 - [The relaxed domain match](#the-relaxed-domain-match)
 - [The envelope comparison](#the-envelope-comparison)
+- [The chain of custody](#the-chain-of-custody)
 - [Recipe rebuilds](#recipe-rebuilds)
 - [Output states](#output-states)
 - [Signing](#signing)
@@ -173,6 +174,23 @@ The chain of custody compares MAIL FROM with the decoded `mf=`, and each RCPT TO
 | An address literal | As written, brackets included, without regard to ASCII case. A literal never matches a domain | ADR 0084 |
 
 When the hosts match and the local parts differ only in their quoting, the comparison fails with a flag for the hint of ADS-024, since RFC 5321 §4.1.2 treats the two local parts as one mailbox. The chain-of-custody check composes the strings of draft-09 §14.4.
+
+## The chain of custody
+
+The chain of custody runs its checks in the order of draft-09 §14.4 and names the first failure, and within one check the lowest `i=` ([ADR 0085](../../adr/0085-the-dkim2-chain-of-custody-follows-the-order-of-section-14-4-and-an-nd-in-the-highest-signature-awaits-a-caller-that-signs-as-it.md)). Each string starts `FAIL: DKIM2-Signature`, and `<x>` and `<y>` take the `i=` digits as written (ADR 0080).
+
+| Check, in order | Case | Outcome | Requirements |
+|---|---|---|---|
+| The envelope, against the highest signature | MAIL FROM doesn't match `mf=` | `i=<x> MAIL FROM <value> did not match`, with MAIL FROM as `<value>` | draft-09 §12.2, §14.4 |
+| The envelope, against the highest signature | A RCPT TO matches no path of `rt=` | `i=<x> RCPT TO <value> did not match`, with the first such RCPT TO as `<value>` | draft-09 §12.2, §14.4 |
+| The envelope, against the highest signature | The highest signature has `nd=`, and the verifying caller doesn't sign as that domain | `i=<x> unexpected nd= tag` | ADR 0085, draft-09 §12.3 |
+| The envelope, against the highest signature | The highest signature has `nd=`, and the verifying caller signs as that domain | Not yet Fully Verified, awaiting the caller's signature, and the checks below still run | ADR 0085, draft-09 §12.3, §14.4 |
+| `d=` against `mf=`, for each signature from `i=1` up | The domain of `mf=`, Parameter1, doesn't match `d=`, Parameter2, under the relaxed domain match, or `mf=` has an address literal. A signature with `mf=<>` or `nd=` skips the check | `i=<x> mf= and d= do not match` | draft-09 §7.1 item 2, §14.4 |
+| The walk, for each signature from `i=2` up, against the one below | The one below has `nd=`, and `d=` has another lookup form, without regard to ASCII case | `i=<y> nd= does not match`, with the signature that holds `nd=` as `<y>` | ADR 0085, draft-09 §7.1 item 1, §12.3 |
+| The walk, for each signature from `i=2` up, against the one below | `mf=` isn't `<>`, and its domain, Parameter1, matches no `rt=` address of the one below, Parameter2 | `i=<x> mf= does not match the rt= of i=<y>` | draft-09 §7.1 item 1, §14.4 |
+| The walk, for each signature from `i=2` up, against the one below | `mf=` is `<>`, or the signature has `nd=`, and no `rt=` address of the one below, Parameter1, matches `d=`, Parameter2 | `i=<x> d= does not match the rt= of i=<y>` | ADR 0085, draft-09 §7.1 item 1, §14.4 |
+
+An address literal never matches in the relaxed domain match (§7.2 step 2), and neither does `<Postmaster>`, which has no domain. A signature above one with `nd=` skips the relaxed matches of the walk, since the one below has no `rt=`.
 
 ## Recipe rebuilds
 

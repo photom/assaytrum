@@ -40,6 +40,9 @@ pub(crate) struct Fields {
     pub(crate) instances_in_order: bool,
     /// Whether the DKIM2-Signature fields stand in descending order of `i=` from the top.
     pub(crate) signatures_in_order: bool,
+    /// The places in `signatures` in ascending order of `i=`, which takes each value from 1 to
+    /// the count once.
+    pub(crate) signature_order: Vec<usize>,
 }
 
 /// The first check that the DKIM2 fields of a message failed.
@@ -172,6 +175,7 @@ fn numbering(
         signatures,
         instances_in_order: descending(&instance_numbers),
         signatures_in_order: descending(&sequences),
+        signature_order: ascending(&sequences),
     }))
 }
 
@@ -223,6 +227,20 @@ fn lowest_break(numbers: &[Number]) -> Option<Break> {
         }
     }
     None
+}
+
+/// The places in `numbers` in ascending order of their numbers, which `lowest_break` found to
+/// run from 1 to the count once each.
+fn ascending(numbers: &[Number]) -> Vec<usize> {
+    let mut order = Vec::with_capacity(numbers.len());
+    for wanted in 1..=wide(numbers.len()) {
+        for (at, number) in numbers.iter().enumerate() {
+            if *number == Number::Finite(wanted) {
+                order.push(at);
+            }
+        }
+    }
+    order
 }
 
 /// Whether `numbers`, from the top of the header section, descend.
@@ -422,6 +440,9 @@ mod tests {
     fn dv2_008_fields_out_of_order() {
         let fields = valid(&header(&["1", "3", "2"], &[("1", "3"), ("2", "3")]));
         assert!(!fields.instances_in_order && !fields.signatures_in_order);
+        assert_eq!(fields.signature_order, [0, 1]);
+        let fields = valid(&header(&["1"], &[("2", "1"), ("3", "1"), ("1", "1")]));
+        assert_eq!(fields.signature_order, [2, 0, 1]);
     }
 
     /// DK2-007, DK2-013, ADR 0082, draft-09 §13, §14.2: a null body recipe stops the check of
