@@ -9,6 +9,7 @@ The steps of DKIM2 verification and signing (draft-09, behind `unstable-dkim2`):
 - [Message-Instance fields](#message-instance-fields)
 - [DKIM2-Signature fields](#dkim2-signature-fields)
 - [The DKIM2 fields of a message](#the-dkim2-fields-of-a-message)
+- [DKIM2 key records](#dkim2-key-records)
 - [Recipe rebuilds](#recipe-rebuilds)
 - [Output states](#output-states)
 - [Signing](#signing)
@@ -113,6 +114,19 @@ A message with no Message-Instance and no DKIM2-Signature field gets NONE. Other
 | Null body recipes | A Message-Instance numbered 2 or above whose body recipe is null, so the body hash of an instance below it can't be checked. In `m=1` a null body recipe stops no check | `PERMERROR: Message-Instance m=<x> has a null recipe` | DK2-007, draft-09 §13, §14.2, [ADR 0082](../../adr/0082-a-null-body-recipe-gives-permerror-only-above-the-first-message-instance.md) |
 
 Draft-09 names the fields by number and states no position for them, so fields out of order pass. RFC 5322 §3.6 says that trace fields aren't reordered, and the newest stands at the top, so the trace adds a caution when a kind doesn't stand in descending order from the top.
+
+## DKIM2 key records
+
+The key question of a selector gives TXT records, each with its strings joined (dns-03 §3). Each problem gives the string of draft-09 §14.5 that follows `PERMERROR: DKIM2-Signature i=<x> public key <s1>`.
+
+| Check | Fault | String | Requirements |
+|---|---|---|---|
+| The records | A record whose first tag is `v=` with another value than `DKIM1` is dropped, also when the rest of it doesn't parse. No record left | `does not exist` | REC-053, dns-03 §3, §4.1 |
+| The records | More than one record left | `has multiple records` | REC-053, dns-03 §3 |
+| The record's tags, in the order of the record | A tag list that breaks draft-09 §8, a `v=` that isn't the first tag, a `k=` that isn't a hyphenated-word, a `p=` that isn't a base64string, or no `p=` | `has a syntax error` | REC-053, dns-03 §2.4, §4.1 to §4.3 |
+| The key | An empty `p=` | `has been revoked` | REC-053, dns-03 §4.3 |
+
+`k=` defaults to `rsa`, and a type that the reader doesn't know fits no signature algorithm. DKIM2 ignores `h=`, `n=`, `s=` and `t=` whatever they hold (dns-03 §4).
 
 ## Recipe rebuilds
 

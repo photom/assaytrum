@@ -11,6 +11,7 @@ Unless a row says otherwise, the signature has `d=void.test` and `s=sel`, the ke
 - [Several records at a DKIM selector](#several-records-at-a-dkim-selector)
 - [RSA key sizes](#rsa-key-sizes)
 - [DKIM2 key records](#dkim2-key-records)
+- [Reading DKIM2 key records](#reading-dkim2-key-records)
 - [ML-DSA-44 key data](#ml-dsa-44-key-data)
 - [Domain Policy Records](#domain-policy-records)
 - [Properties](#properties)
@@ -98,6 +99,16 @@ In these rows the message has one DKIM2-Signature, with `i=1` and the selector `
 | KEY-057 | unit | A 2048-bit RSA key published as a SubjectPublicKeyInfo, and an `rsa-sha256` signature | the message is verified | PASS | [REC-053](../reference/requirements.md#dns-records), [DK2-011](../reference/requirements.md#dkim2), [ADR 0026](../adr/0026-rsa-keys-in-key-records-may-be-rsapublickey-or-subjectpublickeyinfo.md), [dns-03 §4.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-4.2) |
 | KEY-058 | unit | The record `v=DKIM1; k=ed25519; h=sha1; s=other; t=y; p=<key>` | the message is verified | PASS: DKIM2 ignores `h=`, `s=` and `t=` | [REC-053](../reference/requirements.md#dns-records), [DK2-011](../reference/requirements.md#dkim2), [dns-03 §4](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-4) |
 | KEY-059 | unit | A 2048-bit RSA key with the public exponent 3, and an `rsa-sha256` signature made with it | the message is verified | PERMERROR `DKIM2-Signature i=1 public key sel algorithm mismatch`, and a trace step that records the exponent and cites draft-09 §3.2 | [REC-053](../reference/requirements.md#dns-records), [ADR 0043](../adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md), [draft-09 §3.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-3.2) |
+
+## Reading DKIM2 key records
+
+These rows read the TXT records at one selector, each record's strings joined, without a message. Each problem names the string after `public key <s1>` that draft-09 §14.5 gives for it.
+
+| ID | Level | Given | When | Then | Spec |
+|----|-------|-------|------|------|------|
+| KEY-062 | unit | No record; only `v=DKIM2; p=AAAA`; `v=DKIM1; p=AAAA` and `p=BBBB`; `v=DKIM2; p=AAAA` and `v=DKIM1; k=ed25519; p=BBBB`; `v=DKIM2 ;; broken` with `p=AAAA`; and a bare LF then `v=DKIM2; p=AAAA`, with `v=DKIM1; p=BBBB` | the records are read | `does not exist` twice, then `has multiple records`, then the `ed25519` record, then the record `p=AAAA`, then `has multiple records`: a record whose first tag is `v=` with another value than `DKIM1` is dropped, also when the rest of it doesn't parse, a bare LF isn't FWS, so the last record doesn't begin with `v=`, and more than one record left is an error | [REC-053](../reference/requirements.md#dns-records), [dns-03 §3](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-3), [dns-03 §4.1](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-4.1), [draft-09 §14.5](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-14.5) |
+| KEY-063 | unit | The records `k=ed25519; v=DKIM1; p=AAAA`, `v=DKIM1; k=-x; p=AAAA`, `v=DKIM1; p=QQ`, `v=DKIM1; k=ed25519` and `v=DKIM1; p=AAAA; p=BBBB` | each is read alone | `has a syntax error` each: `v=` is the first tag when the record has one, `k=` is a hyphenated-word, `p=` is a base64string, `p=` is present, and no tag repeats | [REC-053](../reference/requirements.md#dns-records), [dns-03 §2.4](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-2.4), [dns-03 §4](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-4), [dns-03 §4.1](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-4.1), [dns-03 §4.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-4.2), [dns-03 §4.3](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-4.3) |
+| KEY-064 | unit | The records `v=DKIM1; k=ed25519; p=`, `p=AAAA`, `v=DKIM1; k=mldsa44; p=AAAA`, `v=DKIM1; k=future-type; p=AAAA` and `v=DKIM1; k=ed25519; h=:; n==; s=@; t=*; p=AAAA` | each is read alone | `has been revoked`; then a record of the type `rsa`, since `k=` defaults to it, with the three octets of `AAAA`; then the type `mldsa44`; then a type the reader doesn't know, which no signature algorithm fits; then the type `ed25519`, because DKIM2 ignores `h=`, `n=`, `s=` and `t=`, whatever they hold | [REC-053](../reference/requirements.md#dns-records), [DK2-011](../reference/requirements.md#dkim2), [dns-03 §4](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-4), [dns-03 §4.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-4.2), [dns-03 §4.3](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-4.3) |
 
 ## ML-DSA-44 key data
 
