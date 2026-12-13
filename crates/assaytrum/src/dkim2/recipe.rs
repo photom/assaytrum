@@ -1,6 +1,7 @@
 //! The recipes of a Message-Instance (draft-09 §5): the JSON object of `r=`, read against the
-//! schema of §5 and the rules of §5.1 and §5.2, in the order the JSON is written. The order of
-//! `c` steps, the recipe limits and the rebuilds are the rebuild's to check.
+//! schema of §5 and the rules of §5.1 and §5.2, in the order the JSON is written, with the order
+//! of the `c` steps of each recipe and `recipe_step_count`. The rebuilds find the lines and fields
+//! that a step names.
 
 #![cfg_attr(
     not(test),
@@ -9,7 +10,9 @@
 
 use core::fmt::Write;
 
+use super::fields::size;
 use super::header_hash::rule_for;
+use crate::Limits;
 use crate::base64;
 use crate::json::Json;
 use crate::tags::number::{Digits, Number, decimal};
@@ -58,6 +61,8 @@ pub(crate) enum Fault {
     Body,
     /// A key outside a step holds an uppercase letter (draft-09 §5, ADR 0079).
     UppercaseKey,
+    /// A recipe holds more steps than `recipe_step_count` (SAF-002).
+    StepCount,
     /// A key of `h` isn't a header field name (§5.1, RFC 5322 §3.6.8).
     FieldName,
     /// `h` names a field that draft-09 §4 or §6.2 leaves unsigned (§5.1).
@@ -68,14 +73,14 @@ pub(crate) enum Fault {
 
 /// Reads `members`, the members of the JSON object of `r=`, in order. A key that the schema
 /// doesn't name is ignored, as JSON Schema does where the schema doesn't forbid it.
-pub(crate) fn read(members: &[(String, Json)]) -> Result<Recipes, Fault> {
+pub(crate) fn read(members: &[(String, Json)], limits: &Limits) -> Result<Recipes, Fault> {
     let mut header = None;
     let mut body = None;
     for (key, value) in members {
         check_lowercase(key)?;
         match key.as_str() {
-            "h" => header = Some(read_header(value)?),
-            "b" => body = Some(read_body(value)?),
+            "h" => header = Some(read_header(value, limits)?),
+            "b" => body = Some(read_body(value, limits)?),
             _ => check_keys(value)?,
         }
     }
@@ -131,7 +136,7 @@ fn is_field_name(name: &str) -> bool {
 
 /// Reads `h`: an object with at least one member, whose keys name signed fields and whose
 /// values are arrays of steps (draft-09 §5, §5.1).
-fn read_header(value: &Json) -> Result<Vec<(String, Vec<Step>)>, Fault> {
+fn read_header(value: &Json, limits: &Limits) -> Result<Vec<(String, Vec<Step>)>, Fault> {
     let Json::Object(members) = value else {
         return Err(Fault::Header);
     };
@@ -151,26 +156,42 @@ fn read_header(value: &Json) -> Result<Vec<(String, Vec<Step>)>, Fault> {
         let Json::Array(steps) = steps else {
             return Err(Fault::Header);
         };
-        header.push((name.clone(), read_steps(steps)?));
+        header.push((name.clone(), read_steps(steps, limits)?));
     }
     Ok(header)
 }
 
 /// Reads `b`: an array of steps, or `null` (draft-09 §5, §5.2).
-fn read_body(value: &Json) -> Result<Body, Fault> {
+fn read_body(value: &Json, limits: &Limits) -> Result<Body, Fault> {
     match value {
         Json::Null => Ok(Body::Null),
-        Json::Array(steps) => Ok(Body::Steps(read_steps(steps)?)),
+        Json::Array(steps) => Ok(Body::Steps(read_steps(steps, limits)?)),
         Json::Bool(_) | Json::Number(_) | Json::String(_) | Json::Object(_) => Err(Fault::Body),
     }
 }
 
-/// Reads each step of `steps`, in order.
-fn read_steps(steps: &[Json]) -> Result<Vec<Step>, Fault> {
+/// Reads each step of `steps`, one recipe, in order: at most `recipe_step_count` of them, counted
+/// before any is read, with each `c` step ending no lower than it starts and starting above the
+/// end of every `c` step before it (draft-09 §5.1, §5.2).
+fn read_steps(steps: &[Json], limits: &Limits) -> Result<Vec<Step>, Fault> {
+    if steps.len() > size(limits.recipe_step_count) {
+        return Err(Fault::StepCount);
+    }
     let mut read = Vec::new();
+    let mut copied = None;
     for step in steps {
-        match read_step(step) {
-            Some(valid) => read.push(valid),
+        let valid = match read_step(step) {
+            Some(Step::Copy { start, end }) if end < start => None,
+            Some(Step::Copy { start, .. }) if matches!(copied, Some(last) if start <= last) => None,
+            other => other,
+        };
+        match valid {
+            Some(valid) => {
+                if let Step::Copy { end, .. } = &valid {
+                    copied = Some(*end);
+                }
+                read.push(valid);
+            }
             None => return Err(Fault::Step(compact(step))),
         }
     }

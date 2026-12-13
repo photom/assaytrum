@@ -26,7 +26,7 @@ pub(crate) struct Decimal {
 }
 
 /// `value`, a limit, as a count of octets or fields, which a 16-bit platform may not hold whole.
-fn size(value: u32) -> usize {
+pub(super) fn size(value: u32) -> usize {
     match usize::try_from(value) {
         Ok(size) => size,
         Err(_) => usize::MAX,
