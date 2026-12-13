@@ -86,6 +86,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0080](0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md) | A DKIM2 draft string names a field only by the number the field holds | Accepted |
 | [0081](0081-the-numbers-of-a-dkim2-copy-step-are-plain-decimal-integers.md) | The numbers of a DKIM2 copy step are plain decimal integers | Accepted |
 | [0082](0082-a-null-body-recipe-gives-permerror-only-above-the-first-message-instance.md) | A null body recipe gives PERMERROR only above the first Message-Instance | Accepted |
+| [0083](0083-a-dkim2-domain-policy-record-applies-only-when-its-first-tag-is-v-dkim1.md) | A DKIM2 Domain Policy Record applies only when its first tag is v=DKIM1 | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

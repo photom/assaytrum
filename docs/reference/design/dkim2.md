@@ -10,6 +10,7 @@ The steps of DKIM2 verification and signing (draft-09, behind `unstable-dkim2`):
 - [DKIM2-Signature fields](#dkim2-signature-fields)
 - [The DKIM2 fields of a message](#the-dkim2-fields-of-a-message)
 - [DKIM2 key records](#dkim2-key-records)
+- [Domain Policy Records](#domain-policy-records)
 - [Recipe rebuilds](#recipe-rebuilds)
 - [Output states](#output-states)
 - [Signing](#signing)
@@ -130,6 +131,19 @@ The key question of a selector gives TXT records, each with its strings joined (
 | The key, for the signature's algorithm | An RSA key that passed the row above, whose public exponent isn't 65537 | `algorithm mismatch` | REC-053, draft-09 §3.2, ADR 0043 |
 
 `k=` defaults to `rsa`, and a type that the reader doesn't know fits no signature algorithm. The size of an RSA key is the signature's to check (draft-09 §3.2, §14.6). DKIM2 ignores `h=`, `n=`, `s=` and `t=` whatever they hold (dns-03 §4).
+
+## Domain Policy Records
+
+The From check of a signature whose domain matches the From domain only as its subdomain asks for the TXT records at `_domainkey.<From domain>` (dns-03 §5, DK2-012). The reader takes them, each with its strings joined. `<value>` in the strings is the From domain, and the From check composes the whole string of draft-09 §14.8.
+
+| Check | Case | Outcome | Requirements |
+|---|---|---|---|
+| The records | A record whose first tag isn't `v=` with the value `DKIM1` is dropped, also when the rest of it doesn't parse, so `v=DKIM1x` and `v=DKIM10` begin no record that applies. No record left | No policy, so the subdomains are authorized | REC-054, ADR 0083, dns-03 §5, §5.1 |
+| The records | More than one record left | PERMERROR `multiple records for <value> policy` | REC-054, draft-09 §14.8 |
+| The record's tags, in the order of the record | A tag list that breaks draft-09 §8, such as a repeated tag, or an `f=` that isn't a list of hyphenated-words joined by `:` | PERMERROR with no draft text | REC-054, ADR 0027, dns-03 §5.2 |
+| `f=` | `strict` among the flags | The subdomains aren't authorized, and the From check gives FAIL `From <value> forbids subdomain signing` | DK2-012, dns-03 §5.2, draft-09 §14.8 |
+
+The reader finds the first tag past FWS, and FWS may stand on each side of `=` (dns-03 §5.1). `f=` may be empty. The reader ignores a flag it doesn't know (dns-03 §5.2) and a tag it doesn't know (draft-09 §8). Tag names and flags are compared as written, so `F=strict` and `f=STRICT` set no flag. A temporary failure of the question gives TEMPERROR `policy for <value> unavailable` (draft-09 §14.8), and the reader doesn't run.
 
 ## Recipe rebuilds
 
