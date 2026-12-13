@@ -1,0 +1,321 @@
+//! The recipes of a Message-Instance (draft-09 §5): the JSON object of `r=`, read against the
+//! schema of §5 and the rules of §5.1 and §5.2, in the order the JSON is written. The order of
+//! `c` steps, the recipe limits and the rebuilds are the rebuild's to check.
+
+#![cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the DKIM2 evaluation comes later")
+)]
+
+use core::fmt::Write;
+
+use super::header_hash::rule_for;
+use crate::base64;
+use crate::json::Json;
+use crate::tags::number::{Digits, Number, decimal};
+
+/// The recipes of one Message-Instance. At least one of `header` and `body` is there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Recipes {
+    /// `h`: each header field name, lowercase, with its steps, in the order of the object.
+    /// `None` when the header fields didn't change (draft-09 §5.1).
+    pub(crate) header: Option<Vec<(String, Vec<Step>)>>,
+    /// `b`. `None` when the body didn't change (draft-09 §5.2).
+    pub(crate) body: Option<Body>,
+}
+
+/// What `b` says about the earlier body (draft-09 §5.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Body {
+    /// `null`: the earlier body can't be rebuilt.
+    Null,
+    /// The steps that rebuild it.
+    Steps(Vec<Step>),
+}
+
+/// One step of a recipe (draft-09 §5.1, §5.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Step {
+    /// `c`: copy the fields or lines `start` to `end`, numbers of at least 1 (ADR 0081).
+    Copy {
+        /// The first.
+        start: Number,
+        /// The last.
+        end: Number,
+    },
+    /// `d` or `u`: add these lines or values, those of `u` decoded, none with CR or LF.
+    Lines(Vec<Vec<u8>>),
+}
+
+/// Why the recipes break the schema of draft-09 §5 or the rules of §5.1 and §5.2.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Fault {
+    /// The object holds neither `h` nor `b`.
+    Empty,
+    /// `h` isn't an object with at least one member, each an array of steps.
+    Header,
+    /// `b` is neither an array of steps nor `null`.
+    Body,
+    /// A key outside a step holds an uppercase letter (draft-09 §5, ADR 0079).
+    UppercaseKey,
+    /// A key of `h` isn't a header field name (§5.1, RFC 5322 §3.6.8).
+    FieldName,
+    /// `h` names a field that draft-09 §4 or §6.2 leaves unsigned (§5.1).
+    Unsigned,
+    /// A step breaks the schema or §5.1 and §5.2: the step as compact JSON.
+    Step(String),
+}
+
+/// Reads `members`, the members of the JSON object of `r=`, in order. A key that the schema
+/// doesn't name is ignored, as JSON Schema does where the schema doesn't forbid it.
+pub(crate) fn read(members: &[(String, Json)]) -> Result<Recipes, Fault> {
+    let mut header = None;
+    let mut body = None;
+    for (key, value) in members {
+        check_lowercase(key)?;
+        match key.as_str() {
+            "h" => header = Some(read_header(value)?),
+            "b" => body = Some(read_body(value)?),
+            _ => check_keys(value)?,
+        }
+    }
+    if header.is_none() && body.is_none() {
+        return Err(Fault::Empty);
+    }
+    Ok(Recipes { header, body })
+}
+
+/// Checks that `key`, a key outside a step, holds no uppercase letter (draft-09 §5, ADR 0079).
+fn check_lowercase(key: &str) -> Result<(), Fault> {
+    for octet in key.bytes() {
+        if octet.is_ascii_uppercase() {
+            return Err(Fault::UppercaseKey);
+        }
+    }
+    Ok(())
+}
+
+/// Checks that every key in `value`, a value that the schema doesn't name, is lowercase, at any
+/// depth (draft-09 §5).
+fn check_keys(value: &Json) -> Result<(), Fault> {
+    match value {
+        Json::Object(members) => {
+            for (key, item) in members {
+                check_lowercase(key)?;
+                check_keys(item)?;
+            }
+        }
+        Json::Array(items) => {
+            for item in items {
+                check_keys(item)?;
+            }
+        }
+        Json::Null | Json::Bool(_) | Json::Number(_) | Json::String(_) => {}
+    }
+    Ok(())
+}
+
+/// Whether `name` is a header field name, `1*ftext`: printable ASCII other than `:`
+/// (RFC 5322 §3.6.8).
+fn is_field_name(name: &str) -> bool {
+    if name.is_empty() {
+        return false;
+    }
+    for octet in name.bytes() {
+        if !matches!(octet, 33..=57 | 59..=126) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Reads `h`: an object with at least one member, whose keys name signed fields and whose
+/// values are arrays of steps (draft-09 §5, §5.1).
+fn read_header(value: &Json) -> Result<Vec<(String, Vec<Step>)>, Fault> {
+    let Json::Object(members) = value else {
+        return Err(Fault::Header);
+    };
+    if members.is_empty() {
+        return Err(Fault::Header);
+    }
+    let mut header = Vec::new();
+    for (name, steps) in members {
+        check_lowercase(name)?;
+        // draft-09 §5.1: the keys of `h` are header field names.
+        if !is_field_name(name) {
+            return Err(Fault::FieldName);
+        }
+        if rule_for(name.as_bytes()).is_some() {
+            return Err(Fault::Unsigned);
+        }
+        let Json::Array(steps) = steps else {
+            return Err(Fault::Header);
+        };
+        header.push((name.clone(), read_steps(steps)?));
+    }
+    Ok(header)
+}
+
+/// Reads `b`: an array of steps, or `null` (draft-09 §5, §5.2).
+fn read_body(value: &Json) -> Result<Body, Fault> {
+    match value {
+        Json::Null => Ok(Body::Null),
+        Json::Array(steps) => Ok(Body::Steps(read_steps(steps)?)),
+        Json::Bool(_) | Json::Number(_) | Json::String(_) | Json::Object(_) => Err(Fault::Body),
+    }
+}
+
+/// Reads each step of `steps`, in order.
+fn read_steps(steps: &[Json]) -> Result<Vec<Step>, Fault> {
+    let mut read = Vec::new();
+    for step in steps {
+        match read_step(step) {
+            Some(valid) => read.push(valid),
+            None => return Err(Fault::Step(compact(step))),
+        }
+    }
+    Ok(read)
+}
+
+/// Reads `step`, an object with exactly one of `c`, `d` and `u`, or `None` when it breaks the
+/// schema or §5.1 and §5.2.
+fn read_step(step: &Json) -> Option<Step> {
+    let Json::Object(members) = step else {
+        return None;
+    };
+    let [(key, value)] = members.as_slice() else {
+        return None;
+    };
+    match key.as_str() {
+        "c" => read_copy(value),
+        "d" => read_lines(value, false),
+        "u" => read_lines(value, true),
+        _ => None,
+    }
+}
+
+/// Reads the two numbers of a `c` step: plain decimal integers of at least 1 (ADR 0081).
+fn read_copy(value: &Json) -> Option<Step> {
+    let Json::Array(numbers) = value else {
+        return None;
+    };
+    let [Json::Number(start), Json::Number(end)] = numbers.as_slice() else {
+        return None;
+    };
+    Some(Step::Copy {
+        start: line_number(start)?,
+        end: line_number(end)?,
+    })
+}
+
+/// `text`, a JSON number, as a line or field number: digits alone, and at least 1.
+fn line_number(text: &str) -> Option<Number> {
+    match decimal(text.as_bytes(), Digits::Dkim2) {
+        Ok(Number::Finite(0)) | Err(_) => None,
+        Ok(number) => Some(number),
+    }
+}
+
+/// Reads the strings of a `d` step, or of a `u` step when `encoded`, which decode from
+/// canonical base64 with no white space. There is at least one, and none holds CR or LF.
+fn read_lines(value: &Json, encoded: bool) -> Option<Step> {
+    let Json::Array(strings) = value else {
+        return None;
+    };
+    if strings.is_empty() {
+        return None;
+    }
+    let mut lines = Vec::new();
+    for string in strings {
+        let Json::String(text) = string else {
+            return None;
+        };
+        let line = match encoded {
+            true => decode_line(text)?,
+            false => text.as_bytes().to_vec(),
+        };
+        if line.contains(&b'\r') || line.contains(&b'\n') {
+            return None;
+        }
+        lines.push(line);
+    }
+    Some(Step::Lines(lines))
+}
+
+/// The octets of a `u` string: canonical base64 with no white space, as the `base64-line` of
+/// draft-09 §5 has it. An empty string is an empty line.
+fn decode_line(text: &str) -> Option<Vec<u8>> {
+    if text.is_empty() {
+        return Some(Vec::new());
+    }
+    for octet in text.bytes() {
+        if !matches!(octet, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'+' | b'/' | b'=') {
+            return None;
+        }
+    }
+    base64::decode(text.as_bytes()).ok()
+}
+
+/// `value` as compact JSON: no white space, strings with the escapes of RFC 8259 §7 that they
+/// need, and numbers as written.
+fn compact(value: &Json) -> String {
+    let mut text = String::new();
+    write(value, &mut text);
+    text
+}
+
+/// Appends `value` as compact JSON to `text`.
+fn write(value: &Json, text: &mut String) {
+    match value {
+        Json::Null => text.push_str("null"),
+        Json::Bool(true) => text.push_str("true"),
+        Json::Bool(false) => text.push_str("false"),
+        Json::Number(number) => text.push_str(number),
+        Json::String(string) => quote(string, text),
+        Json::Array(items) => {
+            text.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    text.push(',');
+                }
+                write(item, text);
+            }
+            text.push(']');
+        }
+        Json::Object(members) => {
+            text.push('{');
+            for (index, (key, item)) in members.iter().enumerate() {
+                if index > 0 {
+                    text.push(',');
+                }
+                quote(key, text);
+                text.push(':');
+                write(item, text);
+            }
+            text.push('}');
+        }
+    }
+}
+
+/// Appends `string` as a JSON string to `text`, escaping `"`, `\` and the control characters
+/// that RFC 8259 §7 requires.
+fn quote(string: &str, text: &mut String) {
+    text.push('"');
+    for character in string.chars() {
+        match character {
+            '"' => text.push_str("\\\""),
+            '\\' => text.push_str("\\\\"),
+            '\n' => text.push_str("\\n"),
+            '\r' => text.push_str("\\r"),
+            '\t' => text.push_str("\\t"),
+            '\u{8}' => text.push_str("\\b"),
+            '\u{c}' => text.push_str("\\f"),
+            // Writing to a `String` doesn't fail.
+            '\u{0}'..='\u{1f}' => {
+                let _ = write!(text, "\\u{:04x}", u32::from(character));
+            }
+            _ => text.push(character),
+        }
+    }
+    text.push('"');
+}

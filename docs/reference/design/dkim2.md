@@ -54,7 +54,7 @@ The key questions go out when the header section ends, and the body hashes and r
 
 ## Message-Instance fields
 
-The checks of one Message-Instance field run in this order, and the first that fails gives its string. The string names the field by its `m=` digits whenever the tag list parses and `m=` holds digits, even when another tag fails. Otherwise the result carries no string ([ADR 0080](../../adr/0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md)). Tags that the draft doesn't define are ignored (draft-09 §8).
+The checks of one Message-Instance field run in this order, and the first that fails gives its string. Inside `r=`, the reader takes the JSON in the order it's written. The string names the field by its `m=` digits whenever the tag list parses and `m=` holds digits, even when another tag fails. Otherwise the result carries no string ([ADR 0080](../../adr/0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md)). Tags that the draft doesn't define are ignored (draft-09 §8).
 
 | Check | Fault | String after `PERMERROR: Message-Instance m=<x>` | Requirements |
 |---|---|---|---|
@@ -66,6 +66,8 @@ The checks of one Message-Instance field run in this order, and the first that f
 | Values, in the order of the field | `r=` breaks the base64 rules | `syntax error` | HDR-008, ADR 0066 |
 | Values, in the order of the field | `r=` decodes to text that breaks RFC 8259, or to JSON that isn't an object | `contains invalid JSON` | HDR-008, draft-09 §9.2 |
 | Values, in the order of the field | `r=` decodes to more than `recipe_size` octets, or nests deeper than `recipe_depth` | `JSON is unacceptably complex` | SAF-002, draft-09 §14.2 |
+| Values, in the order of the field | `r=` decodes to JSON that breaks the schema of draft-09 §5 outside a step: neither `h` nor `b`, an `h` that isn't an object of step arrays with a member, a `b` that is neither an array nor null, a key with an uppercase letter at any depth outside a step, an `h` key that isn't a header field name (RFC 5322 §3.6.8), or an `h` name that §4 or §6.2 leaves unsigned | `contains invalid JSON` | HDR-008, ADR 0079, draft-09 §5, §5.1 |
+| Values, in the order of the field | A step that breaks the schema or §5.1 and §5.2: not exactly one of `c`, `d` and `u`, a `c` that isn't two plain decimal numbers of at least 1, a `d` or `u` with no line, a line with CR or LF, or a `u` line that isn't canonical base64 with no white space | `recipe <value> is invalid`, where `<value>` is the step as compact JSON | HDR-008, [ADR 0081](../../adr/0081-the-numbers-of-a-dkim2-copy-step-are-plain-decimal-integers.md), draft-09 §5, §5.1, §5.2 |
 | Required tags | `m=` is missing, which is checked before `h=` | None, because there is no `m=` | draft-09 §9 |
 | Required tags | `h=` is missing | `tag=h missing` | draft-09 §9 |
 

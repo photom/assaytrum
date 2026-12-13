@@ -133,7 +133,7 @@ fn fields_by_name(
 
 /// The rule that leaves out a field named `name`, or `None` when the hash takes it. `name`
 /// matches the lists without regard to case (HCN-005).
-fn rule_for(name: &[u8]) -> Option<Rule> {
+pub(super) fn rule_for(name: &[u8]) -> Option<Rule> {
     for field in DKIM2_FIELDS {
         if name.eq_ignore_ascii_case(field) {
             return Some(Rule::Dkim2Field);

@@ -20,7 +20,7 @@ draft-09 §9 and §10 say of the Message-Instance and DKIM2-Signature fields: "N
 Option (a).
 
 - Once the tag list of a Message-Instance or DKIM2-Signature field parses (HDR-006), a tag name that holds an ASCII uppercase letter makes the field invalid: PERMERROR, with the string of draft-09 §14.2 for a syntax error. The first such name in the field is the one the trace records.
-- The keys of recipe JSON must be lowercase too (§5). The checks of the recipe steps give the string for a key with an uppercase letter.
+- The keys of recipe JSON must be lowercase too (§5). The recipe checks give the string for a key with an uppercase letter.
 
 ## Consequences
 

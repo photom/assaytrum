@@ -5,7 +5,7 @@ use core::ops::Range;
 
 use super::{Decimal, number, permerror, uppercase_name};
 use crate::Limits;
-use crate::json::Json;
+use crate::dkim2::recipe::{self, Recipes};
 use crate::tags::groups::{GroupsError, HashValues, hashes};
 use crate::tags::number::{Digits, decimal};
 use crate::tags::recipe::{RecipeError, recipes};
@@ -19,8 +19,8 @@ pub(crate) struct MessageInstance {
     /// `h=`, the groups of hash sets, whose algorithm ranges count from the start of the
     /// field.
     pub(crate) hashes: Vec<Vec<HashValues>>,
-    /// `r=`, the members of its JSON object, when the field has one.
-    pub(crate) recipes: Option<Vec<(String, Json)>>,
+    /// `r=`, when the field has one.
+    pub(crate) recipes: Option<Recipes>,
 }
 
 /// A Message-Instance field that failed a check.
@@ -57,6 +57,14 @@ pub(crate) enum Fault {
         start: usize,
         /// What the decoder found.
         error: RecipeError,
+    },
+    /// `r=` decodes to JSON that breaks the schema of draft-09 §5 or the rules of §5.1 and
+    /// §5.2.
+    Recipe {
+        /// Where the value starts in the field.
+        start: usize,
+        /// What the recipe reader found.
+        fault: recipe::Fault,
     },
     /// A tag that draft-09 §9 requires, `m` or `h`, is missing.
     Missing(&'static str),
@@ -102,10 +110,7 @@ fn decode(field: &[u8], list: &TagList, limits: &Limits) -> Result<MessageInstan
         match name {
             b"m" => number = Some(read_number(value, start)?),
             b"h" => groups = Some(read_hashes(value, start)?),
-            b"r" => match recipes(value, limits) {
-                Ok(read) => members = Some(read),
-                Err(error) => return Err(Fault::Recipes { start, error }),
-            },
+            b"r" => members = Some(read_recipes(value, start, limits)?),
             // draft-09 §8: a tag that the draft doesn't define is ignored.
             _ => {}
         }
@@ -121,6 +126,19 @@ fn decode(field: &[u8], list: &TagList, limits: &Limits) -> Result<MessageInstan
         hashes,
         recipes: members,
     })
+}
+
+/// Reads `r=`, the base64 of a JSON object of recipes (draft-09 §5, §9.2), whose value starts at
+/// `start` in the field.
+fn read_recipes(value: &[u8], start: usize, limits: &Limits) -> Result<Recipes, Fault> {
+    let members = match recipes(value, limits) {
+        Ok(members) => members,
+        Err(error) => return Err(Fault::Recipes { start, error }),
+    };
+    match recipe::read(&members) {
+        Ok(read) => Ok(read),
+        Err(fault) => Err(Fault::Recipe { start, fault }),
+    }
 }
 
 /// Reads `m=`, `1*DIGIT` (draft-09 §9.1), whose value starts at `start` in the field.
@@ -153,12 +171,31 @@ impl Invalid {
     /// The string of draft-09 §14.2 for the field `field`, or `None` when the field has no
     /// `m=` digits to name it by (ADR 0080).
     pub(crate) fn draft_text(&self, field: &[u8]) -> Option<String> {
-        let missing;
+        let owned;
         let problem = match &self.fault {
             Fault::Missing(tag) => {
-                missing = format!("tag={tag} missing");
-                missing.as_str()
+                owned = format!("tag={tag} missing");
+                owned.as_str()
             }
+            Fault::Recipe {
+                fault: recipe::Fault::Step(step),
+                ..
+            } => {
+                owned = format!("recipe {step} is invalid");
+                owned.as_str()
+            }
+            // draft-09 §9.2: r= holds an object of recipes, so JSON that breaks its schema
+            // outside a step is not the JSON r= needs.
+            Fault::Recipe {
+                fault:
+                    recipe::Fault::Empty
+                    | recipe::Fault::Header
+                    | recipe::Fault::Body
+                    | recipe::Fault::UppercaseKey
+                    | recipe::Fault::FieldName
+                    | recipe::Fault::Unsigned,
+                ..
+            } => "contains invalid JSON",
             // A fault that leaves no m= digits, such as a list that doesn't parse, gets no
             // string from `permerror` (ADR 0080).
             Fault::List(_) | Fault::UppercaseName(_) | Fault::Number(_) => "syntax error",
@@ -185,7 +222,7 @@ impl Invalid {
 mod tests {
     use super::{Fault, read};
     use crate::Limits;
-    use crate::json::Json;
+    use crate::dkim2::recipe::{Body, Recipes, Step};
     use crate::tags::number::Number;
 
     /// The string of draft-09 §14.2 for the Message-Instance `field`, read with `limits`, or
@@ -239,9 +276,9 @@ mod tests {
         }
         assert_eq!(names, [b"sha256", b"sha512"]);
         assert_eq!(group[1].body, [0x0c, 0x30, 0xc3]);
-        let numbers = Json::Array(vec![Json::Number("1".into()), Json::Number("2".into())]);
-        let step = Json::Object(vec![("c".to_owned(), numbers)]);
-        let recipes = vec![("b".to_owned(), Json::Array(vec![step]))];
+        let (start, end) = (Number::Finite(1), Number::Finite(2));
+        let body = Some(Body::Steps(vec![Step::Copy { start, end }]));
+        let recipes = Recipes { header: None, body };
         assert_eq!(instance.recipes, Some(recipes));
     }
 
@@ -253,7 +290,7 @@ mod tests {
         let no_number = read(b"h=sha256:AAAA:BBBB", &Limits::default()).unwrap_err();
         assert_eq!(no_number.fault, Fault::Missing("m"));
         assert_eq!(no_number.draft_text(b"h=sha256:AAAA:BBBB"), None);
-        let neither = read(b"r=e30=", &Limits::default()).unwrap_err();
+        let neither = read(b"r=eyJiIjpudWxsfQ==", &Limits::default()).unwrap_err();
         assert_eq!(neither.fault, Fault::Missing("m"));
     }
 
@@ -309,5 +346,83 @@ mod tests {
         let hashes_first = "m=1; h=sha256:AAAA:BBBB|sha256:CCCC:DDDD; r=WzFd";
         let problem = "has a duplicate hash algorithm";
         assert_eq!(text(hashes_first), permerror("1", problem));
+    }
+    /// A Message-Instance `m=1; h=sha256:AAAA:BBBB` whose `r=` is the base64 of `json`.
+    fn with_recipes(json: &str) -> String {
+        let mut encoded = Vec::new();
+        crate::base64::encode(json.as_bytes(), &mut encoded);
+        let encoded = String::from_utf8(encoded).unwrap();
+        format!("m=1; h=sha256:AAAA:BBBB; r={encoded}")
+    }
+
+    /// The recipes of a Message-Instance whose `r=` encodes `json`, which must be valid.
+    fn recipes(json: &str) -> Recipes {
+        let field = with_recipes(json);
+        let instance = read(field.as_bytes(), &Limits::default()).unwrap();
+        instance.recipes.unwrap()
+    }
+
+    /// HDR-008, draft-09 §5, §5.1, §5.2: recipes that follow the schema.
+    #[test]
+    fn tag_074_valid_recipes() {
+        let full =
+            r#"{"h":{"subject":[{"c":[1,1]},{"d":["Old"]}]},"b":[{"c":[1,3]},{"u":["QQ=="]}]}"#;
+        let (start, end) = (Number::Finite(1), Number::Finite(1));
+        let header = vec![
+            Step::Copy { start, end },
+            Step::Lines(vec![b"Old".to_vec()]),
+        ];
+        let end = Number::Finite(3);
+        let body = vec![Step::Copy { start, end }, Step::Lines(vec![b"A".to_vec()])];
+        let expected = Recipes {
+            header: Some(vec![("subject".to_owned(), header)]),
+            body: Some(Body::Steps(body)),
+        };
+        assert_eq!(recipes(full), expected);
+        assert_eq!(recipes(r#"{"b":null}"#).body, Some(Body::Null));
+        let removed = recipes(r#"{"h":{"subject":[]}}"#);
+        assert_eq!(removed.header, Some(vec![("subject".to_owned(), vec![])]));
+        assert_eq!(removed.body, None);
+        assert_eq!(recipes(r#"{"b":[],"x":1}"#).body, Some(Body::Steps(vec![])));
+    }
+
+    /// DK2-013, ADR 0079, draft-09 §4, §5, §5.1, §14.2: faults outside any step.
+    #[test]
+    fn tag_075_faults_outside_a_step() {
+        let cases = r#"{} ; {"x":1} ; {"h":{}} ; {"h":[]} ; {"h":{"subject":{}}} ; {"b":1}
+            ; {"B":[]} ; {"h":{"Subject":[]}} ; {"h":{"received":[]}} ; {"h":{"x-mailer":[]}}
+            ; {"h":{"dkim2-signature":[]}} ; {"b":null,"x":{"Y":1}} ; {"h":{"":[]}}
+            ; {"h":{"a b":[]}}"#;
+        assert_eq!(cases.split(" ; ").count(), 14);
+        for json in cases.split(" ; ") {
+            let json = json.trim();
+            let expected = permerror("1", "contains invalid JSON");
+            assert_eq!(text(&with_recipes(json)), expected, "{json}");
+        }
+    }
+
+    /// DK2-013, ADR 0081, draft-09 §5, §5.2, §14.2: steps that break the schema, each quoted.
+    #[test]
+    fn tag_076_steps_that_break_the_schema() {
+        let cases = r#"{"c":[1,2],"d":["a"]} ; {"C":[1,2]} ; {"c":[1]} ; {"c":[0,1]} ; {"c":[1.0,2]}
+            ; {"d":[]} ; {"u":["QQ"]} ; {"u":["Q Q=="]} ; {"u":["DQ=="]} ; 1"#;
+        for step in cases.split(" ; ") {
+            let step = step.trim();
+            let field = with_recipes(&format!(r#"{{"b":[{step}]}}"#));
+            let expected = permerror("1", &format!("recipe {step} is invalid"));
+            assert_eq!(text(&field), expected, "{step}");
+        }
+    }
+
+    /// DK2-013, draft-09 §5, §14.2, RFC 8259 §7: the step comes back as compact JSON, and the
+    /// object is read in the order it's written.
+    #[test]
+    fn tag_077_compact_steps_and_the_order_of_the_object() {
+        let spaced = r#"{ "b" : [ { "d" : [ "a\"b", "c\nd", "\u0041" ] } ] }"#;
+        let compact = r#"recipe {"d":["a\"b","c\nd","A"]} is invalid"#;
+        assert_eq!(text(&with_recipes(spaced)), permerror("1", compact));
+        let upper_first = r#"{"B":1,"b":[{"c":[0,1]}]}"#;
+        let expected = permerror("1", "contains invalid JSON");
+        assert_eq!(text(&with_recipes(upper_first)), expected);
     }
 }
