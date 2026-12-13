@@ -198,7 +198,7 @@ An address literal never matches in the relaxed domain match (§7.2 step 2), and
 stateDiagram-v2
     [*] --> Parsed : r= decodes to JSON within the recipe limits
     Parsed --> Rejected : c steps out of order or overlapping, PERMERROR
-    Parsed --> NullRecipe : the body recipe is null, PERMERROR
+    Parsed --> NullRecipe : the body recipe is null in m=2 or above, PERMERROR
     Parsed --> Streaming : body chunks arrive
     Streaming --> Streaming : copy lines that a c step names, add lines that a d step gives
     Streaming --> Ended : end of body
@@ -214,8 +214,8 @@ stateDiagram-v2
 | Each rebuild keeps only its position in its recipe, never the body | DK2-006, STR-001 |
 | Line numbers count the raw body, before draft-09 §6.1 drops empty lines at the end. A recipe that copies one of those lines gets a trace note | DK2-008, [ADR 0008](../../adr/0008-dkim2-recipe-line-numbers-count-the-raw-body.md) |
 | A recipe that breaks the order is hostile input, and gives PERMERROR with the string of draft-09 §14.2 that names it | DK2-007 |
-| A null body recipe gives PERMERROR, and the result and the trace say so, because the earlier body can't be rebuilt | DK2-007, draft-09 §14.2 |
-| Whether a `c` step that copies a last line without CRLF adds one is the [open item](../requirements.md#open-items) of assaytrum#1 | DK2-008 |
+| A null body recipe in a Message-Instance numbered 2 or above gives PERMERROR, and the result and the trace say so, because the earlier body that an instance below it hashes can't be rebuilt | DK2-007, [ADR 0082](../../adr/0082-a-null-body-recipe-gives-permerror-only-above-the-first-message-instance.md), draft-09 §13, §14.2 |
+| A `c` step emits each line it copies followed by CRLF, also a last line of the body that has none, as `d` and `u` steps do. A copy of such a last line gets a trace note | DK2-008, [ADR 0087](../../adr/0087-a-dkim2-copy-step-emits-each-line-with-crlf-also-a-last-line-that-has-none.md), draft-09 §5.2 |
 
 ## Output states
 
@@ -250,6 +250,7 @@ sequenceDiagram
 |---|---|
 | A Reviser describes its changes, and assaytrum writes the recipes from that description without comparing two bodies | DK2-014 |
 | assaytrum rebuilds the earlier version from the recipes it wrote, and signing stops if the hashes differ from the highest Message-Instance | DK2-014, SIGN-022 |
+| A last line with no CRLF that lines follow in the earlier version goes into the recipe as a `d` step, so verifiers that read draft-09 §5.2 either way rebuild the same body | [ADR 0087](../../adr/0087-a-dkim2-copy-step-emits-each-line-with-crlf-also-a-last-line-that-has-none.md), SIGN-041 |
 | `mf=` and `rt=` record the outgoing envelope, or `nd=` replaces them | draft-09 §10.5 to §10.7, VAL-237 |
 | `exploded` on a message with no DKIM2-Signature yet stops signing | draft-09 §12.5, SIGN-026 |
 | `i=` is one more than the highest DKIM2-Signature, and `m=` names the highest Message-Instance | draft-09 §10.1, §10.2 |

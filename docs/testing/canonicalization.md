@@ -9,6 +9,7 @@ Body scenarios feed the body to the canonicalizer and check the canonical bytes,
 - [DKIM simple body](#dkim-simple-body)
 - [DKIM relaxed body](#dkim-relaxed-body)
 - [DKIM2 body](#dkim2-body)
+- [DKIM2 body recipes](#dkim2-body-recipes)
 - [Line endings](#line-endings)
 - [Chunk boundaries](#chunk-boundaries)
 - [Memory](#memory)
@@ -55,6 +56,13 @@ Body scenarios feed the body to the canonicalizer and check the canonical bytes,
 | CAN-040 | unit | The body of RFC 6376's canonicalization example: ` C \r\nD \t E\r\n\r\n\r\n` | the DKIM2 body hash is computed | the hash is `NOeivbQlDH9TmNKJUw7D53wZfsk8YMZ/hTuVVwTgi8s=`, the same as DKIM's `simple` | [DK2-003](../reference/requirements.md#dkim2), [draft-09 §6.1](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-6.1) |
 | CAN-041 | unit | An empty body | the DKIM2 body hash is computed | the hash is `frcCV1k9oG9oKj3dpUqdJg1PxRT2RSN/XKdLCPjaYaY=`, the hash of `\r\n` | [DK2-003](../reference/requirements.md#dkim2), [draft-09 §6.1](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-6.1) |
 | CAN-042 | unit | An empty body | the DKIM2 body hash is computed with `sha512` | the hash is `GzAqLx5iSl+1rZTdxOX4v9dNJvo3US0OX6zjA9jEDu4ND/o2SfXaQ/Q5kU0SgWbLbEd0p8qjsXTXU1RR62l7XQ==`, the SHA-512 hash of `\r\n` | [DK2-009](../reference/requirements.md#dkim2), [draft-09 §3.1](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-3.1), [draft-09 §6.1](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-6.1) |
+
+## DKIM2 body recipes
+
+| ID | Level | Given | When | Then | Spec |
+|----|-------|-------|------|------|------|
+| CAN-340 | unit | The current body `A\r\nB`, with no CRLF after `B`, and a Message-Instance whose body recipe is `[{"c":[2,2]},{"d":["X"]}]` | the earlier body is rebuilt | `B\r\nX\r\n`: a `c` step emits each line it copies followed by CRLF, also a last line that has none, as a `d` step does | [DK2-008](../reference/requirements.md#dkim2), [ADR 0087](../adr/0087-a-dkim2-copy-step-emits-each-line-with-crlf-also-a-last-line-that-has-none.md), [draft-09 §5.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-5.2) |
+| CAN-341 | unit | The current body `A\r\nB`, and a Message-Instance whose body recipe is `[{"c":[1,2]}]` | the earlier body is rebuilt and its DKIM2 body hash computed | `A\r\nB\r\n`, whose body hash equals the body hash of `A\r\nB`, since §6.1 adds a CRLF to a body that has none at the end | [DK2-003](../reference/requirements.md#dkim2), [DK2-008](../reference/requirements.md#dkim2), [ADR 0087](../adr/0087-a-dkim2-copy-step-emits-each-line-with-crlf-also-a-last-line-that-has-none.md), [draft-09 §5.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-5.2), [draft-09 §6.1](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-6.1) |
 
 ## Line endings
 
