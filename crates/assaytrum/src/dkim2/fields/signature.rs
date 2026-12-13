@@ -41,16 +41,26 @@ pub(crate) struct Signature {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Custody {
     /// `mf=` and `rt=`, the envelope with which the signer sent the message (draft-09 §10.5,
-    /// §10.6). The ranges of each path count from the start of its decoded octets.
+    /// §10.6).
     Envelope {
         /// `mf=`, the Reverse-path.
-        mail_from: ReversePath,
+        mail_from: Recorded<ReversePath>,
         /// `rt=`, the Forward-paths.
-        recipients: Vec<ForwardPath>,
+        recipients: Vec<Recorded<ForwardPath>>,
     },
     /// `nd=`, the signing domain of the next signature, whose range counts from the start of
     /// the field (draft-09 §10.7).
     Next(DomainName),
+}
+
+/// A path of `mf=` or `rt=`, with the decoded octets of its base64string, in which the ranges
+/// of the path count. The chain of custody reads a local part as written (ADR 0016).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Recorded<T> {
+    /// The decoded octets.
+    pub(crate) octets: Vec<u8>,
+    /// The path that the octets hold.
+    pub(crate) path: T,
 }
 
 /// A DKIM2-Signature field that failed a check.
@@ -235,8 +245,8 @@ fn decode(field: &[u8], list: &TagList, limits: &Limits) -> Result<Signature, Fa
 /// (draft-09 §10, §10.7). A missing tag names `mf` before `rt`, and so does a tag that comes
 /// with `nd=`.
 fn custody(
-    mail_from: Option<ReversePath>,
-    recipients: Option<Vec<ForwardPath>>,
+    mail_from: Option<Recorded<ReversePath>>,
+    recipients: Option<Vec<Recorded<ForwardPath>>>,
     next: Option<DomainName>,
 ) -> Result<Custody, Fault> {
     match (mail_from, recipients, next) {
@@ -324,10 +334,14 @@ fn read_exploded(value: &[u8], start: usize) -> Result<bool, Fault> {
 
 /// Reads `mf=`, the base64 of a Reverse-path (draft-09 §10.5), whose value starts at `start` in
 /// the field.
-fn read_mail_from(value: &[u8], start: usize, limits: &Limits) -> Result<ReversePath, Fault> {
+fn read_mail_from(
+    value: &[u8],
+    start: usize,
+    limits: &Limits,
+) -> Result<Recorded<ReversePath>, Fault> {
     let octets = decode_path("mf", value, start)?;
     match reverse_path(&octets, size(limits.address_size)) {
-        Ok(path) => Ok(path),
+        Ok(path) => Ok(Recorded { octets, path }),
         Err(error) => Err(path_fault("mf", start, error)),
     }
 }
@@ -335,7 +349,11 @@ fn read_mail_from(value: &[u8], start: usize, limits: &Limits) -> Result<Reverse
 /// Reads `rt=`, base64strings of Forward-paths joined by `,` (draft-09 §10.6), whose value
 /// starts at `start` in the field. A path past `rt_entry_count` gives the limit before it is
 /// read.
-fn read_recipients(value: &[u8], start: usize, limits: &Limits) -> Result<Vec<ForwardPath>, Fault> {
+fn read_recipients(
+    value: &[u8],
+    start: usize,
+    limits: &Limits,
+) -> Result<Vec<Recorded<ForwardPath>>, Fault> {
     let mut paths = Vec::new();
     let mut rest = value;
     let mut at = start;
@@ -346,7 +364,7 @@ fn read_recipients(value: &[u8], start: usize, limits: &Limits) -> Result<Vec<Fo
         let (written, after) = split_comma(rest);
         let octets = decode_path("rt", written, at)?;
         match forward_path(&octets, size(limits.address_size)) {
-            Ok(path) => paths.push(path),
+            Ok(path) => paths.push(Recorded { octets, path }),
             Err(error) => return Err(path_fault("rt", at, error)),
         }
         let Some(after) = after else {
@@ -485,13 +503,18 @@ mod tests {
 
     /// The paths of `field`, which must hold `mf=` and `rt=`.
     fn envelope(field: &str) -> (ReversePath, Vec<ForwardPath>) {
-        match parse(field.as_bytes()).unwrap().custody {
-            Custody::Envelope {
-                mail_from,
-                recipients,
-            } => (mail_from, recipients),
-            Custody::Next(_) => panic!("mf= and rt="),
+        let Custody::Envelope {
+            mail_from,
+            recipients,
+        } = parse(field.as_bytes()).unwrap().custody
+        else {
+            panic!("mf= and rt=");
+        };
+        let mut paths = Vec::new();
+        for recipient in recipients {
+            paths.push(recipient.path);
         }
+        (mail_from.path, paths)
     }
 
     /// The string of draft-09 §14.2 for the DKIM2-Signature `field`, or `None` when the field
@@ -629,6 +652,10 @@ mod tests {
     fn tag_045_the_null_path() {
         let (mail_from, _) = envelope(FIELD);
         assert_eq!(mail_from, ReversePath::Null);
+        let Custody::Envelope { mail_from, .. } = parse(FIELD.as_bytes()).unwrap().custody else {
+            panic!("mf= and rt=");
+        };
+        assert_eq!(mail_from.octets, b"<>");
     }
 
     /// HDR-007, ADS-008, draft-09 §10.7: `nd=` in place of `mf=` and `rt=`.

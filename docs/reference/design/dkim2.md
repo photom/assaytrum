@@ -12,6 +12,7 @@ The steps of DKIM2 verification and signing (draft-09, behind `unstable-dkim2`):
 - [DKIM2 key records](#dkim2-key-records)
 - [Domain Policy Records](#domain-policy-records)
 - [The relaxed domain match](#the-relaxed-domain-match)
+- [The envelope comparison](#the-envelope-comparison)
 - [Recipe rebuilds](#recipe-rebuilds)
 - [Output states](#output-states)
 - [Signing](#signing)
@@ -158,6 +159,20 @@ Draft-09 §7.2 compares two domains, Parameter1 and Parameter2, in their lookup 
 | Remove a label | Parameter1 has no dot | No match | draft-09 §7.2 step 4 |
 
 Only Parameter1 loses labels, so the match depends on the order. The From check runs it in both directions (§7.1 item 3), and the number of labels gone tells the trace how far up Parameter1 had to go.
+
+## The envelope comparison
+
+The chain of custody compares MAIL FROM with the decoded `mf=`, and each RCPT TO with a path of the decoded `rt=`, of the highest DKIM2-Signature (draft-09 §12.2, §14.4). Both sides are paths with their angle brackets, read by the envelope address parser (ADS-024), and the signature keeps the decoded octets of each path, so the comparison can read a local part as written.
+
+| Part | Rule | Requirements |
+|---|---|---|
+| The path | `<>` matches only `<>`, and `<Postmaster>` matches only `<Postmaster>` written the same, since its local part compares as written | ADR 0016, RFC 5321 §4.1.1.2, §4.1.1.3 |
+| A source route | Ignored on either side | ADR 0016, RFC 5321 §4.1.2 |
+| The local part | As written, quotes and backslashes included, so the case of letters counts | ADR 0016, draft-09 §12.2 |
+| A domain | The lookup forms, without regard to ASCII case. A domain with no lookup form matches no domain, not even itself | ADS-002, ADS-003, draft-09 §14.4 |
+| An address literal | As written, brackets included, without regard to ASCII case. A literal never matches a domain | ADR 0084 |
+
+When the hosts match and the local parts differ only in their quoting, the comparison fails with a flag for the hint of ADS-024, since RFC 5321 §4.1.2 treats the two local parts as one mailbox. The chain-of-custody check composes the strings of draft-09 §14.4.
 
 ## Recipe rebuilds
 
