@@ -8,6 +8,7 @@ The steps of DKIM2 verification and signing (draft-09, behind `unstable-dkim2`):
 - [Steps](#steps)
 - [Message-Instance fields](#message-instance-fields)
 - [DKIM2-Signature fields](#dkim2-signature-fields)
+- [The DKIM2 fields of a message](#the-dkim2-fields-of-a-message)
 - [Recipe rebuilds](#recipe-rebuilds)
 - [Output states](#output-states)
 - [Signing](#signing)
@@ -94,6 +95,20 @@ The checks of one DKIM2-Signature field run in this order, and the first that fa
 | Chain of custody tags | `mf=` without `rt=` | `tag=rt missing` | draft-09 §10 |
 | Chain of custody tags | `nd=` with `mf=`, or with `rt=` alone | `tag=mf was unexpected`, or `tag=rt was unexpected` | draft-09 §10.7 |
 | Exploded flag | `i=` is 1, and `f=` holds `exploded` | `has an exploded flag`, after `i=1` however the field writes the digits, because the draft's string has no placeholder | draft-09 §12.5, §14.2 |
+
+## The DKIM2 fields of a message
+
+A message with no Message-Instance and no DKIM2-Signature field gets NONE. Otherwise the checks below run in order, and the first that fails gives the string. A number that the checks across fields name is the lowest that breaks the rule, written in decimal.
+
+| Check | Fault | String | Requirements |
+|---|---|---|---|
+| Counts, before any field is read | More Message-Instance fields than `message_instance_count`, or DKIM2-Signature fields than `dkim2_signature_count` | None: PERMERROR with the limit | SAF-002, DK2-013 |
+| Each field | Message-Instance fields, then DKIM2-Signature fields, each kind from the top of the header section | The field's string, from the two tables above | draft-09 §14.2 |
+| `m=` numbering | A number from 1 to the count of Message-Instance fields that no field has, or that two have. With none of those, `m=1` when the message has no Message-Instance field, or one past the count when a DKIM2-Signature's `m=` is higher than it | `PERMERROR: Message-Instance m=<x> missing`, or `is duplicated` | draft-09 §9.1, §10.2, §12.1 |
+| `i=` numbering | A number from 1 to the count of DKIM2-Signature fields that no field has, or that two have, or `i=1` when the message has no DKIM2-Signature field | `PERMERROR: DKIM2-Signature i=<x> missing`, or `is duplicated` | draft-09 §10.1 |
+| Signed instances | A Message-Instance whose `m=` is higher than the `m=` of every DKIM2-Signature | `PERMERROR: Message-Instance m=<x> is not signed` | draft-09 §14.2 |
+
+Draft-09 names the fields by number and states no position for them, so fields out of order pass. RFC 5322 §3.6 says that trace fields aren't reordered, and the newest stands at the top, so the trace adds a caution when a kind doesn't stand in descending order from the top.
 
 ## Recipe rebuilds
 

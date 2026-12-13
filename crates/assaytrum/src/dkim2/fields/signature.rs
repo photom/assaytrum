@@ -4,7 +4,7 @@
 
 use core::ops::Range;
 
-use super::{Decimal, number, permerror, uppercase_name};
+use super::{Decimal, number, permerror, size, uppercase_name};
 use crate::address::dkim::dkim2_domain;
 use crate::address::envelope::{
     ForwardPath, PathError, ReversePath, Rule, forward_path, reverse_path,
@@ -394,14 +394,6 @@ fn path_fault(tag: &'static str, start: usize, error: PathError) -> Fault {
             error: PathFault::Syntax(rule, at),
         },
         PathError::TooLong(_) => Fault::Limit(Limit::AddressSize),
-    }
-}
-
-/// `value` as a count of octets or paths, which a 16-bit platform may not hold whole.
-fn size(value: u32) -> usize {
-    match usize::try_from(value) {
-        Ok(size) => size,
-        Err(_) => usize::MAX,
     }
 }
 

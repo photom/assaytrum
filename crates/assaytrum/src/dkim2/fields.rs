@@ -8,6 +8,7 @@
 )]
 
 pub(crate) mod instance;
+pub(crate) mod set;
 pub(crate) mod signature;
 
 use core::ops::Range;
@@ -22,6 +23,14 @@ pub(crate) struct Decimal {
     pub(crate) written: Range<usize>,
     /// The value.
     pub(crate) value: Number,
+}
+
+/// `value`, a limit, as a count of octets or fields, which a 16-bit platform may not hold whole.
+fn size(value: u32) -> usize {
+    match usize::try_from(value) {
+        Ok(size) => size,
+        Err(_) => usize::MAX,
+    }
 }
 
 /// The first tag name of `list` that holds an ASCII uppercase letter, as its range in `field`.
