@@ -7,6 +7,7 @@ use core::ops::Range;
 use super::instance::{self, MessageInstance};
 use super::signature::{self, Signature};
 use super::size;
+use crate::dkim2::recipe::{Body, Recipes};
 use crate::header::section::{HeaderSection, LineKind};
 use crate::tags::number::Number;
 use crate::trace::wide;
@@ -70,6 +71,9 @@ pub(crate) enum Invalid {
     SignatureDuplicated(u64),
     /// No DKIM2-Signature field has an `m=` as high as this Message-Instance's.
     NotSigned(u64),
+    /// This Message-Instance, numbered 2 or above, has a null body recipe, so the body hash of
+    /// an instance below it can't be checked (draft-09 §13, ADR 0082).
+    NullRecipe(u64),
 }
 
 /// Reads the DKIM2 fields of `section`, which splits `raw`, with the limits of `limits`.
@@ -160,12 +164,38 @@ fn numbering(
     {
         return Err(Invalid::NotSigned(signed + 1));
     }
+    if let Some(number) = lowest_null(&instances) {
+        return Err(Invalid::NullRecipe(number));
+    }
     Ok(Some(Fields {
         instances,
         signatures,
         instances_in_order: descending(&instance_numbers),
         signatures_in_order: descending(&sequences),
     }))
+}
+
+/// The lowest `m=` of 2 or above whose Message-Instance has a null body recipe (ADR 0082).
+fn lowest_null(instances: &[Placed<MessageInstance>]) -> Option<u64> {
+    let mut lowest = None;
+    for instance in instances {
+        let Some(Recipes {
+            body: Some(Body::Null),
+            ..
+        }) = &instance.field.recipes
+        else {
+            continue;
+        };
+        let Number::Finite(number) = instance.field.number.value else {
+            continue;
+        };
+        match lowest {
+            Some(known) if known <= number => {}
+            _ if number >= 2 => lowest = Some(number),
+            _ => {}
+        }
+    }
+    lowest
 }
 
 /// A number that breaks a numbering of 1 to the count of fields.
@@ -229,6 +259,7 @@ impl Invalid {
                 format!("DKIM2-Signature i={number} is duplicated")
             }
             Invalid::NotSigned(number) => format!("Message-Instance m={number} is not signed"),
+            Invalid::NullRecipe(number) => format!("Message-Instance m={number} has a null recipe"),
         };
         Some(format!("PERMERROR: {text}"))
     }
@@ -243,6 +274,11 @@ mod tests {
     /// A Message-Instance field with `m=<number>`, valid otherwise.
     fn instance(number: &str) -> String {
         format!("Message-Instance: m={number}; h=sha256:AAAA:BBBB\r\n")
+    }
+
+    /// A Message-Instance field with `m=<number>` and a null body recipe, `{"b":null}`.
+    fn null_instance(number: &str) -> String {
+        instance(number).replace("BBBB", "BBBB; r=eyJiIjpudWxsfQ==")
     }
 
     /// A DKIM2-Signature field with `i=<sequence>` and `m=<instance>`, valid otherwise.
@@ -386,5 +422,21 @@ mod tests {
     fn dv2_008_fields_out_of_order() {
         let fields = valid(&header(&["1", "3", "2"], &[("1", "3"), ("2", "3")]));
         assert!(!fields.instances_in_order && !fields.signatures_in_order);
+    }
+
+    /// DK2-007, DK2-013, ADR 0082, draft-09 §13, §14.2: a null body recipe stops the check of
+    /// an instance below it, so it counts from `m=2`, and the lowest is named.
+    #[test]
+    fn dv2_009_null_body_recipes() {
+        let second = [null_instance("2"), instance("1"), signature("1", "2")];
+        assert_eq!(text(&second), "Message-Instance m=2 has a null recipe");
+        valid(&[null_instance("1"), signature("1", "1")]);
+        let both = [
+            null_instance("3"),
+            null_instance("2"),
+            instance("1"),
+            signature("1", "3"),
+        ];
+        assert_eq!(text(&both), "Message-Instance m=2 has a null recipe");
     }
 }

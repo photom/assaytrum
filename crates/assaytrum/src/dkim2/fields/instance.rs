@@ -135,7 +135,7 @@ fn read_recipes(value: &[u8], start: usize, limits: &Limits) -> Result<Recipes, 
         Ok(members) => members,
         Err(error) => return Err(Fault::Recipes { start, error }),
     };
-    match recipe::read(&members) {
+    match recipe::read(&members, limits) {
         Ok(read) => Ok(read),
         Err(fault) => Err(Fault::Recipe { start, fault }),
     }
@@ -196,6 +196,11 @@ impl Invalid {
                     | recipe::Fault::Unsigned,
                 ..
             } => "contains invalid JSON",
+            // draft-09 §14.2 leaves what is unacceptably complex to the verifier (SAF-002).
+            Fault::Recipe {
+                fault: recipe::Fault::StepCount,
+                ..
+            } => "JSON is unacceptably complex",
             // A fault that leaves no m= digits, such as a list that doesn't parse, gets no
             // string from `permerror` (ADR 0080).
             Fault::List(_) | Fault::UppercaseName(_) | Fault::Number(_) => "syntax error",
@@ -424,5 +429,51 @@ mod tests {
         let upper_first = r#"{"B":1,"b":[{"c":[0,1]}]}"#;
         let expected = permerror("1", "contains invalid JSON");
         assert_eq!(text(&with_recipes(upper_first)), expected);
+    }
+
+    /// DK2-007, DK2-013, draft-09 §5.1, §5.2, §14.2: the order of the `c` steps of each recipe,
+    /// and the step that breaks it.
+    #[test]
+    fn tag_078_the_order_of_copy_steps() {
+        let cases = [
+            (r#"{"b":[{"c":[5,6]},{"c":[3,4]}]}"#, r#"{"c":[3,4]}"#),
+            (r#"{"b":[{"c":[1,2]},{"c":[2,3]}]}"#, r#"{"c":[2,3]}"#),
+            (r#"{"b":[{"c":[2,1]}]}"#, r#"{"c":[2,1]}"#),
+            (
+                r#"{"h":{"subject":[{"c":[2,2]},{"c":[1,1]}]}}"#,
+                r#"{"c":[1,1]}"#,
+            ),
+        ];
+        for (json, step) in cases {
+            let expected = permerror("1", &format!("recipe {step} is invalid"));
+            assert_eq!(text(&with_recipes(json)), expected, "{json}");
+        }
+        let mixed = recipes(r#"{"b":[{"c":[1,2]},{"d":["x"]},{"c":[3,3]}]}"#);
+        let Some(Body::Steps(steps)) = mixed.body else {
+            panic!("body steps");
+        };
+        assert_eq!(steps.len(), 3);
+        let fields = recipes(r#"{"h":{"subject":[{"c":[2,2]}],"to":[{"c":[1,1]}]}}"#);
+        let mut names = Vec::new();
+        for (name, steps) in fields.header.unwrap() {
+            names.push((name, steps.len()));
+        }
+        assert_eq!(names, [("subject".to_owned(), 1), ("to".to_owned(), 1)]);
+    }
+
+    /// SAF-002, DK2-007, draft-09 §14.2: `recipe_step_count` counts the steps of each recipe.
+    #[test]
+    fn tag_079_the_step_count() {
+        let two = Limits {
+            recipe_step_count: 2,
+            ..Limits::default()
+        };
+        let complex = permerror("1", "JSON is unacceptably complex");
+        let body = r#"{"b":[{"c":[1,1]},{"c":[2,2]},{"c":[3,3]}]}"#;
+        assert_eq!(text_with(&with_recipes(body), &two), complex);
+        let header = r#"{"h":{"subject":[{"d":["a"]},{"d":["b"]},{"d":["c"]}]}}"#;
+        assert_eq!(text_with(&with_recipes(header), &two), complex);
+        let field = with_recipes(r#"{"b":[{"c":[1,1]},{"c":[2,2]}]}"#);
+        assert!(read(field.as_bytes(), &two).is_ok());
     }
 }
