@@ -6,6 +6,7 @@ pub(crate) mod custody;
 pub(crate) mod domain_match;
 pub(crate) mod envelope_match;
 pub(crate) mod fields;
+pub(crate) mod hashes;
 pub(crate) mod header_hash;
 pub(crate) mod header_sets;
 pub(crate) mod key;
@@ -112,7 +113,9 @@ pub enum Dkim2Reason {
         /// The trace step that decided the state.
         step: Position,
     },
-    /// The body or header hashes didn't match, for `Fail` (draft-09 §14.7).
+    /// The body or header hashes didn't match, for `Fail`, or `h=` names a
+    /// hash algorithm that assaytrum doesn't implement, for `Permerror`
+    /// (draft-09 §14.7).
     Hashes {
         /// The trace step that decided the state.
         step: Position,

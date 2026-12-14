@@ -15,6 +15,7 @@ The steps of DKIM2 verification and signing (draft-09, behind `unstable-dkim2`):
 - [The envelope comparison](#the-envelope-comparison)
 - [The chain of custody](#the-chain-of-custody)
 - [Recipe rebuilds](#recipe-rebuilds)
+- [The hash comparison](#the-hash-comparison)
 - [Output states](#output-states)
 - [Signing](#signing)
 - [Trace](#trace)
@@ -54,7 +55,7 @@ The key questions go out when the header section ends, and the body hashes and r
 | Chain of custody | The decoded `mf=` and `rt=` of the highest signature match MAIL FROM and RCPT TO. Domains compare in lookup form without regard to case, and local parts as written. A highest signature whose `nd=` names a domain the verifying caller signs as leaves the message awaiting the caller's signature | FAIL, or FAIL with the reason `AwaitingSignature` when that awaiting is all that keeps the message from PASS | ADS-024, draft-09 §14.4, ADR 0086 |
 | Keys | Each selector's key record follows dns-03 §4 | The text of REC-053: TEMPERROR or PERMERROR | DK2-011, REC-053 |
 | Signatures | Each signature verifies over the signing input. Groups combine by `sig-all` and `sig-any`. An algorithm assaytrum doesn't implement, or a key it treats as too short, gives a PERMERROR intermediate result | FAIL or PERMERROR | DK2-009, DK2-010, HCN-007, draft-09 §14.6 |
-| Hashes | The body and header hashes of each Message-Instance match the message, or the earlier version its recipes rebuild. Hash sets combine by `hash-all` and `hash-any` | FAIL | DK2-006, DK2-010, HCN-005, draft-09 §14.7 |
+| Hashes | The body and header hashes of each Message-Instance match the message, or the earlier version its recipes rebuild. Hash sets combine by `hash-all` and `hash-any` | FAIL, or PERMERROR for a hash algorithm that assaytrum doesn't implement | DK2-006, DK2-010, HCN-005, draft-09 §14.7 |
 | Authentic From | Each From field present since the first signature matches a signing domain by the relaxed domain match, in both directions, with domains in lookup form. A From field with more than one address, a domain literal, a field that doesn't parse or a domain with no lookup form never matches. A subdomain match fetches the Domain Policy Record, and its `strict` flag cancels the match | FAIL, or PERMERROR for a malformed policy record | DK2-012, REC-054, ADS-003, draft-09 §14.8 |
 
 ## Message-Instance fields
@@ -267,6 +268,29 @@ The header recipes of Message-Instance `m=k` rebuild the header fields of versio
 | A `c` step that names a field past the count of that name | PERMERROR for that Message-Instance, with the string `recipe <value> is invalid` that names the step | DK2-007, draft-09 §14.2 |
 
 A field that a recipe emits later stands above one it emits earlier (§5.1), so each name's fields of a rebuilt version are in the order of the recipe from the bottom up, the order in which the hash takes fields of one name (§6.2). The fields that the hash leaves out of the current version (HCN-009) take no part in any version.
+
+## The hash comparison
+
+Each Message-Instance's `h=` is compared with the header and body hashes of the version it describes, which the verifier computes as draft-09 §6.1 and §6.2 set out, with the earlier versions rebuilt from the recipes (draft-09 §14.7). The verifier computes them with both hashes of draft-09 §3.1, which §3 requires every verifier to implement. A hash-name matches as written, and only `sha256` and `sha512` name a hash (draft-09 §2.14, §3.1).
+
+| Case | Intermediate result | Requirements |
+|---|---|---|
+| A hash-set of `sha256` or `sha512` whose header hash and body hash both match | PASS | draft-09 §14.7 |
+| A hash-set of `sha256` or `sha512` whose header hash or body hash differs, also one of another length than the digest | FAIL | draft-09 §14.7 |
+| A hash-set with another hash-name, such as `sha1` or `SHA256` | PERMERROR | DK2-010, draft-09 §2.14, §14.7 |
+| A group of hash-sets joined by `,` | PASS when every set passes, FAIL when any set fails, otherwise PERMERROR | DK2-010, draft-09 §14.7 |
+| The groups joined by `\|` | PASS when any group passes, FAIL when any group fails, otherwise PERMERROR | DK2-010, draft-09 §14.7 |
+
+A result other than PASS carries one of these strings, each after `Message-Instance m=<x>`, where `<x>` is the `m=` digits as written ([ADR 0080](../../adr/0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md)). `<value>` is a hash-name as written, which draft-09 §14.7 asks the string to name ([ADR 0088](../../adr/0088-a-dkim2-hash-string-names-the-hash-name-and-only-a-single-group-names-its-first-failing-hash-set.md)).
+
+| Result | Case | String | Requirements |
+|---|---|---|---|
+| FAIL | `h=` has one group, and the first hash-set in it that fails has a header hash that differs, with or without its body hash | `FAIL: Message-Instance m=<x> header hash <value> mismatch` | draft-09 §14.7 |
+| FAIL | `h=` has one group, and the first hash-set in it that fails has a header hash that matches and a body hash that differs | `FAIL: Message-Instance m=<x> body hash <value> mismatch` | draft-09 §14.7 |
+| FAIL | `h=` has more than one group, none passes, and a group fails | `FAIL: Message-Instance m=<x> no group of hashes passed` | draft-09 §14.7 |
+| PERMERROR | No group passes or fails, and `<value>` is the first hash-name in `h=` that isn't `sha256` or `sha512` | `PERMERROR: Message-Instance m=<x> algorithm <value> unknown` | DK2-010, draft-09 §14.7 |
+
+assaytrum implements both hashes of draft-09 §3.1 and regards neither as insecure, so the string `algorithm <value> insecure` doesn't arise.
 
 ## Output states
 
