@@ -39,7 +39,7 @@ For "too short":
 Options (a), (d) and (f).
 
 - A FAIL with one group carries `selector <s1> incorrect signature` for the first sig-set in `s=` that fails. A FAIL with several groups carries `no group of signatures passed`.
-- A TEMPERROR or PERMERROR carries the string of the first sig-set in `s=` whose intermediate result equals the combined one: `public key <s1> could not be fetched` for TEMPERROR, and for PERMERROR `selector <s1> algorithm unknown`, `public key <s1> too short`, the key's string of §14.5, or no string for a limit.
+- A TEMPERROR or PERMERROR carries the string of the first sig-set in `s=` whose intermediate result equals the combined one, within the first group whose result is the combined one: `public key <s1> could not be fetched` for TEMPERROR, and for PERMERROR `selector <s1> algorithm unknown`, `public key <s1> too short`, the key's string of §14.5, or no string for a limit. In `a,b|c`, where `a` fails and the keys of `b` and `c` can't be fetched, the first group fails and the second gives TEMPERROR, so the string names `c`, whose key a retry needs.
 - An RSA key whose modulus has fewer than 1,024 bits is too short. A key whose modulus has more bits than `rsa_key_bits` stays PERMERROR with the limit and no string, as the limits say.
 - assaytrum implements the three algorithms of §3 and regards none as insecure, so `algorithm insecure` doesn't arise.
 
