@@ -314,7 +314,7 @@ impl Broken {
 }
 
 /// The `i=` digits of the signature at `at` of `fields`, as the header section `raw` writes them.
-fn digits<'a>(raw: &'a [u8], fields: &Fields, at: usize) -> Option<&'a str> {
+pub(super) fn digits<'a>(raw: &'a [u8], fields: &Fields, at: usize) -> Option<&'a str> {
     let placed = fields.signatures.get(at)?;
     let value = raw.get(placed.value.clone())?;
     let written = value.get(placed.field.sequence.written.clone())?;

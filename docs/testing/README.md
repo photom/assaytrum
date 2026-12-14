@@ -29,7 +29,7 @@ Ordered as the components will be built:
 | [dmarc-records.md](dmarc-records.md) | The DMARC record parser: selection, tag syntax, invalid values, the test of whether the author domain exists, reporting URIs, and RFC 7489 mode | `DMR` |
 | [key-records.md](key-records.md) | DKIM key records, DKIM2 key records and Domain Policy Records | `KEY` |
 | [dkim-verification.md](dkim-verification.md) | The checks on a DKIM-Signature field before its key is looked up | `VER` |
-| [dkim2-verification.md](dkim2-verification.md) | The checks on the DKIM2 fields of a message as a whole: count limits, fault order, numbering, unsigned instances, the chain of custody across signatures and the hash comparison | `DV2` |
+| [dkim2-verification.md](dkim2-verification.md) | The checks on the DKIM2 fields of a message as a whole: count limits, fault order, numbering, unsigned instances, the timestamps, the chain of custody across signatures and the hash comparison | `DV2` |
 | [test-modes.md](test-modes.md) | Test modes and the published policy in DKIM and DMARC results | `POL` |
 | [signing.md](signing.md) | Signers, the verification of the signatures they return, the library's signer for keys in memory, and the changes a DKIM2 Reviser describes | `SIGN` |
 | [demo.md](demo.md) | The browser demo: line endings of pasted text and loaded files, values shown as text, and keys left out of saved cases | `DEMO` |
