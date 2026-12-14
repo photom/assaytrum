@@ -9,6 +9,7 @@ The steps of DKIM2 verification and signing (draft-09, behind `unstable-dkim2`):
 - [Message-Instance fields](#message-instance-fields)
 - [DKIM2-Signature fields](#dkim2-signature-fields)
 - [The DKIM2 fields of a message](#the-dkim2-fields-of-a-message)
+- [The timestamps](#the-timestamps)
 - [DKIM2 key records](#dkim2-key-records)
 - [Domain Policy Records](#domain-policy-records)
 - [The relaxed domain match](#the-relaxed-domain-match)
@@ -119,6 +120,17 @@ A message with no Message-Instance and no DKIM2-Signature field gets NONE. Other
 | Null body recipes | A Message-Instance numbered 2 or above whose body recipe is null, so the body hash of an instance below it can't be checked. In `m=1` a null body recipe stops no check | `PERMERROR: Message-Instance m=<x> has a null recipe` | DK2-007, draft-09 §13, §14.2, [ADR 0082](../../adr/0082-a-null-body-recipe-gives-permerror-only-above-the-first-message-instance.md) |
 
 Draft-09 names the fields by number and states no position for them, so fields out of order pass. RFC 5322 §3.6 says that trace fields aren't reordered, and the newest stands at the top, so the trace adds a caution when a kind doesn't stand in descending order from the top.
+
+## The timestamps
+
+Each DKIM2-Signature's `t=` is compared with the verification time, the time the message was accepted over SMTP (TIM-001, draft-09 §14.3). The signatures are checked from the lowest `i=` up, and the first that fails gives the string, with its `i=` digits as written ([ADR 0080](../../adr/0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md)).
+
+| Case | Outcome | String | Requirements |
+|---|---|---|---|
+| `t=` lies from 14 days (1,209,600 seconds) before the verification time to one day (86,400 seconds) after it, both ends included | Passes | None | draft-09 §14.3 |
+| `t=` lies more than 14 days before the verification time | FAIL | `FAIL: DKIM2-Signature i=<x> signature expired` | draft-09 §14.3 |
+| `t=` lies more than one day after the verification time, or is too large for 64 bits, which puts it more than a day in the future | FAIL | `FAIL: DKIM2-Signature i=<x> signature is from the future` | HDR-013, draft-09 §14.3 |
+| Time checks are off | Each signature still gets what its check would have given, for the trace, and none fails | None | TIM-002, TIM-004 |
 
 ## DKIM2 key records
 
