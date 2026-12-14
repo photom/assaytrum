@@ -230,6 +230,30 @@ A recipe stage rebuilds one earlier body from the body it reads in chunks, as on
 
 The stage holds the running step, the number of the line it reads, its place in the lines of a `d` or `u` step, and a CR that a chunk ends with. It holds no line of the body (DK2-006). When the body ends, it gives the notes of the trace: each `c` step that copied an empty line at the end of the raw body, with the first such line (ADR 0008), and the `c` step that copied a last line with no CRLF, with that line (ADR 0087).
 
+### The chain of versions
+
+The body recipe of Message-Instance `m=k` rebuilds version `k-1` from version `k` (draft-09 §9.2), and the current body is version `n`, the highest instance. The chain rebuilds every earlier version in the same pass over the body (DK2-006), with a level for each version that a body recipe changes:
+
+```mermaid
+flowchart LR
+    body["The current body, version n"] --> s1["Stage of m=n: version n-1"]
+    s1 --> s2["Stage of m=n-1: version n-2"]
+    s2 --> more["..."]
+    s1 --> c1["simple canonical octets of version n-1"]
+    s2 --> c2["simple canonical octets of version n-2"]
+```
+
+| Case | What the chain does | Requirements |
+|---|---|---|
+| Message-Instance `m=k` has a body recipe with steps | A level rebuilds version `k-1` from the octets of version `k` | draft-09 §5.2, §9.2 |
+| Message-Instance `m=k` has no `r=`, or no `b` in it | Version `k-1` is the body of version `k`, and the chain names that version instead of rebuilding it | draft-09 §5.2 |
+| Message-Instance `m=1` | No level: no version comes before the first instance, and its null body recipe stops no check | ADR 0082 |
+| A level's octets | Go to the level below and to the level's own `simple` canonicalizer, whose octets the hashes of draft-09 §6.1 take | DK2-006, draft-09 §6.1 |
+| The end of the body | Each level ends in turn from the top, once the level above has handed out all of its octets | DK2-006 |
+| A `c` step past the end of its version | PERMERROR for that Message-Instance, with the step | DK2-007, draft-09 §14.2 |
+
+Each level holds one buffer of rebuilt octets, which the level below and the canonicalizer both read before the level writes more, so the chain holds one buffer and one stage for each level, never a whole version. The caller takes canonical octets of each version as the body pipeline hands out its forms.
+
 ## Output states
 
 | State | Meaning | Requirements |

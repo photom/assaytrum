@@ -12,6 +12,7 @@ pub(crate) mod policy;
 pub(crate) mod rebuild;
 pub(crate) mod recipe;
 pub(crate) mod signing_input;
+pub(crate) mod versions;
 
 // The public items wait for verification and stay in the docs until then.
 #[cfg(doc)]
