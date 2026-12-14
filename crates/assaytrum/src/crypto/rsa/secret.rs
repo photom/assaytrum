@@ -458,6 +458,15 @@ pub(crate) mod tests {
         changed(&parts, index, &plus(&parts[index], 1))
     }
 
+    /// A key of `bits` generated from a counter that starts at `seed`, with the RSAPublicKey of
+    /// its modulus and public exponent, for the tests of verification.
+    #[cfg(feature = "unstable-dkim2")]
+    pub(crate) fn signer(bits: usize, seed: u64) -> (SecretKey, Vec<u8>) {
+        let der = generate(bits, seed);
+        let parts = parts(&der);
+        (hold(&der).unwrap(), key(&parts[1], &parts[2]))
+    }
+
     /// The key that `der` holds, read and built.
     fn hold(der: &[u8]) -> Result<SecretKey, PrivateKeyError> {
         hold_at(der, PrimeWidth::Half)

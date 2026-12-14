@@ -83,6 +83,13 @@ impl Digest {
     }
 }
 
+/// The SHA-256 digest of `bytes` (FIPS 180-4), which DKIM2's `rsa-sha256` and `ed25519-sha256`
+/// sign (draft-09 §3.2, §3.3).
+#[cfg(feature = "unstable-dkim2")]
+pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Digest, HashAlgorithm, HashState};

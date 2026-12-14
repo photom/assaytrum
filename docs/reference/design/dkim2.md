@@ -11,6 +11,7 @@ The steps of DKIM2 verification and signing (draft-09, behind `unstable-dkim2`):
 - [The DKIM2 fields of a message](#the-dkim2-fields-of-a-message)
 - [The timestamps](#the-timestamps)
 - [DKIM2 key records](#dkim2-key-records)
+- [The signatures](#the-signatures)
 - [Domain Policy Records](#domain-policy-records)
 - [The relaxed domain match](#the-relaxed-domain-match)
 - [The envelope comparison](#the-envelope-comparison)
@@ -157,6 +158,18 @@ The key question of a selector gives TXT records, each with its strings joined (
 | The key, for the signature's algorithm | An RSA key that passed the row above, whose public exponent isn't 65537 | `algorithm mismatch` | REC-053, draft-09 §3.2, ADR 0043 |
 
 `k=` defaults to `rsa`, and a type that the reader doesn't know fits no signature algorithm. The size of an RSA key is the signature's to check (draft-09 §3.2, §14.6). DKIM2 ignores `h=`, `n=`, `s=` and `t=` whatever they hold (dns-03 §4).
+
+## The signatures
+
+Each sig-set of a DKIM2-Signature's `s=` is checked with the key of its selector over the signing input of draft-09 §12.8 and §14.6 (HCN-007), which gives the set an intermediate result. A sig-name matches as written, and only `rsa-sha256`, `ed25519-sha256` and `mldsa44` name an algorithm (draft-09 §2.14, §3). Each string follows `DKIM2-Signature i=<x>`, with the `i=` digits and the selector as the field writes them ([ADR 0080](../../adr/0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md)).
+
+| Case | Intermediate result | String | Requirements |
+|---|---|---|---|
+| Another sig-name | PERMERROR | `selector <s1> algorithm unknown` | DK2-010, draft-09 §14.6 |
+| The selector's key couldn't be had | TEMPERROR or PERMERROR, as [DKIM2 key records](#dkim2-key-records) gives | The string of draft-09 §14.5 | draft-09 §14.5, §14.6 |
+| An RSA key whose modulus has fewer than 1,024 bits, the fewest that §3.2 lets a signer use | PERMERROR | `public key <s1> too short` | DK2-010, draft-09 §3.2, §14.6, [ADR 0090](../../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) |
+| An RSA key whose modulus has more bits than `rsa_key_bits` | PERMERROR with the limit | None | SAF-002, draft-09 §3.2 |
+| `rsa-sha256`: the RSASSA-PKCS1-v1_5 signature of the SHA-256 of the signing input. `ed25519-sha256`: the Ed25519 signature of the SHA-256 of the signing input. `mldsa44`: the pure ML-DSA-44 signature of the signing input, with the context string `DKIM2` | PASS when the signature verifies, otherwise FAIL | `selector <s1> incorrect signature` | DK2-009, draft-09 §3.2 to §3.4 |
 
 ## Domain Policy Records
 
