@@ -7,6 +7,7 @@ pub(crate) mod domain_match;
 pub(crate) mod envelope_match;
 pub(crate) mod fields;
 pub(crate) mod header_hash;
+pub(crate) mod header_sets;
 pub(crate) mod key;
 pub(crate) mod policy;
 pub(crate) mod rebuild;

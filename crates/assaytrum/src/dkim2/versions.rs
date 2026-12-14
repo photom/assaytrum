@@ -34,7 +34,7 @@ pub(crate) struct Output<'a> {
 pub(crate) struct Rejected {
     /// The `m=` of the Message-Instance whose body recipe it is.
     pub(crate) instance: u64,
-    /// The place of the step in the recipe.
+    /// The place of the step in the recipe, from 0.
     pub(crate) step: usize,
 }
 

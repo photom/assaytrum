@@ -26,7 +26,7 @@ pub(crate) enum Note {
 /// The `c` step at `step` names a line past the end of the body (draft-09 §5.2, §14.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PastEnd {
-    /// The place of the step in the recipe.
+    /// The place of the step in the recipe, from 0.
     pub(crate) step: usize,
 }
 

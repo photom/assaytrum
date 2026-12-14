@@ -102,7 +102,7 @@ pub(crate) fn hash_input(
 
 /// The lines of each lowercased field name that the hash takes, in header order. Pushes the
 /// lines it leaves out to `left_out`, in header order. `None` when a name lies outside `input`.
-fn fields_by_name(
+pub(super) fn fields_by_name(
     input: &[u8],
     lines: &[HeaderLine],
     left_out: &mut Vec<LeftOut>,
