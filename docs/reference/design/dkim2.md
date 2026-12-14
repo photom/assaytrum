@@ -217,6 +217,19 @@ stateDiagram-v2
 | A null body recipe in a Message-Instance numbered 2 or above gives PERMERROR, and the result and the trace say so, because the earlier body that an instance below it hashes can't be rebuilt | DK2-007, [ADR 0082](../../adr/0082-a-null-body-recipe-gives-permerror-only-above-the-first-message-instance.md), draft-09 §13, §14.2 |
 | A `c` step emits each line it copies followed by CRLF, also a last line of the body that has none, as `d` and `u` steps do. A copy of such a last line gets a trace note | DK2-008, [ADR 0087](../../adr/0087-a-dkim2-copy-step-emits-each-line-with-crlf-also-a-last-line-that-has-none.md), draft-09 §5.2 |
 
+### One recipe
+
+A recipe stage rebuilds one earlier body from the body it reads in chunks, as one body recipe describes it (draft-09 §5.2). Lines end at CRLF, and a bare CR or LF is an octet of its line (ADR 0037). Line numbers count the raw body (ADR 0008).
+
+| What the stage reads | What it writes | Requirements |
+|---|---|---|
+| A line that the running `c` step names | The line and its CRLF, or a CRLF that the stage adds when the line ends the body without one | ADR 0087, draft-09 §5.2 |
+| A line that comes before the running `c` step, or after the last step | Nothing | draft-09 §5.2 |
+| A `d` or `u` step, once the steps before it are done | Each of its lines, then CRLF | draft-09 §5.2 |
+| The end of the body, with a `c` step that names a line past it | PERMERROR, with the string `recipe <value> is invalid` that names the step | DK2-007, draft-09 §14.2 |
+
+The stage holds the running step, the number of the line it reads, its place in the lines of a `d` or `u` step, and a CR that a chunk ends with. It holds no line of the body (DK2-006). When the body ends, it gives the notes of the trace: each `c` step that copied an empty line at the end of the raw body, with the first such line (ADR 0008), and the `c` step that copied a last line with no CRLF, with that line (ADR 0087).
+
 ## Output states
 
 | State | Meaning | Requirements |
