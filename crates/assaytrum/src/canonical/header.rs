@@ -58,6 +58,19 @@ pub(crate) fn write_field(
     true
 }
 
+/// Appends the `relaxed` form of a field named `name` with the value `value`, ending in CRLF:
+/// a field that no line of an input holds, such as one that a DKIM2 header recipe gives
+/// (draft-09 §5.1, §6.2).
+#[cfg(feature = "unstable-dkim2")]
+pub(crate) fn write_relaxed(name: &[u8], value: &[u8], output: &mut Vec<u8>) {
+    for byte in name {
+        output.push(byte.to_ascii_lowercase());
+    }
+    output.push(b':');
+    write_value(value, true, output);
+    output.extend_from_slice(b"\r\n");
+}
+
 /// Appends `value` unfolded, with no WSP at its start or end. Inside it, each run of WSP
 /// becomes one SP when `relaxed` holds, and goes otherwise (RFC 6376 §3.4.2, draft-09 §12.8).
 /// Each CRLF in a value is a fold, because a field goes on only over lines that start with

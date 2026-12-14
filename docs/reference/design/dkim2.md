@@ -254,6 +254,20 @@ flowchart LR
 
 Each level holds one buffer of rebuilt octets, which the level below and the canonicalizer both read before the level writes more, so the chain holds one buffer and one stage for each level, never a whole version. The caller takes canonical octets of each version as the body pipeline hands out its forms.
 
+### Header recipes
+
+The header recipes of Message-Instance `m=k` rebuild the header fields of version `k-1` from those of version `k` (draft-09 §5.1, §9.2). The header section is held whole, so each version's set of fields is built in memory, and the header hash of draft-09 §6.2 reads it.
+
+| Case | What the rebuild does | Requirements |
+|---|---|---|
+| A field name with no recipe | Its fields stay as they are | draft-09 §5.1 |
+| A field name with a recipe | The recipe's output replaces all of its fields. An empty recipe removes them | draft-09 §5.1 |
+| A `c` step | Copies the fields of that name numbered from start to end, which count from 1 at the bottom of the header section | draft-09 §5.1 |
+| A `d` or `u` step | Gives a field of that name for each value, which the hash takes in the `relaxed` form | draft-09 §5.1, §6.2, HCN-005 |
+| A `c` step that names a field past the count of that name | PERMERROR for that Message-Instance, with the string `recipe <value> is invalid` that names the step | DK2-007, draft-09 §14.2 |
+
+A field that a recipe emits later stands above one it emits earlier (§5.1), so each name's fields of a rebuilt version are in the order of the recipe from the bottom up, the order in which the hash takes fields of one name (§6.2). The fields that the hash leaves out of the current version (HCN-009) take no part in any version.
+
 ## Output states
 
 | State | Meaning | Requirements |
