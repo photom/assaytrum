@@ -12,7 +12,7 @@ use crate::address::envelope::{
 use crate::address::parts::DomainName;
 use crate::base64::{self, Base64Error};
 use crate::tags::flags::{FlagsError, flags};
-use crate::tags::groups::{GroupsError, SignatureValue, signatures};
+use crate::tags::groups::{Groups, GroupsError, SignatureValue, signatures};
 use crate::tags::number::{Digits, Number, decimal};
 use crate::tags::{Grammar, TagList, TagListError};
 use crate::{Limit, Limits};
@@ -30,7 +30,7 @@ pub(crate) struct Signature {
     pub(crate) domain: DomainName,
     /// `s=`, the groups of signatures, whose ranges count from the start of the field
     /// (draft-09 §10.9).
-    pub(crate) signatures: Vec<Vec<SignatureValue>>,
+    pub(crate) signatures: Groups<SignatureValue>,
     /// Whether `f=` holds the `exploded` flag (draft-09 §10.10).
     pub(crate) exploded: bool,
     /// `mf=` and `rt=`, or `nd=`.
@@ -293,7 +293,7 @@ fn read_domain(tag: &'static str, value: &[u8], start: usize) -> Result<DomainNa
 
 /// Reads `s=` (draft-09 §10.9), whose value starts at `start` in the field, with its ranges
 /// moved to count from the start of the field.
-fn read_signatures(value: &[u8], start: usize) -> Result<Vec<Vec<SignatureValue>>, Fault> {
+fn read_signatures(value: &[u8], start: usize) -> Result<Groups<SignatureValue>, Fault> {
     let mut groups = match signatures(value) {
         Ok(groups) => groups,
         Err(error) => return Err(Fault::Signatures { start, error }),
@@ -562,16 +562,24 @@ mod tests {
         assert_eq!(signature.instance.value, Number::Finite(2));
         assert_eq!(signature.timestamp.value, Number::Finite(1_700_000_000));
         assert_eq!(&bytes[signature.domain.written.clone()], b"void.test");
-        let [group] = signature.signatures.as_slice() else {
-            panic!("one group");
-        };
+        assert!(signature.signatures.rest.is_empty(), "one group");
         let mut selectors = Vec::new();
-        for set in group {
+        for set in &signature.signatures.first {
             selectors.push(&bytes[set.selector.clone()]);
         }
         assert_eq!(selectors, [b"one", b"two"]);
         let one_label = FIELD.replace("d=void.test", "d=test");
         assert_eq!(parse(one_label.as_bytes()).unwrap().domain.value, b"test");
+        let groups = field.replace(signatures, "s=one:rsa-sha256:AAAA|two:ed25519-sha256:BBBB");
+        let bytes = groups.as_bytes();
+        let signatures = parse(bytes).unwrap().signatures;
+        let [second] = signatures.rest.as_slice() else {
+            panic!("two groups");
+        };
+        let set = &second.first;
+        assert_eq!(&bytes[set.selector.clone()], b"two");
+        assert_eq!(&bytes[set.algorithm.clone()], b"ed25519-sha256");
+        assert_eq!(&bytes[set.written.clone()], b"BBBB");
     }
 
     /// DK2-013, ADR 0080, draft-09 §10, §14.2: the required tags, checked in the order `i`,

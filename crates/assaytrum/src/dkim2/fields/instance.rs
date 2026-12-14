@@ -6,7 +6,7 @@ use core::ops::Range;
 use super::{Decimal, number, permerror, uppercase_name};
 use crate::Limits;
 use crate::dkim2::recipe::{self, Recipes};
-use crate::tags::groups::{GroupsError, HashValues, hashes};
+use crate::tags::groups::{Groups, GroupsError, HashValues, hashes};
 use crate::tags::number::{Digits, decimal};
 use crate::tags::recipe::{RecipeError, recipes};
 use crate::tags::{Grammar, TagList, TagListError};
@@ -18,7 +18,7 @@ pub(crate) struct MessageInstance {
     pub(crate) number: Decimal,
     /// `h=`, the groups of hash sets, whose algorithm ranges count from the start of the
     /// field.
-    pub(crate) hashes: Vec<Vec<HashValues>>,
+    pub(crate) hashes: Groups<HashValues>,
     /// `r=`, when the field has one.
     pub(crate) recipes: Option<Recipes>,
 }
@@ -154,7 +154,7 @@ fn read_number(value: &[u8], start: usize) -> Result<Decimal, Fault> {
 
 /// Reads `h=` (draft-09 §9.3), whose value starts at `start` in the field, and moves the
 /// algorithm ranges to count from the start of the field.
-fn read_hashes(value: &[u8], start: usize) -> Result<Vec<Vec<HashValues>>, Fault> {
+fn read_hashes(value: &[u8], start: usize) -> Result<Groups<HashValues>, Fault> {
     let mut groups = match hashes(value) {
         Ok(groups) => groups,
         Err(error) => return Err(Fault::Hashes { start, error }),
@@ -272,19 +272,26 @@ mod tests {
         let instance = read(bytes, &Limits::default()).unwrap();
         assert_eq!(instance.number.value, Number::Finite(1));
         assert_eq!(&bytes[instance.number.written.clone()], b"1");
-        let [group] = instance.hashes.as_slice() else {
-            panic!("one group");
-        };
+        assert!(instance.hashes.rest.is_empty(), "one group");
+        let group = &instance.hashes.first;
         let mut names = Vec::new();
         for set in group {
             names.push(&bytes[set.algorithm.clone()]);
         }
         assert_eq!(names, [b"sha256", b"sha512"]);
-        assert_eq!(group[1].body, [0x0c, 0x30, 0xc3]);
+        assert_eq!(group.rest[0].body, [0x0c, 0x30, 0xc3]);
         let (start, end) = (Number::Finite(1), Number::Finite(2));
         let body = Some(Body::Steps(vec![Step::Copy { start, end }]));
         let recipes = Recipes { header: None, body };
         assert_eq!(instance.recipes, Some(recipes));
+        let field = "m=1; h=sha256:AAAA:BBBB|sha512:CCCC:DDDD";
+        let bytes = field.as_bytes();
+        let groups = read(bytes, &Limits::default()).unwrap().hashes;
+        assert_eq!(&bytes[groups.first.first.algorithm.clone()], b"sha256");
+        let [second] = groups.rest.as_slice() else {
+            panic!("two groups");
+        };
+        assert_eq!(&bytes[second.first.algorithm.clone()], b"sha512");
     }
 
     /// DK2-013, ADR 0080, draft-09 §9, §14.2: a missing `h=` names the field by `m=`, and a

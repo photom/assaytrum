@@ -7,7 +7,10 @@
     expect(dead_code, reason = "DKIM2 comes later")
 )]
 
+use core::iter::{Chain, Once, once};
 use core::ops::Range;
+use core::slice;
+use std::vec;
 
 use crate::base64::{self, Base64Error};
 
@@ -17,7 +20,8 @@ const NAME_FOLDS: usize = 2;
 /// One hash-set of `h=`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HashValues {
-    /// The hash-name, a range of the value, matched as written (draft-09 §2.14).
+    /// The hash-name, matched as written (draft-09 §2.14): a range of the value, which the
+    /// Message-Instance reader moves to count from the start of the field.
     pub(crate) algorithm: Range<usize>,
     /// The header hash, decoded.
     pub(crate) header: Vec<u8>,
@@ -25,19 +29,59 @@ pub(crate) struct HashValues {
     pub(crate) body: Vec<u8>,
 }
 
-/// One sig-set of `s=`.
+/// One sig-set of `s=`. Each range is a range of the value, which the DKIM2-Signature reader
+/// moves to count from the start of the field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SignatureValue {
-    /// The selector, a range of the value that holds an RFC 5321 Domain.
+    /// The selector, a range that holds an RFC 5321 Domain.
     pub(crate) selector: Range<usize>,
-    /// The sig-name, a range of the value, matched as written (draft-09 §2.14).
+    /// The sig-name, matched as written (draft-09 §2.14).
     pub(crate) algorithm: Range<usize>,
-    /// The message-sig as written, folds included, a range of the value that the signing input
-    /// empties (HCN-007).
+    /// The message-sig as written, folds included, which the signing input empties (HCN-007).
     pub(crate) written: Range<usize>,
     /// The signature, decoded.
     pub(crate) signature: Vec<u8>,
 }
+
+/// One or more items: the sets of a group, or the groups of a value, which the grammar of
+/// draft-09 §9.3 and §10.9 never leaves empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OneOrMore<T> {
+    /// The first item.
+    pub(crate) first: T,
+    /// The items after it, in order.
+    pub(crate) rest: Vec<T>,
+}
+
+impl<T> IntoIterator for OneOrMore<T> {
+    type Item = T;
+    type IntoIter = Chain<Once<T>, vec::IntoIter<T>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        once(self.first).chain(self.rest)
+    }
+}
+
+impl<'a, T> IntoIterator for &'a OneOrMore<T> {
+    type Item = &'a T;
+    type IntoIter = Chain<Once<&'a T>, slice::Iter<'a, T>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        once(&self.first).chain(self.rest.iter())
+    }
+}
+
+impl<'a, T> IntoIterator for &'a mut OneOrMore<T> {
+    type Item = &'a mut T;
+    type IntoIter = Chain<Once<&'a mut T>, slice::IterMut<'a, T>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        once(&mut self.first).chain(self.rest.iter_mut())
+    }
+}
+
+/// The groups of an `h=` or `s=` value.
+pub(crate) type Groups<S> = OneOrMore<OneOrMore<S>>;
 
 /// Why an `h=` or `s=` value doesn't decode. Offsets and ranges count from the value's start.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,56 +164,92 @@ impl Set for SignatureValue {
 
 /// The groups of a Message-Instance `h=` value, `hash-all *( [FWS] "|" [FWS] hash-all )`, in
 /// order. An algorithm named twice makes the value invalid (draft-09 §9.3).
-pub(crate) fn hashes(input: &[u8]) -> Result<Vec<Vec<HashValues>>, GroupsError> {
+pub(crate) fn hashes(input: &[u8]) -> Result<Groups<HashValues>, GroupsError> {
     groups(input)
 }
 
 /// The groups of a DKIM2-Signature `s=` value, `sig-all *( [FWS] "|" [FWS] sig-all )`, in
 /// order. A selector named twice, as written, makes the value invalid (draft-09 §8, §10.9).
-pub(crate) fn signatures(input: &[u8]) -> Result<Vec<Vec<SignatureValue>>, GroupsError> {
+pub(crate) fn signatures(input: &[u8]) -> Result<Groups<SignatureValue>, GroupsError> {
     groups(input)
 }
 
 /// Reads the groups of `input`. A repeat among complete sets comes before a later fault (PAR-005).
-fn groups<S: Set>(input: &[u8]) -> Result<Vec<Vec<S>>, GroupsError> {
-    let mut groups = Vec::new();
+fn groups<S: Set>(input: &[u8]) -> Result<Groups<S>, GroupsError> {
     let mut names = Vec::new();
-    let outcome = read(input, &mut groups, &mut names);
+    let outcome = read(input, &mut names);
     if let Some(name) = super::first_repeat(&mut names) {
         return Err(GroupsError::Repeat(name));
     }
-    outcome?;
+    outcome
+}
+
+/// What follows a group: the start of the next group after `|`, or the end of the value.
+enum After {
+    /// The next group starts at this offset.
+    Bar(usize),
+    /// The value ends.
+    End,
+}
+
+/// Reads the groups of `input`, and each key into `names`, until the end or a fault.
+fn read<'a, S: Set>(
+    input: &'a [u8],
+    names: &mut Vec<(&'a [u8], usize)>,
+) -> Result<Groups<S>, GroupsError> {
+    let (first, mut after) = read_group(input, fws(input, 0, S::FIRST), names)?;
+    let mut groups = OneOrMore {
+        first,
+        rest: Vec::new(),
+    };
+    while let After::Bar(at) = after {
+        let (group, next) = read_group(input, at, names)?;
+        groups.rest.push(group);
+        after = next;
+    }
     Ok(groups)
 }
 
-/// Reads the sets of `input` into `groups`, and each key into `names`, until the end or a fault.
-fn read<'a, S: Set>(
+/// Reads the group at `at`, sets joined by `,`, and each key into `names`, and returns the group
+/// with what follows it.
+fn read_group<'a, S: Set>(
     input: &'a [u8],
-    groups: &mut Vec<Vec<S>>,
+    at: usize,
     names: &mut Vec<(&'a [u8], usize)>,
-) -> Result<(), GroupsError> {
-    let mut group = Vec::new();
-    let mut at = fws(input, 0, S::FIRST);
+) -> Result<(OneOrMore<S>, After), GroupsError> {
+    let (first, mut end) = read_set(input, at, names)?;
+    let mut group = OneOrMore {
+        first,
+        rest: Vec::new(),
+    };
     loop {
-        let (set, end) = S::read(input, at)?;
-        let key = set.key();
-        if let Some(name) = input.get(key.clone()) {
-            names.push((name, key.start));
-        }
-        group.push(set);
         let after = fws(input, end, 1);
+        let next = fws(input, after + 1, S::NEXT);
         match input.get(after).copied() {
             // hash-any and sig-any end with a set, never with FWS.
-            None if after == end => {
-                groups.push(group);
-                return Ok(());
-            }
+            None if after == end => return Ok((group, After::End)),
             Some(b',') => {}
-            Some(b'|') => groups.push(core::mem::take(&mut group)),
+            Some(b'|') => return Ok((group, After::Bar(next))),
             _ => return Err(GroupsError::Separator(after)),
         }
-        at = fws(input, after + 1, S::NEXT);
+        let (set, set_end) = read_set(input, next, names)?;
+        group.rest.push(set);
+        end = set_end;
     }
+}
+
+/// Reads the set at `at`, and its key into `names`, and returns the set with its end.
+fn read_set<'a, S: Set>(
+    input: &'a [u8],
+    at: usize,
+    names: &mut Vec<(&'a [u8], usize)>,
+) -> Result<(S, usize), GroupsError> {
+    let (set, end) = S::read(input, at)?;
+    let key = set.key();
+    if let Some(name) = input.get(key.clone()) {
+        names.push((name, key.start));
+    }
+    Ok((set, end))
 }
 
 /// Reads the colon at `at`, and returns the offset after it.
