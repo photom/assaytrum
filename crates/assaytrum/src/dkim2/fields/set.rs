@@ -43,6 +43,9 @@ pub(crate) struct Fields {
     /// The places in `signatures` in ascending order of `i=`, which takes each value from 1 to
     /// the count once.
     pub(crate) signature_order: Vec<usize>,
+    /// The places in `instances` in ascending order of `m=`, which takes each value from 1 to
+    /// the count once.
+    pub(crate) instance_order: Vec<usize>,
 }
 
 /// The first check that the DKIM2 fields of a message failed.
@@ -176,6 +179,7 @@ fn numbering(
         instances_in_order: descending(&instance_numbers),
         signatures_in_order: descending(&sequences),
         signature_order: ascending(&sequences),
+        instance_order: ascending(&instance_numbers),
     }))
 }
 
@@ -441,6 +445,7 @@ mod tests {
         let fields = valid(&header(&["1", "3", "2"], &[("1", "3"), ("2", "3")]));
         assert!(!fields.instances_in_order && !fields.signatures_in_order);
         assert_eq!(fields.signature_order, [0, 1]);
+        assert_eq!(fields.instance_order, [0, 2, 1]);
         let fields = valid(&header(&["1"], &[("2", "1"), ("3", "1"), ("1", "1")]));
         assert_eq!(fields.signature_order, [2, 0, 1]);
     }
