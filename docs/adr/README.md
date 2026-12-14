@@ -93,6 +93,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0087](0087-a-dkim2-copy-step-emits-each-line-with-crlf-also-a-last-line-that-has-none.md) | A DKIM2 copy step emits each line with CRLF, also a last line that has none | Accepted |
 | [0088](0088-a-dkim2-hash-string-names-the-hash-name-and-only-a-single-group-names-its-first-failing-hash-set.md) | A DKIM2 hash string names the hash-name, and only a single group names its first failing hash-set | Accepted |
 | [0089](0089-a-dkim2-key-name-with-no-lookup-form-asks-no-question-and-its-key-does-not-exist.md) | A DKIM2 key name with no lookup form asks no question, and its key does not exist | Accepted |
+| [0090](0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) | A DKIM2 signature string names the set that decides, and an RSA key under 1,024 bits is too short | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.
