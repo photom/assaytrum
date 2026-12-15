@@ -98,6 +98,30 @@ impl<'a> HeaderSet<'a> {
         taken
     }
 
+    /// The fields of `name`, a field name in any case, each in the `relaxed` form that the hash
+    /// takes, from the bottom up (draft-09 §6.2). `input` and `lines` are those of the current
+    /// header section. `None` when a field lies outside `input`.
+    pub(crate) fn relaxed(
+        &self,
+        name: &[u8],
+        input: &[u8],
+        lines: &[HeaderLine],
+    ) -> Option<Vec<Vec<u8>>> {
+        let mut relaxed = Vec::new();
+        // The names are lowercase (§6.2).
+        let Some(fields) = self.names.get(&name.to_ascii_lowercase()) else {
+            return Some(relaxed);
+        };
+        for field in fields {
+            let mut output = Vec::new();
+            if !write(field, input, lines, &mut output) {
+                return None;
+            }
+            relaxed.push(output);
+        }
+        Some(relaxed)
+    }
+
     /// The lines of the current header section that the hash leaves out, in header order.
     pub(crate) fn left_out(&self) -> &[LeftOut] {
         &self.left_out

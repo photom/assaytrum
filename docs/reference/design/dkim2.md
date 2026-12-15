@@ -18,6 +18,7 @@ The steps of DKIM2 verification and signing (draft-09, behind `unstable-dkim2`):
 - [The chain of custody](#the-chain-of-custody)
 - [Recipe rebuilds](#recipe-rebuilds)
 - [The hash comparison](#the-hash-comparison)
+- [The From check](#the-from-check)
 - [Output states](#output-states)
 - [Signing](#signing)
 - [Trace](#trace)
@@ -58,7 +59,7 @@ The key questions go out when the header section ends, and the body hashes and r
 | Keys | Each selector's key record follows dns-03 §4 | The text of REC-053: TEMPERROR or PERMERROR | DK2-011, REC-053 |
 | Signatures | Each signature verifies over the signing input. Groups combine by `sig-all` and `sig-any`. An algorithm assaytrum doesn't implement, or a key it treats as too short, gives a PERMERROR intermediate result | FAIL or PERMERROR | DK2-009, DK2-010, HCN-007, draft-09 §14.6 |
 | Hashes | The body and header hashes of each Message-Instance match the message, or the earlier version its recipes rebuild. Hash sets combine by `hash-all` and `hash-any` | FAIL, or PERMERROR for a hash algorithm that assaytrum doesn't implement | DK2-006, DK2-010, HCN-005, draft-09 §14.7 |
-| Authentic From | Each From field present since the first signature matches a signing domain by the relaxed domain match, in both directions, with domains in lookup form. A From field with more than one address, a domain literal, a field that doesn't parse or a domain with no lookup form never matches. A subdomain match fetches the Domain Policy Record, and its `strict` flag cancels the match | FAIL, or PERMERROR for a malformed policy record | DK2-012, REC-054, ADS-003, draft-09 §14.8 |
+| Authentic From | Each From field present since the first signature, as [The From check](#the-from-check) picks them, matches a signing domain by the relaxed domain match, in both directions, with domains in lookup form. A From field with more than one address, a domain literal, a field that doesn't parse or a domain with no lookup form never matches. A subdomain match fetches the Domain Policy Record, and its `strict` flag cancels the match | FAIL, or PERMERROR for a malformed policy record | DK2-012, REC-054, ADS-003, draft-09 §14.8, [ADR 0091](../../adr/0091-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-and-combine-their-checks-as-sig-all.md) |
 
 ## Message-Instance fields
 
@@ -338,6 +339,18 @@ A result other than PASS carries one of these strings, each after `Message-Insta
 | PERMERROR | No group passes or fails, and `<value>` is the first hash-name in `h=` that isn't `sha256` or `sha512` | `PERMERROR: Message-Instance m=<x> algorithm <value> unknown` | DK2-010, draft-09 §14.7 |
 
 assaytrum implements both hashes of draft-09 §3.1 and regards neither as insecure, so the string `algorithm <value> insecure` doesn't arise.
+
+## The From check
+
+The From check reads the From fields of the version that `i=1` signed, and of each later version that changed them, and checks each version's From fields against one signature (draft-09 §11, §14.8, [ADR 0091](../../adr/0091-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-and-combine-their-checks-as-sig-all.md)). Version `k` is the message that Message-Instance `m=k` describes, and the header recipes of `m=k` rebuild version `k-1` from it, as [Header recipes](#header-recipes) says.
+
+| Version | Checked against | Requirements |
+|---|---|---|
+| The version that the `m=` of `i=1` names | `i=1` | DK2-012, draft-09 §11 |
+| A later version `k` whose From fields differ from those of version `k-1` in number, in order, or in the form that the header hash of §6.2 takes. A change of the display name alone counts, and a refolding doesn't | The lowest `i=` whose `m=` is `k` or more | DK2-012, draft-09 §6.2, §11, §12.1, [ADR 0091](../../adr/0091-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-and-combine-their-checks-as-sig-all.md) |
+| A later version whose From fields are those of the version before, also when its Message-Instance holds a recipe for `from` | None: the check doesn't read it | draft-09 §11, [ADR 0091](../../adr/0091-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-and-combine-their-checks-as-sig-all.md) |
+
+The versions are checked in ascending order. Two versions `j` and `k`, with `j` below `k`, are checked against the same signature when no signature has an `m=` from `j` to `k-1`: one system added both Message-Instance fields, changed the From field in each, and then signed.
 
 ## Output states
 
