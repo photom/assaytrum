@@ -14,10 +14,10 @@ use crate::trace::wide;
 use crate::{Limit, Limits};
 
 /// The name of a Message-Instance field (draft-09 §9).
-const INSTANCE: &str = "Message-Instance";
+pub(crate) const INSTANCE: &str = "Message-Instance";
 
 /// The name of a DKIM2-Signature field (draft-09 §10).
-const SIGNATURE: &str = "DKIM2-Signature";
+pub(crate) const SIGNATURE: &str = "DKIM2-Signature";
 
 /// One field that passed its own checks, with the value's range in the header section.
 #[derive(Debug, Clone, PartialEq, Eq)]
