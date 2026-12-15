@@ -44,6 +44,7 @@ flowchart TD
     hashes -->|"yes"| from{"Each From field since the first signature is Authentic"}
     from -->|"no"| fail5["FAIL"]
     from -->|"a policy question failed"| temp2["TEMPERROR"]
+    from -->|"a policy record can't be used, or its question was refused"| perm2["PERMERROR"]
     from -->|"yes"| pass["PASS"]
 ```
 
@@ -59,7 +60,7 @@ The key questions go out when the header section ends, and the body hashes and r
 | Keys | Each selector's key record follows dns-03 §4 | The text of REC-053: TEMPERROR or PERMERROR | DK2-011, REC-053 |
 | Signatures | Each signature verifies over the signing input. Groups combine by `sig-all` and `sig-any`. An algorithm assaytrum doesn't implement, or a key it treats as too short, gives a PERMERROR intermediate result | FAIL or PERMERROR | DK2-009, DK2-010, HCN-007, draft-09 §14.6 |
 | Hashes | The body and header hashes of each Message-Instance match the message, or the earlier version its recipes rebuild. Hash sets combine by `hash-all` and `hash-any` | FAIL, or PERMERROR for a hash algorithm that assaytrum doesn't implement | DK2-006, DK2-010, HCN-005, draft-09 §14.7 |
-| Authentic From | Each From field present since the first signature, as [The From check](#the-from-check) picks them, matches a signing domain by the relaxed domain match, in both directions, with domains in lookup form. A version with no From field or more than one, a From field that doesn't parse, holds only empty groups or more than one address, a domain literal and a domain with no lookup form never match, as the table in [The From check](#the-from-check) orders them. A subdomain match fetches the Domain Policy Record, and its `strict` flag cancels the match | FAIL, or PERMERROR for a malformed policy record | DK2-012, REC-054, ADS-003, draft-09 §14.8, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
+| Authentic From | Each From field present since the first signature, as [The From check](#the-from-check) picks them, matches a signing domain by the relaxed domain match, in both directions, with domains in lookup form. A version with no From field or more than one, a From field that doesn't parse, holds only empty groups or more than one address, a domain literal and a domain with no lookup form never match, as the table in [The From check](#the-from-check) orders them. A subdomain match fetches the Domain Policy Record, and its `strict` flag cancels the match | FAIL, TEMPERROR for a policy question that failed, or PERMERROR for more than one policy record, a malformed one, or a policy question refused past `dns_question_count` | DK2-012, REC-054, ADS-003, draft-09 §14.8, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
 
 ## Message-Instance fields
 
@@ -186,7 +187,17 @@ A key answer over `answer_size` is TEMPERROR and a key question that the check r
 
 ## Domain Policy Records
 
-The From check of a signature whose domain matches the From domain only as its subdomain asks for the TXT records at `_domainkey.<From domain>` (dns-03 §5, DK2-012). The reader takes them, each with its strings joined. `<value>` in the strings is the From domain, and the From check composes the whole string of draft-09 §14.8.
+The From check of a signature whose domain matches the From domain only as its subdomain asks for the TXT records at `_domainkey.<From domain>`, in lookup form (dns-03 §5, DK2-012, DNS-008). `<value>` in the strings is the From domain in lookup form, whose ASCII letters keep the case that the From field wrote, and the From check composes the whole string of draft-09 §14.8. The question and its answer give these outcomes before any record is read.
+
+| Case | Outcome | Requirements |
+|---|---|---|
+| The policy name has no lookup form within ADS-004 | No question goes out, and the domain has no policy, so the subdomains are authorized | ADS-004, DNS-008, dns-03 §5, [ADR 0094](../../adr/0094-a-dkim2-policy-name-with-no-lookup-form-asks-no-question-and-its-domain-has-no-domain-policy-record.md) |
+| The question failed, or its answer went over `answer_size` | TEMPERROR `policy for <value> unavailable` | REC-054, GEN-005, draft-09 §14.8 |
+| The name doesn't exist, or has no TXT records | No policy, so the subdomains are authorized | REC-054, dns-03 §5 |
+| The check refused the question, past `dns_question_count` | PERMERROR with the limit, and no draft text | SAF-002 |
+| TXT records | The rules below | dns-03 §5 |
+
+The reader takes the TXT records, each with its strings joined.
 
 | Check | Case | Outcome | Requirements |
 |---|---|---|---|
@@ -195,7 +206,7 @@ The From check of a signature whose domain matches the From domain only as its s
 | The record's tags, in the order of the record | A tag list that breaks draft-09 §8, such as a repeated tag, or an `f=` that isn't a list of hyphenated-words joined by `:` | PERMERROR with no draft text | REC-054, ADR 0027, dns-03 §5.2 |
 | `f=` | `strict` among the flags | The subdomains aren't authorized, and the From check gives FAIL `From <value> forbids subdomain signing` | DK2-012, dns-03 §5.2, draft-09 §14.8 |
 
-The reader finds the first tag past FWS, and FWS may stand on each side of `=` (dns-03 §5.1). `f=` may be empty. The reader ignores a flag it doesn't know (dns-03 §5.2) and a tag it doesn't know (draft-09 §8). Tag names and flags are compared as written, so `F=strict` and `f=STRICT` set no flag. A temporary failure of the question gives TEMPERROR `policy for <value> unavailable` (draft-09 §14.8), and the reader doesn't run.
+The reader finds the first tag past FWS, and FWS may stand on each side of `=` (dns-03 §5.1). `f=` may be empty. The reader ignores a flag it doesn't know (dns-03 §5.2) and a tag it doesn't know (draft-09 §8). Tag names and flags are compared as written, so `F=strict` and `f=STRICT` set no flag.
 
 ## The relaxed domain match
 

@@ -219,15 +219,21 @@ impl NotAuthentic {
 #[cfg(test)]
 mod tests {
     use super::{Matched, NotAuthentic, check, relevant};
-    use crate::Limits;
     use crate::address::header::{AddressError, ListLimits, Rule};
     use crate::address::parts::DomainName;
     use crate::dkim2::fields::set::{Fields, read};
     use crate::dkim2::header_sets::HeaderSet;
+    use crate::dkim2::policy::{
+        PolicyFailure, PolicyQuestion, PolicyRule, authorized, policy_question,
+    };
     use crate::dkim2::recipe::Step;
+    use crate::dns::codes::Lookup;
+    use crate::dns::{Answer, Record};
     use crate::header::section::split;
+    use crate::idna::lookup::NoLookupForm;
     use crate::limits::as_size;
     use crate::tags::number::Number;
+    use crate::{Limit, Limits};
 
     /// A `d` step with `values`.
     fn given(values: &[&str]) -> Vec<Step> {
@@ -401,13 +407,19 @@ mod tests {
         check(&values, &domain(signing), &limits())
     }
 
-    /// The string of draft-09 §14.8 that `failed` gives for the signature `i=1`.
-    fn text(failed: NotAuthentic) -> String {
+    /// A header section with the signature `i=1`, and its DKIM2 fields.
+    fn signed() -> (String, Fields) {
         let raw = header(&[], 1, &[(1, 1)]);
         let bytes = raw.as_bytes();
         let fields = read(bytes, &split(bytes), &Limits::default());
         let fields = fields.unwrap().unwrap();
-        failed.draft_text(bytes, &fields, 0).unwrap()
+        (raw, fields)
+    }
+
+    /// The string of draft-09 §14.8 that `failed` gives for the signature `i=1`.
+    fn text(failed: NotAuthentic) -> String {
+        let (raw, fields) = signed();
+        failed.draft_text(raw.as_bytes(), &fields, 0).unwrap()
     }
 
     /// DV2-036, draft-09 §7.1, §7.2, §11, §11.1, ADS-003: the relaxed match in both directions.
@@ -550,5 +562,147 @@ mod tests {
         assert_eq!(failed, NotAuthentic::SeveralAddresses { count: 2 });
         let several = "FAIL: DKIM2-Signature i=1 From has more than one address";
         assert_eq!(text(failed), several);
+    }
+
+    /// The From domain of `from`, which matches `d=<signing>` only because `d=` is a subdomain
+    /// of it.
+    fn subdomain(from: &str, signing: &str) -> String {
+        match checked(&[from], signing) {
+            Ok(Matched::Subdomain { domain, .. }) => domain,
+            other => panic!("{from}: {other:?}"),
+        }
+    }
+
+    /// The answer of TXT records `records`, one string each.
+    fn txt(records: &[&str]) -> Answer {
+        let mut answer = Vec::new();
+        for record in records {
+            answer.push(Record::Txt(vec![record.as_bytes().to_vec()]));
+        }
+        Answer::Records(answer)
+    }
+
+    /// The policy step of the From field `from` checked against `d=<signing>`, with `lookup` as
+    /// the answer to its question: the failure, if any, with its string for the signature `i=1`.
+    fn policy_of(
+        from: &str,
+        signing: &str,
+        lookup: &Lookup<'_>,
+    ) -> Result<(), (PolicyFailure, Option<String>)> {
+        let domain = subdomain(from, signing);
+        let Err(failure) = authorized(lookup) else {
+            return Ok(());
+        };
+        let (raw, fields) = signed();
+        let text = failure.draft_text(raw.as_bytes(), &fields, 0, &domain);
+        Err((failure, text))
+    }
+
+    /// The policy step of the From field `a@void.test` checked against `d=mail.void.test`.
+    fn policy(lookup: &Lookup<'_>) -> Result<(), (PolicyFailure, Option<String>)> {
+        policy_of(" a@void.test", "mail.void.test", lookup)
+    }
+
+    /// KEY-070 to KEY-078, REC-054, ADR 0027, dns-03 §5, §5.2, draft-09 §14.8: the Domain
+    /// Policy Record of `void.test`, for `d=mail.void.test`.
+    #[test]
+    fn key_070_to_078_domain_policy_records() {
+        let strict = "FAIL: DKIM2-Signature i=1 From void.test forbids subdomain signing";
+        let forbids = Err((PolicyFailure::Strict, Some(String::from(strict))));
+        let multiple = "PERMERROR: DKIM2-Signature i=1 multiple records for void.test policy";
+        let unavailable = "TEMPERROR: DKIM2-Signature i=1 policy for void.test unavailable";
+        let repeated = PolicyFailure::Malformed(PolicyRule::Duplicate, 19);
+        let flag = PolicyFailure::Malformed(PolicyRule::Flags, 11);
+        let cases = [
+            (Answer::NoRecords, Ok(())),
+            (txt(&["v=DKIM1; f=strict"]), forbids.clone()),
+            (txt(&["v=DKIM1; f="]), Ok(())),
+            (txt(&["v=DKIM1; f=strict:future-flag"]), forbids),
+            (txt(&["v=DKIM1; f=strict; f=strict"]), Err((repeated, None))),
+            (txt(&["v=DKIM1; f=1x"]), Err((flag, None))),
+            (
+                txt(&["v=DKIM1", "v=DKIM1; f=strict"]),
+                Err((PolicyFailure::Multiple, Some(String::from(multiple)))),
+            ),
+            (
+                Answer::TemporaryFailure(None),
+                Err((PolicyFailure::Failed(None), Some(String::from(unavailable)))),
+            ),
+            (txt(&["f=strict"]), Ok(())),
+        ];
+        for (answer, expected) in cases {
+            assert_eq!(policy(&Lookup::Answer(&answer)), expected, "{answer:?}");
+        }
+        assert!(PolicyFailure::Failed(None).temporary());
+        let multiple = PolicyFailure::Multiple;
+        let malformed = PolicyFailure::Malformed(PolicyRule::Flags, 11);
+        for failure in [PolicyFailure::Strict, multiple, malformed] {
+            assert!(!failure.temporary(), "{failure:?}");
+        }
+    }
+
+    /// KEY-079, REC-054, dns-03 §5: the record of the From domain, not of its parent.
+    #[test]
+    fn key_079_only_the_from_domain() {
+        let (from, signing) = (" a@sub.void.test", "mail.sub.void.test");
+        let question = policy_question(&subdomain(from, signing));
+        let name = String::from("_domainkey.sub.void.test");
+        assert_eq!(question, PolicyQuestion::Ask(name));
+        let none = Lookup::Answer(&Answer::NoRecords);
+        assert_eq!(policy_of(from, signing, &none), Ok(()));
+    }
+
+    /// KEY-092, DNS-008, ADS-002, REC-054, draft-09 §14.8: the From domain in lookup form, its
+    /// ASCII letters as the field wrote them.
+    #[test]
+    fn key_092_the_policy_name_and_value() {
+        let strict = txt(&["v=DKIM1; f=strict"]);
+        let cases = [
+            (" a@Void.Test", "mail.void.test", "Void.Test"),
+            (
+                " a@bücher.test",
+                "mail.xn--bcher-kva.test",
+                "xn--bcher-kva.test",
+            ),
+        ];
+        for (from, signing, value) in cases {
+            let question = policy_question(&subdomain(from, signing));
+            assert_eq!(question, PolicyQuestion::Ask(format!("_domainkey.{value}")));
+            let text = format!("FAIL: DKIM2-Signature i=1 From {value} forbids subdomain signing");
+            let expected = Err((PolicyFailure::Strict, Some(text)));
+            assert_eq!(policy_of(from, signing, &Lookup::Answer(&strict)), expected);
+        }
+    }
+
+    /// KEY-093, ADS-004, DNS-008, ADR 0094, dns-03 §5: a policy name with no lookup form, which
+    /// asks no question and finds no policy.
+    #[test]
+    fn key_093_a_policy_name_with_no_lookup_form() {
+        let label = "a".repeat(60);
+        let long = format!("{label}.{label}.{label}.{}.void.test", "a".repeat(50));
+        assert_eq!(long.len(), 243);
+        let domain = subdomain(&format!(" a@{long}"), &format!("mail.{long}"));
+        assert_eq!(domain, long);
+        // No question goes out, and the domain has no Domain Policy Record.
+        let no_policy = PolicyQuestion::NoPolicy(NoLookupForm::NameLength);
+        assert_eq!(policy_question(&domain), no_policy);
+        let shorter = long.get(1..).unwrap();
+        let ask = PolicyQuestion::Ask(format!("_domainkey.{shorter}"));
+        assert_eq!(policy_question(shorter), ask);
+    }
+
+    /// KEY-094, SAF-002, GEN-005, REC-054, dns-03 §5, draft-09 §14.8: a refused question, an
+    /// answer over a limit, and a name that doesn't exist.
+    #[test]
+    fn key_094_questions_without_records() {
+        let refused = policy(&Lookup::Limited(Limit::DnsQuestionCount));
+        assert_eq!(refused, Err((PolicyFailure::Refused, None)));
+        let unavailable = "TEMPERROR: DKIM2-Signature i=1 policy for void.test unavailable";
+        let over = PolicyFailure::Limited(Limit::AnswerSize);
+        let limited = policy(&Lookup::Limited(Limit::AnswerSize));
+        assert_eq!(limited, Err((over, Some(String::from(unavailable)))));
+        assert_eq!(policy(&Lookup::Answer(&Answer::NameNotFound)), Ok(()));
+        assert!(!PolicyFailure::Refused.temporary());
+        assert!(PolicyFailure::Limited(Limit::AnswerSize).temporary());
     }
 }
