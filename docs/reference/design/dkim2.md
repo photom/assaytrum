@@ -20,6 +20,7 @@ The steps of DKIM2 verification and signing (draft-09, behind `unstable-dkim2`):
 - [The hash comparison](#the-hash-comparison)
 - [The From check](#the-from-check)
 - [Output states](#output-states)
+- [The text of a result](#the-text-of-a-result)
 - [Signing](#signing)
 - [Trace](#trace)
 
@@ -30,7 +31,7 @@ flowchart TD
     start["Header section ends"] --> any{"Any DKIM2-Signature or Message-Instance field"}
     any -->|"no"| none["NONE"]
     any -->|"yes"| valid{"The fields are valid: tag lists, m= and i= in sequence, within the limits"}
-    valid -->|"no"| perm1["PERMERROR with the text of draft-09 §14.2"]
+    valid -->|"no"| perm1["PERMERROR with its text"]
     valid -->|"yes"| times{"Each t= within 14 days before and 1 day after the time the message was accepted"}
     times -->|"no, with time checks on"| fail1["FAIL"]
     times -->|"yes, or time checks off"| custody{"The chain of custody holds: mf= and rt= of the last signature match the envelope, and nd= links each hop"}
@@ -53,7 +54,7 @@ The key questions go out when the header section ends, and the body hashes and r
 
 | Step | Rule | Outcome when it fails | Requirements |
 |---|---|---|---|
-| Fields valid | Each Message-Instance and DKIM2-Signature field parses as a tag list with ASCII values and lowercase tag names, and holds its required tags. No `m=` or `i=` is missing or repeated, no Message-Instance has an `m=` above every signature's, and no hash algorithm or selector repeats. Recipes are valid JSON within the recipe limits and in order, and none is null. `i=1` has no `exploded` flag. The counts stay within `message_instance_count` and `dkim2_signature_count` | PERMERROR, with the string of draft-09 §14.2 | DK2-003, DK2-007, HDR-006, draft-09 §14.2 |
+| Fields valid | Each Message-Instance and DKIM2-Signature field parses as a tag list with ASCII values and lowercase tag names, and holds its required tags. No `m=` or `i=` is missing or repeated, no Message-Instance has an `m=` above every signature's, and no hash algorithm or selector repeats. Recipes are valid JSON within the recipe limits and in order, and none is null. `i=1` has no `exploded` flag. The counts stay within `message_instance_count` and `dkim2_signature_count` | PERMERROR, with the string of draft-09 §14.2 where it has one | DK2-003, DK2-007, HDR-006, draft-09 §14.2 |
 | Timestamps | Each `t=` lies from 14 days before to 1 day after the verification time | FAIL, unless time checks are off | TIM-002, draft-09 §14.3 |
 | Chain of custody | The decoded `mf=` and `rt=` of the highest signature match MAIL FROM and RCPT TO. Domains compare in lookup form without regard to case, and local parts as written. A highest signature whose `nd=` names a domain the verifying caller signs as leaves the message awaiting the caller's signature | FAIL, or FAIL with the reason `AwaitingSignature` when that awaiting is all that keeps the message from PASS | ADS-024, draft-09 §14.4, ADR 0086 |
 | Keys | Each selector's key record follows dns-03 §4 | The text of REC-053: TEMPERROR or PERMERROR | DK2-011, REC-053 |
@@ -63,7 +64,7 @@ The key questions go out when the header section ends, and the body hashes and r
 
 ## Message-Instance fields
 
-The checks of one Message-Instance field run in this order, and the first that fails gives its string. Inside `r=`, the reader takes the JSON in the order it's written. The string names the field by its `m=` digits whenever the tag list parses and `m=` holds digits, even when another tag fails. Otherwise the result carries no string ([ADR 0080](../../adr/0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md)). Tags that the draft doesn't define are ignored (draft-09 §8).
+The checks of one Message-Instance field run in this order, and the first that fails gives its string. Inside `r=`, the reader takes the JSON in the order it's written. The string names the field by its `m=` digits whenever the tag list parses and `m=` holds digits, even when another tag fails. Otherwise the result carries no draft string ([ADR 0080](../../adr/0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md)), and its text names the field by its place, as [The text of a result](#the-text-of-a-result) says. Tags that the draft doesn't define are ignored (draft-09 §8).
 
 | Check | Fault | String after `PERMERROR: Message-Instance m=<x>` | Requirements |
 |---|---|---|---|
@@ -85,7 +86,7 @@ The checks across fields, such as a missing or repeated `m=`, and the checks of 
 
 ## DKIM2-Signature fields
 
-The checks of one DKIM2-Signature field run in this order, and the first that fails gives its string. The string names the field by its `i=` digits whenever the tag list parses and `i=` holds digits, even when another tag fails. Otherwise the result carries no string ([ADR 0080](../../adr/0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md)). Tags that the draft doesn't define are ignored (draft-09 §8).
+The checks of one DKIM2-Signature field run in this order, and the first that fails gives its string. The string names the field by its `i=` digits whenever the tag list parses and `i=` holds digits, even when another tag fails. Otherwise the result carries no draft string ([ADR 0080](../../adr/0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md)), and its text names the field by its place, as [The text of a result](#the-text-of-a-result) says. Tags that the draft doesn't define are ignored (draft-09 §8).
 
 | Check | Fault | String after `PERMERROR: DKIM2-Signature i=<x>` | Requirements |
 |---|---|---|---|
@@ -99,7 +100,7 @@ The checks of one DKIM2-Signature field run in this order, and the first that fa
 | Values, in the order of the field | `n=` holds more than 64 octets, or white space | `syntax error` | draft-09 §10.3 |
 | Values, in the order of the field | `f=` breaks sig-f-tag | `syntax error` | HDR-007, draft-09 §10.10 |
 | Values, in the order of the field | `mf=` or `rt=` breaks the base64 rules, or doesn't decode to a Reverse-path or Forward-paths | `syntax error` | HDR-008, draft-09 §10.5, §10.6 |
-| Values, in the order of the field | `rt=` holds more paths than `rt_entry_count`, or a path more octets than `address_size` | None: PERMERROR with the limit, for which the draft has no string | SAF-002, DK2-013 |
+| Values, in the order of the field | `rt=` holds more paths than `rt_entry_count`, or a path of `mf=` or `rt=` more octets than `address_size` | None: PERMERROR with the limit, for which the draft has no string | SAF-002, DK2-013 |
 | Values, in the order of the field | `nd=` isn't an RFC 5321 Domain | `syntax error` | ADS-008, draft-09 §10.7 |
 | Required tags | `i=` is missing, which is checked first | None, because there is no `i=` | draft-09 §10 |
 | Required tags | `m=`, `t=`, `d=` or `s=` is missing, checked in that order | `tag=m missing`, `tag=t missing`, `tag=d missing` or `tag=s missing` | draft-09 §10 |
@@ -110,7 +111,7 @@ The checks of one DKIM2-Signature field run in this order, and the first that fa
 
 ## The DKIM2 fields of a message
 
-A message with no Message-Instance and no DKIM2-Signature field gets NONE. Otherwise the checks below run in order, and the first that fails gives the string. A number that the checks across fields name is the lowest that breaks the rule, written in decimal.
+A message with no Message-Instance and no DKIM2-Signature field gets NONE, with the string `NONE: No DKIM2 header fields found` (draft-09 §14.2). Otherwise the checks below run in order, and the first that fails gives the string. A number that the checks across fields name is the lowest that breaks the rule, written in decimal.
 
 | Check | Fault | String | Requirements |
 |---|---|---|---|
@@ -379,7 +380,33 @@ The check reads each From field as written: the current fields from the header s
 | `PERMERROR` | A field is absent or malformed, or another error that can't recover | DK2-013 |
 | `TEMPERROR` | A DNS record couldn't be fetched | DK2-013, GEN-005 |
 
-A state other than `PASS` carries the human-readable string of draft-09 §14 with its placeholders filled in, or none where the draft has none (DK2-013).
+A state other than `PASS` carries the human-readable string of draft-09 §14 with its placeholders filled in, or none where the draft has none (DK2-013). It also carries a text: the same string, or one of assaytrum's own where the draft has none, as [The text of a result](#the-text-of-a-result) lists.
+
+## The text of a result
+
+`Dkim2Result::text` holds a string for every state other than `PASS` ([ADR 0093](../../adr/0093-a-dkim2-result-other-than-pass-carries-a-text-in-the-drafts-words-where-it-has-them-and-in-assaytrums-own-otherwise.md)). Where the sections above give a string of draft-09 §14, the text is that string. Otherwise the text is one of the strings of assaytrum's own below, and `draft_text` holds none. `<limit>` is the value that the caller set for the limit, in decimal, and the other placeholders are filled as in the draft's strings. Each value stands unescaped and whole, so it can be as long as the limit on its input, such as `recipe_size` for a recipe step. No value holds CR, LF or another control character below U+0020: each value from a tag is one token, such as digits, a selector, a hash name or a domain, whose grammar excludes them, so do the envelope paths, and the compact JSON of a recipe step escapes them (RFC 8259 §7). A value can hold DEL or UTF-8 beyond ASCII. A caller that puts the text into an SMTP reply or a delivery status notification must fit it to the limits of that place, such as the 512 octets of an SMTP reply line (RFC 5321 §4.5.3.1.5) and the HT and printable ASCII of its text (RFC 5321 §4.2).
+
+`<field>` stands for `Message-Instance m=<x>` or `DKIM2-Signature i=<x>`. A field with no `m=` or `i=` digits, because its tag list breaks draft-09 §8, a value holds an octet outside ASCII, or `m=` or `i=` is missing or isn't `1*DIGIT`, is named by its place instead: `Message-Instance field <n> from the top` or `DKIM2-Signature field <n> from the top`, where `<n>` counts the fields of its kind from 1 at the top of the header section. Each row below applies to the check that decides, which the field tables above order, so a field with no `i=` whose `m=` isn't digits gives `syntax error`.
+
+| Case | Text | Requirements |
+|---|---|---|
+| A field with no `m=` or `i=` digits, and a fault for which [Message-Instance fields](#message-instance-fields) or [DKIM2-Signature fields](#dkim2-signature-fields) give a string | `PERMERROR: <field>`, then that string | ADR 0080 |
+| A tag list that breaks draft-09 §8, a value with an octet outside ASCII, or an `m=` or `i=` that isn't `1*DIGIT` | `PERMERROR: <field> syntax error` | HDR-006, HDR-013 |
+| A Message-Instance field with no `m=`, or a DKIM2-Signature field with no `i=` | `PERMERROR: <field> tag=m missing` or `PERMERROR: <field> tag=i missing` | draft-09 §9, §10 |
+| More Message-Instance fields than `message_instance_count` | `PERMERROR: more than <limit> Message-Instance fields` | SAF-002 |
+| More DKIM2-Signature fields than `dkim2_signature_count` | `PERMERROR: more than <limit> DKIM2-Signature fields` | SAF-002 |
+| `rt=` with more paths than `rt_entry_count` | `PERMERROR: <field> rt= has more than <limit> addresses` | SAF-002 |
+| A path of `mf=` or `rt=` with more octets than `address_size` | `PERMERROR: <field> mf= has an address of more than <limit> octets`, or the same with `rt=` | SAF-002 |
+| A key question that the check refused, past `dns_question_count` | `PERMERROR: DKIM2-Signature i=<x> public key <s1> not fetched, past the verifier's limit of <limit> distinct DNS queries for the message` | SAF-002 |
+| An RSA key whose modulus has more bits than `rsa_key_bits` | `PERMERROR: DKIM2-Signature i=<x> public key <s1> has more than <limit> bits` | SAF-002, draft-09 §3.2 |
+| A malformed Domain Policy Record | `PERMERROR: DKIM2-Signature i=<x> policy for <value> has a syntax error` | REC-054, [ADR 0027](../../adr/0027-a-malformed-dkim2-domain-policy-record-gives-permerror.md) |
+| A policy question that the check refused, past `dns_question_count` | `PERMERROR: DKIM2-Signature i=<x> policy for <value> not fetched, past the verifier's limit of <limit> distinct DNS queries for the message` | SAF-002 |
+| A message that awaits the verifying caller's signature | `FAIL: DKIM2-Signature i=<x> awaits the signature of <value>`, with the `i=` of the highest signature as `<x>` and its `nd=` as written as `<value>` | [ADR 0086](../../adr/0086-a-dkim2-message-that-awaits-the-callers-signature-is-fail-with-a-reason-of-its-own-and-the-check-options-name-the-domains-the-caller-signs-as.md) |
+| More header fields and malformed lines than `header_field_count` | `PERMERROR: header section has more than <limit> fields and malformed lines` | SAF-002 |
+| A header field with more octets than `header_field_size` | `PERMERROR: header section has a field of more than <limit> octets` | SAF-002 |
+| A header section with more octets than `header_section_size` | `PERMERROR: header section has more than <limit> octets` | SAF-002 |
+
+Combined sig-sets take their draft string and their text from the set that decides them ([The signatures](#the-signatures)). When that set's key is past a limit, `draft_text` holds none and the text is the string for that limit. When the Authentication-Results writer puts the text in a comment, it escapes `(`, `)` and `\` as quoted-pair and limits the length of each value (authres-02 §3.3.2). It builds the comment from the values apart (AR-002), so it treats each value before it joins the string. A comment can't hold DEL as written (RFC 5322 §3.2.2), and holds UTF-8 beyond ASCII only in an internationalized message (RFC 6532 §3.2). How the writer treats them, and the size of its limit, are decided with the comment, whose adoption is still open.
 
 ## Signing
 
