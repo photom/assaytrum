@@ -10,7 +10,7 @@ use super::time::{TimeCheck, TimeChecks, TimeOutcome, Would};
 use super::values::{ValueError, ValueRule};
 use crate::DkimFieldCheck;
 use crate::address::envelope::Rule as AddressRule;
-use crate::tags::{Rule, TagList, TagListError};
+use crate::tags::{TagList, TagListError};
 use crate::trace::recorder::Recorder;
 use crate::trace::wide;
 use crate::trace::writer::Step;
@@ -45,7 +45,7 @@ pub(crate) fn record_tags(
     let mut cite = vec!["RFC 6376 §3.2", "RFC 6376 §6.1.1"];
     match read {
         Read::List(TagListError::Syntax(rule, offset)) => {
-            params.push(("rule", keyword(list_rule(*rule))));
+            params.push(("rule", keyword(rule.keyword())));
             params.push(("offset", count(base + offset)));
         }
         Read::List(TagListError::Duplicate(name)) => {
@@ -317,16 +317,6 @@ pub(super) fn keyword(text: &str) -> Value {
 /// A count value.
 pub(super) fn count(value: usize) -> Value {
     Value::Count(wide(value))
-}
-
-/// The keyword of a rule of the tag-list grammar (RFC 6376 §3.2).
-pub(super) fn list_rule(rule: Rule) -> &'static str {
-    match rule {
-        Rule::List => "tag-list",
-        Rule::Spec => "tag-spec",
-        Rule::Name => "tag-name",
-        Rule::Value => "tag-value",
-    }
 }
 
 /// The keyword of the rule that the value of `tag` broke, by the ABNF of RFC 6376 §3.5 and of

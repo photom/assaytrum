@@ -8,6 +8,7 @@
 )]
 
 use crate::trace::recorder::Code;
+use crate::trace::wide;
 use crate::trace::writer::Step;
 use crate::{Data, EventKind, Parties, Value};
 
@@ -70,4 +71,9 @@ pub(super) fn sender_data(bytes: &[u8]) -> Value {
 /// `text` as a keyword value.
 pub(super) fn keyword(text: &str) -> Value {
     Value::Keyword(text.to_owned())
+}
+
+/// `value` as a count value.
+pub(super) fn count(value: usize) -> Value {
+    Value::Count(wide(value))
 }
