@@ -9,11 +9,16 @@
 
 use core::ops::Range;
 
-use super::codes::{Dkim2Code, SLOT, keyword, sender_data, step};
+use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
+use super::fields::instance::{self, Fault};
 use super::fields::set::{Fields, INSTANCE, Invalid, SIGNATURE};
-use super::fields::{instance, signature};
+use super::fields::signature;
+use super::recipe;
+use crate::base64::Base64Error;
 use crate::header::section::{HeaderSection, LineKind};
-use crate::tags::{Grammar, TagList};
+use crate::tags::groups::GroupsError;
+use crate::tags::recipe::RecipeError;
+use crate::tags::{Grammar, TagList, TagListError};
 use crate::trace::recorder::Recorder;
 use crate::trace::wide;
 use crate::{Limits, Value};
@@ -35,6 +40,9 @@ const NUMBERING_CITES: [&str; 3] = [
     "draft-ietf-dkim-dkim2-spec-09 §10.1",
     "draft-ietf-dkim-dkim2-spec-09 §10.2",
 ];
+
+/// The parameters of a step, in the order its entry lists them.
+type Params = Vec<(&'static str, Value)>;
 
 /// The kind of a DKIM2 field, which picks its reader.
 #[derive(Debug, Clone, Copy)]
@@ -152,25 +160,38 @@ fn record_field(
     limits: &Limits,
     decided: bool,
 ) {
-    // The range of the `m=` or `i=` digits, and the string of draft-09 §14.2 for a field that
-    // fails, both only when the field has digits to name it by (ADR 0080).
-    let (name, section, read): (_, _, Result<Range<usize>, _>) = match kind {
-        Kind::Instance => (
-            "message_instance",
-            "draft-ietf-dkim-dkim2-spec-09 §9",
-            match instance::read(field, limits) {
+    // The parameters of the rule that the field broke, the range of the `m=` or `i=` digits,
+    // and the string of draft-09 §14.2, the last two only when the field has digits to name it
+    // by (ADR 0080).
+    let mut broke = Vec::new();
+    let mut cite = vec!["draft-ietf-dkim-dkim2-spec-09 §8", FIELDS_CITE];
+    let (name, read): (_, Result<Range<usize>, _>) = match kind {
+        Kind::Instance => {
+            cite.push("draft-ietf-dkim-dkim2-spec-09 §9");
+            let read = match instance::read(field, limits) {
                 Ok(read) => Ok(read.number.written),
-                Err(invalid) => Err((invalid.number.clone(), invalid.draft_text(field))),
-            },
-        ),
-        Kind::Signature => (
-            "signature",
-            "draft-ietf-dkim-dkim2-spec-09 §10",
-            match signature::read(field, limits) {
+                Err(invalid) => {
+                    fault_params((field, base), &invalid.fault, &mut broke);
+                    // §9.2 defines `r=`, and §5 the schema of the recipes it decodes to.
+                    if let Fault::Recipe { .. } | Fault::Recipes { .. } = invalid.fault {
+                        cite.push("draft-ietf-dkim-dkim2-spec-09 §9.2");
+                    }
+                    if let Fault::Recipe { .. } = invalid.fault {
+                        cite.push("draft-ietf-dkim-dkim2-spec-09 §5");
+                    }
+                    Err((invalid.number.clone(), invalid.draft_text(field)))
+                }
+            };
+            ("message_instance", read)
+        }
+        Kind::Signature => {
+            cite.push("draft-ietf-dkim-dkim2-spec-09 §10");
+            let read = match signature::read(field, limits) {
                 Ok(read) => Ok(read.sequence.written),
                 Err(invalid) => Err((invalid.number.clone(), invalid.draft_text(field))),
-            },
-        ),
+            };
+            ("signature", read)
+        }
     };
     let (outcome, number, text) = match read {
         Ok(number) => ("valid", Some(number), None),
@@ -184,13 +205,13 @@ fn record_field(
     {
         params.push(("number", Value::Number(digits.to_owned())));
     }
+    params.append(&mut broke);
     if let Some(text) = text {
         params.push(("draft_text", sender_data(text.as_bytes())));
     }
     if let Ok(list) = TagList::parse(field, Grammar::Dkim2) {
         record_tags(recorder, position, (field, base), &list);
     }
-    let cite = ["draft-ietf-dkim-dkim2-spec-09 §8", FIELDS_CITE, section];
     let checked = step(
         position,
         &Dkim2Code::Field,
@@ -200,6 +221,105 @@ fn record_field(
         decided,
     );
     recorder.record(&checked);
+}
+
+/// Pushes the parameters of `fault` in the Message-Instance field `field`, whose value starts at
+/// `base` in the raw field: the rule or the limit, then the tag and the offsets, as
+/// [DKIM2 field rules](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#dkim2-field-rules)
+/// names them.
+fn fault_params((field, base): (&[u8], usize), fault: &Fault, params: &mut Params) {
+    let (rule, name, offset) = match fault {
+        Fault::List(TagListError::Syntax(rule, offset)) => (rule.keyword(), None, *offset),
+        Fault::List(TagListError::Duplicate(name)) => {
+            ("duplicate", field.get(name.clone()), name.start)
+        }
+        Fault::UppercaseName(name) => ("uppercase_name", field.get(name.clone()), name.start),
+        Fault::Number(at) => ("mi-m-tag", Some(&b"m"[..]), *at),
+        Fault::Hashes { start, error } => {
+            let (rule, at) = hashes_rule(error);
+            (rule, Some(&b"h"[..]), start + at)
+        }
+        Fault::Recipes { start, error } => return recipes_params(base + start, error, params),
+        Fault::Recipe { fault, .. } => return recipe_params(fault, params),
+        Fault::Missing(name) => {
+            params.push(("rule", keyword("missing_tag")));
+            params.push(("missing", keyword(name)));
+            return;
+        }
+    };
+    params.push(("rule", keyword(rule)));
+    if let Some(name) = name {
+        params.push(("tag", sender_data(name)));
+    }
+    params.push(("offset", count(base + offset)));
+}
+
+/// The keyword of the rule that an `h=` value broke, by the ABNF of draft-09 §9.3, and the
+/// offset in the value where it broke it.
+fn hashes_rule(error: &GroupsError) -> (&'static str, usize) {
+    match error {
+        GroupsError::Algorithm(at) => ("hash-name", *at),
+        // `h=` holds no selector, so its decoder gives this rule for no octet.
+        GroupsError::Selector(at) | GroupsError::Colon(at) => ("hash-set", *at),
+        GroupsError::Separator(at) => ("hash-any", *at),
+        GroupsError::Value(error) => ("base64string", base64_offset(error)),
+        GroupsError::Repeat(name) => ("duplicate_algorithm", name.start),
+    }
+}
+
+/// Pushes the parameters of an `r=` value that doesn't decode, which starts at `start` in the
+/// raw field.
+fn recipes_params(start: usize, error: &RecipeError, params: &mut Params) {
+    let (name, value, at) = match error {
+        RecipeError::Value(error) => {
+            params.push(("rule", keyword("base64string")));
+            params.push(("tag", sender_data(b"r")));
+            params.push(("offset", count(start + base64_offset(error))));
+            return;
+        }
+        RecipeError::Size(_) => {
+            params.push(("limit", keyword("recipe_size")));
+            params.push(("tag", sender_data(b"r")));
+            return;
+        }
+        RecipeError::Json(at) => ("rule", "JSON-text", *at),
+        RecipeError::Depth(at) => ("limit", "recipe_depth", *at),
+        RecipeError::Object(at) => ("rule", "object", *at),
+    };
+    params.push((name, keyword(value)));
+    params.push(("tag", sender_data(b"r")));
+    params.push(("json_offset", count(at)));
+}
+
+/// Pushes the parameters of recipes that break the schema of draft-09 §5 or the rules of §5.1
+/// and §5.2.
+fn recipe_params(fault: &recipe::Fault, params: &mut Params) {
+    let rule = match fault {
+        recipe::Fault::Empty => "no_recipe",
+        recipe::Fault::Header => "header_recipes",
+        recipe::Fault::Body => "body_recipe",
+        recipe::Fault::UppercaseKey => "uppercase_key",
+        recipe::Fault::FieldName => "field_name",
+        recipe::Fault::Unsigned => "unsigned_field",
+        recipe::Fault::Step(_) => "recipe_step",
+        recipe::Fault::StepCount => {
+            params.push(("limit", keyword("recipe_step_count")));
+            params.push(("tag", sender_data(b"r")));
+            return;
+        }
+    };
+    params.push(("rule", keyword(rule)));
+    params.push(("tag", sender_data(b"r")));
+    if let recipe::Fault::Step(written) = fault {
+        params.push(("step", sender_data(written.as_bytes())));
+    }
+}
+
+/// The offset in the value where `error` broke a rule of the base64 decoder.
+fn base64_offset(error: &Base64Error) -> usize {
+    match error {
+        Base64Error::Syntax(at) | Base64Error::Padding(at) | Base64Error::PadBits(at) => *at,
+    }
 }
 
 /// Records a `dkim2.tag` below `field_position`, the position of `dkim2.field`, for each tag of
@@ -219,8 +339,8 @@ fn record_tags(
         let params = [
             ("name", sender_data(name)),
             ("value", sender_data(value)),
-            ("start", Value::Count(wide(base + tag.value.start))),
-            ("end", Value::Count(wide(base + tag.value.end))),
+            ("start", count(base + tag.value.start)),
+            ("end", count(base + tag.value.end)),
         ];
         position.truncate(field_position.len());
         position.push(FIRST_TAG + wide(index));
@@ -325,8 +445,9 @@ mod tests {
     fn step_187_a_field_fails() {
         let failing = instance(" m=1; h=sha256:AAAA:BBBB,sha256:CCCC:DDDD");
         let events = steps(core::slice::from_ref(&failing));
-        let text = r#""outcome":"permerror","params":{"kind":"message_instance","number":"1","draft_text":{"text":"PERMERROR: Message-Instance m=1 has a duplicate hash algorithm""#;
-        holds(&events, &[4, 1, 1], &[text], &[]);
+        let number = r#""outcome":"permerror","params":{"kind":"message_instance","number":"1","#;
+        let text = r#""draft_text":{"text":"PERMERROR: Message-Instance m=1 has a duplicate hash algorithm""#;
+        holds(&events, &[4, 1, 1], &[number, text], &[]);
         assert!(at(&events, &[4, 1, 1, 2]).is_some());
         let fields = r#""outcome":"permerror","params":{"field":1}"#;
         holds(&events, &[4, 1], &[fields], &["draft_text"]);
@@ -340,8 +461,8 @@ mod tests {
     #[test]
     fn step_188_the_tag_list_fails() {
         let events = steps(&[instance(" m=1; h")]);
-        let field = r#""outcome":"permerror","params":{"kind":"message_instance"}"#;
-        holds(&events, &[4, 1, 1], &[field], &[]);
+        let field = r#""outcome":"permerror","params":{"kind":"message_instance","#;
+        holds(&events, &[4, 1, 1], &[field], &["number", "draft_text"]);
         // The root event, `dkim2.fields` and `dkim2.field`.
         assert_eq!(events.len(), 3, "{events:?}");
     }
@@ -377,5 +498,156 @@ mod tests {
         assert_eq!(events.len(), 2, "{events:?}");
         let none = steps(&["DKIM-Signature: v=1\r\n".to_owned()]);
         assert_eq!(none.len(), 1, "{none:?}");
+    }
+
+    /// PAR-001, DK2-013, draft-09 §8, §9, §9.3: a Message-Instance field that fails names the
+    /// rule, the tag and the offset in the raw field, or the tag it lacks (STEP-191).
+    #[test]
+    fn step_191_the_rule_a_field_broke() {
+        let cases = [
+            (
+                " m=1; h=sha256:AAAA:BBBB,sha256:CCCC:DDDD",
+                r#""rule":"duplicate_algorithm","tag":{"text":"h","from":["sender"]},"offset":42,"draft_text""#,
+            ),
+            (" m=1; h", r#""rule":"tag-spec","offset":24}"#),
+            (
+                " h=sha256:AAAA:BBBB",
+                r#""params":{"kind":"message_instance","rule":"missing_tag","missing":"m"}"#,
+            ),
+        ];
+        for (value, rule) in cases {
+            let events = steps(&[instance(value)]);
+            holds(&events, &[4, 1, 1], &[rule], &[]);
+        }
+    }
+
+    /// SAF-002, DK2-007, draft-09 §5, §9.2, §14.2: recipes that break RFC 8259, a step that
+    /// breaks the schema and a recipe over `recipe_step_count`, each citing §9.2 for `r=` and
+    /// the last two §5 for the schema (STEP-192).
+    #[test]
+    fn step_192_recipe_faults() {
+        let one_step = Limits {
+            recipe_step_count: 1,
+            ..Limits::default()
+        };
+        let tag = r#""tag":{"text":"r","from":["sender"]}"#;
+        let prefix = "PERMERROR: Message-Instance m=1";
+        let step = r#""step":{"text":"{\"c\":[1]}""#;
+        let value = r#""draft-ietf-dkim-dkim2-spec-09 §9.2"]"#;
+        let schema = r#""draft-ietf-dkim-dkim2-spec-09 §9.2","draft-ietf-dkim-dkim2-spec-09 §5"]"#;
+        let cases = [
+            (
+                "eyJiIjo=",
+                &Limits::default(),
+                r#""rule":"JSON-text","#,
+                r#""json_offset":5,"#,
+                "contains invalid JSON",
+                value,
+            ),
+            (
+                "eyJiIjpbeyJjIjpbMV19XX0=",
+                &Limits::default(),
+                r#""rule":"recipe_step","#,
+                step,
+                r#"recipe {\"c\":[1]} is invalid"#,
+                schema,
+            ),
+            (
+                "eyJiIjpbeyJjIjpbMSwxXX0seyJjIjpbMiwyXX1dfQ==",
+                &one_step,
+                r#""limit":"recipe_step_count","#,
+                tag,
+                "JSON is unacceptably complex",
+                schema,
+            ),
+        ];
+        for (recipe, limits, rule, detail, text, cite) in cases {
+            let field = instance(&format!(" m=1; h=sha256:AAAA:BBBB; r={recipe}"));
+            let events = steps_within(&[field], limits);
+            let text = format!("{prefix} {text}");
+            let parts = [rule, tag, detail, text.as_str(), cite];
+            holds(&events, &[4, 1, 1], &parts, &[r#""offset":"#]);
+        }
+    }
+
+    /// PAR-001, SAF-002, DK2-007, draft-09 §5, §8, §9: each other rule of a Message-Instance
+    /// field gives its keyword, with the offset in the raw field or in the JSON (STEP-193).
+    #[test]
+    fn step_193_each_rule_keyword() {
+        let hashes = " m=1; h=sha256:AAAA:BBBB";
+        let all = Limits::default();
+        let size = Limits {
+            recipe_size: 1,
+            ..Limits::default()
+        };
+        let depth = Limits {
+            recipe_depth: 2,
+            ..Limits::default()
+        };
+        let cases = [
+            (
+                " m=1; m=1; h=sha256:AAAA:BBBB",
+                &all,
+                r#""duplicate","tag":{"text":"m","from":["sender"]},"offset":23"#,
+            ),
+            (
+                " M=1; h=sha256:AAAA:BBBB",
+                &all,
+                r#""uppercase_name","tag":{"text":"M","from":["sender"]},"offset":18"#,
+            ),
+            (
+                " m=x; h=sha256:AAAA:BBBB",
+                &all,
+                r#""mi-m-tag","tag":{"text":"m","from":["sender"]},"offset":20"#,
+            ),
+            (
+                " m=1; h=:AAAA:BBBB",
+                &all,
+                r#""hash-name","tag":{"text":"h","from":["sender"]},"offset":25"#,
+            ),
+            (
+                " m=1; h=sha256:AAA:BBBB",
+                &all,
+                r#""base64string","tag":{"text":"h","from":["sender"]},"offset":35"#,
+            ),
+            (
+                "; r=eyJiIjo",
+                &all,
+                r#""base64string","tag":{"text":"r","from":["sender"]},"offset":52"#,
+            ),
+            ("; r=eyJiIjo=", &size, r#""limit":"recipe_size","tag""#),
+            (
+                "; r=eyJiIjpbW11dfQ==",
+                &depth,
+                r#""limit":"recipe_depth","tag":{"text":"r","from":["sender"]},"json_offset":6"#,
+            ),
+            (
+                "; r=MQ==",
+                &all,
+                r#""object","tag":{"text":"r","from":["sender"]},"json_offset":0"#,
+            ),
+            ("; r=e30=", &all, r#""rule":"no_recipe","tag""#),
+            ("; r=eyJoIjoxfQ==", &all, r#""rule":"header_recipes","tag""#),
+            ("; r=eyJiIjoxfQ==", &all, r#""rule":"body_recipe","tag""#),
+            ("; r=eyJCIjpbXX0=", &all, r#""rule":"uppercase_key","tag""#),
+            (
+                "; r=eyJoIjp7ImEgYiI6W119fQ==",
+                &all,
+                r#""rule":"field_name","tag""#,
+            ),
+            (
+                "; r=eyJoIjp7InJlY2VpdmVkIjpbeyJjIjpbMSwxXX1dfX0=",
+                &all,
+                r#""rule":"unsigned_field","tag""#,
+            ),
+        ];
+        for (value, limits, rule) in cases {
+            let value = match value.strip_prefix(';') {
+                Some(recipe) => format!("{hashes};{recipe}"),
+                None => value.to_owned(),
+            };
+            let events = steps_within(&[instance(&value)], limits);
+            holds(&events, &[4, 1, 1], &[rule], &[]);
+        }
     }
 }
