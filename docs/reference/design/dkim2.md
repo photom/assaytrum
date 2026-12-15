@@ -60,7 +60,7 @@ The key questions go out when the header section ends, and the body hashes and r
 | Keys | Each selector's key record follows dns-03 §4 | The text of REC-053: TEMPERROR or PERMERROR | DK2-011, REC-053 |
 | Signatures | Each signature verifies over the signing input. Groups combine by `sig-all` and `sig-any`. An algorithm assaytrum doesn't implement, or a key it treats as too short, gives a PERMERROR intermediate result | FAIL or PERMERROR | DK2-009, DK2-010, HCN-007, draft-09 §14.6 |
 | Hashes | The body and header hashes of each Message-Instance match the message, or the earlier version its recipes rebuild. Hash sets combine by `hash-all` and `hash-any` | FAIL, or PERMERROR for a hash algorithm that assaytrum doesn't implement | DK2-006, DK2-010, HCN-005, draft-09 §14.7 |
-| Authentic From | Each From field present since the first signature, as [The From check](#the-from-check) picks them, matches a signing domain by the relaxed domain match, in both directions, with domains in lookup form. A version with no From field or more than one, a From field that doesn't parse, holds only empty groups or more than one address, a domain literal and a domain with no lookup form never match, as the table in [The From check](#the-from-check) orders them. A subdomain match fetches the Domain Policy Record, and its `strict` flag cancels the match | FAIL, TEMPERROR for a policy question that failed, or PERMERROR for more than one policy record, a malformed one, or a policy question refused past `dns_question_count` | DK2-012, REC-054, ADS-003, draft-09 §14.8, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
+| Authentic From | Each From field present since the first signature, as [The From check](#the-from-check) picks them, matches a signing domain by the relaxed domain match, in both directions, with domains in lookup form. A version with no From field or more than one, a From field that doesn't parse, holds only empty groups or more than one address, a domain literal and a domain with no lookup form never match, as the table in [The From check](#the-from-check) orders them. A subdomain match fetches the Domain Policy Record, and its `strict` flag cancels the match | FAIL, TEMPERROR for a policy question that failed or whose answer went over `answer_size`, or PERMERROR for more than one policy record, a malformed one, or a policy question refused past `dns_question_count` | DK2-012, REC-054, ADS-003, draft-09 §14.8, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
 
 ## Message-Instance fields
 
@@ -379,6 +379,15 @@ Each version's From fields are checked against the `d=` of its signature in this
 | A From domain that matches `d=` in neither direction | FAIL `matching From is not authentic` | draft-09 §7.1 item 3 |
 
 The check reads each From field as written: the current fields from the header section, and those of an earlier version from the `d` and `u` steps that give them. The comparison of versions reads the form of §6.2 instead.
+
+The checks of the versions combine as `sig-all` in draft-09 §14.6 step 6 ([ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md)). The check of the lowest version whose result is the combined one gives the result its string, or no string when the draft has none for that check. A policy answer over `answer_size` is TEMPERROR and a policy question that the check refused is PERMERROR, as [Domain Policy Records](#domain-policy-records) gives, so they rank apart in the combination, and a check that fails decides before either.
+
+| The checks of the versions | Result | Requirements |
+|---|---|---|
+| Each is Authentic | Authentic | DK2-012, draft-09 §14.8 |
+| A check fails, by its From fields or by a `strict` policy | FAIL | DK2-012, draft-09 §14.6, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
+| No check fails, and each that isn't Authentic is TEMPERROR | TEMPERROR | GEN-005, draft-09 §14.6, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
+| No check fails, and at least one is PERMERROR | PERMERROR | DK2-012, draft-09 §14.6, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
 
 ## Output states
 
