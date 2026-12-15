@@ -1,12 +1,17 @@
-//! The From check of draft-09 §11 and §14.8: the versions whose From fields the check reads, and
-//! the DKIM2-Signature that each version is checked against (ADR 0091).
+//! The From check of draft-09 §11 and §14.8: the versions whose From fields the check reads, the
+//! DKIM2-Signature that each version is checked against, and the check of one version's From
+//! fields against the `d=` of that signature (ADR 0092).
 
 #![cfg_attr(
     not(test),
     expect(dead_code, reason = "the DKIM2 evaluation comes later")
 )]
 
+use super::custody::digits;
+use super::domain_match::{Relaxed, relaxed_forms};
 use super::fields::set::Fields;
+use crate::address::header::{AddressError, ListLimits, address_list};
+use crate::address::parts::{DomainName, Host};
 use crate::tags::groups::OneOrMore;
 use crate::tags::number::Number;
 use crate::trace::wide;
@@ -22,7 +27,7 @@ pub(crate) struct Relevant {
 }
 
 /// The versions whose From fields the From check reads, in ascending order, each with the
-/// signature that it's checked against (draft-09 §11, §14.8, ADR 0091). `from` holds the From
+/// signature that it's checked against (draft-09 §11, §14.8, ADR 0092). `from` holds the From
 /// fields of each version, version `k` at place `k-1`: each field in the form of §6.2, from the
 /// bottom up.
 ///
@@ -88,14 +93,140 @@ fn lowest(signed: &[(usize, Number)], version: usize) -> Option<usize> {
     None
 }
 
+/// A match of the From domain with `d=` (draft-09 §7.1 item 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Matched {
+    /// The From domain, as Parameter1, matches `d=` once its `removed` leftmost labels are gone,
+    /// 0 for an exact match: the From field is Authentic.
+    Authentic {
+        /// The labels removed from the From domain.
+        removed: usize,
+    },
+    /// Only `d=`, as Parameter1, matches the From domain, once its `removed` leftmost labels are
+    /// gone: `d=` is a subdomain of `domain`, whose Domain Policy Record decides (§3.8, §11.1).
+    Subdomain {
+        /// The labels removed from `d=`.
+        removed: usize,
+        /// The From domain in lookup form, whose ASCII letters keep the case the field wrote. It
+        /// has no final dot, since a From domain can't end in one (RFC 5322 §3.4.1, ADDR-099).
+        domain: String,
+    },
+}
+
+/// Why the From fields of a version aren't Authentic (draft-09 §11, §14.8, ADR 0092), in the
+/// order in which the faults decide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NotAuthentic {
+    /// The version has `count` From fields, more than one.
+    SeveralFields {
+        /// The From fields.
+        count: usize,
+    },
+    /// The version has no From field.
+    NoField,
+    /// The From field doesn't parse as an address list, or goes over a limit (SAF-002).
+    Unparsable(AddressError),
+    /// The From field holds only empty groups (RFC 6854 §2.1).
+    NoAddress,
+    /// The From field holds `count` addresses, more than one.
+    SeveralAddresses {
+        /// The addresses.
+        count: usize,
+    },
+    /// The address has a domain literal (§7.2 step 2).
+    DomainLiteral,
+    /// The From domain has no lookup form (ADS-003).
+    NoLookupForm,
+    /// `d=` has no lookup form (ADS-003), so no From domain matches it.
+    SigningNoLookupForm,
+    /// The From domain and `d=` match in neither direction (§7.1 item 3).
+    NoMatch,
+}
+
+/// Checks `values`, the From fields of one version as written, against `signing`, the `d=` of
+/// the signature that the version is checked against, reading the address list under `limits`
+/// (draft-09 §7.1 item 3, §11, §14.8, ADR 0092).
+pub(crate) fn check(
+    values: &[&[u8]],
+    signing: &DomainName,
+    limits: &ListLimits,
+) -> Result<Matched, NotAuthentic> {
+    let value = match values {
+        [] => return Err(NotAuthentic::NoField),
+        [value] => *value,
+        _ => {
+            let count = values.len();
+            return Err(NotAuthentic::SeveralFields { count });
+        }
+    };
+    let list = match address_list(value, limits) {
+        Ok(list) => list,
+        Err(error) => return Err(NotAuthentic::Unparsable(error)),
+    };
+    let mailbox = match list.mailboxes.as_slice() {
+        [] => return Err(NotAuthentic::NoAddress),
+        [mailbox] => mailbox,
+        _ => {
+            let count = list.mailboxes.len();
+            return Err(NotAuthentic::SeveralAddresses { count });
+        }
+    };
+    let Host::Domain(name) = &mailbox.addr_spec.host else {
+        return Err(NotAuthentic::DomainLiteral);
+    };
+    let Some(from) = name.lookup() else {
+        return Err(NotAuthentic::NoLookupForm);
+    };
+    let Some(signed) = signing.lookup() else {
+        return Err(NotAuthentic::SigningNoLookupForm);
+    };
+    // §7.1 item 3: the From domain is Parameter1, and with no match, `d=` is. Both forms are
+    // given, so neither match finds a domain with no lookup form.
+    if let Relaxed::Match { removed } = relaxed_forms(Some(&from), Some(&signed)) {
+        return Ok(Matched::Authentic { removed });
+    }
+    match relaxed_forms(Some(&signed), Some(&from)) {
+        Relaxed::Match { removed } => Ok(Matched::Subdomain {
+            removed,
+            domain: from,
+        }),
+        Relaxed::NoMatch | Relaxed::NoLookupForm => Err(NotAuthentic::NoMatch),
+    }
+}
+
+impl NotAuthentic {
+    /// The string of draft-09 §14.8 for the signature at `at` of `fields`, with the `i=` digits
+    /// as the header section `raw` writes them (ADR 0080), or `None` when `raw` doesn't hold
+    /// them.
+    pub(crate) fn draft_text(&self, raw: &[u8], fields: &Fields, at: usize) -> Option<String> {
+        let digits = digits(raw, fields, at)?;
+        let text = match self {
+            NotAuthentic::SeveralFields { .. } | NotAuthentic::SeveralAddresses { .. } => {
+                "From has more than one address"
+            }
+            NotAuthentic::DomainLiteral => "From uses a domain literal",
+            NotAuthentic::NoField
+            | NotAuthentic::Unparsable(_)
+            | NotAuthentic::NoAddress
+            | NotAuthentic::NoLookupForm
+            | NotAuthentic::SigningNoLookupForm
+            | NotAuthentic::NoMatch => "matching From is not authentic",
+        };
+        Some(format!("FAIL: DKIM2-Signature i={digits} {text}"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::relevant;
+    use super::{Matched, NotAuthentic, check, relevant};
     use crate::Limits;
+    use crate::address::header::{AddressError, ListLimits, Rule};
+    use crate::address::parts::DomainName;
     use crate::dkim2::fields::set::{Fields, read};
     use crate::dkim2::header_sets::HeaderSet;
     use crate::dkim2::recipe::Step;
     use crate::header::section::split;
+    use crate::limits::as_size;
     use crate::tags::number::Number;
 
     /// A `d` step with `values`.
@@ -240,5 +371,184 @@ mod tests {
         assert_eq!(first_later, [(2, 1)]);
         let (versions, fields) = versions(&[" c@news.void.test"], three, &recipes);
         assert_eq!(relevant(&fields, versions.get(1..).unwrap()), None);
+    }
+
+    /// The limits of the address list under `Limits::default()`, each converted by `as_size`.
+    fn limits() -> ListLimits {
+        let limits = Limits::default();
+        ListLimits {
+            comment_depth: as_size(limits.comment_depth),
+            mailbox_count: as_size(limits.mailbox_count),
+            address_size: as_size(limits.address_size),
+        }
+    }
+
+    /// The domain `name`, as a `d=` writes it.
+    fn domain(name: &str) -> DomainName {
+        let value = name.as_bytes().to_vec();
+        DomainName {
+            written: 0..value.len(),
+            value,
+        }
+    }
+
+    /// The From check of the From field values `from` against `d=<signing>`.
+    fn checked(from: &[&str], signing: &str) -> Result<Matched, NotAuthentic> {
+        let mut values = Vec::new();
+        for value in from {
+            values.push(value.as_bytes());
+        }
+        check(&values, &domain(signing), &limits())
+    }
+
+    /// The string of draft-09 §14.8 that `failed` gives for the signature `i=1`.
+    fn text(failed: NotAuthentic) -> String {
+        let raw = header(&[], 1, &[(1, 1)]);
+        let bytes = raw.as_bytes();
+        let fields = read(bytes, &split(bytes), &Limits::default());
+        let fields = fields.unwrap().unwrap();
+        failed.draft_text(bytes, &fields, 0).unwrap()
+    }
+
+    /// DV2-036, draft-09 §7.1, §7.2, §11, §11.1, ADS-003: the relaxed match in both directions.
+    #[test]
+    fn dv2_036_the_match_with_d() {
+        let from = &[" a@news.void.test"];
+        let exact = Matched::Authentic { removed: 0 };
+        assert_eq!(checked(from, "news.void.test"), Ok(exact.clone()));
+        let parent = Matched::Authentic { removed: 1 };
+        assert_eq!(checked(from, "void.test"), Ok(parent));
+        let subdomain = Matched::Subdomain {
+            removed: 1,
+            domain: String::from("news.void.test"),
+        };
+        assert_eq!(checked(from, "mail.news.void.test"), Ok(subdomain));
+        let other = checked(from, "other.void.test").unwrap_err();
+        assert_eq!(other, NotAuthentic::NoMatch);
+        let expected = "FAIL: DKIM2-Signature i=1 matching From is not authentic";
+        assert_eq!(text(other), expected);
+        let named = &[" Alice <A@NEWS.Void.Test> (author)"];
+        assert_eq!(checked(named, "news.void.test"), Ok(exact.clone()));
+        // The From field of version 1, which a `d` step of `m=2` gives, and the current one.
+        let raw = header(&[" list@lists.void.test"], 2, TWO);
+        let bytes = raw.as_bytes();
+        let section = split(bytes);
+        let current = HeaderSet::current(bytes, &section.lines).unwrap();
+        let now = current.values(b"From", bytes, &section.lines).unwrap();
+        let recipe = vec![(String::from("from"), given(&[" a@news.void.test"]))];
+        // The values of version 2 outlive its set, which builds version 1.
+        let earlier = current.earlier(&recipe).unwrap();
+        let before = earlier.values(b"from", bytes, &section.lines).unwrap();
+        assert_eq!(now, [b" list@lists.void.test".as_slice()]);
+        let signing = domain("news.void.test");
+        assert_eq!(check(&before, &signing, &limits()), Ok(exact));
+    }
+
+    /// DV2-037, draft-09 §11, §14.1, §14.8, ADR 0092: From fields that give no domain.
+    #[test]
+    fn dv2_037_no_domain() {
+        let long = format!("{}.void.test", "x".repeat(64));
+        let no_form = format!(" a@{long}");
+        let bracket = AddressError::Syntax(Rule::AngleAddr, 18);
+        let cases = [
+            (checked(&[], "news.void.test"), NotAuthentic::NoField),
+            (
+                checked(&[" undisclosed-recipients:;"], "news.void.test"),
+                NotAuthentic::NoAddress,
+            ),
+            (
+                checked(&[" <a@news.void.test"], "news.void.test"),
+                NotAuthentic::Unparsable(bracket),
+            ),
+            (
+                checked(&[&no_form], "news.void.test"),
+                NotAuthentic::NoLookupForm,
+            ),
+            (
+                checked(&[" a@news.void.test"], &long),
+                NotAuthentic::SigningNoLookupForm,
+            ),
+        ];
+        let expected = "FAIL: DKIM2-Signature i=1 matching From is not authentic";
+        for (result, reason) in cases {
+            assert_eq!(result, Err(reason));
+            assert_eq!(text(reason), expected);
+        }
+        // A display name in Latin-1, whose octet E9 isn't UTF-8 (RFC 6532 §3.2).
+        let latin: &[&[u8]] = &[b" \xE9ric <a@news.void.test>"];
+        let signing = domain("news.void.test");
+        let octet = check(latin, &signing, &limits()).unwrap_err();
+        let utf8 = AddressError::Syntax(Rule::Utf8, 1);
+        assert_eq!(octet, NotAuthentic::Unparsable(utf8));
+        assert_eq!(text(octet), expected);
+        let one = ListLimits {
+            mailbox_count: 1,
+            ..limits()
+        };
+        let two: &[&[u8]] = &[b" a@news.void.test, b@news.void.test"];
+        let over = check(two, &domain("news.void.test"), &one).unwrap_err();
+        assert!(matches!(
+            over,
+            NotAuthentic::Unparsable(AddressError::MailboxCount(_))
+        ));
+        assert_eq!(text(over), expected);
+    }
+
+    /// DV2-038, draft-09 §11, §14.8, RFC 6854 §2.1, ADR 0092: more than one address.
+    #[test]
+    fn dv2_038_more_than_one_address() {
+        let same = &[" a@news.void.test", " a@news.void.test"];
+        let broken = &[" a@news.void.test", " <b@news.void.test"];
+        let cases = [
+            (
+                checked(same, "news.void.test"),
+                NotAuthentic::SeveralFields { count: 2 },
+            ),
+            (
+                checked(&[" a@news.void.test, b@news.void.test"], "news.void.test"),
+                NotAuthentic::SeveralAddresses { count: 2 },
+            ),
+            (
+                checked(
+                    &[" team: a@news.void.test, b@news.void.test;"],
+                    "news.void.test",
+                ),
+                NotAuthentic::SeveralAddresses { count: 2 },
+            ),
+            (
+                checked(broken, "news.void.test"),
+                NotAuthentic::SeveralFields { count: 2 },
+            ),
+            (
+                checked(&[" team:;", " a@news.void.test"], "news.void.test"),
+                NotAuthentic::SeveralFields { count: 2 },
+            ),
+        ];
+        let expected = "FAIL: DKIM2-Signature i=1 From has more than one address";
+        for (result, reason) in cases {
+            assert_eq!(result, Err(reason));
+            assert_eq!(text(reason), expected);
+        }
+        let exact = Ok(Matched::Authentic { removed: 0 });
+        let group = checked(&[" team: a@news.void.test;"], "news.void.test");
+        assert_eq!(group, exact);
+        let empty = checked(&[" a@news.void.test, team:;"], "news.void.test");
+        assert_eq!(empty, exact);
+    }
+
+    /// DV2-039, draft-09 §7.2, §11, §14.8, ADR 0092: a domain literal, after the count.
+    #[test]
+    fn dv2_039_a_domain_literal() {
+        let literal = "FAIL: DKIM2-Signature i=1 From uses a domain literal";
+        for from in [" a@[192.0.2.1]", " a@[IPv6:2001:db8::1]"] {
+            let failed = checked(&[from], "news.void.test").unwrap_err();
+            assert_eq!(failed, NotAuthentic::DomainLiteral);
+            assert_eq!(text(failed), literal);
+        }
+        let mixed = checked(&[" a@[192.0.2.1], b@news.void.test"], "news.void.test");
+        let failed = mixed.unwrap_err();
+        assert_eq!(failed, NotAuthentic::SeveralAddresses { count: 2 });
+        let several = "FAIL: DKIM2-Signature i=1 From has more than one address";
+        assert_eq!(text(failed), several);
     }
 }

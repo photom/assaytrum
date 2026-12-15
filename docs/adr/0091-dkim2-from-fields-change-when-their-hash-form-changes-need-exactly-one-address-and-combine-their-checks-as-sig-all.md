@@ -1,6 +1,6 @@
 # ADR 0091: DKIM2 From fields change when their hash form changes, need exactly one address, and combine their checks as sig-all
 
-- Status: Accepted
+- Status: Superseded by ADR 0092
 - Date: 2026-12-15
 - Affects: the DKIM2 From check and its result strings
 

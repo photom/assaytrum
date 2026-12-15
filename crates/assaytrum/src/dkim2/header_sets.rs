@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use super::header_hash::{LeftOut, fields_by_name};
 use super::recipe::Step;
 use crate::canonical::header::{HeaderMode, write_field, write_relaxed};
-use crate::header::section::HeaderLine;
+use crate::header::section::{HeaderLine, LineKind};
 use crate::tags::number::Number;
 
 /// One header field of a version.
@@ -122,6 +122,29 @@ impl<'a> HeaderSet<'a> {
         Some(relaxed)
     }
 
+    /// The values of the fields of `name`, a field name in any case, as written, from the bottom
+    /// up: for a field of the current header section `input`, split into `lines`, the octets
+    /// from the one after the colon to the CRLF that ends the field, and otherwise the value of
+    /// the step that gives it. `None` when a field lies outside `input`.
+    pub(crate) fn values<'v>(
+        &self,
+        name: &[u8],
+        input: &'v [u8],
+        lines: &[HeaderLine],
+    ) -> Option<Vec<&'v [u8]>>
+    where
+        'a: 'v,
+    {
+        let mut values = Vec::new();
+        let Some(fields) = self.names.get(&name.to_ascii_lowercase()) else {
+            return Some(values);
+        };
+        for field in fields {
+            values.push(value(field, input, lines)?);
+        }
+        Some(values)
+    }
+
     /// The lines of the current header section that the hash leaves out, in header order.
     pub(crate) fn left_out(&self) -> &[LeftOut] {
         &self.left_out
@@ -146,6 +169,20 @@ impl<'a> HeaderSet<'a> {
             }
         }
         true
+    }
+}
+
+/// The value of `field` as written, or `None` when it lies outside `input`, the current header
+/// section split into `lines`.
+fn value<'v>(field: &Field<'v>, input: &'v [u8], lines: &[HeaderLine]) -> Option<&'v [u8]> {
+    match field {
+        Field::Line(index) => {
+            let LineKind::Field { value, .. } = &lines.get(*index)?.kind else {
+                return None;
+            };
+            input.get(value.clone())
+        }
+        Field::Given { value, .. } => Some(value),
     }
 }
 

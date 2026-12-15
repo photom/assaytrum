@@ -59,7 +59,7 @@ The key questions go out when the header section ends, and the body hashes and r
 | Keys | Each selector's key record follows dns-03 §4 | The text of REC-053: TEMPERROR or PERMERROR | DK2-011, REC-053 |
 | Signatures | Each signature verifies over the signing input. Groups combine by `sig-all` and `sig-any`. An algorithm assaytrum doesn't implement, or a key it treats as too short, gives a PERMERROR intermediate result | FAIL or PERMERROR | DK2-009, DK2-010, HCN-007, draft-09 §14.6 |
 | Hashes | The body and header hashes of each Message-Instance match the message, or the earlier version its recipes rebuild. Hash sets combine by `hash-all` and `hash-any` | FAIL, or PERMERROR for a hash algorithm that assaytrum doesn't implement | DK2-006, DK2-010, HCN-005, draft-09 §14.7 |
-| Authentic From | Each From field present since the first signature, as [The From check](#the-from-check) picks them, matches a signing domain by the relaxed domain match, in both directions, with domains in lookup form. A From field with more than one address, a domain literal, a field that doesn't parse or a domain with no lookup form never matches. A subdomain match fetches the Domain Policy Record, and its `strict` flag cancels the match | FAIL, or PERMERROR for a malformed policy record | DK2-012, REC-054, ADS-003, draft-09 §14.8, [ADR 0091](../../adr/0091-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-and-combine-their-checks-as-sig-all.md) |
+| Authentic From | Each From field present since the first signature, as [The From check](#the-from-check) picks them, matches a signing domain by the relaxed domain match, in both directions, with domains in lookup form. A version with no From field or more than one, a From field that doesn't parse, holds only empty groups or more than one address, a domain literal and a domain with no lookup form never match, as the table in [The From check](#the-from-check) orders them. A subdomain match fetches the Domain Policy Record, and its `strict` flag cancels the match | FAIL, or PERMERROR for a malformed policy record | DK2-012, REC-054, ADS-003, draft-09 §14.8, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
 
 ## Message-Instance fields
 
@@ -342,15 +342,32 @@ assaytrum implements both hashes of draft-09 §3.1 and regards neither as insecu
 
 ## The From check
 
-The From check reads the From fields of the version that `i=1` signed, and of each later version that changed them, and checks each version's From fields against one signature (draft-09 §11, §14.8, [ADR 0091](../../adr/0091-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-and-combine-their-checks-as-sig-all.md)). Version `k` is the message that Message-Instance `m=k` describes, and the header recipes of `m=k` rebuild version `k-1` from it, as [Header recipes](#header-recipes) says.
+The From check reads the From fields of the version that `i=1` signed, and of each later version that changed them, and checks each version's From fields against one signature (draft-09 §11, §14.8, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md)). Version `k` is the message that Message-Instance `m=k` describes, and the header recipes of `m=k` rebuild version `k-1` from it, as [Header recipes](#header-recipes) says.
 
 | Version | Checked against | Requirements |
 |---|---|---|
 | The version that the `m=` of `i=1` names | `i=1` | DK2-012, draft-09 §11 |
-| A later version `k` whose From fields differ from those of version `k-1` in number, in order, or in the form that the header hash of §6.2 takes. A change of the display name alone counts, and a refolding doesn't | The lowest `i=` whose `m=` is `k` or more | DK2-012, draft-09 §6.2, §11, §12.1, [ADR 0091](../../adr/0091-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-and-combine-their-checks-as-sig-all.md) |
-| A later version whose From fields are those of the version before, also when its Message-Instance holds a recipe for `from` | None: the check doesn't read it | draft-09 §11, [ADR 0091](../../adr/0091-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-and-combine-their-checks-as-sig-all.md) |
+| A later version `k` whose From fields differ from those of version `k-1` in number, in order, or in the form that the header hash of §6.2 takes. A change of the display name alone counts, and a refolding doesn't | The lowest `i=` whose `m=` is `k` or more | DK2-012, draft-09 §6.2, §11, §12.1, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
+| A later version whose From fields are those of the version before, also when its Message-Instance holds a recipe for `from` | None: the check doesn't read it | draft-09 §11, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
 
 The versions are checked in ascending order. Two versions `j` and `k`, with `j` below `k`, are checked against the same signature when no signature has an `m=` from `j` to `k-1`: one system added both Message-Instance fields, changed the From field in each, and then signed.
+
+Each version's From fields are checked against the `d=` of its signature in this order, and the first row that applies decides (draft-09 §7.1 item 3, §11, §14.8, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md)). Each string follows `DKIM2-Signature i=<x>`, with the `i=` of that signature.
+
+| The From fields | Result | Requirements |
+|---|---|---|
+| More than one From field, also when they hold the same address or one holds only empty groups | FAIL `From has more than one address` | DK2-012, draft-09 §11, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
+| No From field | FAIL `matching From is not authentic` | DK2-012, draft-09 §14.1, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
+| A From field that doesn't parse as an address list, also one over the `comment_depth`, `mailbox_count` or `address_size` limit of [Limits](limits.md) | FAIL `matching From is not authentic` | DK2-012, RFC 5322 §3.6.2, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
+| A From field with only empty groups | FAIL `matching From is not authentic` | RFC 6854 §2.1, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
+| A From field with more than one address, in a group or not. An empty group adds none | FAIL `From has more than one address` | draft-09 §11, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
+| An address with a domain literal | FAIL `From uses a domain literal` | DK2-012, draft-09 §7.2 step 2, §11, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
+| A From domain or `d=` with no lookup form | FAIL `matching From is not authentic` | ADS-003, DK2-012, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
+| A From domain that matches `d=`, with the From domain as Parameter1 | Authentic | draft-09 §7.1 item 3, §7.2 |
+| A From domain that `d=` matches, with `d=` as Parameter1, so that `d=` is a subdomain of it | The Domain Policy Record of the From domain decides | draft-09 §3.8, §7.1 item 3, §11.1 |
+| A From domain that matches `d=` in neither direction | FAIL `matching From is not authentic` | draft-09 §7.1 item 3 |
+
+The check reads each From field as written: the current fields from the header section, and those of an earlier version from the `d` and `u` steps that give them. The comparison of versions reads the form of §6.2 instead.
 
 ## Output states
 
