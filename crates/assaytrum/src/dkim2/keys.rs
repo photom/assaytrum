@@ -63,14 +63,7 @@ pub(crate) fn key(lookup: &Lookup<'_>, algorithm: Algorithm) -> Result<Key, KeyF
         }
         Lookup::Answer(Answer::Records(records)) => records,
     };
-    let mut texts = Vec::with_capacity(records.len());
-    for record in records {
-        // VAL-120 to VAL-125: the answer to a TXT question holds TXT records only. Their strings
-        // join with nothing between them (dns-03 §3).
-        if let Record::Txt(strings) = record {
-            texts.push(strings.concat());
-        }
-    }
+    let texts = record_texts(records);
     let mut joined = Vec::with_capacity(texts.len());
     for text in &texts {
         joined.push(text.as_slice());
@@ -82,6 +75,19 @@ pub(crate) fn key(lookup: &Lookup<'_>, algorithm: Algorithm) -> Result<Key, KeyF
         },
         KeyRead::Problem(problem) => Err(KeyFailure::Records(problem)),
     }
+}
+
+/// The text of each TXT record of `records`, with its strings joined with nothing between them
+/// (dns-03 §3, §5).
+pub(super) fn record_texts(records: &[Record]) -> Vec<Vec<u8>> {
+    let mut texts = Vec::with_capacity(records.len());
+    for record in records {
+        // VAL-120 to VAL-125: the answer to a TXT question holds TXT records only.
+        if let Record::Txt(strings) = record {
+            texts.push(strings.concat());
+        }
+    }
+    texts
 }
 
 impl KeyFailure {

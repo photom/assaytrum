@@ -124,8 +124,10 @@ pub enum Dkim2Reason {
         /// The trace step that decided the state.
         step: Position,
     },
-    /// A From header field isn't Authentic, for `Fail` or `Permerror`
-    /// (draft-09 §14.8).
+    /// A From header field isn't Authentic, for `Fail`, or the Domain Policy
+    /// Record that decides couldn't be fetched, for `Temperror`, or can't be
+    /// used, for `Permerror` (draft-09 §14.8, REC-054). A policy question
+    /// refused past `dns_question_count` gives `Limit` instead (SAF-002).
     AuthenticFrom {
         /// The trace step that decided the state.
         step: Position,
