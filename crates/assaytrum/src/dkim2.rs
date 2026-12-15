@@ -3,9 +3,11 @@
 //! module exists only with the `unstable-dkim2` feature.
 
 pub(crate) mod authentic;
+pub(crate) mod codes;
 pub(crate) mod custody;
 pub(crate) mod domain_match;
 pub(crate) mod envelope_match;
+pub(crate) mod field_steps;
 pub(crate) mod fields;
 pub(crate) mod hashes;
 pub(crate) mod header_hash;

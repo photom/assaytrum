@@ -438,3 +438,5 @@ sequenceDiagram
 | Each recipe step | The lines it copied or added | DK2-004 |
 | The header hashes | The fields taken and the fields left out, with their rules | HCN-009 |
 | The result | The output state and the draft's string | DK2-013 |
+
+[Trace codes](../trace-codes.md#the-dkim2-tree) gives the position of each step and the parameters of each code. The tree has one step for each verifier action of draft-09 §14.2 to §14.8, in the order of the sections, with the key questions of §14.5 under the signatures of §14.6, and the result as its last step.

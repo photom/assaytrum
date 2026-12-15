@@ -42,6 +42,10 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
   - [`dkim.verification`](#dkimverification)
   - [`dkim.header_changed`](#dkimheader_changed)
   - [DKIM cautions](#dkim-cautions)
+- [DKIM2 verification](#dkim2-verification)
+  - [The DKIM2 tree](#the-dkim2-tree)
+  - [`dkim2.fields`](#dkim2fields)
+  - [`dkim2.field` and `dkim2.tag`](#dkim2field-and-dkim2tag)
 - [DMARC](#dmarc)
   - [The DMARC tree](#the-dmarc-tree)
   - [`dmarc`](#dmarc-1)
@@ -133,7 +137,7 @@ Each kind of check and of signing has a fixed slot under the root, which it keep
 | `[7]` | `dkim2.sign` | DKIM2 signing |
 | `[8]` | `header.section` | The header section, when a check or a signing in the call reads it |
 
-The entries for these slots and for the steps below them come with the scenarios of each kind of check and signing. [SPF](#spf) has the first two, [DKIM verification](#dkim-verification) the third, [DMARC](#dmarc) the fifth, [DKIM signing](#dkim-signing) the sixth, and [Header section](#header-section) the eighth.
+The entries for these slots and for the steps below them come with the scenarios of each kind of check and signing. [SPF](#spf) has the first two, [DKIM verification](#dkim-verification) the third, [DKIM2 verification](#dkim2-verification) the fourth, [DMARC](#dmarc) the fifth, [DKIM signing](#dkim-signing) the sixth, and [Header section](#header-section) the eighth.
 
 ## Codes
 
@@ -626,6 +630,69 @@ A caution never changes the result (TRC-003). The first three fire only on a sig
 | `dkim.caution.own_field` | Child 1 of `dkim.h_name` | none | `RFC 6376 §3.5`, `RFC 6376 §3.7`, `RFC 6376 §5.4` | "The signer broke the MUST NOT of RFC 6376, unless a DKIM-Signature field below this one was removed or moved after signing." | HCN-004 |
 
 Each caution has the kind `caution` and no outcomes.
+
+## DKIM2 verification
+
+The steps of DKIM2 verification (draft-09 §14), as [DKIM2](design/dkim2.md) describes them. The scenarios in the DKIM2 section of [trace.md](../testing/trace.md), STEP-186 to STEP-190 among them, check them.
+
+### The DKIM2 tree
+
+`dkim2.verify` holds one step for each verifier action of draft-09 §14.2 to §14.8, in the order of the sections, with the key questions of §14.5 under the signatures of §14.6, then `dkim2.result` for the output state of §14.1. Each has a fixed number, and a step that didn't happen leaves its number unused. The entries for `dkim2.verify` and for children 2 to 7 come with their scenarios.
+
+```mermaid
+flowchart TD
+    verify["dkim2.verify"] --> fields["1: dkim2.fields"]
+    fields --> field["k: dkim2.field for the k-th DKIM2 field"]
+    field --> tag["t: dkim2.tag for the t-th tag"]
+    verify --> times["2: dkim2.timestamps"]
+    verify --> custody["3: dkim2.custody"]
+    verify --> sigs["4: dkim2.signatures"]
+    verify --> hashes["5: dkim2.hashes"]
+    verify --> from["6: dkim2.from"]
+    verify --> result["7: dkim2.result"]
+```
+
+| Parent | Child number | Step |
+|---|---|---|
+| `dkim2.verify` | 1 | `dkim2.fields`, the checks of draft-09 §14.2, when the header section has a DKIM2 field |
+| `dkim2.verify` | 2 | `dkim2.timestamps`, the checks of §14.3 |
+| `dkim2.verify` | 3 | `dkim2.custody`, the chain of custody of §14.4 |
+| `dkim2.verify` | 4 | `dkim2.signatures`, the signatures of §14.6, each sig-set with its key question of §14.5 |
+| `dkim2.verify` | 5 | `dkim2.hashes`, the hashes of §14.7, each Message-Instance with its recipes |
+| `dkim2.verify` | 6 | `dkim2.from`, the From check of §14.8, each version with its policy question |
+| `dkim2.verify` | 7 | `dkim2.result`, the output state of §14.1 |
+| `dkim2.fields` | k | `dkim2.field` for the k-th DKIM2 field, Message-Instance or DKIM2-Signature, counted from the top of the header section |
+| `dkim2.field` | t | `dkim2.tag` for the t-th tag, in the order of the field |
+
+`dkim2.result` holds the state of the message, and the step that decided it carries its own outcome and `draft_text`.
+
+### `dkim2.fields`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 1 of `dkim2.verify`, when the header section has a DKIM2 field |
+| Parameters | When the outcome is `permerror`, one of: `field`: count, the child number of the `dkim2.field` that failed its own checks and decided; `rule`: keyword, for fields that each passed their own checks and break a rule together: `instance_missing`, `instance_duplicated`, `signature_missing`, `signature_duplicated`, `not_signed` or `null_recipe`, then `number`: number, the `m=` or `i=` that the rule names, and `draft_text`: data, from the sender, the string of draft-09 §14.2; `limit`: keyword, `message_instance_count` or `dkim2_signature_count`, for more fields of a kind than the limit allows, which leaves every field unread (SAF-002) |
+| Outcomes | `valid`, `permerror` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §14.2`, and `draft-ietf-dkim-dkim2-spec-09 §9.1`, `draft-ietf-dkim-dkim2-spec-09 §10.1` and `draft-ietf-dkim-dkim2-spec-09 §10.2` for a numbering rule, `draft-ietf-dkim-dkim2-spec-09 §13` for `null_recipe` |
+| English | "The DKIM2 fields are valid." or "DKIM2 field {field} is invalid." or "The DKIM2 fields break {rule} at {number}." or "The header section holds more DKIM2 fields than {limit} allows." |
+| Requirement | DK2-003, DK2-007, DK2-013, SAF-002, [ADR 0082](../adr/0082-a-null-body-recipe-gives-permerror-only-above-the-first-message-instance.md) |
+
+The fields of each kind are counted first. Within the limits, each field is read on its own and gets its own `dkim2.field`, whichever field decides. A Message-Instance field that fails decides before a DKIM2-Signature field, and a field nearer the top of the header section before one below it, as the checks run. The rules that the fields break together come after, in the order of the list above.
+
+### `dkim2.field` and `dkim2.tag`
+
+| Field | `dkim2.field` | `dkim2.tag` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | Child k of `dkim2.fields`, for the k-th DKIM2 field | A child of `dkim2.field`, one for each tag, in the order of the field, when the tag list parses |
+| Parameters | `kind`: keyword, `message_instance` or `signature`; `number`: number, `m=` of a Message-Instance field or `i=` of a DKIM2-Signature field as written, when the tag list parses and the value is `1*DIGIT`; `draft_text`: data, from the sender, when the outcome is `permerror`, the string of draft-09 §14.2, when the field has `number` to name it by ([ADR 0080](../adr/0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md)) | `name`: data, from the sender; `value`: data, from the sender, as written; `start` and `end`: counts, the byte range of the value in the raw field, `end` not included (PAR-002) |
+| Outcomes | `valid`, `permerror` | none |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §8`, `draft-ietf-dkim-dkim2-spec-09 §14.2`, and `draft-ietf-dkim-dkim2-spec-09 §9` for a Message-Instance field or `draft-ietf-dkim-dkim2-spec-09 §10` for a DKIM2-Signature field | none |
+| English | "The {kind} field {number} is valid." or "The {kind} field {number} is invalid.", and without `number`, "The {kind} field is invalid." | "{name}={value}" |
+| Requirement | DK2-003, DK2-007, DK2-013, HDR-006, PAR-002 | PAR-002 |
+
+The parameters that name the rule a field broke come with their scenarios.
 
 ## DMARC
 

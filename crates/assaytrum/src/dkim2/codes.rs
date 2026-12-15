@@ -1,0 +1,73 @@
+//! The codes of the `dkim2` area
+//! ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#dkim2-verification),
+//! [ADR 0061](https://github.com/photom/assaytrum/blob/main/docs/adr/0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md)).
+
+#![cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the DKIM2 evaluation comes later")
+)]
+
+use crate::trace::recorder::Code;
+use crate::trace::writer::Step;
+use crate::{Data, EventKind, Parties, Value};
+
+/// The slot of DKIM2 verification under the root
+/// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#slots-under-the-root)).
+pub(crate) const SLOT: u64 = 4;
+
+/// A code of the `dkim2` area.
+pub(crate) enum Dkim2Code {
+    /// `dkim2.fields`: the checks of draft-09 §14.2.
+    Fields,
+    /// `dkim2.field`: one Message-Instance or DKIM2-Signature field.
+    Field,
+    /// `dkim2.tag`: one tag of a field.
+    Tag,
+}
+
+impl Code for Dkim2Code {
+    fn text(&self) -> &'static str {
+        match self {
+            Dkim2Code::Fields => "dkim2.fields",
+            Dkim2Code::Field => "dkim2.field",
+            Dkim2Code::Tag => "dkim2.tag",
+        }
+    }
+}
+
+/// A fact step of the `dkim2` area.
+pub(super) fn step<'a>(
+    position: &'a [u64],
+    code: &'static Dkim2Code,
+    outcome: Option<&'static str>,
+    params: &'a [(&'static str, Value)],
+    cite: &'a [&'static str],
+    decided: bool,
+) -> Step<'a> {
+    Step {
+        position,
+        kind: EventKind::Fact,
+        code,
+        outcome,
+        params,
+        cite,
+        decided,
+    }
+}
+
+/// `bytes`, from the message or the envelope, as a data value.
+pub(super) fn sender_data(bytes: &[u8]) -> Value {
+    Value::Data(Data {
+        bytes: bytes.to_vec(),
+        from: Parties {
+            caller: false,
+            dns: false,
+            sender: true,
+        },
+    })
+}
+
+/// `text` as a keyword value.
+pub(super) fn keyword(text: &str) -> Value {
+    Value::Keyword(text.to_owned())
+}
