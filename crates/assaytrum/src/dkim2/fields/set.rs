@@ -33,7 +33,8 @@ pub(crate) struct Placed<T> {
 pub(crate) struct Fields {
     /// The Message-Instance fields, from the top of the header section.
     pub(crate) instances: Vec<Placed<MessageInstance>>,
-    /// The DKIM2-Signature fields, from the top of the header section.
+    /// The DKIM2-Signature fields, from the top of the header section. Each `m=` runs from 1
+    /// to the count of Message-Instance fields, and the highest equals the count.
     pub(crate) signatures: Vec<Placed<Signature>>,
     /// Whether the Message-Instance fields stand in descending order of `m=` from the top, as
     /// trace fields do when no system reorders them (RFC 5322 §3.6).
@@ -144,17 +145,23 @@ fn numbering(
     }
     let mut sequences = Vec::new();
     let mut highest = Number::Finite(0);
+    let mut names_zero = false;
     for signature in &signatures {
         sequences.push(signature.field.sequence.value);
         highest = highest.max(signature.field.instance.value);
+        names_zero |= signature.field.instance.value == Number::Finite(0);
     }
     let count = wide(instance_numbers.len());
     match lowest_break(&instance_numbers) {
         Some(Break::Missing(number)) => return Err(Invalid::InstanceMissing(number)),
         Some(Break::Duplicated(number)) => return Err(Invalid::InstanceDuplicated(number)),
-        // draft-09 §12.1: a message with DKIM2 fields has at least `m=1`, and a signature's
-        // `m=` names a Message-Instance that the message holds.
-        None if count == 0 || highest > Number::Finite(count) => {
+        // draft-09 §12.1: a message with DKIM2 fields has at least `m=1`.
+        None if count == 0 => return Err(Invalid::InstanceMissing(1)),
+        // draft-09 §10.2: a signature's `m=` names the highest Message-Instance when it was
+        // added, which the message holds. 0 names one that no message holds, and with no gap
+        // from 1 to the count, no Message-Instance here holds 0. The lower number goes first.
+        None if names_zero => return Err(Invalid::InstanceMissing(0)),
+        None if highest > Number::Finite(count) => {
             return Err(Invalid::InstanceMissing(count + 1));
         }
         None => {}
@@ -400,6 +407,12 @@ mod tests {
             (header(&["1", "1", "3"], &[("1", "1")]), "m=1 is duplicated"),
             (header(&[], &[("1", "1")]), "m=1 missing"),
             (header(&["1"], &[("1", "2")]), "m=2 missing"),
+            (header(&["1"], &[("1", "0"), ("2", "1")]), "m=0 missing"),
+            (
+                header(&["0", "1"], &[("1", "0"), ("2", "1")]),
+                "m=2 missing",
+            ),
+            (header(&["1"], &[("1", "0"), ("2", "2")]), "m=0 missing"),
         ];
         for (fields, problem) in cases {
             assert_eq!(text(&fields), format!("Message-Instance {problem}"));
@@ -414,6 +427,8 @@ mod tests {
         let twice = header(&["1"], &[("2", "1"), ("2", "1")]);
         assert_eq!(text(&twice), "DKIM2-Signature i=1 missing");
         assert_eq!(text(&header(&["1"], &[])), "DKIM2-Signature i=1 missing");
+        let zero = header(&["1"], &[("0", "1"), ("1", "1")]);
+        assert_eq!(text(&zero), "DKIM2-Signature i=2 missing");
     }
 
     /// DK2-013, draft-09 §14.2: a Message-Instance above every signature's `m=`.
