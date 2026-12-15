@@ -171,6 +171,18 @@ Each sig-set of a DKIM2-Signature's `s=` is checked with the key of its selector
 | An RSA key whose modulus has more bits than `rsa_key_bits` | PERMERROR with the limit | None | SAF-002, draft-09 §3.2 |
 | `rsa-sha256`: the RSASSA-PKCS1-v1_5 signature of the SHA-256 of the signing input. `ed25519-sha256`: the Ed25519 signature of the SHA-256 of the signing input. `mldsa44`: the pure ML-DSA-44 signature of the signing input, with the context string `DKIM2` | PASS when the signature verifies, otherwise FAIL | `selector <s1> incorrect signature` | DK2-009, draft-09 §3.2 to §3.4 |
 
+The sets combine by `sig-all` and `sig-any` (draft-09 §14.6, DK2-010), and the result carries the string of the set that decides it ([ADR 0090](../../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md)):
+
+| Combination | Result | String | Requirements |
+|---|---|---|---|
+| A group of sets joined by `,` | PASS when every set passes. TEMPERROR when every set that doesn't pass is TEMPERROR. FAIL when any set fails. Otherwise PERMERROR | | draft-09 §14.6 |
+| The groups joined by `\|` | PASS when any group passes. TEMPERROR when any group is TEMPERROR. FAIL when any group fails. Otherwise PERMERROR | | draft-09 §14.6 |
+| FAIL, with one group | FAIL | `selector <s1> incorrect signature`, for the first set in it that fails | [ADR 0090](../../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) |
+| FAIL, with more than one group | FAIL | `no group of signatures passed` | [ADR 0090](../../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) |
+| TEMPERROR or PERMERROR | TEMPERROR or PERMERROR | The string of the first set with that result, within the first group with that result | [ADR 0090](../../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) |
+
+A key answer over `answer_size` is TEMPERROR and a key question that the check refused is PERMERROR, as [DKIM2 key records](#dkim2-key-records) gives, so they rank apart in the combination. assaytrum implements the three algorithms of draft-09 §3 and regards none as insecure, so the string `selector <s1> algorithm insecure` doesn't arise.
+
 ## Domain Policy Records
 
 The From check of a signature whose domain matches the From domain only as its subdomain asks for the TXT records at `_domainkey.<From domain>` (dns-03 §5, DK2-012). The reader takes them, each with its strings joined. `<value>` in the strings is the From domain, and the From check composes the whole string of draft-09 §14.8.
