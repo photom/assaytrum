@@ -48,7 +48,10 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
   - [`dkim2.field` and `dkim2.tag`](#dkim2field-and-dkim2tag)
     - [DKIM2 field rules](#dkim2-field-rules)
   - [`dkim2.timestamps` and `dkim2.timestamp`](#dkim2timestamps-and-dkim2timestamp)
+  - [`dkim2.custody`](#dkim2custody)
   - [`dkim2.envelope`](#dkim2envelope)
+  - [`dkim2.domain_match`](#dkim2domain_match)
+  - [`dkim2.link`](#dkim2link)
 - [DMARC](#dmarc)
   - [The DMARC tree](#the-dmarc-tree)
   - [`dmarc`](#dmarc-1)
@@ -640,7 +643,7 @@ The steps of DKIM2 verification (draft-09 §14), as [DKIM2](design/dkim2.md) des
 
 ### The DKIM2 tree
 
-`dkim2.verify` holds one step for each verifier action of draft-09 §14.2 to §14.8, in the order of the sections, with the key questions of §14.5 under the signatures of §14.6, then `dkim2.result` for the output state of §14.1. Each has a fixed number, and a step that didn't happen leaves its number unused. The entries for `dkim2.verify` and for children 3 to 7 come with their scenarios.
+`dkim2.verify` holds one step for each verifier action of draft-09 §14.2 to §14.8, in the order of the sections, with the key questions of §14.5 under the signatures of §14.6, then `dkim2.result` for the output state of §14.1. Each has a fixed number, and a step that didn't happen leaves its number unused. The entries for `dkim2.verify` and for children 4 to 7 come with their scenarios.
 
 ```mermaid
 flowchart TD
@@ -651,6 +654,8 @@ flowchart TD
     times --> time["k: dkim2.timestamp for the k-th lowest i="]
     verify --> custody["3: dkim2.custody"]
     custody --> envelope["1: dkim2.envelope"]
+    custody --> match["1 + k: dkim2.domain_match"]
+    custody --> step["1 + n + k: dkim2.link"]
     verify --> sigs["4: dkim2.signatures"]
     verify --> hashes["5: dkim2.hashes"]
     verify --> from["6: dkim2.from"]
@@ -670,6 +675,8 @@ flowchart TD
 | `dkim2.field` | t | `dkim2.tag` for the t-th tag, in the order of the field |
 | `dkim2.timestamps` | k | `dkim2.timestamp` for the DKIM2-Signature field with the k-th lowest `i=` |
 | `dkim2.custody` | 1 | `dkim2.envelope`, the envelope against the highest signature |
+| `dkim2.custody` | 1 + k | `dkim2.domain_match` for the signature with the k-th lowest `i=` |
+| `dkim2.custody` | 1 + n + k | `dkim2.link` for the signature with the (k + 1)-th lowest `i=`, where n is the number of signatures |
 | `dkim2.envelope` | 1 | `dkim2.hint.quoted_local_part`, when a path that failed differs from the recorded one only in quoting |
 
 `dkim2.result` holds the state of the message, and the step that decided it carries its own outcome and `draft_text`.
@@ -753,6 +760,22 @@ The tag list comes first, then the tag names, then each tag that draft-09 define
 
 Every DKIM2-Signature field gets its `dkim2.timestamp`, whichever one decides. A `t=` too large for 64 bits counts as `future` (HDR-013), and the parameter keeps the digits as written.
 
+### `dkim2.custody`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 3 of `dkim2.verify`, when the timestamps pass or time checks are off |
+| Parameters | `check`: count, when the outcome is `awaiting` or `fail`, the child number of the step that decided: the `dkim2.envelope` that awaits, or the check that broke a rule |
+| Outcomes | `holds`; `awaiting`, when the `nd=` of the highest signature names a domain that the verifying caller signs as, and no other check of the chain breaks a rule; `fail` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §14.4` |
+| English | "The chain of custody: {outcome}.", with " Child {check} decided." when the step has `check` |
+| Requirement | DK2-013, [ADR 0085](../adr/0085-the-dkim2-chain-of-custody-follows-the-order-of-section-14-4-and-an-nd-in-the-highest-signature-awaits-a-caller-that-signs-as-it.md), [ADR 0086](../adr/0086-a-dkim2-message-that-awaits-the-callers-signature-is-fail-with-a-reason-of-its-own-and-the-check-options-name-the-domains-the-caller-signs-as.md) |
+
+The children follow the order in which the checks run, and stop at the first check that breaks a rule, since no check runs after it. Child 1 is `dkim2.envelope`. Child 1 + k is the `dkim2.domain_match` of the signature with the k-th lowest `i=`, and child 1 + n + k the `dkim2.link` of the signature with the (k + 1)-th lowest `i=`, where n is the number of signatures.
+
+A `fail` decides the result, since no check of draft-09 §14 runs after it. After `awaiting`, the checks that follow the chain of custody still run, and `awaiting` decides the result only when all of them pass: the signatures, the hashes and the From check ([ADR 0086](../adr/0086-a-dkim2-message-that-awaits-the-callers-signature-is-fail-with-a-reason-of-its-own-and-the-check-options-name-the-domains-the-caller-signs-as.md)).
+
 ### `dkim2.envelope`
 
 | Field | Value |
@@ -764,6 +787,30 @@ Every DKIM2-Signature field gets its `dkim2.timestamp`, whichever one decides. A
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §12.2`, `draft-ietf-dkim-dkim2-spec-09 §14.4`, and `draft-ietf-dkim-dkim2-spec-09 §12.3` when the signature has `nd=` |
 | English | "The envelope against the DKIM2-Signature field {number}: {outcome}.", with " It breaks {rule}." when the step has `rule` |
 | Requirement | ADS-024, DK2-013, [ADR 0085](../adr/0085-the-dkim2-chain-of-custody-follows-the-order-of-section-14-4-and-an-nd-in-the-highest-signature-awaits-a-caller-that-signs-as-it.md), [ADR 0086](../adr/0086-a-dkim2-message-that-awaits-the-callers-signature-is-fail-with-a-reason-of-its-own-and-the-check-options-name-the-domains-the-caller-signs-as.md) |
+
+### `dkim2.domain_match`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 1 + k of `dkim2.custody`, for the signature with the k-th lowest `i=` |
+| Parameters | `number`: number, `i=` as written; `mail_from`: data, from the sender, the path that `mf=` decodes to, when it isn't `<>`; `domain`: data, from the sender, `d=` as written, when the step compared it; `draft_text`: data, from the sender, the string of draft-09 §14.4, when the outcome is `fail` |
+| Outcomes | `matched`; `skipped`, for `mf=<>` or `nd=`, which leave no domain to compare; `fail` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §7.1`, `draft-ietf-dkim-dkim2-spec-09 §7.2`, `draft-ietf-dkim-dkim2-spec-09 §14.4` |
+| English | "The domain of {mail_from} against d={domain} of the DKIM2-Signature field {number}: {outcome}." When skipped: "The DKIM2-Signature field {number} has no domain in mf= to compare." |
+| Requirement | DK2-013 |
+
+### `dkim2.link`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 1 + n + k of `dkim2.custody`, for the signature with the (k + 1)-th lowest `i=` against the one below it, where n is the number of signatures |
+| Parameters | `number`: number, `i=` as written; `below`: number, `i=` of the signature below as written; `compared`: keyword, `mail_from` for the domain of `mf=` against the `rt=` addresses below, `domain` for `d=` against the `rt=` addresses below, when `mf=` is `<>` or the signature has `nd=`, or `next` for `d=` against the `nd=` below; `draft_text`: data, from the sender, the string of draft-09 §14.4, when the outcome is `fail` |
+| Outcomes | `matched`, `fail` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §7.1`, `draft-ietf-dkim-dkim2-spec-09 §14.4`, and `draft-ietf-dkim-dkim2-spec-09 §12.3` for `next` |
+| English | "The DKIM2-Signature field {number} against field {below} by {compared}: {outcome}." |
+| Requirement | DK2-013, [ADR 0085](../adr/0085-the-dkim2-chain-of-custody-follows-the-order-of-section-14-4-and-an-nd-in-the-highest-signature-awaits-a-caller-that-signs-as-it.md) |
 
 ## DMARC
 
