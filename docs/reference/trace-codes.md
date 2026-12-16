@@ -634,7 +634,7 @@ Each caution has the kind `caution` and no outcomes.
 
 ## DKIM2 verification
 
-The steps of DKIM2 verification (draft-09 §14), as [DKIM2](design/dkim2.md) describes them. The scenarios in the DKIM2 section of [trace.md](../testing/trace.md), STEP-186 to STEP-193 among them, check them.
+The steps of DKIM2 verification (draft-09 §14), as [DKIM2](design/dkim2.md) describes them. The scenarios in the DKIM2 section of [trace.md](../testing/trace.md), STEP-186 to STEP-196 among them, check them.
 
 ### The DKIM2 tree
 
@@ -687,17 +687,15 @@ The fields of each kind are counted first. Within the limits, each field is read
 |---|---|---|
 | Kind | `fact` | `fact` |
 | Position | Child k of `dkim2.fields`, for the k-th DKIM2 field | A child of `dkim2.field`, one for each tag, in the order of the field, when the tag list parses |
-| Parameters | `kind`: keyword, `message_instance` or `signature`; `number`: number, `m=` of a Message-Instance field or `i=` of a DKIM2-Signature field as written, when the tag list parses and the value is `1*DIGIT`. When the outcome is `permerror`, for a Message-Instance field: `rule`: keyword, as [DKIM2 field rules](#dkim2-field-rules) names it, or `limit`: keyword, the limit that the field went over: `recipe_size`, `recipe_depth` or `recipe_step_count` (SAF-002); `tag`: data, from the sender, the name of the tag whose value broke its rule or went over the limit, of a tag named twice, or of a tag name with an uppercase letter; `missing`: keyword, for `missing_tag`, the name of the required tag that the field lacks; `offset`: count, the byte offset in the raw field of the octet that broke the rule, of the name where it occurs again, or of the name with an uppercase letter, when the rule has a place in the field as written. Once `r=` decodes, a fault in what it decodes to has no such place, so the step has no `offset`, and the `dkim2.tag` of `r` gives the range of the value; `json_offset`: count, the byte offset in the JSON that `r=` decodes to, where it breaks RFC 8259, where a value other than an object starts, or where an array or object opens deeper than `recipe_depth`; `step`: data, from the sender, the recipe step that broke its rule, as compact JSON. Then, for either kind, `draft_text`: data, from the sender, the string of draft-09 §14.2, when the field has `number` to name it by ([ADR 0080](../adr/0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md)) | `name`: data, from the sender; `value`: data, from the sender, as written; `start` and `end`: counts, the byte range of the value in the raw field, `end` not included (PAR-002) |
+| Parameters | `kind`: keyword, `message_instance` or `signature`; `number`: number, `m=` of a Message-Instance field or `i=` of a DKIM2-Signature field as written, when the tag list parses and the value is `1*DIGIT`. When the outcome is `permerror`: `rule`: keyword, as [DKIM2 field rules](#dkim2-field-rules) names it, or `limit`: keyword, the limit that the field went over: `recipe_size`, `recipe_depth` or `recipe_step_count` for a Message-Instance field, `rt_entry_count` or `address_size` for a DKIM2-Signature field (SAF-002); `tag`: data, from the sender, the name of the tag whose value broke its rule or went over the limit, of a tag named twice, of a tag name with an uppercase letter, or of the tag that `unexpected_tag` or `exploded_first` names; `missing`: keyword, for `missing_tag`, the name of the required tag that the field lacks; `offset`: count, the byte offset in the raw field of the octet that broke the rule, of the name where it occurs again, or of the name with an uppercase letter, when the rule has a place in the field as written. Once `r=`, `mf=` or `rt=` decodes, a fault in what it decodes to has no such place, so the step has no `offset`, and the `dkim2.tag` of the tag gives the range of the value. `unexpected_tag` and `exploded_first` have no `offset` either: they name a tag as a whole, and its `dkim2.tag` gives its place; `json_offset`: count, the byte offset in the JSON that `r=` decodes to, where it breaks RFC 8259, where a value other than an object starts, or where an array or object opens deeper than `recipe_depth`; `step`: data, from the sender, the recipe step that broke its rule, as compact JSON; `path`: data, from the sender, the path that a base64string of `mf=` or `rt=` decodes to, when it breaks a rule of RFC 5321; `path_offset`: count, the byte offset in `path` where it breaks the rule. Then `draft_text`: data, from the sender, the string of draft-09 §14.2, when the field has `number` to name it by ([ADR 0080](../adr/0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md)) | `name`: data, from the sender; `value`: data, from the sender, as written; `start` and `end`: counts, the byte range of the value in the raw field, `end` not included (PAR-002) |
 | Outcomes | `valid`, `permerror` | none |
-| Cites | `draft-ietf-dkim-dkim2-spec-09 §8`, `draft-ietf-dkim-dkim2-spec-09 §14.2`, and `draft-ietf-dkim-dkim2-spec-09 §9` for a Message-Instance field or `draft-ietf-dkim-dkim2-spec-09 §10` for a DKIM2-Signature field, and, for a fault in `r=`, `draft-ietf-dkim-dkim2-spec-09 §9.2`, then `draft-ietf-dkim-dkim2-spec-09 §5` when the recipes break their schema or the rules of §5.1 and §5.2 | none |
-| English | "The {kind} field {number} is valid." or "The {kind} field {number} breaks {rule}.", with " at byte {offset}" when the step has `offset` or " at byte {json_offset} of the JSON in r=" when it has `json_offset`, or "The {kind} field {number} lacks the tag {missing}." for `missing_tag`, or "The {kind} field {number} goes over {limit}.", or "The {kind} field {number} is invalid." when the step has neither `rule` nor `limit`. Without `number`, the text leaves it out, as in "The {kind} field is invalid." | "{name}={value}" |
-| Requirement | DK2-003, DK2-007, DK2-013, HDR-006, PAR-001, PAR-002 | PAR-002 |
-
-The parameters that name the rule a DKIM2-Signature field broke come with their scenarios.
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §8`, `draft-ietf-dkim-dkim2-spec-09 §14.2`, and `draft-ietf-dkim-dkim2-spec-09 §9` for a Message-Instance field or `draft-ietf-dkim-dkim2-spec-09 §10` for a DKIM2-Signature field, and, for a fault in `r=`, `draft-ietf-dkim-dkim2-spec-09 §9.2`, then `draft-ietf-dkim-dkim2-spec-09 §5` when the recipes break their schema or the rules of §5.1 and §5.2, `draft-ietf-dkim-dkim2-spec-09 §12.5` for `exploded_first`, and `RFC 5321 §4.1.2` for a path that breaks a rule of RFC 5321 | none |
+| English | "The {kind} field {number} is valid." or "The {kind} field {number} breaks {rule}.", with " at byte {offset}" when the step has `offset` or " at byte {json_offset} of the JSON in r=" when it has `json_offset`, or " at byte {path_offset} of the path in {tag}=" when it has `path_offset`, or "The {kind} field {number} lacks the tag {missing}." for `missing_tag`, or "The {kind} field {number} goes over {limit}.", or "The {kind} field {number} is invalid." when the step has neither `rule` nor `limit`. Without `number`, the text leaves it out, as in "The {kind} field is invalid." | "{name}={value}" |
+| Requirement | ADS-001, DK2-003, DK2-007, DK2-013, HDR-006, PAR-001, PAR-002, SAF-002 | PAR-002 |
 
 #### DKIM2 field rules
 
-The tag list comes first, then the tag names, then each tag that draft-09 defines decodes in the order of the field, and then the required tags are checked. The first rule that fails gives the keyword. A keyword is the name of the ABNF rule in draft-09, or in RFC 8259 for the JSON that `r=` decodes to, except the keywords in snake case, which name a rule that the draft states in prose.
+The tag list comes first, then the tag names, then each tag that draft-09 defines decodes in the order of the field, and then the required tags are checked. A DKIM2-Signature field then checks `nd=` against `mf=` and `rt=`, and then the exploded flag. The first rule that fails gives the keyword. A keyword is the name of the ABNF rule in draft-09, in RFC 8259 for the JSON that `r=` decodes to, or in RFC 5321 for a path that `mf=` or `rt=` decodes to, except the keywords in snake case, which name a rule that the draft states in prose.
 
 | Keyword | Where it fails |
 |---|---|
@@ -708,7 +706,7 @@ The tag list comes first, then the tag names, then each tag that draft-09 define
 | `hash-name` | An algorithm name in `h=` |
 | `hash-set` | The colon after an algorithm name or a header hash in `h=` |
 | `hash-any` | A hash set in `h=` that neither `,`, `\|` nor the end of the value follows |
-| `base64string` | A hash in `h=`, or the value of `r=`, with its padding ([ADR 0066](../adr/0066-base64-values-decode-only-in-their-canonical-form.md)) |
+| `base64string` | A hash in `h=`, a signature in `s=`, a path in `mf=` or `rt=`, or the value of `r=`, with its padding ([ADR 0066](../adr/0066-base64-values-decode-only-in-their-canonical-form.md)) |
 | `duplicate_algorithm` | An algorithm in `h=` that an earlier hash set names (draft-09 §9.3) |
 | `JSON-text` | The JSON that `r=` decodes to breaks RFC 8259, with `json_offset` |
 | `object` | That JSON is a value other than an object (draft-09 §9.2), with `json_offset` |
@@ -719,7 +717,20 @@ The tag list comes first, then the tag names, then each tag that draft-09 define
 | `field_name` | A key of `h` isn't a header field name (draft-09 §5.1, RFC 5322 §3.6.8) |
 | `unsigned_field` | `h` names a field that draft-09 §4 or §6.2 leaves unsigned (draft-09 §5.1) |
 | `recipe_step` | A step breaks the schema of draft-09 §5 or the rules of §5.1 and §5.2, with `step` |
-| `missing_tag` | A tag that the field requires, with `missing`: `m` or `h` for a Message-Instance field (draft-09 §9) |
+| `sig-i-tag`, `sig-m-tag`, `sig-t-tag` | The digits of `i=`, `m=` or `t=` in a DKIM2-Signature field (draft-09 §10.1, §10.2, §10.4) |
+| `Domain` | `d=` or `nd=` (draft-09 §10.7, §10.8), or the domain of a path that `mf=` or `rt=` decodes to, with `path` and `path_offset` |
+| `sig-name` | A signature algorithm name in `s=` |
+| `selector` | A selector in `s=`, by the Domain rule of RFC 5321 §4.1.2 |
+| `sig-set` | The colon after a selector or a signature algorithm name in `s=` |
+| `sig-any` | A sig-set in `s=` that neither `,`, `\|` nor the end of the value follows |
+| `duplicate_selector` | A selector in `s=` that an earlier sig-set names (draft-09 §10.9) |
+| `nonce-value` | `n=`, with more than 64 octets or an octet outside the rule (draft-09 §10.3) |
+| `sig-f-tag-data` | A place in `f=` where a flag must start |
+| `sig-f-tag` | A flag in `f=` that neither `,` nor the end of the value follows |
+| `Path`, `Mailbox`, `Dot-string`, `Quoted-string`, `address-literal`, `Snum`, `IPv4-address-literal`, `IPv6-hex`, `IPv6-addr` | A path that `mf=` or `rt=` decodes to (RFC 5321 §4.1.2, §4.1.3), with `path` and `path_offset` |
+| `missing_tag` | A tag that the field requires, with `missing`: `m` or `h` for a Message-Instance field (draft-09 §9); `i`, `m`, `t`, `d` or `s`, or `mf` or `rt` in a field without `nd=`, for a DKIM2-Signature field (draft-09 §10) |
+| `unexpected_tag` | `nd=` with `mf=` or `rt=`, which it excludes, with `tag` `mf` if the field has it, else `rt` (draft-09 §10.7) |
+| `exploded_first` | The exploded flag in `f=` of the field with `i=1`, with `tag` `f` (draft-09 §12.5) |
 
 ## DMARC
 

@@ -84,8 +84,8 @@ pub(crate) enum Fault {
     UppercaseName(Range<usize>),
     /// `i=`, `m=` or `t=` isn't `1*DIGIT`.
     Number {
-        /// The tag's name.
-        tag: &'static str,
+        /// The tag.
+        tag: NumberTag,
         /// The offset in the field of the first octet that breaks the rule.
         at: usize,
     },
@@ -128,9 +128,14 @@ pub(crate) enum Fault {
         /// What the decoder or the path reader found.
         error: PathFault,
     },
-    /// `rt=` holds more paths than `rt_entry_count`, or a path holds more octets than
-    /// `address_size` (SAF-002).
-    Limit(Limit),
+    /// `rt=` holds more paths than `rt_entry_count`, or a path of `mf=` or `rt=` holds more
+    /// octets than `address_size` (SAF-002).
+    Limit {
+        /// The tag's name.
+        tag: &'static str,
+        /// The limit.
+        limit: Limit,
+    },
     /// A tag that draft-09 §10 requires is missing: `i`, `m`, `t`, `d` or `s`, or `mf` or `rt`
     /// in a field without `nd=`.
     Missing(&'static str),
@@ -141,13 +146,42 @@ pub(crate) enum Fault {
     Exploded,
 }
 
-/// Why one path of `mf=` or `rt=` doesn't decode.
+/// A tag whose value is `1*DIGIT` (draft-09 §10.1, §10.2, §10.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NumberTag {
+    /// `i=`, the sequence number.
+    Sequence,
+    /// `m=`, the highest numbered Message-Instance.
+    Instance,
+    /// `t=`, the timestamp.
+    Timestamp,
+}
+
+impl NumberTag {
+    /// The tag's name.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            NumberTag::Sequence => "i",
+            NumberTag::Instance => "m",
+            NumberTag::Timestamp => "t",
+        }
+    }
+}
+
+/// Why one path of `mf=` or `rt=` doesn't decode.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PathFault {
     /// The base64string breaks a rule of the base64 decoder, at an offset from its start.
     Base64(Base64Error),
-    /// The decoded octets break a rule of RFC 5321 §4.1.2, at an offset of the decoded octets.
-    Syntax(Rule, usize),
+    /// The decoded octets break a rule of RFC 5321 §4.1.2.
+    Syntax {
+        /// The rule.
+        rule: Rule,
+        /// The offset in `path` where the rule fails.
+        at: usize,
+        /// The decoded octets.
+        path: Vec<u8>,
+    },
 }
 
 /// The most octets of a nonce (draft-09 §10.3).
@@ -198,9 +232,9 @@ fn decode(field: &[u8], list: &TagList, limits: &Limits) -> Result<Signature, Fa
         };
         let start = tag.value.start;
         match name {
-            b"i" => sequence = Some(read_number("i", value, start)?),
-            b"m" => instance = Some(read_number("m", value, start)?),
-            b"t" => timestamp = Some(read_number("t", value, start)?),
+            b"i" => sequence = Some(read_number(NumberTag::Sequence, value, start)?),
+            b"m" => instance = Some(read_number(NumberTag::Instance, value, start)?),
+            b"t" => timestamp = Some(read_number(NumberTag::Timestamp, value, start)?),
             b"d" => domain = Some(read_domain("d", value, start)?),
             b"s" => groups = Some(read_signatures(value, start)?),
             b"n" => check_nonce(value, start)?,
@@ -266,7 +300,7 @@ fn custody(
 
 /// Reads the value of the tag `tag`, `1*DIGIT` (draft-09 §10.1, §10.2, §10.4), which starts at
 /// `start` in the field.
-fn read_number(tag: &'static str, value: &[u8], start: usize) -> Result<Decimal, Fault> {
+fn read_number(tag: NumberTag, value: &[u8], start: usize) -> Result<Decimal, Fault> {
     match decimal(value, Digits::Dkim2) {
         Ok(read) => Ok(Decimal {
             written: start..start + value.len(),
@@ -344,7 +378,7 @@ fn read_mail_from(
     let octets = decode_path("mf", value, start)?;
     match reverse_path(&octets, size(limits.address_size)) {
         Ok(path) => Ok(Recorded { octets, path }),
-        Err(error) => Err(path_fault("mf", start, error)),
+        Err(error) => Err(path_fault(("mf", start), octets, error)),
     }
 }
 
@@ -361,13 +395,16 @@ fn read_recipients(
     let mut at = start;
     loop {
         if paths.len() == size(limits.rt_entry_count) {
-            return Err(Fault::Limit(Limit::RtEntryCount));
+            return Err(Fault::Limit {
+                tag: "rt",
+                limit: Limit::RtEntryCount,
+            });
         }
         let (written, after) = split_comma(rest);
         let octets = decode_path("rt", written, at)?;
         match forward_path(&octets, size(limits.address_size)) {
             Ok(path) => paths.push(Recorded { octets, path }),
-            Err(error) => return Err(path_fault("rt", at, error)),
+            Err(error) => return Err(path_fault(("rt", at), octets, error)),
         }
         let Some(after) = after else {
             return Ok(paths);
@@ -404,16 +441,19 @@ fn decode_path(tag: &'static str, written: &[u8], start: usize) -> Result<Vec<u8
     }
 }
 
-/// The fault of a path of the tag `tag` that doesn't read, whose base64string starts at `start`
-/// in the field. A path over `address_size` reaches the limit.
-fn path_fault(tag: &'static str, start: usize, error: PathError) -> Fault {
+/// The fault of `path`, the decoded octets of a path of the tag `tag` that doesn't read, whose
+/// base64string starts at `start` in the field. A path over `address_size` reaches the limit.
+fn path_fault((tag, start): (&'static str, usize), path: Vec<u8>, error: PathError) -> Fault {
     match error {
         PathError::Syntax(rule, at) => Fault::Path {
             tag,
             start,
-            error: PathFault::Syntax(rule, at),
+            error: PathFault::Syntax { rule, at, path },
         },
-        PathError::TooLong(_) => Fault::Limit(Limit::AddressSize),
+        PathError::TooLong(_) => Fault::Limit {
+            tag,
+            limit: Limit::AddressSize,
+        },
     }
 }
 
@@ -437,7 +477,7 @@ impl Invalid {
                 tag_text.as_str()
             }
             // draft-09 §14.2 has no string for a limit (DK2-013).
-            Fault::Limit(_) => return None,
+            Fault::Limit { .. } => return None,
             Fault::Signatures {
                 error: GroupsError::Repeat(_),
                 ..
@@ -732,7 +772,8 @@ mod tests {
             ..Limits::default()
         };
         let invalid = read(two.as_bytes(), &one_path).unwrap_err();
-        assert_eq!(invalid.fault, Fault::Limit(Limit::RtEntryCount));
+        let limit = Limit::RtEntryCount;
+        assert_eq!(invalid.fault, Fault::Limit { tag: "rt", limit });
         assert_eq!(invalid.draft_text(two.as_bytes()), None);
         let long = FIELD.replace("mf=PD4=", &format!("mf={A_PATH}"));
         let short = Limits {
@@ -740,7 +781,11 @@ mod tests {
             ..Limits::default()
         };
         let invalid = read(long.as_bytes(), &short).unwrap_err();
-        assert_eq!(invalid.fault, Fault::Limit(Limit::AddressSize));
+        let limit = Limit::AddressSize;
+        assert_eq!(invalid.fault, Fault::Limit { tag: "mf", limit });
         assert_eq!(invalid.draft_text(long.as_bytes()), None);
+        let long = FIELD.replace(&format!("rt={B_PATH}"), &format!("rt={A_PATH}"));
+        let invalid = read(long.as_bytes(), &short).unwrap_err();
+        assert_eq!(invalid.fault, Fault::Limit { tag: "rt", limit });
     }
 }

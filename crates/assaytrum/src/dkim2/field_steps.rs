@@ -12,10 +12,13 @@ use core::ops::Range;
 use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
 use super::fields::instance::{self, Fault};
 use super::fields::set::{Fields, INSTANCE, Invalid, SIGNATURE};
-use super::fields::signature;
+use super::fields::signature::{self, Fault as SignatureFault, NumberTag, PathFault};
 use super::recipe;
+use crate::address::envelope::{PathError, Rule as PathRule};
 use crate::base64::Base64Error;
 use crate::header::section::{HeaderSection, LineKind};
+use crate::ip::IpRule;
+use crate::tags::flags::FlagsError;
 use crate::tags::groups::GroupsError;
 use crate::tags::recipe::RecipeError;
 use crate::tags::{Grammar, TagList, TagListError};
@@ -188,7 +191,21 @@ fn record_field(
             cite.push("draft-ietf-dkim-dkim2-spec-09 §10");
             let read = match signature::read(field, limits) {
                 Ok(read) => Ok(read.sequence.written),
-                Err(invalid) => Err((invalid.number.clone(), invalid.draft_text(field))),
+                Err(invalid) => {
+                    signature_params((field, base), &invalid.fault, &mut broke);
+                    // The exploded flag's rule stands outside §10, and a path's in RFC 5321.
+                    if let SignatureFault::Exploded = invalid.fault {
+                        cite.push("draft-ietf-dkim-dkim2-spec-09 §12.5");
+                    }
+                    if let SignatureFault::Path {
+                        error: PathFault::Syntax { .. },
+                        ..
+                    } = invalid.fault
+                    {
+                        cite.push("RFC 5321 §4.1.2");
+                    }
+                    Err((invalid.number.clone(), invalid.draft_text(field)))
+                }
             };
             ("signature", read)
         }
@@ -228,11 +245,8 @@ fn record_field(
 /// [DKIM2 field rules](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#dkim2-field-rules)
 /// names them.
 fn fault_params((field, base): (&[u8], usize), fault: &Fault, params: &mut Params) {
-    let (rule, name, offset) = match fault {
-        Fault::List(TagListError::Syntax(rule, offset)) => (rule.keyword(), None, *offset),
-        Fault::List(TagListError::Duplicate(name)) => {
-            ("duplicate", field.get(name.clone()), name.start)
-        }
+    let found = match fault {
+        Fault::List(error) => list_rule(field, error),
         Fault::UppercaseName(name) => ("uppercase_name", field.get(name.clone()), name.start),
         Fault::Number(at) => ("mi-m-tag", Some(&b"m"[..]), *at),
         Fault::Hashes { start, error } => {
@@ -241,17 +255,145 @@ fn fault_params((field, base): (&[u8], usize), fault: &Fault, params: &mut Param
         }
         Fault::Recipes { start, error } => return recipes_params(base + start, error, params),
         Fault::Recipe { fault, .. } => return recipe_params(fault, params),
-        Fault::Missing(name) => {
-            params.push(("rule", keyword("missing_tag")));
-            params.push(("missing", keyword(name)));
+        Fault::Missing(name) => return missing_params(name, params),
+    };
+    push_rule(base, found, params);
+}
+
+/// Pushes the parameters of `fault` in the DKIM2-Signature field `field`, whose value starts at
+/// `base` in the raw field, as
+/// [DKIM2 field rules](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#dkim2-field-rules)
+/// names them.
+fn signature_params((field, base): (&[u8], usize), fault: &SignatureFault, params: &mut Params) {
+    let found = match fault {
+        SignatureFault::List(error) => list_rule(field, error),
+        SignatureFault::UppercaseName(name) => {
+            ("uppercase_name", field.get(name.clone()), name.start)
+        }
+        SignatureFault::Number { tag, at } => (number_rule(*tag), Some(tag.name().as_bytes()), *at),
+        SignatureFault::Domain { tag, start, error } => {
+            let PathError::Syntax(rule, at) = error else {
+                // `dkim2_domain` gives no limit, and the limit is no place in the value.
+                return named_rule("Domain", tag, params);
+            };
+            (path_rule(*rule), Some(tag.as_bytes()), start + at)
+        }
+        SignatureFault::Signatures { start, error } => {
+            let (rule, at) = signatures_rule(error);
+            (rule, Some(&b"s"[..]), start + at)
+        }
+        SignatureFault::Nonce(at) => ("nonce-value", Some(&b"n"[..]), *at),
+        SignatureFault::Flags { start, error } => {
+            let (rule, at) = match error {
+                FlagsError::Flag(at) => ("sig-f-tag-data", *at),
+                FlagsError::Separator(at) => ("sig-f-tag", *at),
+            };
+            (rule, Some(&b"f"[..]), start + at)
+        }
+        SignatureFault::Path {
+            tag,
+            start,
+            error: PathFault::Base64(error),
+        } => (
+            "base64string",
+            Some(tag.as_bytes()),
+            start + base64_offset(error),
+        ),
+        SignatureFault::Path {
+            tag,
+            error: PathFault::Syntax { rule, at, path },
+            ..
+        } => {
+            params.push(("rule", keyword(path_rule(*rule))));
+            params.push(("tag", sender_data(tag.as_bytes())));
+            params.push(("path", sender_data(path)));
+            params.push(("path_offset", count(*at)));
             return;
         }
+        SignatureFault::Limit { tag, limit } => {
+            params.push(("limit", keyword(limit.name())));
+            params.push(("tag", sender_data(tag.as_bytes())));
+            return;
+        }
+        SignatureFault::Missing(name) => return missing_params(name, params),
+        SignatureFault::Unexpected(name) => return named_rule("unexpected_tag", name, params),
+        SignatureFault::Exploded => return named_rule("exploded_first", "f", params),
     };
+    push_rule(base, found, params);
+}
+
+/// The rule, the name of the tag and the offset in the value where a tag list breaks draft-09
+/// §8: the rule of the grammar, or a name that occurs again.
+fn list_rule<'a>(field: &'a [u8], error: &TagListError) -> (&'static str, Option<&'a [u8]>, usize) {
+    match error {
+        TagListError::Syntax(rule, offset) => (rule.keyword(), None, *offset),
+        TagListError::Duplicate(name) => ("duplicate", field.get(name.clone()), name.start),
+    }
+}
+
+/// Pushes `rule`, the tag `name` if there is one, and `offset`, an offset in the value, which
+/// starts at `base` in the raw field.
+fn push_rule(
+    base: usize,
+    (rule, name, offset): (&'static str, Option<&[u8]>, usize),
+    params: &mut Params,
+) {
     params.push(("rule", keyword(rule)));
     if let Some(name) = name {
         params.push(("tag", sender_data(name)));
     }
     params.push(("offset", count(base + offset)));
+}
+
+/// Pushes the rule `missing_tag` and the tag `name` that the field lacks.
+fn missing_params(name: &str, params: &mut Params) {
+    params.push(("rule", keyword("missing_tag")));
+    params.push(("missing", keyword(name)));
+}
+
+/// Pushes `rule`, which the tag `name` of the field breaks as a whole.
+fn named_rule(rule: &str, name: &str, params: &mut Params) {
+    params.push(("rule", keyword(rule)));
+    params.push(("tag", sender_data(name.as_bytes())));
+}
+
+/// The ABNF name of the `i=`, `m=` or `t=` value, by draft-09 §10.1, §10.2 and §10.4.
+fn number_rule(tag: NumberTag) -> &'static str {
+    match tag {
+        NumberTag::Sequence => "sig-i-tag",
+        NumberTag::Instance => "sig-m-tag",
+        NumberTag::Timestamp => "sig-t-tag",
+    }
+}
+
+/// The keyword of the rule that an `s=` value broke, by the ABNF of draft-09 §10.9, and the
+/// offset in the value where it broke it.
+fn signatures_rule(error: &GroupsError) -> (&'static str, usize) {
+    match error {
+        GroupsError::Algorithm(at) => ("sig-name", *at),
+        GroupsError::Selector(at) => ("selector", *at),
+        GroupsError::Colon(at) => ("sig-set", *at),
+        GroupsError::Separator(at) => ("sig-any", *at),
+        GroupsError::Value(error) => ("base64string", base64_offset(error)),
+        GroupsError::Repeat(name) => ("duplicate_selector", name.start),
+    }
+}
+
+/// The ABNF name in RFC 5321 §4.1.2 and §4.1.3 of the rule that a path broke.
+fn path_rule(rule: PathRule) -> &'static str {
+    match rule {
+        // `ehlo` ends a HELO name, and the path readers give it for no octet.
+        PathRule::Path | PathRule::Ehlo => "Path",
+        PathRule::Mailbox => "Mailbox",
+        PathRule::DotString => "Dot-string",
+        PathRule::QuotedString => "Quoted-string",
+        PathRule::Domain => "Domain",
+        PathRule::AddressLiteral => "address-literal",
+        PathRule::Ip(IpRule::Number) => "Snum",
+        PathRule::Ip(IpRule::Ipv4) => "IPv4-address-literal",
+        PathRule::Ip(IpRule::Group) => "IPv6-hex",
+        PathRule::Ip(IpRule::Ipv6) => "IPv6-addr",
+    }
 }
 
 /// The keyword of the rule that an `h=` value broke, by the ABNF of draft-09 §9.3, and the
@@ -364,6 +506,18 @@ mod tests {
     fn signature(instance: &str) -> String {
         let tags = "t=1700000000; d=void.test; s=one:rsa-sha256:AAAA; mf=PD4=";
         format!("DKIM2-Signature: i=1; m={instance}; {tags}; rt=PGJAdm9pZC50ZXN0Pg==\r\n")
+    }
+
+    /// A DKIM2-Signature field with every tag that draft-09 §10 requires: `mf=` holds `<>`, and
+    /// `rt=` `<b@void.test>`. Its value starts at byte 16 of the raw field.
+    const SIGNED: &str = concat!(
+        " i=1; m=1; t=1700000000; d=void.test; s=one:rsa-sha256:AAAA; ",
+        "mf=PD4=; rt=PGJAdm9pZC50ZXN0Pg=="
+    );
+
+    /// The DKIM2-Signature field `DKIM2-Signature:<value>`.
+    fn signed(value: &str) -> String {
+        format!("DKIM2-Signature:{value}\r\n")
     }
 
     /// The Message-Instance field `Message-Instance:<value>`.
@@ -649,5 +803,133 @@ mod tests {
             let events = steps_within(&[instance(&value)], limits);
             holds(&events, &[4, 1, 1], &[rule], &[]);
         }
+    }
+
+    /// PAR-001, DK2-013, draft-09 §8, §10, §10.9: a DKIM2-Signature field that breaks a rule of
+    /// its value names the rule, the tag and the offset in the raw field (STEP-194).
+    #[test]
+    fn step_194_signature_rule_keywords() {
+        let nonce = format!("Pg==; n={}", "a".repeat(65));
+        let nd = "nd=a..test";
+        let selectors = "AAAA|one:ed25519-sha256:BBBB";
+        let cases = [
+            ("i=1; ", "i=1; i=1; ", "duplicate", "i", 22),
+            (" i=1", " I=1", "uppercase_name", "I", 17),
+            ("i=1", "i=x", "sig-i-tag", "i", 19),
+            ("m=1", "m=x", "sig-m-tag", "m", 24),
+            ("t=1700000000", "t=17x", "sig-t-tag", "t", 31),
+            ("d=void.test", "d=void..test", "Domain", "d", 48),
+            ("mf=PD4=; rt=PGJAdm9pZC50ZXN0Pg==", nd, "Domain", "nd", 82),
+            ("s=one:rsa-sha256", "s=one:", "sig-name", "s", 60),
+            ("s=one", "s=", "selector", "s", 56),
+            ("s=one:rsa-sha256:AAAA", "s=one", "sig-set", "s", 59),
+            ("AAAA", "AAAA:", "sig-any", "s", 75),
+            ("AAAA", "AAA", "base64string", "s", 74),
+            ("AAAA", selectors, "duplicate_selector", "s", 76),
+            ("Pg==", nonce.as_str(), "nonce-value", "n", 177),
+            ("Pg==", "Pg==; f=,", "sig-f-tag-data", "f", 113),
+            ("Pg==", "Pg==; f=feedback feedhere", "sig-f-tag", "f", 122),
+            ("mf=PD4=", "mf=PD4", "base64string", "mf", 83),
+            ("Pg==", "Pg==,PGJ", "base64string", "rt", 113),
+        ];
+        let permerror = r#""outcome":"permerror""#;
+        for (from, to, rule, tag, offset) in cases {
+            let events = steps(&[signed(&SIGNED.replace(from, to))]);
+            let part = format!(
+                r#""rule":"{rule}","tag":{{"text":"{tag}","from":["sender"]}},"offset":{offset}"#
+            );
+            holds(&events, &[4, 1, 1], &[permerror, &part], &[]);
+        }
+    }
+
+    /// PAR-001, ADS-001, draft-09 §10.5, §10.6, RFC 5321 §4.1.2, §4.1.3: a path of `mf=` or `rt=`
+    /// that decodes but breaks RFC 5321 names the rule, the tag, the path and the offset in it,
+    /// and cites RFC 5321 (STEP-195).
+    #[test]
+    fn step_195_a_path_that_breaks_rfc_5321() {
+        let cases = [
+            ("mf=PD4=", "mf=PGFAPg==", "Domain", "mf", "<a@>", 3),
+            (
+                "mf=PD4=",
+                "mf=YUB2b2lkLnRlc3Q=",
+                "Path",
+                "mf",
+                "a@void.test",
+                0,
+            ),
+            (
+                "PD4=",
+                "PGFAWzEuMi4zXT4=",
+                "IPv4-address-literal",
+                "mf",
+                "<a@[1.2.3]>",
+                9,
+            ),
+            ("Pg==", "Pg==,PGFAPg==", "Domain", "rt", "<a@>", 3),
+        ];
+        let cite = r#""draft-ietf-dkim-dkim2-spec-09 §10","RFC 5321 §4.1.2"]"#;
+        for (from, to, rule, tag, path, offset) in cases {
+            let events = steps(&[signed(&SIGNED.replace(from, to))]);
+            let part = format!(
+                r#""rule":"{rule}","tag":{{"text":"{tag}","from":["sender"]}},"path":{{"text":"{path}","from":["sender"]}},"path_offset":{offset}"#
+            );
+            holds(&events, &[4, 1, 1], &[&part, cite], &[r#""offset":"#]);
+        }
+    }
+
+    /// SAF-002, DK2-013, draft-09 §10, §10.7, §12.5: the limits of a DKIM2-Signature field name
+    /// their tag, and a field that lacks a tag, has a tag it must not, or carries the exploded
+    /// flag at `i=1` names the rule without an offset (STEP-196).
+    #[test]
+    fn step_196_limits_and_tags() {
+        let one_path = Limits {
+            rt_entry_count: 1,
+            ..Limits::default()
+        };
+        let short = Limits {
+            address_size: 12,
+            ..Limits::default()
+        };
+        let all = Limits::default();
+        let two = "Pg==,PGNAdm9pZC50ZXN0Pg==";
+        let cases = [
+            ("Pg==", two, &one_path, "limit", "rt_entry_count", "rt"),
+            (
+                "PD4=",
+                "PGFAdm9pZC50ZXN0Pg==",
+                &short,
+                "limit",
+                "address_size",
+                "mf",
+            ),
+            ("PD4=", "PD4=", &short, "limit", "address_size", "rt"),
+            (
+                "Pg==",
+                "Pg==; nd=void.test",
+                &all,
+                "rule",
+                "unexpected_tag",
+                "mf",
+            ),
+            (
+                "Pg==",
+                "Pg==; f=exploded",
+                &all,
+                "rule",
+                "exploded_first",
+                "f",
+            ),
+        ];
+        for (from, to, limits, key, name, tag) in cases {
+            let events = steps_within(&[signed(&SIGNED.replace(from, to))], limits);
+            let part = format!(r#""{key}":"{name}","tag":{{"text":"{tag}","#);
+            holds(&events, &[4, 1, 1], &[&part], &[r#""offset":"#]);
+        }
+        let events = steps(&[signed(&SIGNED.replace("t=1700000000; ", ""))]);
+        let missing = r#""rule":"missing_tag","missing":"t","#;
+        holds(&events, &[4, 1, 1], &[missing], &[r#""offset":"#]);
+        let events = steps(&[signed(&SIGNED.replace("Pg==", "Pg==; f=exploded"))]);
+        let cite = r#""draft-ietf-dkim-dkim2-spec-09 §10","draft-ietf-dkim-dkim2-spec-09 §12.5"]"#;
+        holds(&events, &[4, 1, 1], &[cite], &[]);
     }
 }
