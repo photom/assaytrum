@@ -27,12 +27,13 @@ pub(crate) enum Broken {
         sent: Vec<u8>,
     },
     /// The RCPT TO at `index` of the envelope, whose octets `sent` holds, matches no path of
-    /// `rt=` of the highest signature (§12.2). `quoting` is set when a path differs from it
-    /// only in the quoting of the local part.
+    /// `rt=` of the highest signature (§12.2). `quoting` is the place in `rt=` of the first
+    /// path that differs from it only in the quoting of the local part, for the hint of
+    /// ADS-024.
     RcptTo {
         at: usize,
         index: usize,
-        quoting: bool,
+        quoting: Option<usize>,
         sent: Vec<u8>,
     },
     /// The highest signature has `nd=`, and the verifying caller doesn't sign as that domain
@@ -73,12 +74,59 @@ pub(crate) enum Chain {
     Awaiting { at: usize },
 }
 
+/// A check of the chain of custody that passed (draft-09 §14.4). Each `at` and `below` is a
+/// place in [`Fields::signatures`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Passed {
+    /// MAIL FROM and each RCPT TO matched the highest signature, at `at` (§12.2).
+    Envelope { at: usize },
+    /// The highest signature, at `at`, has `nd=` naming a domain that the verifying caller signs
+    /// as, so the envelope wasn't compared (§12.3, ADR 0085).
+    Awaiting { at: usize },
+    /// The domain of `mf=` matched `d=` of the signature at `at` (§7.1 item 2).
+    Domain { at: usize },
+    /// The signature at `at` has `mf=<>` or `nd=`, which leaves no domain to compare (§7.1
+    /// item 2).
+    NoDomain { at: usize },
+    /// The signature at `at` matched the one below it, at `below`, by comparing `kind` (§7.1
+    /// item 1).
+    Link { at: usize, below: usize, kind: Link },
+}
+
+/// What a signature of the walk compared with the one below it (draft-09 §7.1 item 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Link {
+    /// The domain of its `mf=` against the `rt=` addresses below.
+    MailFrom,
+    /// Its `d=`, for `mf=<>` or `nd=`, against the `rt=` addresses below (ADR 0085).
+    Domain,
+    /// Its `d=` against the `nd=` below (§12.3).
+    Next,
+}
+
+/// The chain of custody: the checks that passed, in the order they ran, and the chain they
+/// give, or the rule that the next check found broken. No check runs after that one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Walk {
+    /// The checks that passed.
+    pub(crate) passed: Vec<Passed>,
+    /// The chain, or the first rule broken.
+    pub(crate) chain: Result<Chain, Broken>,
+}
+
 /// Checks the chain of custody of `fields` against the envelope `sent`, for a verifying caller
 /// that signs as the domains `signs_as`, which the check options name (ADR 0086).
-pub(crate) fn check(
+pub(crate) fn check(fields: &Fields, sent: &Sent<'_>, signs_as: &[Domain]) -> Walk {
+    let mut passed = Vec::new();
+    let chain = run(fields, (sent, signs_as), &mut passed);
+    Walk { passed, chain }
+}
+
+/// Runs the checks of [`check`], and adds each one that passes to `passed`.
+fn run(
     fields: &Fields,
-    sent: &Sent<'_>,
-    signs_as: &[Domain],
+    (sent, signs_as): (&Sent<'_>, &[Domain]),
+    passed: &mut Vec<Passed>,
 ) -> Result<Chain, Broken> {
     let order = ascending(fields);
     // Valid fields hold the i=1 signature at least (§14.2), and the last in ascending order is
@@ -86,8 +134,12 @@ pub(crate) fn check(
     let mut chain = Chain::Holds;
     if let Some(&(at, highest)) = order.last() {
         chain = envelope(at, highest, sent, signs_as)?;
+        passed.push(match chain {
+            Chain::Holds => Passed::Envelope { at },
+            Chain::Awaiting { at } => Passed::Awaiting { at },
+        });
     }
-    across(&order)?;
+    across(&order, passed)?;
     Ok(chain)
 }
 
@@ -126,11 +178,13 @@ fn envelope(
     // §12.2: rt= may hold more paths than RCPT TO uses, and each RCPT TO has to be in it.
     let (first, rest) = sent.rcpt_to;
     'sent: for (index, sent) in core::iter::once(first).chain(rest).enumerate() {
-        let mut quoting = false;
-        for recorded in recipients {
+        let mut quoting = None;
+        for (place, recorded) in recipients.iter().enumerate() {
             match envelope_match::rcpt_to(&sent.octets, &sent.path, recorded) {
                 PathMatch::Match => continue 'sent,
-                PathMatch::NoMatch { quoting: hint } => quoting |= hint,
+                // The hint names the first path that differs only in quoting.
+                PathMatch::NoMatch { quoting: true } if quoting.is_none() => quoting = Some(place),
+                PathMatch::NoMatch { .. } => {}
             }
         }
         let sent = sent.octets.clone();
@@ -145,27 +199,32 @@ fn envelope(
 }
 
 /// Checks `d=` against `mf=` for each signature of `order`, in ascending order of `i=`, then
-/// walks the chain from `i=2` up: the checks of §14.4 that follow the envelope.
-fn across(order: &[(usize, &Signature)]) -> Result<(), Broken> {
+/// walks the chain from `i=2` up: the checks of §14.4 that follow the envelope. Each check
+/// that passes goes into `passed`.
+fn across(order: &[(usize, &Signature)], passed: &mut Vec<Passed>) -> Result<(), Broken> {
     // §7.1 item 2: no match is sought when `mf=` is `<>` or the signature has `nd=`.
-    for (at, signature) in order {
+    for &(at, signature) in order {
         if let Custody::Envelope { mail_from, .. } = &signature.custody
             && let ReversePath::Mailbox(mailbox) = &mail_from.path
         {
             let first = form(host_name(&mailbox.host));
             let second = signature.domain.lookup();
             if !relaxed_match(first.as_deref(), second.as_deref()) {
-                return Err(Broken::MailFromDomain { at: *at });
+                return Err(Broken::MailFromDomain { at });
             }
+            passed.push(Passed::Domain { at });
+        } else {
+            passed.push(Passed::NoDomain { at });
         }
     }
     // §7.1 item 1: the i=1 signature isn't checked, and each one above it is checked against
     // the one below, in ascending order.
     for pair in order.windows(2) {
-        let [(below, lower), (at, upper)] = pair else {
+        let &[(below, lower), (at, upper)] = pair else {
             continue;
         };
-        link(*below, lower, *at, upper)?;
+        let kind = link(below, lower, at, upper)?;
+        passed.push(Passed::Link { at, below, kind });
     }
     Ok(())
 }
@@ -182,12 +241,13 @@ fn ascending(fields: &Fields) -> Vec<(usize, &Signature)> {
     order
 }
 
-/// Checks the signature `upper`, at `at`, against `lower`, the one below it at `below`.
-fn link(below: usize, lower: &Signature, at: usize, upper: &Signature) -> Result<(), Broken> {
+/// Checks the signature `upper`, at `at`, against `lower`, the one below it at `below`, and
+/// gives what it compared.
+fn link(below: usize, lower: &Signature, at: usize, upper: &Signature) -> Result<Link, Broken> {
     let recipients = match &lower.custody {
         // §7.1 item 1, §12.3: the d= above an nd= is required to be the same as the nd= value,
         // and the relaxed matches don't apply.
-        Custody::Next(next) if same_name(next, &upper.domain) => return Ok(()),
+        Custody::Next(next) if same_name(next, &upper.domain) => return Ok(Link::Next),
         Custody::Next(_) => return Err(Broken::Next { at: below }),
         Custody::Envelope { recipients, .. } => recipients,
     };
@@ -205,7 +265,7 @@ fn link(below: usize, lower: &Signature, at: usize, upper: &Signature) -> Result
             for recipient in recipients {
                 let second = form(address_name(&recipient.path));
                 if relaxed_match(first.as_deref(), second.as_deref()) {
-                    return Ok(());
+                    return Ok(Link::MailFrom);
                 }
             }
             Err(Broken::MailFromLink { at, below })
@@ -224,7 +284,7 @@ fn link(below: usize, lower: &Signature, at: usize, upper: &Signature) -> Result
             for recipient in recipients {
                 let first = form(address_name(&recipient.path));
                 if relaxed_match(first.as_deref(), second.as_deref()) {
-                    return Ok(());
+                    return Ok(Link::Domain);
                 }
             }
             Err(Broken::DomainLink { at, below })
@@ -321,7 +381,7 @@ pub(super) fn digits<'a>(raw: &'a [u8], fields: &Fields, at: usize) -> Option<&'
 
 #[cfg(test)]
 mod tests {
-    use super::{Broken, Chain, Sent, across, ascending, check};
+    use super::{Broken, Chain, Link, Passed, Sent, Walk, across, ascending, check};
     use crate::address::Domain;
     use crate::address::envelope::{ForwardPath, ReversePath, forward_path, reverse_path};
     use crate::base64;
@@ -413,7 +473,7 @@ mod tests {
     fn chain(signatures: &[(&str, &str, String)]) -> Option<String> {
         let raw = header(signatures);
         let fields = fields(&raw);
-        match across(&ascending(&fields)) {
+        match across(&ascending(&fields), &mut Vec::new()) {
             Ok(()) => None,
             Err(broken) => Some(broken.draft_text(raw.as_bytes(), &fields).unwrap()),
         }
@@ -430,6 +490,20 @@ mod tests {
     ) -> Result<Chain, (String, Broken)> {
         let raw = header(signatures);
         let fields = fields(&raw);
+        match walked(signatures, mail_from, rcpt_to, signs_as).chain {
+            Ok(chain) => Ok(chain),
+            Err(broken) => Err((broken.draft_text(raw.as_bytes(), &fields).unwrap(), broken)),
+        }
+    }
+
+    /// The walk of the chain of custody for the arguments of [`custody`].
+    fn walked(
+        signatures: &[(&str, &str, String)],
+        mail_from: &str,
+        rcpt_to: &[&str],
+        signs_as: &[&str],
+    ) -> Walk {
+        let fields = fields(&header(signatures));
         let (from, to) = paths(mail_from, rcpt_to);
         let (first, rest) = to.split_first().unwrap();
         let sent = Sent {
@@ -440,10 +514,7 @@ mod tests {
         for name in signs_as {
             domains.push(Domain::new(name.as_bytes(), name, CALLER).unwrap());
         }
-        match check(&fields, &sent, &domains) {
-            Ok(chain) => Ok(chain),
-            Err(broken) => Err((broken.draft_text(raw.as_bytes(), &fields).unwrap(), broken)),
-        }
+        check(&fields, &sent, &domains)
     }
 
     /// The chain that `outcome` holds, or the string of its failure.
@@ -576,7 +647,7 @@ mod tests {
         let broken = Broken::RcptTo {
             at: 0,
             index: 1,
-            quoting: false,
+            quoting: None,
             sent: b"<d@void.test>".to_vec(),
         };
         let two = ["<b@void.test>", "<d@void.test>"];
@@ -587,7 +658,7 @@ mod tests {
         let broken = Broken::RcptTo {
             at: 0,
             index: 0,
-            quoting: true,
+            quoting: Some(0),
             sent: quoted.as_bytes().to_vec(),
         };
         let found = custody(&fields, "<>", &[quoted], &[]);
@@ -615,5 +686,64 @@ mod tests {
         let line = String::from("FAIL: DKIM2-Signature i=2 d= does not match the rt= of i=1");
         let after = custody(&fields, from, &to, &["next.void.test"]);
         assert_eq!(text(after), Err(line));
+    }
+
+    /// draft-09 §7.1, §12.3, §14.4, ADR 0085: the checks that passed, in the order they ran,
+    /// up to the first failure (DV2-042).
+    #[test]
+    fn dv2_042_the_checks_that_passed() {
+        let mail = envelope("<a@void.test>", &["<c@void.test>"]);
+        let signatures = [
+            ("1", "void.test", null()),
+            ("2", "void.test", mail),
+            ("3", "other.test", null()),
+        ];
+        let walk = walked(&signatures, "<>", &["<b@void.test>"], &[]);
+        let passed = [
+            Passed::Envelope { at: 2 },
+            Passed::NoDomain { at: 0 },
+            Passed::Domain { at: 1 },
+            Passed::NoDomain { at: 2 },
+            Passed::Link {
+                at: 1,
+                below: 0,
+                kind: Link::MailFrom,
+            },
+        ];
+        assert_eq!(walk.passed, passed);
+        assert_eq!(walk.chain, Err(Broken::DomainLink { at: 2, below: 1 }));
+        let next = String::from("nd=next.void.test");
+        let awaiting = [("1", "void.test", null()), ("2", "void.test", next)];
+        let walk = walked(&awaiting, "<>", &["<b@void.test>"], &["next.void.test"]);
+        let passed = [
+            Passed::Awaiting { at: 1 },
+            Passed::NoDomain { at: 0 },
+            Passed::NoDomain { at: 1 },
+            Passed::Link {
+                at: 1,
+                below: 0,
+                kind: Link::Domain,
+            },
+        ];
+        assert_eq!(walk.passed, passed);
+        assert_eq!(walk.chain, Ok(Chain::Awaiting { at: 1 }));
+    }
+
+    /// ADS-024, draft-09 §12.2, §14.4, RFC 5321 §4.1.2: a RCPT TO that fails names the first
+    /// path of `rt=` that differs from it only in quoting (DV2-043).
+    #[test]
+    fn dv2_043_the_path_that_differs_in_quoting() {
+        let both = envelope("<>", &["<b@void.test>", "<c@void.test>"]);
+        let fields = [("1", "void.test", both)];
+        for (sent, quoting) in [("<\"c\"@void.test>", Some(1)), ("<\"d\"@void.test>", None)] {
+            let line = format!("FAIL: DKIM2-Signature i=1 RCPT TO {sent} did not match");
+            let broken = Broken::RcptTo {
+                at: 0,
+                index: 0,
+                quoting,
+                sent: sent.as_bytes().to_vec(),
+            };
+            assert_eq!(custody(&fields, "<>", &[sent], &[]), Err((line, broken)));
+        }
     }
 }
