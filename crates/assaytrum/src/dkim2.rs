@@ -19,6 +19,7 @@ pub(crate) mod keys;
 pub(crate) mod policy;
 pub(crate) mod rebuild;
 pub(crate) mod recipe;
+pub(crate) mod signature_steps;
 pub(crate) mod signatures;
 pub(crate) mod signing_input;
 pub(crate) mod timestamp_steps;

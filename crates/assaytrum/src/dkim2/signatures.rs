@@ -51,6 +51,9 @@ pub(crate) enum SetError {
     OverLimit { limit: Limit, bits: u64 },
     /// TEMPERROR or PERMERROR: the selector's key couldn't be had (§14.5).
     Key(KeyFailure),
+    /// PERMERROR: the selector's key was found for the algorithm but can't check the signature
+    /// (§14.6 step 3), with the string of §14.5 for `fault`.
+    KeyIssue(KeyFault),
 }
 
 /// One sig-set with its intermediate result, for the combination.
@@ -58,6 +61,8 @@ pub(crate) enum SetError {
 pub(crate) struct Checked {
     /// The selector, a range of the DKIM2-Signature field.
     pub(crate) selector: Range<usize>,
+    /// The sig-name as written, a range of the field.
+    pub(crate) algorithm: Range<usize>,
     /// The intermediate result.
     pub(crate) result: SetResult,
 }
@@ -137,7 +142,7 @@ pub(crate) fn check_set(
             // The key check decoded this key data already, so only the arithmetic can refuse
             // it here. Such key data can't be used, which is what `is malformed` says (§14.5).
             let Some(public) = rsa_key(der) else {
-                return SetResult::Error(SetError::Key(KeyFailure::Key(KeyFault::Malformed)));
+                return SetResult::Error(SetError::KeyIssue(KeyFault::Malformed));
             };
             public.verify_sha256(&sha256(input), signature)
         }
@@ -150,7 +155,7 @@ pub(crate) fn check_set(
         // The key check fits the key to the algorithm, so this is a key of another type, which
         // verifies nothing (§14.5).
         (_, Key::Rsa { .. } | Key::Ed25519(_) | Key::MlDsa44(_)) => {
-            return SetResult::Error(SetError::Key(KeyFailure::Key(KeyFault::Type)));
+            return SetResult::Error(SetError::KeyIssue(KeyFault::Type));
         }
     };
     match verified {
@@ -226,6 +231,15 @@ pub(crate) fn combine_signatures(checks: &[SignatureCheck]) -> Result<(), Signat
     Err(SignatureFailed { at, failed })
 }
 
+/// The selector of the set that names the result of `sets`, a group joined by `,`, as that
+/// result alone would name it (ADR 0090), or `None` when every set passes.
+pub(crate) fn named(sets: &OneOrMore<Checked>) -> Option<&Range<usize>> {
+    match group(sets)? {
+        Decided::Fail(set) => Some(&set.selector),
+        Decided::Temp((selector, _)) | Decided::Perm((selector, _)) => Some(selector),
+    }
+}
+
 /// The result of a group that doesn't pass, with the set that names it.
 enum Decided<'a> {
     /// TEMPERROR: every set that doesn't pass is TEMPERROR.
@@ -267,7 +281,10 @@ impl SetError {
     pub(crate) fn temporary(&self) -> bool {
         match self {
             SetError::Key(failure) => failure.temporary(),
-            SetError::Unknown | SetError::TooShort { .. } | SetError::OverLimit { .. } => false,
+            SetError::Unknown
+            | SetError::TooShort { .. }
+            | SetError::OverLimit { .. }
+            | SetError::KeyIssue(_) => false,
         }
     }
 }
@@ -312,12 +329,16 @@ impl Failed {
             )),
             SetError::OverLimit { .. } => None,
             SetError::Key(failure) => failure.draft_text(raw, fields, at, selector),
+            SetError::KeyIssue(fault) => {
+                let failure = KeyFailure::Key(*fault);
+                failure.draft_text(raw, fields, at, selector)
+            }
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{
         Checked, Failed, SetError, SetResult, SignatureCheck, algorithm, check_set, combine,
         combine_signatures,
@@ -329,7 +350,7 @@ mod tests {
     use crate::dkim2::key::{Algorithm, Key, KeyFault};
     use crate::dkim2::keys::KeyFailure;
     use crate::header::section::split;
-    use crate::tags::groups::{OneOrMore, SignatureValue};
+    use crate::tags::groups::{Groups, OneOrMore, SignatureValue};
     use crate::{Limit, Limits};
 
     /// The signing input of the scenarios.
@@ -441,7 +462,7 @@ mod tests {
             der: Vec::new(),
             modulus_bits: 1024,
         };
-        let mismatch = SetResult::Error(SetError::Key(KeyFailure::Key(KeyFault::Type)));
+        let mismatch = SetResult::Error(SetError::KeyIssue(KeyFault::Type));
         assert_eq!(check(ed25519, &rsa, INPUT, &[0; 64]), mismatch);
     }
 
@@ -460,9 +481,8 @@ mod tests {
         SetResult::Error(SetError::TooShort { bits: 1023 })
     }
 
-    /// The combination of the sets of `s=`, `value`, in a DKIM2-Signature `i=1`, whose results
-    /// are `results` in the order of `s=`: `Ok` for PASS, or the string, if any.
-    fn combined(value: &str, results: &[SetResult]) -> Result<(), Option<String>> {
+    /// The header section of a DKIM2-Signature `i=1` whose `s=` is `value`, and its DKIM2 fields.
+    pub(crate) fn signed(value: &str) -> (String, Fields) {
         let raw = format!(
             "Message-Instance: m=1; h=sha256:AAAA:BBBB\r\nDKIM2-Signature: i=1; m=1; \
              t=1700000000; s={value}; d=void.test; mf=PD4=; rt=PGJAdm9pZC50ZXN0Pg==\r\n"
@@ -471,6 +491,12 @@ mod tests {
         let fields = read(bytes, &split(bytes), &Limits::default())
             .unwrap()
             .unwrap();
+        (raw, fields)
+    }
+
+    /// The sig-sets of the one signature of `fields`, whose results are `results` in the order
+    /// of `s=`.
+    pub(crate) fn checked(fields: &Fields, results: &[SetResult]) -> Groups<Checked> {
         let mut results = results.iter();
         let mut groups = Vec::new();
         for sets in &fields.signatures[0].field.signatures {
@@ -478,6 +504,7 @@ mod tests {
             for set in sets {
                 checked.push(Checked {
                     selector: set.selector.clone(),
+                    algorithm: set.algorithm.clone(),
                     result: results.next().unwrap().clone(),
                 });
             }
@@ -488,16 +515,22 @@ mod tests {
                 rest: checked.collect(),
             });
         }
-        assert!(results.next().is_none(), "{value}");
+        assert!(results.next().is_none());
         let mut groups = groups.into_iter();
         let first = groups.next().unwrap();
-        let groups = OneOrMore {
+        OneOrMore {
             first,
             rest: groups.collect(),
-        };
-        match combine(&groups) {
+        }
+    }
+
+    /// The combination of the sets of `s=`, `value`, in a DKIM2-Signature `i=1`, whose results
+    /// are `results` in the order of `s=`: `Ok` for PASS, or the string, if any.
+    fn combined(value: &str, results: &[SetResult]) -> Result<(), Option<String>> {
+        let (raw, fields) = signed(value);
+        match combine(&checked(&fields, results)) {
             Ok(()) => Ok(()),
-            Err(failed) => Err(failed.draft_text(bytes, &fields, 0)),
+            Err(failed) => Err(failed.draft_text(raw.as_bytes(), &fields, 0)),
         }
     }
 

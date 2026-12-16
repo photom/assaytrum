@@ -52,6 +52,7 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
   - [`dkim2.envelope`](#dkim2envelope)
   - [`dkim2.domain_match`](#dkim2domain_match)
   - [`dkim2.link`](#dkim2link)
+  - [`dkim2.sig_set`](#dkim2sig_set)
   - [`dkim2.key`](#dkim2key)
     - [DKIM2 key problems](#dkim2-key-problems)
   - [`dkim2.key_record`](#dkim2key_record)
@@ -824,6 +825,20 @@ A `fail` decides the result, since no check of draft-09 §14 runs after it. Afte
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §7.1`, `draft-ietf-dkim-dkim2-spec-09 §14.4`, and `draft-ietf-dkim-dkim2-spec-09 §12.3` for `next` |
 | English | "The DKIM2-Signature field {number} against field {below} by {compared}: {outcome}." |
 | Requirement | DK2-013, [ADR 0085](../adr/0085-the-dkim2-chain-of-custody-follows-the-order-of-section-14-4-and-an-nd-in-the-highest-signature-awaits-a-caller-that-signs-as-it.md) |
+
+### `dkim2.sig_set`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child s of `dkim2.signature`, for the s-th sig-set of `s=`, in the order of the field |
+| Parameters | `group`: count, the `sig-any` group that holds the set, counted from 1 in the order of `s=`; `selector`: data, from the sender; `algorithm`: data, from the sender, the sig-name as written. When the set's own check gives `permerror`: `problem`: keyword, `unknown_algorithm` for a sig-name that names no algorithm of draft-09 §3, `too_short` for an RSA modulus of fewer than 1,024 bits, or `key_type` or `malformed`, as [DKIM2 key problems](#dkim2-key-problems) names them, for a key that was found but can't check the signature; or `limit`: keyword, `rsa_key_bits`, for an RSA modulus over that limit (SAF-002); `bits`: count, the bits of the RSA modulus, with `too_short` and with `limit`. Then `draft_text`: data, from the sender, the string of draft-09 §14.6 or §14.5 for the set's own result, when the outcome is `fail` or the step has `problem` |
+| Outcomes | `passed`, `fail`, `temperror`, `permerror`: the intermediate result of draft-09 §14.6 |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §14.6`, and `draft-ietf-dkim-dkim2-spec-09 §3.2` for `too_short` |
+| English | "The sig-set {selector} with {algorithm}, in group {group}: {outcome}.", with " The problem is {problem}." when the step has `problem`, or " The RSA key of {bits} bits goes over {limit}." when it has `limit` |
+| Requirement | DK2-009, DK2-010, SAF-002, [ADR 0090](../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) |
+
+A key that couldn't be had gives `temperror` or `permerror` with no `problem`: the `dkim2.key` child says why and carries the string of draft-09 §14.5. The set that the signature's result names decides, as [ADR 0090](../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) picks it. When every group fails, the set that names each group's own result decides: the first set that fails in a group that fails, and the first set with PERMERROR in a group whose result is PERMERROR.
 
 ### `dkim2.key`
 

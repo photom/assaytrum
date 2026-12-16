@@ -169,6 +169,7 @@ Each sig-set of a DKIM2-Signature's `s=` is checked with the key of its selector
 |---|---|---|---|
 | Another sig-name | PERMERROR | `selector <s1> algorithm unknown` | DK2-010, draft-09 §14.6 |
 | The selector's key couldn't be had | TEMPERROR or PERMERROR, as [DKIM2 key records](#dkim2-key-records) gives | The string of draft-09 §14.5 | draft-09 §14.5, §14.6 |
+| The selector's key was found but can't check the signature: RSA key data that the key check decoded but that gives no RSA key | PERMERROR | `public key <s1> is malformed`, the string of draft-09 §14.5 | draft-09 §14.5, §14.6 step 3 |
 | An RSA key whose modulus has fewer than 1,024 bits, the fewest that §3.2 lets a signer use | PERMERROR | `public key <s1> too short` | DK2-010, draft-09 §3.2, §14.6, [ADR 0090](../../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) |
 | An RSA key whose modulus has more bits than `rsa_key_bits` | PERMERROR with the limit | None | SAF-002, draft-09 §3.2 |
 | `rsa-sha256`: the RSASSA-PKCS1-v1_5 signature of the SHA-256 of the signing input. `ed25519-sha256`: the Ed25519 signature of the SHA-256 of the signing input. `mldsa44`: the pure ML-DSA-44 signature of the signing input, with the context string `DKIM2` | PASS when the signature verifies, otherwise FAIL | `selector <s1> incorrect signature` | DK2-009, draft-09 §3.2 to §3.4 |
