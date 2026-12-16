@@ -495,6 +495,7 @@ pub(crate) mod tests {
     use super::record_fields;
     use crate::dkim2::fields::set::read;
     use crate::header::section::split;
+    use crate::json::{self, Json};
     use crate::trace::recorder::Recorder;
     use crate::trace::{event_position, split_records};
     use crate::{Level, Limits};
@@ -561,6 +562,32 @@ pub(crate) mod tests {
             }
         }
         None
+    }
+
+    /// The event at `position`, which must have the code and the outcome of `step` and the
+    /// parameters `params`, a JSON object whose members come in the order the code's entry
+    /// lists them, or `{}` for none. Parsed JSON keeps the order of an object's members.
+    pub(crate) fn has(events: &Events, position: &[u64], step: (&str, &str), params: &str) {
+        let Some(event) = at(events, position) else {
+            panic!("no event at {position:?}: {events:?}");
+        };
+        // Each record of a trace is RS, the event, then LF (RFC 7464 §2.2).
+        let text = event.trim_matches(['\x1e', '\n']);
+        let Ok(Json::Object(members)) = json::read(text.as_bytes(), 16) else {
+            panic!("{position:?} isn't an object: {event}");
+        };
+        let (mut code, mut outcome, mut found) = (None, None, Json::Object(Vec::new()));
+        for (name, value) in members {
+            match (name.as_str(), value) {
+                ("code", Json::String(text)) => code = Some(text),
+                ("outcome", Json::String(text)) => outcome = Some(text),
+                ("params", value) => found = value,
+                _ => {}
+            }
+        }
+        let (code, outcome) = (code.as_deref(), outcome.as_deref());
+        assert_eq!((code, outcome), (Some(step.0), Some(step.1)), "{event}");
+        assert_eq!(found, json::read(params.as_bytes(), 16).unwrap(), "{event}");
     }
 
     /// The event at `position`, which must hold each of `parts` and lack each of `absent`.

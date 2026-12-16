@@ -52,6 +52,8 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
   - [`dkim2.envelope`](#dkim2envelope)
   - [`dkim2.domain_match`](#dkim2domain_match)
   - [`dkim2.link`](#dkim2link)
+  - [`dkim2.key`](#dkim2key)
+    - [DKIM2 key problems](#dkim2-key-problems)
 - [DMARC](#dmarc)
   - [The DMARC tree](#the-dmarc-tree)
   - [`dmarc`](#dmarc-1)
@@ -657,6 +659,10 @@ flowchart TD
     custody --> match["1 + k: dkim2.domain_match"]
     custody --> step["1 + n + k: dkim2.link"]
     verify --> sigs["4: dkim2.signatures"]
+    sigs --> sig["k: dkim2.signature for the k-th lowest i="]
+    sig --> sigset["s: dkim2.sig_set for the s-th sig-set of s="]
+    sigset --> key["1: dkim2.key"]
+    key --> txt["1: dns.txt"]
     verify --> hashes["5: dkim2.hashes"]
     verify --> from["6: dkim2.from"]
     verify --> result["7: dkim2.result"]
@@ -678,6 +684,10 @@ flowchart TD
 | `dkim2.custody` | 1 + k | `dkim2.domain_match` for the signature with the k-th lowest `i=` |
 | `dkim2.custody` | 1 + n + k | `dkim2.link` for the signature with the (k + 1)-th lowest `i=`, where n is the number of signatures |
 | `dkim2.envelope` | 1 | `dkim2.hint.quoted_local_part`, when a path that failed differs from the recorded one only in quoting |
+| `dkim2.signatures` | k | `dkim2.signature` for the DKIM2-Signature field with the k-th lowest `i=` |
+| `dkim2.signature` | s | `dkim2.sig_set` for the s-th sig-set of `s=`, in the order of the field |
+| `dkim2.sig_set` | 1 | `dkim2.key`, the key of the set's selector, when its sig-name names an algorithm |
+| `dkim2.key` | 1 | `dns.txt`, the key question |
 
 `dkim2.result` holds the state of the message, and the step that decided it carries its own outcome and `draft_text`.
 
@@ -811,6 +821,35 @@ A `fail` decides the result, since no check of draft-09 §14 runs after it. Afte
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §7.1`, `draft-ietf-dkim-dkim2-spec-09 §14.4`, and `draft-ietf-dkim-dkim2-spec-09 §12.3` for `next` |
 | English | "The DKIM2-Signature field {number} against field {below} by {compared}: {outcome}." |
 | Requirement | DK2-013, [ADR 0085](../adr/0085-the-dkim2-chain-of-custody-follows-the-order-of-section-14-4-and-an-nd-in-the-highest-signature-awaits-a-caller-that-signs-as-it.md) |
+
+### `dkim2.key`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 1 of `dkim2.sig_set`, when the set's sig-name names an algorithm of draft-09 §3 |
+| Parameters | When the outcome isn't `found`: `problem`: keyword, as [DKIM2 key problems](#dkim2-key-problems) names it, when the key name or the records give no key; `limit`: keyword, `dns_question_count`, when the check refused the key question, which then has no `dns.txt` step (SAF-002); `draft_text`: data, from the sender, the string of draft-09 §14.5, which a refused question doesn't have |
+| Outcomes | `found`; `temperror`, when the key question failed or its answer went over `answer_size`, as its `dns.txt` shows; `permerror` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §14.5`, `draft-ietf-dkim-dkim2-dns-03 §3` |
+| English | "The key of the selector: {outcome}.", with " The problem is {problem}." when the step has `problem`, or " The key question reached the limit {limit}." when it has `limit` |
+| Requirement | DK2-011, REC-053, SAF-002, [ADR 0089](../adr/0089-a-dkim2-key-name-with-no-lookup-form-asks-no-question-and-its-key-does-not-exist.md) |
+
+A key name with no lookup form asks no question, so the step has no `dns.txt` ([ADR 0089](../adr/0089-a-dkim2-key-name-with-no-lookup-form-asks-no-question-and-its-key-does-not-exist.md)). Two sets with the same key name share one question, and each shows its answer.
+
+#### DKIM2 key problems
+
+Each keyword names the row of [DKIM2 key records](design/dkim2.md#dkim2-key-records) that gave no key, with the end of its string of draft-09 §14.5.
+
+| Keyword | Fault | String |
+|---|---|---|
+| `no_lookup_form` | The key name has no lookup form within ADS-004 | `does not exist` |
+| `missing` | The name doesn't exist or has no TXT records, or every record was dropped | `does not exist` |
+| `multiple` | More than one record is left | `has multiple records` |
+| `syntax` | The record left breaks a rule of its tags | `has a syntax error` |
+| `revoked` | The record left has an empty `p=` | `has been revoked` |
+| `key_type` | Its `k=` doesn't fit the signature's algorithm | `algorithm mismatch` |
+| `exponent` | Its RSA key has a public exponent other than 65537 ([ADR 0043](../adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md)) | `algorithm mismatch` |
+| `malformed` | Its key data has the wrong form or size, or values that no key of its type has | `is malformed` |
 
 ## DMARC
 

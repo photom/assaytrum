@@ -36,6 +36,8 @@ pub(crate) enum Dkim2Code {
     DomainMatch,
     /// `dkim2.link`: one signature against the one below it.
     Link,
+    /// `dkim2.key`: the key of one sig-set's selector.
+    Key,
     /// `dkim2.hint.quoted_local_part`: two local parts that differ only in quoting.
     QuotedLocalPart,
 }
@@ -52,6 +54,7 @@ impl Code for Dkim2Code {
             Dkim2Code::Envelope => "dkim2.envelope",
             Dkim2Code::DomainMatch => "dkim2.domain_match",
             Dkim2Code::Link => "dkim2.link",
+            Dkim2Code::Key => "dkim2.key",
             Dkim2Code::QuotedLocalPart => "dkim2.hint.quoted_local_part",
         }
     }
