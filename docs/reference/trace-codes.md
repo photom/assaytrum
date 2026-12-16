@@ -48,6 +48,7 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
   - [`dkim2.field` and `dkim2.tag`](#dkim2field-and-dkim2tag)
     - [DKIM2 field rules](#dkim2-field-rules)
   - [`dkim2.timestamps` and `dkim2.timestamp`](#dkim2timestamps-and-dkim2timestamp)
+  - [`dkim2.envelope`](#dkim2envelope)
 - [DMARC](#dmarc)
   - [The DMARC tree](#the-dmarc-tree)
   - [`dmarc`](#dmarc-1)
@@ -649,6 +650,7 @@ flowchart TD
     verify --> times["2: dkim2.timestamps"]
     times --> time["k: dkim2.timestamp for the k-th lowest i="]
     verify --> custody["3: dkim2.custody"]
+    custody --> envelope["1: dkim2.envelope"]
     verify --> sigs["4: dkim2.signatures"]
     verify --> hashes["5: dkim2.hashes"]
     verify --> from["6: dkim2.from"]
@@ -667,6 +669,8 @@ flowchart TD
 | `dkim2.fields` | k | `dkim2.field` for the k-th DKIM2 field, Message-Instance or DKIM2-Signature, counted from the top of the header section |
 | `dkim2.field` | t | `dkim2.tag` for the t-th tag, in the order of the field |
 | `dkim2.timestamps` | k | `dkim2.timestamp` for the DKIM2-Signature field with the k-th lowest `i=` |
+| `dkim2.custody` | 1 | `dkim2.envelope`, the envelope against the highest signature |
+| `dkim2.envelope` | 1 | `dkim2.hint.quoted_local_part`, when a path that failed differs from the recorded one only in quoting |
 
 `dkim2.result` holds the state of the message, and the step that decided it carries its own outcome and `draft_text`.
 
@@ -748,6 +752,18 @@ The tag list comes first, then the tag names, then each tag that draft-09 define
 | Requirement | TIM-001, TIM-002, TIM-004, DK2-013 | TIM-002, TIM-004, HDR-013, DK2-013 |
 
 Every DKIM2-Signature field gets its `dkim2.timestamp`, whichever one decides. A `t=` too large for 64 bits counts as `future` (HDR-013), and the parameter keeps the digits as written.
+
+### `dkim2.envelope`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 1 of `dkim2.custody` |
+| Parameters | `number`: number, `i=` of the highest signature as written; `next`: data, from the sender, its `nd=` as written, when it has one. When the outcome is `fail`: `rule`: keyword, `mail_from`, `rcpt_to` or `unexpected_next`; `index`: count, for `rcpt_to`, the RCPT TO that matches no path, counted from 1 in the order the verifying caller gave them; `sent`: data, from the sender, for `mail_from` and `rcpt_to`, that MAIL FROM or RCPT TO as the verifying caller gave it; `draft_text`: data, from the sender, the string of draft-09 §14.4 |
+| Outcomes | `matched`; `awaiting`, when `nd=` names a domain that the verifying caller signs as, and the envelope isn't compared; `fail` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §12.2`, `draft-ietf-dkim-dkim2-spec-09 §14.4`, and `draft-ietf-dkim-dkim2-spec-09 §12.3` when the signature has `nd=` |
+| English | "The envelope against the DKIM2-Signature field {number}: {outcome}.", with " It breaks {rule}." when the step has `rule` |
+| Requirement | ADS-024, DK2-013, [ADR 0085](../adr/0085-the-dkim2-chain-of-custody-follows-the-order-of-section-14-4-and-an-nd-in-the-highest-signature-awaits-a-caller-that-signs-as-it.md), [ADR 0086](../adr/0086-a-dkim2-message-that-awaits-the-callers-signature-is-fail-with-a-reason-of-its-own-and-the-check-options-name-the-domains-the-caller-signs-as.md) |
 
 ## DMARC
 
@@ -1360,7 +1376,7 @@ A hint is a labeled guess about the cause of a result, and it never changes the 
 | Field | Value |
 |---|---|
 | Kind | `hint` |
-| Position | A child of the chain-of-custody step that compared the two paths |
+| Position | Child 1 of `dkim2.envelope`, when MAIL FROM or a RCPT TO matched no path, and a path that the highest signature recorded differs from it only in the quoting of the local part: `mf=`, or the first such path of `rt=` |
 | Parameters | `recorded`: data, from the sender, the local part that `mf=` or `rt=` recorded; `envelope`: data, from the sender, the local part in MAIL FROM or RCPT TO |
 | Outcomes | none |
 | Cites | `RFC 5321 §4.1.2`, `draft-ietf-dkim-dkim2-spec-09 §14.4` |
