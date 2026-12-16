@@ -14,6 +14,7 @@ pub(crate) mod hashes;
 pub(crate) mod header_hash;
 pub(crate) mod header_sets;
 pub(crate) mod key;
+pub(crate) mod key_steps;
 pub(crate) mod keys;
 pub(crate) mod policy;
 pub(crate) mod rebuild;
