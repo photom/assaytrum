@@ -95,6 +95,29 @@ pub(crate) struct SignatureCheck {
     pub(crate) result: Result<(), Failed>,
 }
 
+/// The sig-sets of one DKIM2-Signature with their intermediate results.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SignatureSets {
+    /// `i=`, as in [`SignatureCheck`].
+    pub(crate) number: usize,
+    /// The place of the field in `Fields::signatures`.
+    pub(crate) at: usize,
+    /// The sig-sets of `s=`, in the order of the field.
+    pub(crate) sets: Groups<Checked>,
+}
+
+impl SignatureSets {
+    /// The signature with the combined result of its sets (draft-09 §14.6).
+    pub(crate) fn check(&self) -> SignatureCheck {
+        let result = combine(&self.sets);
+        SignatureCheck {
+            number: self.number,
+            at: self.at,
+            result,
+        }
+    }
+}
+
 /// The DKIM2-Signature whose failure decides the result of the signatures (ADR 0095).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SignatureFailed {
@@ -494,12 +517,12 @@ pub(crate) mod tests {
         (raw, fields)
     }
 
-    /// The sig-sets of the one signature of `fields`, whose results are `results` in the order
-    /// of `s=`.
-    pub(crate) fn checked(fields: &Fields, results: &[SetResult]) -> Groups<Checked> {
+    /// The sig-sets of the signature at `at` of `fields`, whose results are `results` in the
+    /// order of `s=`.
+    pub(crate) fn checked(fields: &Fields, at: usize, results: &[SetResult]) -> Groups<Checked> {
         let mut results = results.iter();
         let mut groups = Vec::new();
-        for sets in &fields.signatures[0].field.signatures {
+        for sets in &fields.signatures[at].field.signatures {
             let mut checked = Vec::new();
             for set in sets {
                 checked.push(Checked {
@@ -528,7 +551,7 @@ pub(crate) mod tests {
     /// are `results` in the order of `s=`: `Ok` for PASS, or the string, if any.
     fn combined(value: &str, results: &[SetResult]) -> Result<(), Option<String>> {
         let (raw, fields) = signed(value);
-        match combine(&checked(&fields, results)) {
+        match combine(&checked(&fields, 0, results)) {
             Ok(()) => Ok(()),
             Err(failed) => Err(failed.draft_text(raw.as_bytes(), &fields, 0)),
         }
