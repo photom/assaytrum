@@ -202,7 +202,7 @@ fn problem_keyword(problem: Problem) -> &'static str {
 }
 
 /// The keyword of `fault`.
-fn fault_keyword(fault: KeyFault) -> &'static str {
+pub(crate) fn fault_keyword(fault: KeyFault) -> &'static str {
     match fault {
         KeyFault::Type => "key_type",
         KeyFault::Exponent => "exponent",
