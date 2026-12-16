@@ -47,6 +47,7 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
   - [`dkim2.fields`](#dkim2fields)
   - [`dkim2.field` and `dkim2.tag`](#dkim2field-and-dkim2tag)
     - [DKIM2 field rules](#dkim2-field-rules)
+  - [`dkim2.timestamps` and `dkim2.timestamp`](#dkim2timestamps-and-dkim2timestamp)
 - [DMARC](#dmarc)
   - [The DMARC tree](#the-dmarc-tree)
   - [`dmarc`](#dmarc-1)
@@ -638,7 +639,7 @@ The steps of DKIM2 verification (draft-09 §14), as [DKIM2](design/dkim2.md) des
 
 ### The DKIM2 tree
 
-`dkim2.verify` holds one step for each verifier action of draft-09 §14.2 to §14.8, in the order of the sections, with the key questions of §14.5 under the signatures of §14.6, then `dkim2.result` for the output state of §14.1. Each has a fixed number, and a step that didn't happen leaves its number unused. The entries for `dkim2.verify` and for children 2 to 7 come with their scenarios.
+`dkim2.verify` holds one step for each verifier action of draft-09 §14.2 to §14.8, in the order of the sections, with the key questions of §14.5 under the signatures of §14.6, then `dkim2.result` for the output state of §14.1. Each has a fixed number, and a step that didn't happen leaves its number unused. The entries for `dkim2.verify` and for children 3 to 7 come with their scenarios.
 
 ```mermaid
 flowchart TD
@@ -646,6 +647,7 @@ flowchart TD
     fields --> field["k: dkim2.field for the k-th DKIM2 field"]
     field --> tag["t: dkim2.tag for the t-th tag"]
     verify --> times["2: dkim2.timestamps"]
+    times --> time["k: dkim2.timestamp for the k-th lowest i="]
     verify --> custody["3: dkim2.custody"]
     verify --> sigs["4: dkim2.signatures"]
     verify --> hashes["5: dkim2.hashes"]
@@ -664,6 +666,7 @@ flowchart TD
 | `dkim2.verify` | 7 | `dkim2.result`, the output state of §14.1 |
 | `dkim2.fields` | k | `dkim2.field` for the k-th DKIM2 field, Message-Instance or DKIM2-Signature, counted from the top of the header section |
 | `dkim2.field` | t | `dkim2.tag` for the t-th tag, in the order of the field |
+| `dkim2.timestamps` | k | `dkim2.timestamp` for the DKIM2-Signature field with the k-th lowest `i=` |
 
 `dkim2.result` holds the state of the message, and the step that decided it carries its own outcome and `draft_text`.
 
@@ -731,6 +734,20 @@ The tag list comes first, then the tag names, then each tag that draft-09 define
 | `missing_tag` | A tag that the field requires, with `missing`: `m` or `h` for a Message-Instance field (draft-09 §9); `i`, `m`, `t`, `d` or `s`, or `mf` or `rt` in a field without `nd=`, for a DKIM2-Signature field (draft-09 §10) |
 | `unexpected_tag` | `nd=` with `mf=` or `rt=`, which it excludes, with `tag` `mf` if the field has it, else `rt` (draft-09 §10.7) |
 | `exploded_first` | The exploded flag in `f=` of the field with `i=1`, with `tag` `f` (draft-09 §12.5) |
+
+### `dkim2.timestamps` and `dkim2.timestamp`
+
+| Field | `dkim2.timestamps` | `dkim2.timestamp` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | Child 2 of `dkim2.verify`, when the DKIM2 fields are valid | Child k of `dkim2.timestamps`, for the DKIM2-Signature field with the k-th lowest `i=` |
+| Parameters | `time`: count, the verification time in seconds since 1970; `signature`: count, when the outcome is `fail`, the child number of the `dkim2.timestamp` that decided: the lowest `i=` that failed | `number`: number, `i=` as written; `t`: number, `t=` as written; `stale`: keyword, when the check finds `t=` out of bounds: `expired` for more than 14 days before the verification time, `future` for more than one day after it; `draft_text`: data, from the sender, the string of draft-09 §14.3, when the outcome is `fail`; `would`: keyword, when the outcome is `skipped`, what the check would have given: `passed` or `fail` |
+| Outcomes | `passed`, `fail`, and `skipped` when time checks are off | `passed`, `fail`, `skipped` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §14.3` | `draft-ietf-dkim-dkim2-spec-09 §14.3` |
+| English | "The DKIM2 timestamps at the verification time {time}: {outcome}.", with " Child {signature} decided." when the step has `signature`, or " Time checks are off." when the outcome is `skipped` | "The DKIM2-Signature field {number} was made at {t}: {outcome}.", with " It is {stale}." when the step has `stale`. When skipped: "Time checks are off. The check would have given {would}." |
+| Requirement | TIM-001, TIM-002, TIM-004, DK2-013 | TIM-002, TIM-004, HDR-013, DK2-013 |
+
+Every DKIM2-Signature field gets its `dkim2.timestamp`, whichever one decides. A `t=` too large for 64 bits counts as `future` (HDR-013), and the parameter keeps the digits as written.
 
 ## DMARC
 

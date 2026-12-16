@@ -491,7 +491,7 @@ fn record_tags(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::record_fields;
     use crate::dkim2::fields::set::read;
     use crate::header::section::split;
@@ -500,7 +500,7 @@ mod tests {
     use crate::{Level, Limits};
 
     /// The events of a trace, with their positions.
-    type Events = Vec<(Vec<u64>, String)>;
+    pub(crate) type Events = Vec<(Vec<u64>, String)>;
 
     /// A DKIM2-Signature field with `i=1` and `m=<instance>`, valid otherwise.
     fn signature(instance: &str) -> String {
@@ -537,6 +537,11 @@ mod tests {
         let fields = read(raw.as_bytes(), &section, limits);
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
         record_fields(&mut recorder, (raw.as_bytes(), &section), limits, &fields);
+        events(&mut recorder)
+    }
+
+    /// The events that `recorder` holds, once finished.
+    pub(crate) fn events(recorder: &mut Recorder) -> Events {
         recorder.finish();
         let mut buffer = vec![0_u8; 1 << 16];
         let length = recorder.read(&mut buffer);
@@ -549,7 +554,7 @@ mod tests {
     }
 
     /// The event at `position`, if there is one.
-    fn at<'e>(events: &'e Events, position: &[u64]) -> Option<&'e str> {
+    pub(crate) fn at<'e>(events: &'e Events, position: &[u64]) -> Option<&'e str> {
         for (at, event) in events {
             if at == position {
                 return Some(event);
@@ -559,7 +564,7 @@ mod tests {
     }
 
     /// The event at `position`, which must hold each of `parts` and lack each of `absent`.
-    fn holds(events: &Events, position: &[u64], parts: &[&str], absent: &[&str]) {
+    pub(crate) fn holds(events: &Events, position: &[u64], parts: &[&str], absent: &[&str]) {
         let Some(event) = at(events, position) else {
             panic!("no event at {position:?}: {events:?}");
         };

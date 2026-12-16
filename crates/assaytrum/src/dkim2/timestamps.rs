@@ -130,7 +130,7 @@ impl Failure {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{Outcome, Stale, Stamp, check};
     use crate::dkim2::fields::set::{Fields, read};
     use crate::header::section::split;
@@ -141,7 +141,7 @@ mod tests {
 
     /// A header section with DKIM2-Signature fields with the `i=` and `t=` of `signatures`, from
     /// the top.
-    fn header(signatures: &[(&str, &str)]) -> String {
+    pub(crate) fn header(signatures: &[(&str, &str)]) -> String {
         let mut raw = String::from("From: a@void.test\r\n");
         raw.push_str("Message-Instance: m=1; h=sha256:AAAA:BBBB\r\n");
         for (sequence, timestamp) in signatures {
