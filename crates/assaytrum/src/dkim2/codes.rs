@@ -28,8 +28,14 @@ pub(crate) enum Dkim2Code {
     Timestamps,
     /// `dkim2.timestamp`: the `t=` of one DKIM2-Signature field.
     Timestamp,
+    /// `dkim2.custody`: the chain of custody of draft-09 §14.4.
+    Custody,
     /// `dkim2.envelope`: the envelope against the highest signature.
     Envelope,
+    /// `dkim2.domain_match`: `d=` against `mf=` of one signature.
+    DomainMatch,
+    /// `dkim2.link`: one signature against the one below it.
+    Link,
     /// `dkim2.hint.quoted_local_part`: two local parts that differ only in quoting.
     QuotedLocalPart,
 }
@@ -42,7 +48,10 @@ impl Code for Dkim2Code {
             Dkim2Code::Tag => "dkim2.tag",
             Dkim2Code::Timestamps => "dkim2.timestamps",
             Dkim2Code::Timestamp => "dkim2.timestamp",
+            Dkim2Code::Custody => "dkim2.custody",
             Dkim2Code::Envelope => "dkim2.envelope",
+            Dkim2Code::DomainMatch => "dkim2.domain_match",
+            Dkim2Code::Link => "dkim2.link",
             Dkim2Code::QuotedLocalPart => "dkim2.hint.quoted_local_part",
         }
     }

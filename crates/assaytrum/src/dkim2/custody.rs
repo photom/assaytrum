@@ -41,9 +41,9 @@ pub(crate) enum Broken {
     UnexpectedNext { at: usize },
     /// The domain of `mf=` doesn't match `d=` under the relaxed domain match (§7.1 item 2).
     MailFromDomain { at: usize },
-    /// The signature at `at` has `nd=`, and the signature above it has another `d=` (§7.1
-    /// item 1, §12.3).
-    Next { at: usize },
+    /// The signature `below` has `nd=`, and the signature at `at`, above it, has another `d=`
+    /// (§7.1 item 1, §12.3).
+    Next { at: usize, below: usize },
     /// The domain of `mf=` matches no `rt=` address of the signature `below` (§7.1 item 1).
     MailFromLink { at: usize, below: usize },
     /// `d=`, of a signature with `mf=<>` or `nd=`, matches no `rt=` address of the signature
@@ -248,7 +248,7 @@ fn link(below: usize, lower: &Signature, at: usize, upper: &Signature) -> Result
         // §7.1 item 1, §12.3: the d= above an nd= is required to be the same as the nd= value,
         // and the relaxed matches don't apply.
         Custody::Next(next) if same_name(next, &upper.domain) => return Ok(Link::Next),
-        Custody::Next(_) => return Err(Broken::Next { at: below }),
+        Custody::Next(_) => return Err(Broken::Next { at, below }),
         Custody::Envelope { recipients, .. } => recipients,
     };
     match &upper.custody {
@@ -357,7 +357,9 @@ impl Broken {
             Broken::MailFromDomain { at } => {
                 format!("i={} mf= and d= do not match", digits(raw, fields, *at)?)
             }
-            Broken::Next { at } => format!("i={} nd= does not match", digits(raw, fields, *at)?),
+            Broken::Next { below, .. } => {
+                format!("i={} nd= does not match", digits(raw, fields, *below)?)
+            }
             Broken::MailFromLink { at, below } => format!(
                 "i={} mf= does not match the rt= of i={}",
                 digits(raw, fields, *at)?,

@@ -1,6 +1,7 @@
-//! The trace steps of draft-09 §14.4: `dkim2.envelope`, the envelope against the highest
-//! DKIM2-Signature field, with the hint of ADS-024 below a path that differs only in quoting
-//! (TRC-002).
+//! The trace steps of draft-09 §14.4: `dkim2.custody`, and a step for each check of the chain
+//! of custody that ran, in the order it ran: `dkim2.envelope`, with the hint of ADS-024 below
+//! a path that differs only in quoting, a `dkim2.domain_match` for each signature, and a
+//! `dkim2.link` for each step of the walk (TRC-002).
 
 #![cfg_attr(
     not(test),
@@ -8,7 +9,7 @@
 )]
 
 use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
-use super::custody::{Broken, Chain, Passed, Sent, Walk, digits};
+use super::custody::{Broken, Chain, Link, Passed, Sent, Walk, digits};
 use super::fields::set::Fields;
 use super::fields::signature::{Custody, Signature};
 use crate::address::envelope::{ForwardPath, Mailbox, ReversePath};
@@ -38,23 +39,132 @@ const NEXT_CITES: [&str; 3] = [
     "draft-ietf-dkim-dkim2-spec-09 §12.3",
 ];
 
+/// The cites of `dkim2.domain_match`.
+const MATCH_CITES: [&str; 3] = [
+    "draft-ietf-dkim-dkim2-spec-09 §7.1",
+    "draft-ietf-dkim-dkim2-spec-09 §7.2",
+    "draft-ietf-dkim-dkim2-spec-09 §14.4",
+];
+
+/// The cites of `dkim2.link`, and of `dkim2.link` for `d=` against the `nd=` below.
+const LINK_CITES: [&str; 2] = [
+    "draft-ietf-dkim-dkim2-spec-09 §7.1",
+    "draft-ietf-dkim-dkim2-spec-09 §14.4",
+];
+const LINK_NEXT_CITES: [&str; 3] = [
+    "draft-ietf-dkim-dkim2-spec-09 §7.1",
+    "draft-ietf-dkim-dkim2-spec-09 §14.4",
+    "draft-ietf-dkim-dkim2-spec-09 §12.3",
+];
+
 /// The parameters of a step, in the order its entry lists them.
 type Params = Vec<(&'static str, Value)>;
 
 /// The header section and the DKIM2 fields read from it.
 type Source<'a> = (&'a [u8], &'a Fields);
 
-/// Records `dkim2.envelope` for the envelope check of `walk`, the chain of custody of the
-/// fields of `source` against the envelope `sent`: matched, awaiting the caller's signature,
-/// or the path that broke a rule, with its string and the hint of ADS-024.
-pub(crate) fn record_envelope(
+/// Records `dkim2.custody` for `walk`, the chain of custody of the fields of `source` against
+/// the envelope `sent`, and a step for each check that ran. `later_passed` says whether every
+/// check of draft-09 §14 after the chain of custody passed: an `awaiting` decides the result
+/// only then (ADR 0086).
+pub(crate) fn record_custody(
     recorder: &mut Recorder,
     (source, sent): (Source<'_>, &Sent<'_>),
     walk: &Walk,
+    later_passed: bool,
 ) {
     if !recorder.records() {
         return;
     }
+    record_envelope(recorder, (source, sent), walk, later_passed);
+    // The checks run in a fixed order and stop at the first broken rule, so counting them from
+    // 1 gives the child numbers of the trace codes.
+    let mut child = 0_u64;
+    for passed in &walk.passed {
+        child = child.saturating_add(1);
+        record_passed(recorder, &[SLOT, CUSTODY, child], source, *passed);
+    }
+    let mut params = Vec::new();
+    let (outcome, decided) = match &walk.chain {
+        Ok(Chain::Holds) => ("holds", false),
+        Ok(Chain::Awaiting { .. }) => {
+            params.push(("check", Value::Count(FIRST)));
+            ("awaiting", later_passed)
+        }
+        // No check of §14 runs after a broken rule.
+        Err(broken) => {
+            child = child.saturating_add(1);
+            record_later(recorder, &[SLOT, CUSTODY, child], source, broken);
+            params.push(("check", Value::Count(child)));
+            ("fail", true)
+        }
+    };
+    let (position, code) = ([SLOT, CUSTODY], &Dkim2Code::Custody);
+    let cite = ["draft-ietf-dkim-dkim2-spec-09 §14.4"];
+    let custody = step(&position, code, Some(outcome), &params, &cite, decided);
+    recorder.record(&custody);
+}
+
+/// Records the step at `position` for `passed`, a check after the envelope that passed.
+fn record_passed(recorder: &mut Recorder, position: &[u64], source: Source<'_>, passed: Passed) {
+    let mut params = Vec::new();
+    let (code, outcome, cite): (_, _, &[&str]) = match passed {
+        Passed::Domain { at } => {
+            push_domains(&mut params, source, at);
+            (&Dkim2Code::DomainMatch, "matched", &MATCH_CITES)
+        }
+        Passed::NoDomain { at } => {
+            push_number(&mut params, source, at);
+            (&Dkim2Code::DomainMatch, "skipped", &MATCH_CITES)
+        }
+        Passed::Link { at, below, kind } => {
+            let cite = push_link(&mut params, source, (at, below), kind);
+            (&Dkim2Code::Link, "matched", cite)
+        }
+        // record_envelope records the envelope check.
+        Passed::Envelope { .. } | Passed::Awaiting { .. } => return,
+    };
+    recorder.record(&step(position, code, Some(outcome), &params, cite, false));
+}
+
+/// Records the step at `position` for `broken`, a rule of a check after the envelope, with the
+/// string of draft-09 §14.4.
+fn record_later(recorder: &mut Recorder, position: &[u64], source: Source<'_>, broken: &Broken) {
+    let mut params = Vec::new();
+    let (code, cite): (_, &[&str]) = match *broken {
+        Broken::MailFromDomain { at } => {
+            push_domains(&mut params, source, at);
+            (&Dkim2Code::DomainMatch, &MATCH_CITES)
+        }
+        Broken::Next { at, below } => {
+            let cite = push_link(&mut params, source, (at, below), Link::Next);
+            (&Dkim2Code::Link, cite)
+        }
+        Broken::MailFromLink { at, below } => {
+            let cite = push_link(&mut params, source, (at, below), Link::MailFrom);
+            (&Dkim2Code::Link, cite)
+        }
+        Broken::DomainLink { at, below } => {
+            let cite = push_link(&mut params, source, (at, below), Link::Domain);
+            (&Dkim2Code::Link, cite)
+        }
+        // record_envelope records the rules of the envelope check.
+        Broken::MailFrom { .. } | Broken::RcptTo { .. } | Broken::UnexpectedNext { .. } => return,
+    };
+    push_text(&mut params, source, broken);
+    recorder.record(&step(position, code, Some("fail"), &params, cite, true));
+}
+
+/// Records `dkim2.envelope` for the envelope check of `walk`, the chain of custody of the
+/// fields of `source` against the envelope `sent`: matched, awaiting the caller's signature,
+/// or the path that broke a rule, with its string and the hint of ADS-024. `later_passed` is
+/// as for [`record_custody`].
+fn record_envelope(
+    recorder: &mut Recorder,
+    (source, sent): (Source<'_>, &Sent<'_>),
+    walk: &Walk,
+    later_passed: bool,
+) {
     let mut params = Vec::new();
     let mut quoted = None;
     let (outcome, cite, decided): (_, &[&str], _) = match (walk.passed.first(), &walk.chain) {
@@ -63,11 +173,11 @@ pub(crate) fn record_envelope(
             ("matched", &ENVELOPE_CITES, false)
         }
         // An nd= that awaits the caller decides dkim2.custody, unless a link below breaks a
-        // rule. Whether dkim2.custody decides the result rests on the other checks (ADR 0086).
+        // rule, and is on the decided path only when every later check passed (ADR 0086).
         (Some(Passed::Awaiting { at }), chain) => {
             push_number(&mut params, source, *at);
             push_next(&mut params, source, *at);
-            let decided = matches!(chain, Ok(Chain::Awaiting { .. }));
+            let decided = later_passed && matches!(chain, Ok(Chain::Awaiting { .. }));
             ("awaiting", &NEXT_CITES, decided)
         }
         (_, Err(broken)) => {
@@ -133,10 +243,15 @@ fn push_broken<'a>(
         | Broken::MailFromLink { .. }
         | Broken::DomainLink { .. } => return None,
     };
-    if let Some(text) = broken.draft_text(source.0, source.1) {
+    push_text(params, source, broken);
+    Some(cite)
+}
+
+/// Adds `draft_text`, the string of draft-09 §14.4 for `broken`.
+fn push_text(params: &mut Params, (raw, fields): Source<'_>, broken: &Broken) {
+    if let Some(text) = broken.draft_text(raw, fields) {
         params.push(("draft_text", sender_data(text.as_bytes())));
     }
-    Some(cite)
 }
 
 /// Records `dkim2.hint.quoted_local_part` below `envelope` for the local part `recorded`, of a
@@ -179,6 +294,44 @@ fn push_number(params: &mut Params, (raw, fields): Source<'_>, at: usize) {
     if let Some(digits) = digits(raw, fields, at) {
         params.push(("number", Value::Number(digits.to_owned())));
     }
+}
+
+/// Adds `number`, `mail_from`, the path that `mf=` decodes to when it isn't `<>`, and `domain`,
+/// `d=` as written, of the signature at `at`.
+fn push_domains(params: &mut Params, source: Source<'_>, at: usize) {
+    push_number(params, source, at);
+    let Some((value, signature)) = placed(source, at) else {
+        return;
+    };
+    if let Custody::Envelope { mail_from, .. } = &signature.custody
+        && let ReversePath::Mailbox(_) = mail_from.path
+    {
+        params.push(("mail_from", sender_data(&mail_from.octets)));
+    }
+    if let Some(domain) = value.get(signature.domain.written.clone()) {
+        params.push(("domain", sender_data(domain)));
+    }
+}
+
+/// Adds `number`, `below` and `compared` for the signature at `upper` against the one at
+/// `below`, which compared `kind`, and gives the cites of the step.
+fn push_link(
+    params: &mut Params,
+    source: Source<'_>,
+    (upper, below): (usize, usize),
+    kind: Link,
+) -> &'static [&'static str] {
+    push_number(params, source, upper);
+    if let Some(digits) = digits(source.0, source.1, below) {
+        params.push(("below", Value::Number(digits.to_owned())));
+    }
+    let (compared, cite): (_, &'static [&'static str]) = match kind {
+        Link::MailFrom => ("mail_from", &LINK_CITES),
+        Link::Domain => ("domain", &LINK_CITES),
+        Link::Next => ("next", &LINK_NEXT_CITES),
+    };
+    params.push(("compared", keyword(compared)));
+    cite
 }
 
 /// Adds `next`, the `nd=` of the signature at `at` as written, when it has one.
@@ -250,7 +403,8 @@ fn local_part<'a>(octets: &'a [u8], mailbox: &Mailbox) -> Option<&'a [u8]> {
 
 #[cfg(test)]
 mod tests {
-    use super::record_envelope;
+    use super::{record_custody, record_envelope};
+    use crate::dkim2::codes::{Dkim2Code, SLOT, step};
     use crate::dkim2::custody::tests::{envelope, header, null, paths};
     use crate::dkim2::custody::{Sent, check};
     use crate::dkim2::field_steps::tests::{Events, at, events, holds};
@@ -266,13 +420,43 @@ mod tests {
         sender: false,
     };
 
-    /// The steps that checking the envelope records for DKIM2-Signature fields with the `i=`,
-    /// `d=` and custody tags of `signatures`, MAIL FROM `mail_from`, RCPT TO `rcpt_to`, which
-    /// holds one path at least, and a caller that signs as `signs_as`.
+    /// What a test records: `dkim2.envelope` alone, or the chain of custody at a level, with
+    /// whether every check after it passed, below a stand-in for `dkim2.verify`.
+    #[derive(Clone, Copy)]
+    enum Record {
+        Envelope,
+        Custody(Level, bool),
+    }
+
+    /// The steps that checking the envelope records for the arguments of [`recorded`].
     fn steps(
         signatures: &[(&str, &str, String)],
         mail_from: &str,
         rcpt_to: &[&str],
+        signs_as: &[&str],
+    ) -> Events {
+        recorded(Record::Envelope, signatures, (mail_from, rcpt_to), signs_as)
+    }
+
+    /// The steps of the chain of custody at the full level for the arguments of [`recorded`],
+    /// with every check after it passed.
+    fn chain(
+        signatures: &[(&str, &str, String)],
+        mail_from: &str,
+        rcpt_to: &[&str],
+        signs_as: &[&str],
+    ) -> Events {
+        let record = Record::Custody(Level::Full, true);
+        recorded(record, signatures, (mail_from, rcpt_to), signs_as)
+    }
+
+    /// The steps that `record` gives for DKIM2-Signature fields with the `i=`, `d=` and custody
+    /// tags of `signatures`, MAIL FROM `mail_from`, RCPT TO `rcpt_to`, which holds one path at
+    /// least, and a caller that signs as `signs_as`.
+    fn recorded(
+        record: Record,
+        signatures: &[(&str, &str, String)],
+        (mail_from, rcpt_to): (&str, &[&str]),
         signs_as: &[&str],
     ) -> Events {
         let raw = header(signatures);
@@ -290,8 +474,16 @@ mod tests {
             domains.push(Domain::new(name.as_bytes(), name, CALLER).unwrap());
         }
         let walk = check(&fields, &sent, &domains);
-        let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
-        record_envelope(&mut recorder, ((bytes, &fields), &sent), &walk);
+        let source = ((bytes, &fields), &sent);
+        let Record::Custody(level, later_passed) = record else {
+            let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
+            record_envelope(&mut recorder, source, &walk, true);
+            return events(&mut recorder);
+        };
+        let mut recorder = Recorder::new(level, None, 1 << 20);
+        record_custody(&mut recorder, source, &walk, later_passed);
+        // A stand-in for dkim2.verify, the top step that the evaluation records.
+        recorder.record(&step(&[SLOT], &Dkim2Code::Custody, None, &[], &[], false));
         events(&mut recorder)
     }
 
@@ -373,5 +565,155 @@ mod tests {
         let events = steps(&signatures, "<a@void.test>", &["<d@void.test>"], &[]);
         holds(&events, &[4, 3, 1], &[r#""rule":"rcpt_to","index":1"#], &[]);
         assert!(at(&events, &[4, 3, 1, 1]).is_none());
+    }
+
+    /// TRC-002, draft-09 §7.1, §14.4: a chain that holds gives a step for each check, in the
+    /// order the checks ran (STEP-202).
+    #[test]
+    fn step_202_a_chain_that_holds() {
+        let mail = envelope("<a@void.test>", &["<c@void.test>"]);
+        let signatures = [("1", "void.test", null()), ("2", "void.test", mail)];
+        let events = chain(&signatures, "<a@void.test>", &["<c@void.test>"], &[]);
+        let matched = r#""code":"dkim2.envelope","outcome":"matched","params":{"number":"2"}"#;
+        holds(&events, &[4, 3, 1], &[matched], &[]);
+        let skipped = r#""code":"dkim2.domain_match","outcome":"skipped","params":{"number":"1"}"#;
+        holds(&events, &[4, 3, 2], &[skipped], &[]);
+        let domain = format!(
+            r#""outcome":"matched","params":{{"number":"2","mail_from":{},"domain":{}}}"#,
+            data("<a@void.test>"),
+            data("void.test")
+        );
+        let cite =
+            r#""cite":["draft-ietf-dkim-dkim2-spec-09 §7.1","draft-ietf-dkim-dkim2-spec-09 §7.2","#;
+        holds(&events, &[4, 3, 3], &[&domain, cite], &[]);
+        let link = concat!(
+            r#""code":"dkim2.link","outcome":"matched","#,
+            r#""params":{"number":"2","below":"1","compared":"mail_from"}"#
+        );
+        holds(&events, &[4, 3, 4], &[link], &[]);
+        let custody = r#""code":"dkim2.custody","outcome":"holds","cite""#;
+        holds(&events, &[4, 3], &[custody], &["params"]);
+        assert!(at(&events, &[4, 3, 5]).is_none());
+    }
+
+    /// DK2-013, draft-09 §7.1, §14.4, ADR 0085: the steps stop at the check that broke a rule,
+    /// which carries the string, and the parent names it (STEP-203).
+    #[test]
+    fn step_203_the_check_that_fails() {
+        let mail = envelope("<a@void.test>", &["<c@void.test>"]);
+        let signatures = [
+            ("1", "void.test", null()),
+            ("2", "void.test", mail),
+            ("3", "other.test", null()),
+        ];
+        let events = chain(&signatures, "<>", &["<b@void.test>"], &[]);
+        holds(
+            &events,
+            &[4, 3, 1],
+            &[r#""outcome":"matched","params":{"number":"3"}"#],
+            &[],
+        );
+        for (child, outcome) in [(2, "skipped"), (3, "matched"), (4, "skipped")] {
+            let found = format!(r#""code":"dkim2.domain_match","outcome":"{outcome}""#);
+            holds(&events, &[4, 3, child], &[&found], &[]);
+        }
+        let link = r#""params":{"number":"2","below":"1","compared":"mail_from"}"#;
+        holds(&events, &[4, 3, 5], &[link], &[]);
+        let text = data("FAIL: DKIM2-Signature i=3 d= does not match the rt= of i=2");
+        let failed = format!(
+            r#""outcome":"fail","params":{{"number":"3","below":"2","compared":"domain","draft_text":{text}}}"#
+        );
+        holds(&events, &[4, 3, 6], &[&failed], &[]);
+        let custody = r#""code":"dkim2.custody","outcome":"fail","params":{"check":6}"#;
+        holds(&events, &[4, 3], &[custody], &[]);
+        assert!(at(&events, &[4, 3, 7]).is_none());
+        let other = envelope("<a@other.test>", &["<b@void.test>"]);
+        let signatures = [("1", "void.test", other)];
+        let events = chain(&signatures, "<a@other.test>", &["<b@void.test>"], &[]);
+        let text = data("FAIL: DKIM2-Signature i=1 mf= and d= do not match");
+        let failed = format!(
+            r#""outcome":"fail","params":{{"number":"1","mail_from":{},"domain":{},"draft_text":{text}}}"#,
+            data("<a@other.test>"),
+            data("void.test")
+        );
+        holds(&events, &[4, 3, 2], &[&failed], &[]);
+        holds(&events, &[4, 3], &[r#""params":{"check":2}"#], &[]);
+        assert!(at(&events, &[4, 3, 3]).is_none());
+    }
+
+    /// draft-09 §12.3, §14.4, ADR 0085: an `nd=` that awaits the caller, one that the caller
+    /// doesn't sign as, and a `d=` above an `nd=` that names another domain (STEP-204).
+    #[test]
+    fn step_204_the_next_domain() {
+        let next = String::from("nd=next.void.test");
+        let signatures = [("1", "void.test", null()), ("2", "void.test", next.clone())];
+        let (from, to) = ("<z@void.test>", ["<q@other.test>"]);
+        let events = chain(&signatures, from, &to, &["next.void.test"]);
+        let awaiting = format!(
+            r#""outcome":"awaiting","params":{{"number":"2","next":{}}}"#,
+            data("next.void.test")
+        );
+        holds(&events, &[4, 3, 1], &[&awaiting], &[]);
+        for child in [2, 3] {
+            holds(&events, &[4, 3, child], &[r#""outcome":"skipped""#], &[]);
+        }
+        let link = r#""outcome":"matched","params":{"number":"2","below":"1","compared":"domain"}"#;
+        holds(&events, &[4, 3, 4], &[link], &[]);
+        let custody = r#""code":"dkim2.custody","outcome":"awaiting","params":{"check":1}"#;
+        holds(&events, &[4, 3], &[custody], &[]);
+        let events = chain(&signatures, from, &to, &[]);
+        holds(&events, &[4, 3, 1], &[r#""rule":"unexpected_next""#], &[]);
+        holds(
+            &events,
+            &[4, 3],
+            &[r#""outcome":"fail","params":{"check":1}"#],
+            &[],
+        );
+        assert!(at(&events, &[4, 3, 2]).is_none());
+        let above = [
+            ("1", "void.test", null()),
+            ("2", "void.test", next),
+            ("3", "other.void.test", null()),
+        ];
+        let events = chain(&above, "<>", &["<b@void.test>"], &[]);
+        let text = data("FAIL: DKIM2-Signature i=2 nd= does not match");
+        let failed = format!(
+            r#""outcome":"fail","params":{{"number":"3","below":"2","compared":"next","draft_text":{text}}}"#
+        );
+        let cite = r#""draft-ietf-dkim-dkim2-spec-09 §12.3"]"#;
+        holds(&events, &[4, 3, 6], &[&failed, cite], &[]);
+        holds(&events, &[4, 3], &[r#""params":{"check":6}"#], &[]);
+    }
+
+    /// TRC-004, draft-09 §14.1, ADR 0086: at the summary level, `awaiting` is on the decided
+    /// path only when every check after the chain of custody passed, a `fail` always, and a
+    /// chain that holds never (STEP-205).
+    #[test]
+    fn step_205_the_decided_path() {
+        let next = String::from("nd=next.void.test");
+        let waits = [("1", "void.test", null()), ("2", "void.test", next)];
+        let envelope_of = ("<z@void.test>", &["<q@other.test>"][..]);
+        let signs = ["next.void.test"];
+        let passed = Record::Custody(Level::Summary, true);
+        let events = recorded(passed, &waits, envelope_of, &signs);
+        holds(&events, &[4, 3], &[r#""outcome":"awaiting""#], &[]);
+        holds(&events, &[4, 3, 1], &[r#""outcome":"awaiting""#], &[]);
+        // The root, the stand-in, the chain of custody and its envelope step.
+        assert_eq!(events.len(), 4, "{events:?}");
+        let failed = Record::Custody(Level::Summary, false);
+        assert_eq!(recorded(failed, &waits, envelope_of, &signs).len(), 2);
+        let mail = envelope("<a@void.test>", &["<c@void.test>"]);
+        let broken = [
+            ("1", "void.test", null()),
+            ("2", "void.test", mail.clone()),
+            ("3", "other.test", null()),
+        ];
+        let events = recorded(passed, &broken, ("<>", &["<b@void.test>"]), &[]);
+        holds(&events, &[4, 3], &[r#""outcome":"fail""#], &[]);
+        holds(&events, &[4, 3, 6], &[r#""outcome":"fail""#], &[]);
+        assert_eq!(events.len(), 4, "{events:?}");
+        let holding = [("1", "void.test", null()), ("2", "void.test", mail)];
+        let envelope_of = ("<a@void.test>", &["<c@void.test>"][..]);
+        assert_eq!(recorded(passed, &holding, envelope_of, &[]).len(), 2);
     }
 }
