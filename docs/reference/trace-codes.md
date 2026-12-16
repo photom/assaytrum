@@ -54,6 +54,7 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
   - [`dkim2.link`](#dkim2link)
   - [`dkim2.key`](#dkim2key)
     - [DKIM2 key problems](#dkim2-key-problems)
+  - [`dkim2.key_record`](#dkim2key_record)
 - [DMARC](#dmarc)
   - [The DMARC tree](#the-dmarc-tree)
   - [`dmarc`](#dmarc-1)
@@ -663,6 +664,7 @@ flowchart TD
     sig --> sigset["s: dkim2.sig_set for the s-th sig-set of s="]
     sigset --> key["1: dkim2.key"]
     key --> txt["1: dns.txt"]
+    key --> keyrec["1 + j: dkim2.key_record for the j-th record"]
     verify --> hashes["5: dkim2.hashes"]
     verify --> from["6: dkim2.from"]
     verify --> result["7: dkim2.result"]
@@ -688,6 +690,7 @@ flowchart TD
 | `dkim2.signature` | s | `dkim2.sig_set` for the s-th sig-set of `s=`, in the order of the field |
 | `dkim2.sig_set` | 1 | `dkim2.key`, the key of the set's selector, when its sig-name names an algorithm |
 | `dkim2.key` | 1 | `dns.txt`, the key question |
+| `dkim2.key` | 1 + j | `dkim2.key_record` for the j-th TXT record, counted in ascending order of the record's octets, so the order of the answer changes no position |
 
 `dkim2.result` holds the state of the message, and the step that decided it carries its own outcome and `draft_text`.
 
@@ -834,7 +837,7 @@ A `fail` decides the result, since no check of draft-09 §14 runs after it. Afte
 | English | "The key of the selector: {outcome}.", with " The problem is {problem}." when the step has `problem`, or " The key question reached the limit {limit}." when it has `limit` |
 | Requirement | DK2-011, REC-053, SAF-002, [ADR 0089](../adr/0089-a-dkim2-key-name-with-no-lookup-form-asks-no-question-and-its-key-does-not-exist.md) |
 
-A key name with no lookup form asks no question, so the step has no `dns.txt` ([ADR 0089](../adr/0089-a-dkim2-key-name-with-no-lookup-form-asks-no-question-and-its-key-does-not-exist.md)). Two sets with the same key name share one question, and each shows its answer.
+A key name with no lookup form asks no question, so the step has no `dns.txt` and no `dkim2.key_record` ([ADR 0089](../adr/0089-a-dkim2-key-name-with-no-lookup-form-asks-no-question-and-its-key-does-not-exist.md)). Two sets with the same key name share one question, and each shows its answer.
 
 #### DKIM2 key problems
 
@@ -850,6 +853,20 @@ Each keyword names the row of [DKIM2 key records](design/dkim2.md#dkim2-key-reco
 | `key_type` | Its `k=` doesn't fit the signature's algorithm | `algorithm mismatch` |
 | `exponent` | Its RSA key has a public exponent other than 65537 ([ADR 0043](../adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md)) | `algorithm mismatch` |
 | `malformed` | Its key data has the wrong form or size, or values that no key of its type has | `is malformed` |
+
+### `dkim2.key_record`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 1 + j of `dkim2.key`, for the j-th TXT record in ascending order of its octets |
+| Parameters | `record`: data, from DNS, the record with its strings joined (DNS-006); `problem`: keyword, when the outcome is `permerror`, as [DKIM2 key problems](#dkim2-key-problems) names it: `syntax`, `revoked`, `key_type`, `exponent` or `malformed`; `rule` and `offset`: for `syntax`, the rule that the record broke and the byte offset in the record (PAR-001). The rule is a keyword of [DKIM2 field rules](#dkim2-field-rules) for the tag list or a tag named twice, or `key-v-tag`, `key-k-tag` or `key-p-tag` of dns-03 §4 |
+| Outcomes | `dropped`, when its first tag is `v=` with another value than `DKIM1`; `multiple`, one of more than one record left, none of which is read; `passed`, the one record left, whose key fits the signature's algorithm; `permerror`, the one record left, with a problem |
+| Cites | `draft-ietf-dkim-dkim2-dns-03 §3`, `draft-ietf-dkim-dkim2-dns-03 §4`, `draft-ietf-dkim-dkim2-spec-09 §14.5` |
+| English | "The key record {record}: {outcome}." |
+| Requirement | REC-053, DNS-006, [ADR 0043](../adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md) |
+
+When no key comes out, the steps that explain why decide: the `dkim2.key_record` that was left with a problem, each one when more than one was left, and each drop when every record was dropped.
 
 ## DMARC
 

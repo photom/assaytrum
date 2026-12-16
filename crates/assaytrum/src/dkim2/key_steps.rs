@@ -1,5 +1,6 @@
 //! The trace steps of the key of one sig-set (draft-09 §14.5, dns-03 §3, §4): `dkim2.key` at
-//! child 1 of `dkim2.sig_set`, and the `dns.txt` question under it (TRC-002, REC-053).
+//! child 1 of `dkim2.sig_set`, the `dns.txt` question under it, and a `dkim2.key_record` for
+//! each TXT record of the answer (TRC-002, REC-053).
 
 #![cfg_attr(
     not(test),
@@ -8,11 +9,11 @@
 
 use core::ops::Range;
 
-use super::codes::{Dkim2Code, keyword, sender_data, step};
+use super::codes::{Dkim2Code, count, keyword, sender_data, step};
 use super::fields::set::Fields;
-use super::key::{Key, KeyFault, Problem};
-use super::keys::KeyFailure;
-use crate::dns::codes::{Lookup, record_lookup};
+use super::key::{Key, KeyFault, KeyRule, Problem, discarded};
+use super::keys::{KeyFailure, record_texts};
+use crate::dns::codes::{Lookup, dns_data, record_lookup};
 use crate::dns::{Answer, QuestionType};
 use crate::trace::recorder::Recorder;
 use crate::{Limit, Parties, Value};
@@ -25,6 +26,13 @@ const FIRST: u64 = 1;
 const KEY_CITES: [&str; 2] = [
     "draft-ietf-dkim-dkim2-spec-09 §14.5",
     "draft-ietf-dkim-dkim2-dns-03 §3",
+];
+
+/// The cites of `dkim2.key_record`.
+const RECORD_CITES: [&str; 3] = [
+    "draft-ietf-dkim-dkim2-dns-03 §3",
+    "draft-ietf-dkim-dkim2-dns-03 §4",
+    "draft-ietf-dkim-dkim2-spec-09 §14.5",
 ];
 
 /// The parties of a key name, which `s=` and `d=` of the sender build (DNS-008).
@@ -55,10 +63,10 @@ pub(crate) fn record_key(
         return;
     }
     let position = [set, &[FIRST]].concat();
-    // With no key, the key decides the set's result, and so does an answer that explains why.
+    // With no key, the key decides the set's result, and so do the steps that explain why.
     let decided = deciding && key.is_err();
     if let Some(asked) = asked {
-        record_answer(recorder, &position, asked, decided);
+        record_answer(recorder, &position, asked, (key, decided));
     }
     let mut params = Vec::new();
     let outcome = match key {
@@ -102,22 +110,85 @@ fn push_failure(params: &mut Params, failure: &KeyFailure) {
     params.push(("problem", keyword(problem)));
 }
 
-/// Records `dns.txt` at child 1 of `key` for the question of `name` and its answer in `lookup`.
-/// An answer with no records explains a missing key, which `decided` says decides.
+/// Records `dns.txt` at child 1 of `key_position` for the question of `name` and its answer in
+/// `lookup`, and a `dkim2.key_record` for each TXT record of the answer, in ascending order of
+/// their octets, so the order of the answer changes no position. `decided` says whether the
+/// missing key decides the set's result.
 fn record_answer(
     recorder: &mut Recorder,
-    key: &[u64],
+    key_position: &[u64],
     (name, lookup): (&str, &Lookup<'_>),
-    decided: bool,
+    (key, decided): (&Result<Key, KeyFailure>, bool),
 ) {
     let records = match lookup {
         // A refused question has no lookup step (SAF-002).
         Lookup::Limited(Limit::DnsQuestionCount) => return,
-        Lookup::Answer(Answer::Records(_)) => true,
-        Lookup::Answer(_) | Lookup::Limited(_) => false,
+        Lookup::Answer(Answer::Records(records)) => records.as_slice(),
+        Lookup::Answer(_) | Lookup::Limited(_) => &[],
     };
+    // With no records, the answer explains the missing key.
     let asked = (QuestionType::Txt, name.as_bytes(), FROM_SENDER);
-    record_lookup(recorder, (key, FIRST), asked, lookup, decided && !records);
+    let answer_decides = decided && records.is_empty();
+    record_lookup(
+        recorder,
+        (key_position, FIRST),
+        asked,
+        lookup,
+        answer_decides,
+    );
+    let mut texts = record_texts(records);
+    texts.sort_unstable();
+    let mut child = FIRST;
+    for text in &texts {
+        child = child.saturating_add(1);
+        let position = [key_position, &[child]].concat();
+        record_key_record(recorder, &position, text, (key, decided));
+    }
+}
+
+/// Records the `dkim2.key_record` at `position` for the TXT record `text`, which gave `key`.
+/// When no key comes out, the steps that explain why decide: the record left with a problem,
+/// each record left when there are several, and each drop when none is left.
+fn record_key_record(
+    recorder: &mut Recorder,
+    position: &[u64],
+    text: &[u8],
+    (key, decided): (&Result<Key, KeyFailure>, bool),
+) {
+    let mut params = vec![("record", dns_data(text))];
+    // The outcome, and whether the record explains a missing key.
+    let (outcome, explains) = match (discarded(text), key) {
+        (true, _) => {
+            let missing = matches!(key, Err(KeyFailure::Records(Problem::Missing)));
+            ("dropped", missing)
+        }
+        (false, Ok(_)) => ("passed", false),
+        (false, Err(KeyFailure::Records(Problem::Multiple))) => ("multiple", true),
+        (false, Err(KeyFailure::Records(problem))) => {
+            params.push(("problem", keyword(problem_keyword(*problem))));
+            if let Problem::Syntax(rule, offset) = problem {
+                params.push(("rule", keyword(rule_keyword(*rule))));
+                params.push(("offset", count(*offset)));
+            }
+            ("permerror", true)
+        }
+        (false, Err(KeyFailure::Key(fault))) => {
+            params.push(("problem", keyword(fault_keyword(*fault))));
+            ("permerror", true)
+        }
+        // A record comes only from an answer, so the question was asked and answered.
+        (false, Err(KeyFailure::NoLookupForm | KeyFailure::Refused)) => return,
+        (false, Err(KeyFailure::Failed(_) | KeyFailure::Limited(_))) => return,
+    };
+    let code = &Dkim2Code::KeyRecord;
+    recorder.record(&step(
+        position,
+        code,
+        Some(outcome),
+        &params,
+        &RECORD_CITES,
+        decided && explains,
+    ));
 }
 
 /// The keyword of `problem` ([DKIM2 key problems](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#dkim2-key-problems)).
@@ -136,6 +207,17 @@ fn fault_keyword(fault: KeyFault) -> &'static str {
         KeyFault::Type => "key_type",
         KeyFault::Exponent => "exponent",
         KeyFault::Malformed => "malformed",
+    }
+}
+
+/// The keyword of `rule`: the tag-list rule of draft-09 §8, or the rule of dns-03 §4.
+fn rule_keyword(rule: KeyRule) -> &'static str {
+    match rule {
+        KeyRule::List(rule) => rule.keyword(),
+        KeyRule::Duplicate => "duplicate",
+        KeyRule::VersionPlace => "key-v-tag",
+        KeyRule::KeyType => "key-k-tag",
+        KeyRule::KeyData => "key-p-tag",
     }
 }
 
@@ -161,6 +243,11 @@ mod tests {
     const SET: [u64; 4] = [4, 4, 1, 1];
     const KEY: [u64; 5] = [4, 4, 1, 1, 1];
     const LOOKUP: [u64; 6] = [4, 4, 1, 1, 1, 1];
+
+    /// The code of a key record step, and the positions of the first two.
+    const KEY_RECORD: &str = "dkim2.key_record";
+    const FIRST_RECORD: [u64; 6] = [4, 4, 1, 1, 1, 2];
+    const SECOND_RECORD: [u64; 6] = [4, 4, 1, 1, 1, 3];
 
     /// A sig-set: its selector, its sig-name, and the algorithm that the sig-name names.
     type Set<'a> = (&'a str, &'a str, Algorithm);
@@ -297,6 +384,48 @@ mod tests {
         assert!(at(&events, &LOOKUP).is_none());
     }
 
+    /// The parameters of a `dkim2.key_record` for the record `text`, then the members `more`.
+    fn key_record(text: &str, more: &str) -> String {
+        format!(r#"{{"record":{{"text":"{text}","from":["dns"]}}{more}}}"#)
+    }
+
+    /// REC-053, DNS-006, dns-03 §3, §4.1: the records of the answer in ascending order of their
+    /// octets, one that passed and one dropped (STEP-209).
+    #[test]
+    fn step_209_the_records_in_order() {
+        let found = format!("k=ed25519; p={ED25519}");
+        let dropped = "v=DKIM2; p=AAAA";
+        let events = full(SEL, &[dropped, &found]);
+        let params = key_record(&found, "");
+        has(&events, &FIRST_RECORD, (KEY_RECORD, "passed"), &params);
+        let params = key_record(dropped, "");
+        has(&events, &SECOND_RECORD, (KEY_RECORD, "dropped"), &params);
+    }
+
+    /// REC-053, PAR-001, dns-03 §3, §4.2, §4.3, draft-09 §14.5: records left with a problem,
+    /// and a record dropped (STEP-210).
+    #[test]
+    fn step_210_the_records_with_problems() {
+        let found = format!("k=ed25519; p={ED25519}");
+        let noted = format!("{found}; n=x");
+        let events = full(SEL, &[&found, &noted]);
+        let code = (KEY_RECORD, "multiple");
+        has(&events, &FIRST_RECORD, code, &key_record(&found, ""));
+        has(&events, &SECOND_RECORD, code, &key_record(&noted, ""));
+        let syntax = r#","problem":"syntax","rule":"key-p-tag","offset":13"#;
+        let other_type = format!("k=rsa; p={ED25519}");
+        let cases: [(&str, &str, &str); 4] = [
+            ("k=ed25519; p=@", "permerror", syntax),
+            (&other_type, "permerror", r#","problem":"key_type""#),
+            ("k=ed25519; p=", "permerror", r#","problem":"revoked""#),
+            ("v=DKIM2; p=AAAA", "dropped", ""),
+        ];
+        for (text, outcome, more) in cases {
+            let (events, params) = (full(SEL, &[text]), key_record(text, more));
+            has(&events, &FIRST_RECORD, (KEY_RECORD, outcome), &params);
+        }
+    }
+
     /// The positions below the set that the summary sends for `answer`, with the set on the
     /// decided path or not.
     fn below(answer: &Answer, deciding: bool) -> Vec<Vec<u64>> {
@@ -311,14 +440,18 @@ mod tests {
     }
 
     /// TRC-004, draft-09 §14.5: at the summary level, a key that gives no key is on the decided
-    /// path below a set on it, with its `dns.txt` when the answer has no records, and nothing
-    /// is below a set off it (STEP-208).
+    /// path below a set on it, with the steps that explain why: its `dns.txt` when the answer
+    /// has no records, else its records. Nothing is below a set off it (STEP-208).
     #[test]
     fn step_208_the_decided_path() {
         let found = format!("k=ed25519; p={ED25519}");
         assert!(below(&records(&[&found]), true).is_empty());
         let multiple = records(&[&found, &found]);
-        assert_eq!(below(&multiple, true), vec![KEY.to_vec()]);
+        let both = vec![KEY.to_vec(), FIRST_RECORD.to_vec(), SECOND_RECORD.to_vec()];
+        assert_eq!(below(&multiple, true), both);
+        let first = vec![KEY.to_vec(), FIRST_RECORD.to_vec()];
+        assert_eq!(below(&records(&["k=ed25519; p=@"]), true), first);
+        assert_eq!(below(&records(&["v=DKIM2; p=AAAA"]), true), first);
         let nxdomain = vec![KEY.to_vec(), LOOKUP.to_vec()];
         assert_eq!(below(&Answer::NameNotFound, true), nxdomain);
         assert!(below(&multiple, false).is_empty());

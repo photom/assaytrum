@@ -76,11 +76,8 @@ pub(crate) enum KeyRule {
 pub(crate) fn read(records: &[&[u8]]) -> KeyRead {
     let mut left = None;
     for record in records {
-        // dns-03 §3, §4.1: a record that begins with `v=` and another value than `DKIM1` is
-        // ignored, whatever the rest of it holds.
-        match version(record) {
-            None | Some(b"DKIM1") => {}
-            Some(_) => continue,
+        if discarded(record) {
+            continue;
         }
         if left.is_some() {
             return KeyRead::Problem(Problem::Multiple);
@@ -96,7 +93,13 @@ pub(crate) fn read(records: &[&[u8]]) -> KeyRead {
     }
 }
 
-/// Reads the tags of `record`, the one record that applies, in the order of the record.
+/// Whether `record` is discarded: it begins with `v=` and another value than `DKIM1`, whatever
+/// the rest of it holds (dns-03 §3, §4.1).
+pub(crate) fn discarded(record: &[u8]) -> bool {
+    !matches!(version(record), None | Some(b"DKIM1"))
+}
+
+/// Reads the tags of `record`, the one record left, in the order of the record.
 fn read_record(record: &[u8]) -> Result<KeyRecord, Problem> {
     let list = match TagList::parse(record, Grammar::Dkim2) {
         Ok(list) => list,
