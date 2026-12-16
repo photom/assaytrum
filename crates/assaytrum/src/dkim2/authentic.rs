@@ -7,6 +7,7 @@
     expect(dead_code, reason = "the DKIM2 evaluation comes later")
 )]
 
+use super::State;
 use super::custody::digits;
 use super::domain_match::{Relaxed, relaxed_forms};
 use super::fields::set::Fields;
@@ -250,17 +251,6 @@ pub(crate) struct FromFailed {
     pub(crate) at: usize,
     /// Why that version's From fields aren't Authentic.
     pub(crate) why: Unauthentic,
-}
-
-/// The state of a From check that isn't Authentic.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum State {
-    /// FAIL.
-    Fail,
-    /// TEMPERROR.
-    Temporary,
-    /// PERMERROR.
-    Permanent,
 }
 
 /// Combines `checks`, the From checks of the versions, as `sig-all` in draft-09 §14.6 step 6

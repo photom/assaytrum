@@ -25,6 +25,21 @@ pub(crate) mod timestamp_steps;
 pub(crate) mod timestamps;
 pub(crate) mod versions;
 
+/// The state of a DKIM2 check that doesn't pass (draft-09 §14.1).
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the DKIM2 evaluation comes later")
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum State {
+    /// FAIL.
+    Fail,
+    /// TEMPERROR.
+    Temporary,
+    /// PERMERROR.
+    Permanent,
+}
+
 // The public items wait for verification and stay in the docs until then.
 #[cfg(doc)]
 use crate::{CheckResults, Data, Limit, Position};
