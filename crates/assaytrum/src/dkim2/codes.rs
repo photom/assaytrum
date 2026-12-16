@@ -24,6 +24,10 @@ pub(crate) enum Dkim2Code {
     Field,
     /// `dkim2.tag`: one tag of a field.
     Tag,
+    /// `dkim2.timestamps`: the checks of draft-09 §14.3.
+    Timestamps,
+    /// `dkim2.timestamp`: the `t=` of one DKIM2-Signature field.
+    Timestamp,
 }
 
 impl Code for Dkim2Code {
@@ -32,6 +36,8 @@ impl Code for Dkim2Code {
             Dkim2Code::Fields => "dkim2.fields",
             Dkim2Code::Field => "dkim2.field",
             Dkim2Code::Tag => "dkim2.tag",
+            Dkim2Code::Timestamps => "dkim2.timestamps",
+            Dkim2Code::Timestamp => "dkim2.timestamp",
         }
     }
 }
