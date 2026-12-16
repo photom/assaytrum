@@ -233,7 +233,7 @@ The chain of custody compares MAIL FROM with the decoded `mf=`, and each RCPT TO
 | A domain | The lookup forms, without regard to ASCII case. A domain with no lookup form matches no domain, not even itself | ADS-002, ADS-003, draft-09 §14.4 |
 | An address literal | As written, brackets included, without regard to ASCII case. A literal never matches a domain | ADR 0084 |
 
-When the hosts match and the local parts differ only in their quoting, the comparison fails with a flag for the hint of ADS-024, since RFC 5321 §4.1.2 treats the two local parts as one mailbox. The chain-of-custody check composes the strings of draft-09 §14.4.
+When the hosts match and the local parts differ only in their quoting, the comparison fails with a flag for the hint of ADS-024, since RFC 5321 §4.1.2 treats the two local parts as one mailbox. A RCPT TO that fails names the first path of `rt=` that differs from it only in quoting, so the hint can show both local parts. The chain-of-custody check composes the strings of draft-09 §14.4.
 
 ## The chain of custody
 
@@ -251,6 +251,8 @@ The chain of custody runs its checks in the order of draft-09 §14.4 and names t
 | The walk, for each signature from `i=2` up, against the one below | `mf=` is `<>`, or the signature has `nd=`, and no `rt=` address of the one below, Parameter1, matches `d=`, Parameter2 | `i=<x> d= does not match the rt= of i=<y>` | ADR 0085, draft-09 §7.1 item 1, §14.4 |
 
 An address literal never matches in the relaxed domain match (§7.2 step 2), and neither does `<Postmaster>`, which has no domain. A signature above one with `nd=` skips the relaxed matches of the walk, since the one below has no `rt=`.
+
+Besides the first failure, the check returns each check that passed, in the order it ran, for the trace: the envelope, or the `nd=` that awaits the caller's signature; then `d=` against `mf=` for each signature, matched or with nothing to compare; then each step of the walk with what it compared: the domain of `mf=` against the `rt=` below, `d=` against the `rt=` below, or `d=` against the `nd=` below. The checks after the first failure don't run and leave nothing.
 
 ## Recipe rebuilds
 
