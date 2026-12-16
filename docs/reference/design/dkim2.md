@@ -37,7 +37,7 @@ flowchart TD
     custody -->|"no"| fail2["FAIL"]
     custody -->|"yes"| keys["Key questions for each selector of each signature"]
     keys --> sigs{"Each signature's s= passes by sig-all and sig-any"}
-    sigs -->|"a key question failed"| temp["TEMPERROR"]
+    sigs -->|"every signature that does not pass has a key question that failed"| temp["TEMPERROR"]
     sigs -->|"no"| fail3["FAIL or PERMERROR"]
     sigs -->|"yes"| hashes{"The body and header hashes of each Message-Instance match, with the earlier versions rebuilt"}
     hashes -->|"no"| fail4["FAIL"]
@@ -58,7 +58,7 @@ The key questions go out when the header section ends, and the body hashes and r
 | Timestamps | Each `t=` lies from 14 days before to 1 day after the verification time | FAIL, unless time checks are off | TIM-002, draft-09 §14.3 |
 | Chain of custody | The decoded `mf=` and `rt=` of the highest signature match MAIL FROM and RCPT TO. Domains compare in lookup form without regard to case, and local parts as written. A highest signature whose `nd=` names a domain the verifying caller signs as leaves the message awaiting the caller's signature | FAIL, or FAIL with the reason `AwaitingSignature` when that awaiting is all that keeps the message from PASS | ADS-024, draft-09 §14.4, ADR 0086 |
 | Keys | Each selector's key record follows dns-03 §4 | The text of REC-053: TEMPERROR or PERMERROR | DK2-011, REC-053 |
-| Signatures | Each signature verifies over the signing input. Groups combine by `sig-all` and `sig-any`. An algorithm assaytrum doesn't implement, or a key it treats as too short, gives a PERMERROR intermediate result | FAIL or PERMERROR | DK2-009, DK2-010, HCN-007, draft-09 §14.6 |
+| Signatures | Each signature verifies over the signing input. Groups combine by `sig-all` and `sig-any`, and the signatures combine as `sig-all`. An algorithm assaytrum doesn't implement, or a key it treats as too short, gives a PERMERROR intermediate result | FAIL, TEMPERROR or PERMERROR | DK2-009, DK2-010, HCN-007, draft-09 §14.6, [ADR 0095](../../adr/0095-dkim2-signatures-combine-as-sig-all-and-the-lowest-i-with-the-combined-state-gives-the-string.md) |
 | Hashes | The body and header hashes of each Message-Instance match the message, or the earlier version its recipes rebuild. Hash sets combine by `hash-all` and `hash-any` | FAIL, or PERMERROR for a hash algorithm that assaytrum doesn't implement | DK2-006, DK2-010, HCN-005, draft-09 §14.7 |
 | Authentic From | Each From field present since the first signature, as [The From check](#the-from-check) picks them, matches a signing domain by the relaxed domain match, in both directions, with domains in lookup form. A version with no From field or more than one, a From field that doesn't parse, holds only empty groups or more than one address, a domain literal and a domain with no lookup form never match, as the table in [The From check](#the-from-check) orders them. A subdomain match fetches the Domain Policy Record, and its `strict` flag cancels the match | FAIL, TEMPERROR for a policy question that failed or whose answer went over `answer_size`, or PERMERROR for more than one policy record, a malformed one, or a policy question refused past `dns_question_count` | DK2-012, REC-054, ADS-003, draft-09 §14.8, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
 
@@ -182,6 +182,7 @@ The sets combine by `sig-all` and `sig-any` (draft-09 §14.6, DK2-010), and the 
 | FAIL, with one group | FAIL | `selector <s1> incorrect signature`, for the first set in it that fails | [ADR 0090](../../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) |
 | FAIL, with more than one group | FAIL | `no group of signatures passed` | [ADR 0090](../../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) |
 | TEMPERROR or PERMERROR | TEMPERROR or PERMERROR | The string of the first set with that result, within the first group with that result | [ADR 0090](../../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) |
+| The DKIM2-Signature fields together | PASS when every signature passes. FAIL when any signature fails. TEMPERROR when every signature that doesn't pass is TEMPERROR. Otherwise PERMERROR | The string of the signature with the lowest `i=` whose result is the combined one, or none when it has none | draft-09 §13, [ADR 0095](../../adr/0095-dkim2-signatures-combine-as-sig-all-and-the-lowest-i-with-the-combined-state-gives-the-string.md) |
 
 A key answer over `answer_size` is TEMPERROR and a key question that the check refused is PERMERROR, as [DKIM2 key records](#dkim2-key-records) gives, so they rank apart in the combination. assaytrum implements the three algorithms of draft-09 §3 and regards none as insecure, so the string `selector <s1> algorithm insecure` doesn't arise.
 
