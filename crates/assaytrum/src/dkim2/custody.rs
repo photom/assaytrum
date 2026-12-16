@@ -380,7 +380,7 @@ pub(super) fn digits<'a>(raw: &'a [u8], fields: &Fields, at: usize) -> Option<&'
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{Broken, Chain, Link, Passed, Sent, Walk, across, ascending, check};
     use crate::address::Domain;
     use crate::address::envelope::{ForwardPath, ReversePath, forward_path, reverse_path};
@@ -408,7 +408,7 @@ mod tests {
     }
 
     /// The tags `mf=` and `rt=` of the paths `mail_from` and `recipients`.
-    fn envelope(mail_from: &str, recipients: &[&str]) -> String {
+    pub(crate) fn envelope(mail_from: &str, recipients: &[&str]) -> String {
         let mut paths = Vec::new();
         for recipient in recipients {
             paths.push(encoded(recipient));
@@ -418,13 +418,13 @@ mod tests {
     }
 
     /// The default `mf=` and `rt=`: the null path, and `<b@void.test>`.
-    fn null() -> String {
+    pub(crate) fn null() -> String {
         envelope("<>", &["<b@void.test>"])
     }
 
     /// A header section with DKIM2-Signature fields with the `i=`, `d=` and custody tags of
     /// `signatures`, from the top.
-    fn header(signatures: &[(&str, &str, String)]) -> String {
+    pub(crate) fn header(signatures: &[(&str, &str, String)]) -> String {
         let mut raw = String::from("From: a@void.test\r\n");
         raw.push_str("Message-Instance: m=1; h=sha256:AAAA:BBBB\r\n");
         for (sequence, domain, custody) in signatures {
@@ -448,7 +448,7 @@ mod tests {
     }
 
     /// The envelope paths of MAIL FROM `mail_from` and RCPT TO `rcpt_to`.
-    fn paths(
+    pub(crate) fn paths(
         mail_from: &str,
         rcpt_to: &[&str],
     ) -> (Recorded<ReversePath>, Vec<Recorded<ForwardPath>>) {
