@@ -1,5 +1,5 @@
-//! The trace steps of draft-09 §14.6: a `dkim2.sig_set` for each sig-set of a DKIM2-Signature
-//! (TRC-002, DK2-010).
+//! The trace steps of draft-09 §14.6: `dkim2.signatures`, a `dkim2.signature` for each
+//! DKIM2-Signature, and a `dkim2.sig_set` for each of its sig-sets (TRC-002, DK2-010).
 
 #![cfg_attr(
     not(test),
@@ -8,13 +8,27 @@
 
 use core::ops::Range;
 
-use super::codes::{Dkim2Code, keyword, sender_data, step};
+use super::State;
+use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
+use super::custody::digits;
 use super::fields::set::Fields;
 use super::key_steps::fault_keyword;
-use super::signatures::{Checked, Failed, SetError, SetResult, combine, named};
+use super::signatures::{
+    Checked, Failed, SetError, SetResult, SignatureSets, combine, combine_signatures, named,
+};
 use crate::Value;
 use crate::tags::groups::Groups;
 use crate::trace::recorder::Recorder;
+use crate::trace::wide;
+
+/// The child of `dkim2.verify` that `dkim2.signatures` is.
+const SIGNATURES: u64 = 4;
+
+/// The cites of `dkim2.signatures`.
+const SIGNATURES_CITES: [&str; 2] = [
+    "draft-ietf-dkim-dkim2-spec-09 §13",
+    "draft-ietf-dkim-dkim2-spec-09 §14.6",
+];
 
 /// The cite of `dkim2.sig_set`, and the cites of one with `too_short`.
 const SET_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-09 §14.6"];
@@ -30,10 +44,110 @@ type Params = Vec<(&'static str, Value)>;
 /// `Fields::signatures`.
 type Signature<'a> = (&'a [u8], &'a Fields, usize);
 
+/// Records `dkim2.signatures` for `signatures`, the DKIM2-Signature fields of `fields`, read
+/// from the header section `raw`, in any order, with a `dkim2.signature` and its sets for each.
+/// The signatures combine as `sig-all`, and the lowest `i=` with the combined state decides
+/// (ADR 0095).
+pub(crate) fn record_signatures(
+    recorder: &mut Recorder,
+    (raw, fields): (&[u8], &Fields),
+    signatures: &[SignatureSets],
+) {
+    if !recorder.records() {
+        return;
+    }
+    let mut checks = Vec::new();
+    for signature in signatures {
+        checks.push(signature.check());
+    }
+    let combined = combine_signatures(&checks);
+    let mut params = Vec::new();
+    for (signature, check) in signatures.iter().zip(&checks) {
+        let decided = matches!(&combined, Err(failed) if failed.at == signature.at);
+        if decided {
+            params.push(("signature", count(signature.number)));
+        }
+        let place = (raw, fields, signature.at);
+        record_signature(recorder, place, (signature, &check.result), decided);
+    }
+    // The checks of §14 before the signatures passed, and the check reports the first state that
+    // decides the outcome (§14.1, the DKIM2 design), so a result that isn't PASS decides, whatever
+    // the hashes and the From check give later.
+    let (outcome, decided) = match &combined {
+        Ok(()) => ("passed", false),
+        Err(failed) => (state_outcome(failed.failed.state()), true),
+    };
+    let (position, code) = ([SLOT, SIGNATURES], &Dkim2Code::Signatures);
+    let cites = &SIGNATURES_CITES;
+    let step = step(&position, code, Some(outcome), &params, cites, decided);
+    recorder.record(&step);
+}
+
+/// Records the `dkim2.signature` of `signature`, whose sets give `result`, and a `dkim2.sig_set`
+/// for each of its sets. `decided` says whether it decides the signatures.
+fn record_signature(
+    recorder: &mut Recorder,
+    place: Signature<'_>,
+    (signature, result): (&SignatureSets, &Result<(), Failed>),
+    decided: bool,
+) {
+    let position = [SLOT, SIGNATURES, wide(signature.number)];
+    record_sets(recorder, (&position, decided), place, &signature.sets);
+    let (raw, fields, at) = place;
+    let mut params = Vec::new();
+    if let Some(digits) = digits(raw, fields, at) {
+        params.push(("number", Value::Number(digits.to_owned())));
+    }
+    let outcome = match result {
+        Ok(()) => "passed",
+        Err(failed) => {
+            if let Some(set) = named_set(&signature.sets, failed) {
+                params.push(("set", Value::Count(set)));
+            }
+            if let Some(text) = failed.draft_text(raw, fields, at) {
+                params.push(("draft_text", sender_data(text.as_bytes())));
+            }
+            state_outcome(failed.state())
+        }
+    };
+    let code = &Dkim2Code::Signature;
+    let step = step(&position, code, Some(outcome), &params, &SET_CITES, decided);
+    recorder.record(&step);
+}
+
+/// The child number of the set of `sets` that `failed` names, or `None` for a FAIL with several
+/// groups, which names no set (ADR 0090).
+fn named_set(sets: &Groups<Checked>, failed: &Failed) -> Option<u64> {
+    let selector = match failed {
+        Failed::NoGroupPassed => return None,
+        Failed::Incorrect { selector } | Failed::Error { selector, .. } => selector,
+    };
+    let mut child = 0;
+    for group in sets {
+        for set in group {
+            child += 1;
+            // draft-09 §14.2 lets no selector repeat in s=, so a selector names one set.
+            if set.selector == *selector {
+                return Some(child);
+            }
+        }
+    }
+    None
+}
+
+/// The outcome of a step for `state`.
+fn state_outcome(state: State) -> &'static str {
+    match state {
+        State::Fail => "fail",
+        State::Temporary => "temperror",
+        State::Permanent => "permerror",
+    }
+}
+
 /// Records a `dkim2.sig_set` for each set of `sets`, the sig-sets of `signature`, as children of
 /// its `dkim2.signature` at `position`, which `deciding` says is on the decided path or not. The
 /// sets that the sets' combined result names decide (ADR 0090).
-pub(crate) fn record_sets(
+fn record_sets(
     recorder: &mut Recorder,
     (position, deciding): (&[u64], bool),
     signature: Signature<'_>,
@@ -149,15 +263,17 @@ fn push_problem(params: &mut Params, error: &SetError) {
 
 #[cfg(test)]
 mod tests {
-    use super::record_sets;
+    use super::{record_sets, record_signatures};
     use crate::dkim2::codes::{Dkim2Code, step};
     use crate::dkim2::field_steps::tests::{Events, events, has};
+    use crate::dkim2::fields::set::{Fields, read};
     use crate::dkim2::key::KeyFault;
     use crate::dkim2::keys::KeyFailure;
     use crate::dkim2::signatures::tests::{checked, signed};
-    use crate::dkim2::signatures::{SetError, SetResult};
+    use crate::dkim2::signatures::{SetError, SetResult, SignatureSets};
+    use crate::header::section::split;
     use crate::trace::recorder::Recorder;
-    use crate::{Level, Limit};
+    use crate::{Level, Limit, Limits};
 
     /// The positions of the `dkim2.signature` and of its first three sets.
     const SIGNATURE: [u64; 3] = [4, 4, 1];
@@ -181,7 +297,7 @@ mod tests {
     /// At the summary level, stand-ins for the steps above the sets are on the path.
     fn steps(value: &str, results: &[SetResult], (level, deciding): (Level, bool)) -> Events {
         let (raw, fields) = signed(value);
-        let sets = checked(&fields, results);
+        let sets = checked(&fields, 0, results);
         let mut recorder = Recorder::new(level, None, 1 << 20);
         let place = (raw.as_bytes(), &fields, 0);
         record_sets(&mut recorder, (&SIGNATURE, deciding), place, &sets);
@@ -209,7 +325,12 @@ mod tests {
 
     /// The member `draft_text` with `<state>: DKIM2-Signature i=1 <problem>`.
     fn text(state: &str, problem: &str) -> String {
-        let text = format!("{state}: DKIM2-Signature i=1 {problem}");
+        text_at("1", state, problem)
+    }
+
+    /// The member `draft_text` with `<state>: DKIM2-Signature i=<number> <problem>`.
+    fn text_at(number: &str, state: &str, problem: &str) -> String {
+        let text = format!("{state}: DKIM2-Signature i={number} {problem}");
         format!(r#","draft_text":{{"text":"{text}","from":["sender"]}}"#)
     }
 
@@ -297,5 +418,137 @@ mod tests {
         assert_eq!(below(value, &results, true), vec![THIRD.to_vec()]);
         assert!(below(ONE_GROUP, &[pass.clone(), pass], true).is_empty());
         assert!(below(ONE_GROUP, &one, false).is_empty());
+    }
+
+    /// The code of a signature step and of the parent step.
+    const SIGNATURE_CODE: &str = "dkim2.signature";
+    const SIGNATURES: &str = "dkim2.signatures";
+
+    /// The positions of the parent step, of the signatures `i=1` and `i=2`, and of the first
+    /// set of `i=2`.
+    const PARENT: [u64; 2] = [4, 4];
+    const LOWEST: [u64; 3] = [4, 4, 1];
+    const HIGHEST: [u64; 3] = [4, 4, 2];
+    const HIGHEST_FIRST: [u64; 4] = [4, 4, 2, 1];
+
+    /// The `s=` values of one set `a` and one set `b`.
+    const SET_A_ONLY: &str = "a:ed25519-sha256:AAAA";
+    const SET_B_ONLY: &str = "b:ed25519-sha256:AAAA";
+
+    /// The header section of STEP-214, with `i=2` whose `s=` is `highest` above `i=1` whose
+    /// `s=` is `lowest`, and its DKIM2 fields.
+    fn two(lowest: &str, highest: &str) -> (String, Fields) {
+        let raw = format!(
+            "Message-Instance: m=1; h=sha256:AAAA:BBBB\r\n\
+             DKIM2-Signature: i=2; m=1; t=1700000000; s={highest}; d=void.test; \
+             mf=PD4=; rt=PGJAdm9pZC50ZXN0Pg==\r\n\
+             DKIM2-Signature: i=1; m=1; t=1700000000; s={lowest}; d=void.test; \
+             mf=PD4=; rt=PGJAdm9pZC50ZXN0Pg==\r\n"
+        );
+        let bytes = raw.as_bytes();
+        let fields = read(bytes, &split(bytes), &Limits::default())
+            .unwrap()
+            .unwrap();
+        (raw, fields)
+    }
+
+    /// The sets of the signature `i=number` of `fields`, whose results are `results`.
+    fn sets(fields: &Fields, number: usize, results: &[SetResult]) -> SignatureSets {
+        let at = fields.signature_order[number - 1];
+        let sets = checked(fields, at, results);
+        SignatureSets { number, at, sets }
+    }
+
+    /// The steps that recording `i=1` with the `s=` value `lowest` and `i=2` with `highest`,
+    /// whose sets give `below` and `above`, gives at `level`. The signatures are handed over in
+    /// the order of the header section, `i=2` first. At the summary level, a stand-in for the
+    /// top step is at `[4]`.
+    fn signatures(
+        (lowest, highest): (&str, &str),
+        (below, above): (&[SetResult], &[SetResult]),
+        level: Level,
+    ) -> Events {
+        let (raw, fields) = two(lowest, highest);
+        let signed = [sets(&fields, 2, above), sets(&fields, 1, below)];
+        let mut recorder = Recorder::new(level, None, 1 << 20);
+        record_signatures(&mut recorder, (raw.as_bytes(), &fields), &signed);
+        if level == Level::Summary {
+            recorder.record(&step(&[4], &Dkim2Code::Key, None, &[], &[], false));
+        }
+        events(&mut recorder)
+    }
+
+    /// The steps of [`signatures`] for `i=1` with the one set `a`, whose result is `lowest`, and
+    /// `i=2` with the one set `b`, whose result is `highest`.
+    fn pair(lowest: SetResult, highest: SetResult, level: Level) -> Events {
+        let values = (SET_A_ONLY, SET_B_ONLY);
+        signatures(values, (&[lowest], &[highest]), level)
+    }
+
+    /// The positions below `[4]` that [`pair`] gives at the summary level.
+    fn path(lowest: SetResult, highest: SetResult) -> Vec<Vec<u64>> {
+        let mut positions = Vec::new();
+        for (position, _) in pair(lowest, highest, Level::Summary) {
+            if position.len() > 1 {
+                positions.push(position);
+            }
+        }
+        positions
+    }
+
+    /// The parameters of a signature step with `number`, then the members `more`.
+    fn signature(number: &str, more: &str) -> String {
+        format!(r#"{{"number":"{number}"{more}}}"#)
+    }
+
+    /// DK2-010, DK2-013, draft-09 §14.6, ADR 0095: each signature with its sets, and the
+    /// signature that decides (STEP-214).
+    #[test]
+    fn step_214_the_signatures() {
+        let (pass, fail) = (SetResult::Pass, SetResult::Incorrect);
+        let events = pair(pass.clone(), fail, Level::Full);
+        let passed = signature("1", "");
+        has(&events, &LOWEST, (SIGNATURE_CODE, "passed"), &passed);
+        let first = set(1, SET_A, "");
+        has(&events, &FIRST, (SIG_SET, "passed"), &first);
+        let text = text_at("2", "FAIL", "selector b incorrect signature");
+        let failed = signature("2", &format!(r#","set":1{text}"#));
+        has(&events, &HIGHEST, (SIGNATURE_CODE, "fail"), &failed);
+        let decided = r#"{"signature":2}"#;
+        has(&events, &PARENT, (SIGNATURES, "fail"), decided);
+        let events = pair(pass.clone(), pass, Level::Full);
+        has(&events, &PARENT, (SIGNATURES, "passed"), "{}");
+    }
+
+    /// draft-09 §13, §14.6, ADR 0090, ADR 0095: TEMPERROR from the lowest `i=`, a FAIL with
+    /// several groups, which names no set, and a limit, which has no string (STEP-215).
+    #[test]
+    fn step_215_what_a_signature_names() {
+        let temporary = SetResult::Error(SetError::Key(KeyFailure::Failed(None)));
+        let events = pair(temporary.clone(), temporary, Level::Full);
+        let decided = r#"{"signature":1}"#;
+        has(&events, &PARENT, (SIGNATURES, "temperror"), decided);
+        let (pass, fail) = (SetResult::Pass, SetResult::Incorrect);
+        let values = (SET_A_ONLY, "b:ed25519-sha256:AAAA|c:ed25519-sha256:AAAA");
+        let results = [pass.clone(), fail.clone(), fail];
+        let events = signatures(values, results.split_at(1), Level::Full);
+        let text = text_at("2", "FAIL", "no group of signatures passed");
+        let none = signature("2", &text);
+        has(&events, &HIGHEST, (SIGNATURE_CODE, "fail"), &none);
+        let limit = Limit::RsaKeyBits;
+        let over = SetResult::Error(SetError::OverLimit { limit, bits: 4097 });
+        let events = pair(over, pass, Level::Full);
+        let named = signature("1", r#","set":1"#);
+        has(&events, &LOWEST, (SIGNATURE_CODE, "permerror"), &named);
+    }
+
+    /// TRC-004, draft-09 §14.6, ADR 0095: at the summary level, the signatures, the signature
+    /// that decides and its set, and nothing when every signature passes (STEP-216).
+    #[test]
+    fn step_216_the_decided_path() {
+        let (pass, fail) = (SetResult::Pass, SetResult::Incorrect);
+        let decided = vec![PARENT.to_vec(), HIGHEST.to_vec(), HIGHEST_FIRST.to_vec()];
+        assert_eq!(path(pass.clone(), fail), decided);
+        assert!(path(pass.clone(), pass).is_empty());
     }
 }

@@ -36,6 +36,10 @@ pub(crate) enum Dkim2Code {
     DomainMatch,
     /// `dkim2.link`: one signature against the one below it.
     Link,
+    /// `dkim2.signatures`: the signatures of draft-09 §14.6.
+    Signatures,
+    /// `dkim2.signature`: one DKIM2-Signature field.
+    Signature,
     /// `dkim2.sig_set`: one sig-set of a DKIM2-Signature.
     SigSet,
     /// `dkim2.key`: the key of one sig-set's selector.
@@ -58,6 +62,8 @@ impl Code for Dkim2Code {
             Dkim2Code::Envelope => "dkim2.envelope",
             Dkim2Code::DomainMatch => "dkim2.domain_match",
             Dkim2Code::Link => "dkim2.link",
+            Dkim2Code::Signatures => "dkim2.signatures",
+            Dkim2Code::Signature => "dkim2.signature",
             Dkim2Code::SigSet => "dkim2.sig_set",
             Dkim2Code::Key => "dkim2.key",
             Dkim2Code::KeyRecord => "dkim2.key_record",

@@ -52,6 +52,7 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
   - [`dkim2.envelope`](#dkim2envelope)
   - [`dkim2.domain_match`](#dkim2domain_match)
   - [`dkim2.link`](#dkim2link)
+  - [`dkim2.signatures` and `dkim2.signature`](#dkim2signatures-and-dkim2signature)
   - [`dkim2.sig_set`](#dkim2sig_set)
   - [`dkim2.key`](#dkim2key)
     - [DKIM2 key problems](#dkim2-key-problems)
@@ -825,6 +826,20 @@ A `fail` decides the result, since no check of draft-09 §14 runs after it. Afte
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §7.1`, `draft-ietf-dkim-dkim2-spec-09 §14.4`, and `draft-ietf-dkim-dkim2-spec-09 §12.3` for `next` |
 | English | "The DKIM2-Signature field {number} against field {below} by {compared}: {outcome}." |
 | Requirement | DK2-013, [ADR 0085](../adr/0085-the-dkim2-chain-of-custody-follows-the-order-of-section-14-4-and-an-nd-in-the-highest-signature-awaits-a-caller-that-signs-as-it.md) |
+
+### `dkim2.signatures` and `dkim2.signature`
+
+| Field | `dkim2.signatures` | `dkim2.signature` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | Child 4 of `dkim2.verify`, when the chain of custody holds or awaits the caller's signature ([ADR 0086](../adr/0086-a-dkim2-message-that-awaits-the-callers-signature-is-fail-with-a-reason-of-its-own-and-the-check-options-name-the-domains-the-caller-signs-as.md)) | Child k of `dkim2.signatures`, for the DKIM2-Signature field with `i=k`, which §14.2 makes the field with the k-th lowest `i=` |
+| Parameters | `signature`: count, when the outcome isn't `passed`, the child number of the `dkim2.signature` that decided: the lowest `i=` whose result is the combined one ([ADR 0095](../adr/0095-dkim2-signatures-combine-as-sig-all-and-the-lowest-i-with-the-combined-state-gives-the-string.md)) | `number`: number, `i=` as written. When the outcome isn't `passed`: `set`: count, the child number of the `dkim2.sig_set` that the result names, which a FAIL with several groups doesn't have; `draft_text`: data, from the sender, the string of draft-09 §14.6 or §14.5 that [ADR 0090](../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) picks, which a limit doesn't have |
+| Outcomes | `passed`, `fail`, `temperror`, `permerror` | `passed`, `fail`, `temperror`, `permerror` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §13`, `draft-ietf-dkim-dkim2-spec-09 §14.6` | `draft-ietf-dkim-dkim2-spec-09 §14.6` |
+| English | "The DKIM2 signatures: {outcome}.", with " Child {signature} decided." when the step has `signature` | "The DKIM2-Signature field {number}: {outcome}.", with " Child {set} decided." when the step has `set` |
+| Requirement | DK2-010, DK2-013, [ADR 0095](../adr/0095-dkim2-signatures-combine-as-sig-all-and-the-lowest-i-with-the-combined-state-gives-the-string.md) | DK2-009, DK2-010, DK2-013, [ADR 0090](../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) |
+
+Every DKIM2-Signature field gets its `dkim2.signature`, whichever one decides. The signatures combine as `sig-all`: FAIL when one fails, TEMPERROR when every one that doesn't pass is TEMPERROR, and PERMERROR otherwise.
 
 ### `dkim2.sig_set`
 
