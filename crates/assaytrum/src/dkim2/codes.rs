@@ -56,6 +56,8 @@ pub(crate) enum Dkim2Code {
     TakenField,
     /// `dkim2.left_out_line`: one line of the header section that a header hash left out.
     LeftOutLine,
+    /// `dkim2.body_hash`: the body hash of one version.
+    BodyHash,
     /// `dkim2.hash_set`: one hash-set of a Message-Instance.
     HashSet,
     /// `dkim2.hint.quoted_local_part`: two local parts that differ only in quoting.
@@ -86,6 +88,7 @@ impl Code for Dkim2Code {
             Dkim2Code::HeaderHash => "dkim2.header_hash",
             Dkim2Code::TakenField => "dkim2.taken_field",
             Dkim2Code::LeftOutLine => "dkim2.left_out_line",
+            Dkim2Code::BodyHash => "dkim2.body_hash",
             Dkim2Code::HashSet => "dkim2.hash_set",
             Dkim2Code::QuotedLocalPart => "dkim2.hint.quoted_local_part",
             Dkim2Code::NotAField => "dkim2.caution.not_a_field",

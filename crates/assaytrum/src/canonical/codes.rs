@@ -69,15 +69,21 @@ const WSP_TRAILING: u64 = 5;
 /// `body.bare_cr_lf`, child 6 of the body hash step ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
 const BARE_CR_LF: u64 = 6;
 
-/// Records the steps of `facts` under the body hash step at `parent`, at its children 1 to 6.
-pub(crate) fn record_body_facts(recorder: &mut Recorder, parent: &[u64], facts: &BodyFacts) {
+/// Records the steps of `facts` under the body hash step at `parent`, at its children 1 to 6,
+/// each citing `also` after its own sections, as the check of that step adds them.
+pub(crate) fn record_body_facts(
+    recorder: &mut Recorder,
+    (parent, also): (&[u64], &[&'static str]),
+    facts: &BodyFacts,
+) {
     if !recorder.records() {
         return;
     }
     if let Some(cut) = facts.cut {
         let params = [("place", Value::Place(cut))];
         let step = (EventKind::Fact, &BodyCode::Cut);
-        record_child(recorder, (parent, CUT), step, (&params, CUT_CITES));
+        let cited = (&params[..], [CUT_CITES, also]);
+        record_child(recorder, (parent, CUT), step, cited);
     }
     if let Some((start, lines)) = facts.empty_lines {
         let params = [
@@ -85,11 +91,13 @@ pub(crate) fn record_body_facts(recorder: &mut Recorder, parent: &[u64], facts: 
             ("lines", Value::Count(lines)),
         ];
         let step = (EventKind::Fact, &BodyCode::EmptyLines);
-        record_child(recorder, (parent, EMPTY_LINES), step, (&params, END_CITES));
+        let cited = (&params[..], [END_CITES, also]);
+        record_child(recorder, (parent, EMPTY_LINES), step, cited);
     }
     if facts.crlf_added {
         let step = (EventKind::Fact, &BodyCode::CrlfAdded);
-        record_child(recorder, (parent, CRLF_ADDED), step, (&[], END_CITES));
+        let cited = (&[][..], [END_CITES, also]);
+        record_child(recorder, (parent, CRLF_ADDED), step, cited);
     }
     for (child, code, places) in [
         (WSP_RUNS, &BodyCode::WspRuns, &facts.wsp_runs),
@@ -102,7 +110,8 @@ pub(crate) fn record_body_facts(recorder: &mut Recorder, parent: &[u64], facts: 
                 ("cut_short", Value::Boolean(places.cut_short())),
             ];
             let step = (EventKind::Fact, code);
-            record_child(recorder, (parent, child), step, (&params, WSP_CITES));
+            let cited = (&params[..], [WSP_CITES, also]);
+            record_child(recorder, (parent, child), step, cited);
         }
     }
     if facts.bare.count > 0 {
@@ -113,26 +122,28 @@ pub(crate) fn record_body_facts(recorder: &mut Recorder, parent: &[u64], facts: 
             ("cut_short", Value::Boolean(facts.bare.cut_short())),
         ];
         let step = (EventKind::Caution, &BodyCode::BareCrLf);
-        record_child(recorder, (parent, BARE_CR_LF), step, (&params, BARE_CITES));
+        let cited = (&params[..], [BARE_CITES, also]);
+        record_child(recorder, (parent, BARE_CR_LF), step, cited);
     }
 }
 
-/// Records the step `code` of `kind` at child `child` of the body hash step at `parent`. No
-/// body step decides an outcome.
+/// Records the step `code` of `kind` at child `child` of the body hash step at `parent`, with
+/// the cites of `cites` in order. No body step decides an outcome.
 fn record_child(
     recorder: &mut Recorder,
     (parent, child): (&[u64], u64),
     (kind, code): (EventKind, &'static BodyCode),
-    (params, cite): (&[(&'static str, Value)], &'static [&'static str]),
+    (params, cites): (&[(&'static str, Value)], [&[&'static str]; 2]),
 ) {
     let position = [parent, &[child]].concat();
+    let cite = cites.concat();
     recorder.record(&Step {
         position: &position,
         kind,
         code,
         outcome: None,
         params,
-        cite,
+        cite: &cite,
         decided: false,
     });
 }
@@ -178,7 +189,7 @@ mod tests {
         let mut tail = canonicalizer.finish();
         while !tail.drain(&mut output).complete {}
         let mut recorder = Recorder::new(level, None, 1 << 20);
-        record_body_facts(&mut recorder, &[3, 1, 7], tail.facts().unwrap());
+        record_body_facts(&mut recorder, (&[3, 1, 7], &[]), tail.facts().unwrap());
         recorder.finish();
         let mut buffer = vec![0_u8; 1 << 16];
         let read = recorder.read(&mut buffer);

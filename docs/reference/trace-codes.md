@@ -60,6 +60,7 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
   - [`dkim2.hashes` and `dkim2.instance`](#dkim2hashes-and-dkim2instance)
   - [`dkim2.header_hash`](#dkim2header_hash)
   - [`dkim2.taken_field` and `dkim2.left_out_line`](#dkim2taken_field-and-dkim2left_out_line)
+  - [`dkim2.body_hash`](#dkim2body_hash)
   - [`dkim2.hash_set`](#dkim2hash_set)
   - [DKIM2 cautions](#dkim2-cautions)
 - [DMARC](#dmarc)
@@ -678,6 +679,8 @@ flowchart TD
     headerhash --> taken["t: dkim2.taken_field for the t-th field taken"]
     headerhash --> leftout["T + j: dkim2.left_out_line for the j-th line left out"]
     leftout --> notfield["1: dkim2.caution.not_a_field"]
+    instance --> bodyhash["2: dkim2.body_hash"]
+    bodyhash --> bodysteps["1 to 6: the body.* steps, under the highest m="]
     instance --> hashset["2 + s: dkim2.hash_set for the s-th hash-set of h="]
     verify --> from["6: dkim2.from"]
     verify --> result["7: dkim2.result"]
@@ -706,10 +709,12 @@ flowchart TD
 | `dkim2.key` | 1 + j | `dkim2.key_record` for the j-th TXT record, counted in ascending order of the record's octets, so the order of the answer changes no position |
 | `dkim2.hashes` | k | `dkim2.instance` for the Message-Instance field with `m=k`, which §14.2 makes the field with the k-th lowest `m=` |
 | `dkim2.instance` | 1 | `dkim2.header_hash`, the header hash of the instance's version, when the version was built |
+| `dkim2.instance` | 2 | `dkim2.body_hash`, the body hash of the instance's version, when the version was built |
 | `dkim2.instance` | 2 + s | `dkim2.hash_set` for the s-th hash-set of `h=`, in the order of the field, when the instance's version was built |
 | `dkim2.header_hash` | t | `dkim2.taken_field` for the t-th field that the hash took, in the order it took them |
 | `dkim2.header_hash` | T + j | `dkim2.left_out_line` for the j-th line of the header section that the hash left out, counted from the top, where T is the count of fields taken |
 | `dkim2.left_out_line` | 1 | `dkim2.caution.not_a_field`, when the line isn't a header field |
+| `dkim2.body_hash` | 1 to 6 | The steps of [Body](#body), under the instance with the highest `m=` only |
 
 `dkim2.result` holds the state of the message, and the step that decided it carries its own outcome and `draft_text`.
 
@@ -956,6 +961,20 @@ Each `dkim2.header_hash` records its own whole input (HCN-009): the fields it to
 | Requirement | HCN-005, HCN-009 | HCN-005, HCN-006, HCN-009, [ADR 0029](../adr/0029-the-dkim2-header-hash-leaves-out-lines-that-are-not-header-fields.md) |
 
 A field counts as one line, folds included, as the header section splits into lines (HDR-001).
+
+### `dkim2.body_hash`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 2 of `dkim2.instance`, when the instance's version was built |
+| Parameters | `sha256`: hash, the SHA-256 hash of the canonical body of the instance's version; `sha512`: hash, the SHA-512 hash of that body; `octets`: count, the canonical octets hashed |
+| Outcomes | none |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §6.1` |
+| English | "The body hash of this version, over {octets} octets, is {sha256} with sha256 and {sha512} with sha512." |
+| Requirement | DK2-006, TRC-010 |
+
+The instance with the highest `m=` describes the body as received, and only its `dkim2.body_hash` has the steps of [Body](#body) as children. The bodies of lower versions come from body recipes, whose steps explain them. DKIM2 hashes the body like `simple` and has no `l=` (draft-09 §6.1), so only `body.empty_lines`, `body.crlf_added` and `body.bare_cr_lf` occur there.
 
 ### `dkim2.hash_set`
 
@@ -1391,7 +1410,7 @@ The steps of the header section that the checks or the signings of a call read, 
 
 ## Body
 
-The steps that describe a body under a body hash step (TRC-010, [ADR 0041](../adr/0041-the-trace-records-places-in-the-body-and-a-separate-api-streams-the-canonical-body.md)). They hold places, counts and flags, never body content. A place has the members of [The body](trace-format.md#the-body). Lists of places stop at the limit `trace_place_count`, and `cut_short` says when they did (TRC-005).
+The steps that describe a body under a body hash step (TRC-010, [ADR 0041](../adr/0041-the-trace-records-places-in-the-body-and-a-separate-api-streams-the-canonical-body.md)). They hold places, counts and flags, never body content. A place has the members of [The body](trace-format.md#the-body). Lists of places stop at the limit `trace_place_count`, and `cut_short` says when they did (TRC-005). Under `dkim2.body_hash`, each step also cites `draft-ietf-dkim-dkim2-spec-09 §6.1`.
 
 ### `body.cut`
 
@@ -1413,7 +1432,7 @@ The steps that describe a body under a body hash step (TRC-010, [ADR 0041](../ad
 | Position | Child 2 of a body hash step, when the body ends with empty lines |
 | Parameters | `place`: place, where the first empty line at the end starts; `lines`: count, the empty lines |
 | Outcomes | none |
-| Cites | `RFC 6376 §3.4.3`, `RFC 6376 §3.4.4` |
+| Cites | `RFC 6376 §3.4.3`, `RFC 6376 §3.4.4`, and also `draft-ietf-dkim-dkim2-spec-09 §6.1` under `dkim2.body_hash` |
 | English | "{lines} empty lines at the end, from {place}, aren't hashed." |
 | Requirement | TRC-010 |
 
@@ -1425,7 +1444,7 @@ The steps that describe a body under a body hash step (TRC-010, [ADR 0041](../ad
 | Position | Child 3 of a body hash step, when canonicalization added a CRLF at the end |
 | Parameters | none |
 | Outcomes | none |
-| Cites | `RFC 6376 §3.4.3`, `RFC 6376 §3.4.4` |
+| Cites | `RFC 6376 §3.4.3`, `RFC 6376 §3.4.4`, and also `draft-ietf-dkim-dkim2-spec-09 §6.1` under `dkim2.body_hash` |
 | English | "The body doesn't end with CRLF, so canonicalization added one." |
 | Requirement | TRC-010 |
 
@@ -1449,7 +1468,7 @@ The steps that describe a body under a body hash step (TRC-010, [ADR 0041](../ad
 | Position | Child 6 of a body hash step, when the body holds a bare CR or LF |
 | Parameters | `cr`: count; `lf`: count; `places`: list of places, the first ones; `cut_short`: boolean |
 | Outcomes | none |
-| Cites | `RFC 5322 §2.3`, `RFC 5321 §2.3.8` |
+| Cites | `RFC 5322 §2.3`, `RFC 5321 §2.3.8`, and also `draft-ietf-dkim-dkim2-spec-09 §6.1` under `dkim2.body_hash` |
 | English | "The body holds {cr} bare CR and {lf} bare LF octets, which canonicalization keeps as octets." |
 | Requirement | STR-011, [ADR 0037](../adr/0037-the-core-takes-crlf-line-endings-only-and-a-bare-cr-or-lf-in-the-body-is-an-octet.md) |
 
