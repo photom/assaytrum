@@ -32,8 +32,8 @@ pub(crate) struct Computed {
     pub(crate) sha512: Digests,
 }
 
-/// Why the hash-sets of a Message-Instance don't give PASS (draft-09 §14.7, ADR 0088). Each
-/// `algorithm` is the range of a hash-name in the field.
+/// Why a Message-Instance doesn't give PASS in the hash check (draft-09 §14.7, ADR 0088,
+/// ADR 0096). Each `algorithm` is the range of a hash-name in the field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Failed {
     /// FAIL: `h=` has one group, and the first hash-set in it that fails has a header hash that
@@ -47,6 +47,33 @@ pub(crate) enum Failed {
     /// PERMERROR: no group passes or fails, and `algorithm` holds the first hash-name in `h=`
     /// that names no hash of draft-09 §3.1.
     Unknown { algorithm: Range<usize> },
+    /// PERMERROR: the instance's own hashes pass, and `step`, a `c` step of its recipes as
+    /// compact JSON, names a body line or a header field past the end of the version it reads
+    /// (ADR 0096).
+    Recipe { step: String },
+}
+
+/// One Message-Instance with the result of its hash check, for the combination of the
+/// instances.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InstanceCheck {
+    /// `m=`, which runs from 1 to the count of instances once the fields are valid (draft-09
+    /// §14.2).
+    pub(crate) number: usize,
+    /// The place of the field in `Fields::instances`.
+    pub(crate) at: usize,
+    /// PASS, or why not, as [`holder`] gives it, or `None` when a recipe of a higher instance
+    /// went past the end, so the version of this one isn't built (ADR 0096).
+    pub(crate) result: Option<Result<(), Failed>>,
+}
+
+/// The Message-Instance whose failure decides the hash check (ADR 0096).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InstanceFailed {
+    /// The place of the field in `Fields::instances`.
+    pub(crate) at: usize,
+    /// Why it doesn't give PASS.
+    pub(crate) failed: Failed,
 }
 
 /// The intermediate result of a hash-set, or of a group of them (draft-09 §14.7).
@@ -93,6 +120,43 @@ pub(crate) fn compare(
     }
 }
 
+/// The result of a Message-Instance whose own hashes give `hashes`, and one of whose recipes holds
+/// `broken`, a `c` step as compact JSON that went past the end, if any (ADR 0096). Its own FAIL
+/// or PERMERROR stands, as §14.7 ranks FAIL above PERMERROR within one instance, and the
+/// recipe's PERMERROR stands only when its own hashes pass.
+pub(crate) fn holder(hashes: Result<(), Failed>, broken: Option<String>) -> Result<(), Failed> {
+    match (hashes, broken) {
+        (Ok(()), Some(step)) => Err(Failed::Recipe { step }),
+        (own, _) => own,
+    }
+}
+
+/// Combines `checks`, the Message-Instances, as `hash-all` in draft-09 §14.7 step 4 (ADR 0096):
+/// FAIL when an instance fails, and PERMERROR otherwise. An instance whose version isn't built
+/// takes no part. The highest `m=` whose state is the combined one decides, in whatever order
+/// `checks` holds them.
+pub(crate) fn combine_instances(checks: &[InstanceCheck]) -> Result<(), InstanceFailed> {
+    let (mut fail, mut permanent) = (None, None);
+    for check in checks {
+        let Some(Err(why)) = &check.result else {
+            continue;
+        };
+        let highest = match why.fails() {
+            true => &mut fail,
+            false => &mut permanent,
+        };
+        let number = check.number;
+        if !matches!(highest, Some((kept, _, _)) if *kept >= number) {
+            *highest = Some((number, check.at, why));
+        }
+    }
+    let Some((_, at, why)) = fail.or(permanent) else {
+        return Ok(());
+    };
+    let failed = why.clone();
+    Err(InstanceFailed { at, failed })
+}
+
 /// The intermediate result of `sets`, a group read from `field`: PASS when every set passes,
 /// FAIL when any set fails, otherwise PERMERROR (draft-09 §14.7).
 fn group(field: &[u8], sets: &OneOrMore<HashValues>, computed: &Computed) -> Verdict {
@@ -125,8 +189,19 @@ fn set_verdict(field: &[u8], set: &HashValues, computed: &Computed) -> Verdict {
 }
 
 impl Failed {
-    /// The string of draft-09 §14.7, with the `m=` digits and the hash-name as `field` writes
-    /// them (ADR 0080), or `None` when `field` isn't the field that `instance` was read from.
+    /// Whether the result is FAIL, and not PERMERROR (draft-09 §14.7). Hashes give no TEMPERROR.
+    fn fails(&self) -> bool {
+        match self {
+            Failed::HeaderMismatch { .. } | Failed::BodyMismatch { .. } | Failed::NoGroupPassed => {
+                true
+            }
+            Failed::Unknown { .. } | Failed::Recipe { .. } => false,
+        }
+    }
+
+    /// The string of draft-09 §14.7, or of §14.2 for a recipe step, with the `m=` digits and the
+    /// hash-name as `field` writes them (ADR 0080), or `None` when `field` isn't the field that
+    /// `instance` was read from.
     pub(crate) fn draft_text(&self, field: &[u8], instance: &MessageInstance) -> Option<String> {
         let digits = written(field, &instance.number.written)?;
         let text = match self {
@@ -145,6 +220,10 @@ impl Failed {
                 let name = written(field, algorithm)?;
                 format!("PERMERROR: Message-Instance m={digits} algorithm {name} unknown")
             }
+            // draft-09 §14.2 gives the string of an invalid recipe step (ADR 0096).
+            Failed::Recipe { step } => {
+                format!("PERMERROR: Message-Instance m={digits} recipe {step} is invalid")
+            }
         };
         Some(text)
     }
@@ -157,11 +236,11 @@ fn written<'a>(field: &'a [u8], range: &Range<usize>) -> Option<&'a str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Computed, Digests, compare};
+    use super::{Computed, Digests, Failed, InstanceCheck, combine_instances, compare, holder};
     use crate::Limits;
     use crate::base64;
     use crate::crypto::{Digest, HashAlgorithm, HashState};
-    use crate::dkim2::fields::instance::read;
+    use crate::dkim2::fields::instance::{MessageInstance, read};
 
     /// The digest of `input`.
     fn hash(algorithm: HashAlgorithm, input: &[u8]) -> Digest {
@@ -319,5 +398,134 @@ mod tests {
         assert_eq!(check("1", &hashes, &computed), none);
         let hashes = format!("{}|{}", good("sha1", sha256), good("sha3", sha256));
         assert_eq!(check("1", &hashes, &computed), unknown("1", "sha1"));
+    }
+
+    /// The `c` step of DV2-047, past the end of the version it reads.
+    const PAST_END: &str = r#"{"c":[3,9]}"#;
+
+    /// One Message-Instance of the tests: `m=`, the field and what it reads to, and its result.
+    #[derive(Clone)]
+    struct Compared {
+        number: usize,
+        field: String,
+        instance: MessageInstance,
+        result: Result<(), Failed>,
+    }
+
+    /// The Message-Instance `m=<number>; h=<hashes>` compared with [`both`], one of whose recipes
+    /// holds `broken`, a step past the end, if any.
+    fn compared(number: usize, hashes: &str, broken: Option<&str>) -> Compared {
+        let field = format!("m={number}; h={hashes}");
+        let instance = read(field.as_bytes(), &Limits::default()).unwrap();
+        let own = compare(field.as_bytes(), &instance, &both());
+        let broken = match broken {
+            Some(step) => Some(step.to_owned()),
+            None => None,
+        };
+        let result = holder(own, broken);
+        Compared {
+            number,
+            field,
+            instance,
+            result,
+        }
+    }
+
+    /// The string of `failed`, the result of `compared`.
+    fn string(compared: &Compared, failed: &Failed) -> String {
+        let field = compared.field.as_bytes();
+        failed.draft_text(field, &compared.instance).unwrap()
+    }
+
+    /// The result of `compared`, with its string.
+    fn text(compared: &Compared) -> Result<(), String> {
+        match &compared.result {
+            Ok(()) => Ok(()),
+            Err(failed) => Err(string(compared, failed)),
+        }
+    }
+
+    /// The combined result of `instances`, handed over in that order, and of `unbuilt`, the
+    /// `m=` of an instance whose version isn't built, with the string of the one that decides.
+    fn combined(instances: &[Compared], unbuilt: Option<usize>) -> Result<(), String> {
+        let mut checks = Vec::new();
+        for (at, compared) in instances.iter().enumerate() {
+            let (number, result) = (compared.number, Some(compared.result.clone()));
+            checks.push(InstanceCheck { number, at, result });
+        }
+        if let Some(number) = unbuilt {
+            let (at, result) = (instances.len(), None);
+            checks.push(InstanceCheck { number, at, result });
+        }
+        match combine_instances(&checks) {
+            Ok(()) => Ok(()),
+            Err(decided) => Err(string(&instances[decided.at], &decided.failed)),
+        }
+    }
+
+    /// `FAIL: Message-Instance m=<number> <problem>`.
+    fn failed(number: usize, problem: &str) -> Result<(), String> {
+        Err(format!("FAIL: Message-Instance m={number} {problem}"))
+    }
+
+    /// `PERMERROR: Message-Instance m=<number> recipe <PAST_END> is invalid`.
+    fn invalid(number: usize) -> Result<(), String> {
+        Err(format!(
+            "PERMERROR: Message-Instance m={number} recipe {PAST_END} is invalid"
+        ))
+    }
+
+    /// DK2-010, draft-09 §13, §14.7, ADR 0096: the instances combine as hash-all, and the
+    /// highest `m=` with the combined state decides (DV2-046).
+    #[test]
+    fn dv2_046_the_highest_instance_decides() {
+        let sha256 = HashAlgorithm::Sha256;
+        let (good, sha1) = (good("sha256", sha256), good("sha1", sha256));
+        let all = [
+            compared(3, &good, None),
+            compared(2, &good, None),
+            compared(1, &good, None),
+        ];
+        assert_eq!(combined(&all, None), Ok(()));
+        let failing = [
+            compared(3, &sha1, None),
+            compared(2, &bad_body("sha256", sha256), None),
+            compared(1, &bad_header("sha256", sha256), None),
+        ];
+        let body = failed(2, "body hash sha256 mismatch");
+        assert_eq!(combined(&failing, None), body);
+        let unknown_twice = [
+            compared(3, &good, None),
+            compared(2, &sha1, None),
+            compared(1, &sha1, None),
+        ];
+        assert_eq!(combined(&unknown_twice, None), unknown("2", "sha1"));
+    }
+
+    /// DK2-007, draft-09 §14.2, §14.7, ADR 0096: a recipe past the end gives the instance that
+    /// holds it PERMERROR only when its own hashes pass (DV2-047).
+    #[test]
+    fn dv2_047_a_recipe_past_the_end() {
+        let sha256 = HashAlgorithm::Sha256;
+        let good = compared(2, &good("sha256", sha256), Some(PAST_END));
+        assert_eq!(text(&good), invalid(2));
+        let header = compared(2, &bad_header("sha256", sha256), Some(PAST_END));
+        assert_eq!(text(&header), failed(2, "header hash sha256 mismatch"));
+        let sha1 = compared(2, &self::good("sha1", sha256), Some(PAST_END));
+        assert_eq!(text(&sha1), unknown("2", "sha1"));
+    }
+
+    /// draft-09 §13, §14.7, ADR 0096: an instance whose version isn't built takes no part
+    /// (DV2-048).
+    #[test]
+    fn dv2_048_versions_that_are_not_built() {
+        let sha256 = HashAlgorithm::Sha256;
+        let good = good("sha256", sha256);
+        let holder = compared(2, &good, Some(PAST_END));
+        let passing = [compared(3, &good, None), holder.clone()];
+        assert_eq!(combined(&passing, Some(1)), invalid(2));
+        let failing = [compared(3, &bad_body("sha256", sha256), None), holder];
+        let body = failed(3, "body hash sha256 mismatch");
+        assert_eq!(combined(&failing, Some(1)), body);
     }
 }
