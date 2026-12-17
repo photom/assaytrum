@@ -14,6 +14,7 @@ pub(crate) mod hash_steps;
 pub(crate) mod hashes;
 pub(crate) mod header_hash;
 pub(crate) mod header_sets;
+pub(crate) mod header_steps;
 pub(crate) mod key;
 pub(crate) mod key_steps;
 pub(crate) mod keys;
