@@ -41,6 +41,7 @@ flowchart TD
     sigs -->|"no"| fail3["FAIL or PERMERROR"]
     sigs -->|"yes"| hashes{"The body and header hashes of each Message-Instance match, with the earlier versions rebuilt"}
     hashes -->|"no"| fail4["FAIL"]
+    hashes -->|"no hash fails, and an algorithm is unknown or a recipe goes past the end"| perm3["PERMERROR"]
     hashes -->|"yes"| from{"Each From field since the first signature is Authentic"}
     from -->|"no"| fail5["FAIL"]
     from -->|"a policy question failed"| temp2["TEMPERROR"]
@@ -59,7 +60,7 @@ The key questions go out when the header section ends, and the body hashes and r
 | Chain of custody | The decoded `mf=` and `rt=` of the highest signature match MAIL FROM and RCPT TO. Domains compare in lookup form without regard to case, and local parts as written. A highest signature whose `nd=` names a domain the verifying caller signs as leaves the message awaiting the caller's signature | FAIL, or FAIL with the reason `AwaitingSignature` when that awaiting is all that keeps the message from PASS | ADS-024, draft-09 §14.4, ADR 0086 |
 | Keys | Each selector's key record follows dns-03 §4 | The text of REC-053: TEMPERROR or PERMERROR | DK2-011, REC-053 |
 | Signatures | Each signature verifies over the signing input. Groups combine by `sig-all` and `sig-any`, and the signatures combine as `sig-all`. An algorithm assaytrum doesn't implement, or a key it treats as too short, gives a PERMERROR intermediate result | FAIL, TEMPERROR or PERMERROR | DK2-009, DK2-010, HCN-007, draft-09 §14.6, [ADR 0095](../../adr/0095-dkim2-signatures-combine-as-sig-all-and-the-lowest-i-with-the-combined-state-gives-the-string.md) |
-| Hashes | The body and header hashes of each Message-Instance match the message, or the earlier version its recipes rebuild. Hash sets combine by `hash-all` and `hash-any` | FAIL, or PERMERROR for a hash algorithm that assaytrum doesn't implement | DK2-006, DK2-010, HCN-005, draft-09 §14.7 |
+| Hashes | The body and header hashes of each Message-Instance match the message, or the earlier version its recipes rebuild. Hash sets combine by `hash-all` and `hash-any`, and the Message-Instances combine as `hash-all` | FAIL, or PERMERROR for a hash algorithm that assaytrum doesn't implement or a recipe that goes past the end | DK2-006, DK2-010, HCN-005, draft-09 §14.7, [ADR 0096](../../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
 | Authentic From | Each From field present since the first signature, as [The From check](#the-from-check) picks them, matches a signing domain by the relaxed domain match, in both directions, with domains in lookup form. A version with no From field or more than one, a From field that doesn't parse, holds only empty groups or more than one address, a domain literal and a domain with no lookup form never match, as the table in [The From check](#the-from-check) orders them. A subdomain match fetches the Domain Policy Record, and its `strict` flag cancels the match | FAIL, TEMPERROR for a policy question that failed or whose answer went over `answer_size`, or PERMERROR for more than one policy record, a malformed one, or a policy question refused past `dns_question_count` | DK2-012, REC-054, ADS-003, draft-09 §14.8, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
 
 ## Message-Instance fields
@@ -290,7 +291,7 @@ A recipe stage rebuilds one earlier body from the body it reads in chunks, as on
 | A line that the running `c` step names | The line and its CRLF, or a CRLF that the stage adds when the line ends the body without one | ADR 0087, draft-09 §5.2 |
 | A line that comes before the running `c` step, or after the last step | Nothing | draft-09 §5.2 |
 | A `d` or `u` step, once the steps before it are done | Each of its lines, then CRLF | draft-09 §5.2 |
-| The end of the body, with a `c` step that names a line past it | PERMERROR, with the string `recipe <value> is invalid` that names the step | DK2-007, draft-09 §14.2 |
+| The end of the body, with a `c` step that names a line past it | PERMERROR, with the string `recipe <value> is invalid` that names the step | DK2-007, draft-09 §14.2, [ADR 0096](../../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
 
 The stage holds the running step, the number of the line it reads, its place in the lines of a `d` or `u` step, and a CR that a chunk ends with. It holds no line of the body (DK2-006). When the body ends, it gives the notes of the trace: each `c` step that copied an empty line at the end of the raw body, with the first such line (ADR 0008), and the `c` step that copied a last line with no CRLF, with that line (ADR 0087).
 
@@ -314,7 +315,7 @@ flowchart LR
 | Message-Instance `m=1` | No level: no version comes before the first instance, and its null body recipe stops no check | ADR 0082 |
 | A level's octets | Go to the level below and to the level's own `simple` canonicalizer, whose octets the hashes of draft-09 §6.1 take | DK2-006, draft-09 §6.1 |
 | The end of the body | Each level ends in turn from the top, once the level above has handed out all of its octets | DK2-006 |
-| A `c` step past the end of its version | PERMERROR for that Message-Instance, with the step | DK2-007, draft-09 §14.2 |
+| A `c` step past the end of its version | PERMERROR for the Message-Instance that holds the recipe, with the step, as [The hash comparison](#the-hash-comparison) gives. The versions below aren't built | DK2-007, draft-09 §14.2, [ADR 0096](../../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
 
 Each level holds one buffer of rebuilt octets, which the level below and the canonicalizer both read before the level writes more, so the chain holds one buffer and one stage for each level, never a whole version. The caller takes canonical octets of each version as the body pipeline hands out its forms.
 
@@ -328,7 +329,7 @@ The header recipes of Message-Instance `m=k` rebuild the header fields of versio
 | A field name with a recipe | The recipe's output replaces all of its fields. An empty recipe removes them | draft-09 §5.1 |
 | A `c` step | Copies the fields of that name numbered from start to end, which count from 1 at the bottom of the header section | draft-09 §5.1 |
 | A `d` or `u` step | Gives a field of that name for each value, which the hash takes in the `relaxed` form | draft-09 §5.1, §6.2, HCN-005 |
-| A `c` step that names a field past the count of that name | PERMERROR for that Message-Instance, with the string `recipe <value> is invalid` that names the step | DK2-007, draft-09 §14.2 |
+| A `c` step that names a field past the count of that name | PERMERROR for the Message-Instance that holds the recipe, with the string `recipe <value> is invalid` that names the step, as [The hash comparison](#the-hash-comparison) gives. The versions below aren't built | DK2-007, draft-09 §14.2, [ADR 0096](../../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
 
 A field that a recipe emits later stands above one it emits earlier (§5.1), so each name's fields of a rebuilt version are in the order of the recipe from the bottom up, the order in which the hash takes fields of one name (§6.2). The fields that the hash leaves out of the current version (HCN-009) take no part in any version.
 
@@ -343,6 +344,9 @@ Each Message-Instance's `h=` is compared with the header and body hashes of the 
 | A hash-set with another hash-name, such as `sha1` or `SHA256` | PERMERROR | DK2-010, draft-09 §2.14, §14.7 |
 | A group of hash-sets joined by `,` | PASS when every set passes, FAIL when any set fails, otherwise PERMERROR | DK2-010, draft-09 §14.7 |
 | The groups joined by `\|` | PASS when any group passes, FAIL when any group fails, otherwise PERMERROR | DK2-010, draft-09 §14.7 |
+| A Message-Instance that holds a recipe with a `c` step past the end of the version it reads | FAIL when its own hashes fail, otherwise PERMERROR | DK2-007, draft-09 §14.2, [ADR 0096](../../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
+| A Message-Instance below such a recipe | No result: its version isn't built, its hashes aren't compared, and it takes no part in the combination | [ADR 0096](../../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
+| The Message-Instance fields together | PASS when every instance compared passes, FAIL when any fails, otherwise PERMERROR | draft-09 §13, [ADR 0096](../../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
 
 A result other than PASS carries one of these strings, each after `Message-Instance m=<x>`, where `<x>` is the `m=` digits as written ([ADR 0080](../../adr/0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md)). `<value>` is a hash-name as written, which draft-09 §14.7 asks the string to name ([ADR 0088](../../adr/0088-a-dkim2-hash-string-names-the-hash-name-and-only-a-single-group-names-its-first-failing-hash-set.md)).
 
@@ -352,6 +356,9 @@ A result other than PASS carries one of these strings, each after `Message-Insta
 | FAIL | `h=` has one group, and the first hash-set in it that fails has a header hash that matches and a body hash that differs | `FAIL: Message-Instance m=<x> body hash <value> mismatch` | draft-09 §14.7 |
 | FAIL | `h=` has more than one group, none passes, and a group fails | `FAIL: Message-Instance m=<x> no group of hashes passed` | draft-09 §14.7 |
 | PERMERROR | No group passes or fails, and `<value>` is the first hash-name in `h=` that isn't `sha256` or `sha512` | `PERMERROR: Message-Instance m=<x> algorithm <value> unknown` | DK2-010, draft-09 §14.7 |
+| PERMERROR | The instance's own hashes pass, and a `c` step of its recipes goes past the end of the version it reads, where `<value>` is the step as compact JSON | `PERMERROR: Message-Instance m=<x> recipe <value> is invalid` | DK2-007, draft-09 §14.2, [ADR 0096](../../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
+
+The Message-Instances together carry the string of the instance with the highest `m=` whose result is the combined one ([ADR 0096](../../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md)). Each version is rebuilt from the one above it, so the highest instance that fails lies just below the latest change that no recipe undoes.
 
 assaytrum implements both hashes of draft-09 §3.1 and regards neither as insecure, so the string `algorithm <value> insecure` doesn't arise.
 

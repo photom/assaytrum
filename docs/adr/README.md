@@ -98,6 +98,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0092](0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) | DKIM2 From fields change when their hash form changes, need exactly one address with a domain, and combine their checks as sig-all | Accepted |
 | [0094](0094-a-dkim2-policy-name-with-no-lookup-form-asks-no-question-and-its-domain-has-no-domain-policy-record.md) | A DKIM2 policy name with no lookup form asks no question, and its domain has no Domain Policy Record | Accepted |
 | [0095](0095-dkim2-signatures-combine-as-sig-all-and-the-lowest-i-with-the-combined-state-gives-the-string.md) | DKIM2 signatures combine as sig-all, and the lowest i= with the combined state gives the string | Accepted |
+| [0096](0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) | DKIM2 Message-Instances combine as hash-all, the highest m= gives the string, and a recipe past the end is its holder's PERMERROR | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.
