@@ -76,6 +76,15 @@ pub(crate) struct InstanceFailed {
     pub(crate) failed: Failed,
 }
 
+/// What a hash-set compares with the digests of its version (draft-09 §14.7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SetHashes {
+    /// `sha256` or `sha512`: whether its header hash and its body hash match the computed ones.
+    Compared { header: bool, body: bool },
+    /// Another hash-name, which names no hash of draft-09 §3.1.
+    Unknown,
+}
+
 /// The intermediate result of a hash-set, or of a group of them (draft-09 §14.7).
 enum Verdict {
     /// PASS.
@@ -170,32 +179,77 @@ fn group(field: &[u8], sets: &OneOrMore<HashValues>, computed: &Computed) -> Ver
     verdict
 }
 
-/// The intermediate result of `set`, read from `field`. The header hash is compared first
-/// (draft-09 §14.7, ADR 0088).
+/// The intermediate result of `set`, read from `field`.
 fn set_verdict(field: &[u8], set: &HashValues, computed: &Computed) -> Verdict {
+    match set_hashes(field, set, computed).result(&set.algorithm) {
+        Ok(()) => Verdict::Pass,
+        Err(Failed::Unknown { algorithm }) => Verdict::Unknown(algorithm),
+        Err(failed) => Verdict::Fail(failed),
+    }
+}
+
+/// What `set`, read from `field`, compares with `computed`.
+pub(crate) fn set_hashes(field: &[u8], set: &HashValues, computed: &Computed) -> SetHashes {
     let digests = match algorithm(field, set) {
         Some(HashAlgorithm::Sha256) => &computed.sha256,
         Some(HashAlgorithm::Sha512) => &computed.sha512,
-        None => return Verdict::Unknown(set.algorithm.clone()),
+        None => return SetHashes::Unknown,
     };
-    let algorithm = set.algorithm.clone();
-    if set.header.as_slice() != digests.header.as_bytes() {
-        Verdict::Fail(Failed::HeaderMismatch { algorithm })
-    } else if set.body.as_slice() != digests.body.as_bytes() {
-        Verdict::Fail(Failed::BodyMismatch { algorithm })
-    } else {
-        Verdict::Pass
+    SetHashes::Compared {
+        header: set.header.as_slice() == digests.header.as_bytes(),
+        body: set.body.as_slice() == digests.body.as_bytes(),
+    }
+}
+
+/// The hash-name of the set that names the result of `sets`, a group joined by `,` read from
+/// `field`, as that result alone would name it (ADR 0088), or `None` when every set passes.
+pub(crate) fn named(
+    field: &[u8],
+    sets: &OneOrMore<HashValues>,
+    computed: &Computed,
+) -> Option<Range<usize>> {
+    match group(field, sets, computed) {
+        Verdict::Pass => None,
+        Verdict::Fail(failed) => failed.hash_name().cloned(),
+        Verdict::Unknown(algorithm) => Some(algorithm),
+    }
+}
+
+impl SetHashes {
+    /// The intermediate result of the hash-set whose hash-name is `algorithm`. The header hash
+    /// is compared first (draft-09 §14.7, ADR 0088).
+    pub(crate) fn result(self, algorithm: &Range<usize>) -> Result<(), Failed> {
+        let algorithm = algorithm.clone();
+        match self {
+            SetHashes::Compared {
+                header: true,
+                body: true,
+            } => Ok(()),
+            SetHashes::Compared { header: false, .. } => Err(Failed::HeaderMismatch { algorithm }),
+            SetHashes::Compared { body: false, .. } => Err(Failed::BodyMismatch { algorithm }),
+            SetHashes::Unknown => Err(Failed::Unknown { algorithm }),
+        }
     }
 }
 
 impl Failed {
     /// Whether the result is FAIL, and not PERMERROR (draft-09 §14.7). Hashes give no TEMPERROR.
-    fn fails(&self) -> bool {
+    pub(crate) fn fails(&self) -> bool {
         match self {
             Failed::HeaderMismatch { .. } | Failed::BodyMismatch { .. } | Failed::NoGroupPassed => {
                 true
             }
             Failed::Unknown { .. } | Failed::Recipe { .. } => false,
+        }
+    }
+
+    /// The hash-name of the set that the result names, or `None` for a result that names no set.
+    pub(crate) fn hash_name(&self) -> Option<&Range<usize>> {
+        match self {
+            Failed::HeaderMismatch { algorithm }
+            | Failed::BodyMismatch { algorithm }
+            | Failed::Unknown { algorithm } => Some(algorithm),
+            Failed::NoGroupPassed | Failed::Recipe { .. } => None,
         }
     }
 
@@ -235,7 +289,7 @@ fn written<'a>(field: &'a [u8], range: &Range<usize>) -> Option<&'a str> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{Computed, Digests, Failed, InstanceCheck, combine_instances, compare, holder};
     use crate::Limits;
     use crate::base64;
@@ -258,7 +312,7 @@ mod tests {
     }
 
     /// The digests of both algorithms.
-    fn both() -> Computed {
+    pub(crate) fn both() -> Computed {
         Computed {
             sha256: digests(HashAlgorithm::Sha256),
             sha512: digests(HashAlgorithm::Sha512),
@@ -280,19 +334,19 @@ mod tests {
     }
 
     /// The hash-set `name` with the digests that the verifier computed for `algorithm`.
-    fn good(name: &str, algorithm: HashAlgorithm) -> String {
+    pub(crate) fn good(name: &str, algorithm: HashAlgorithm) -> String {
         let computed = digests(algorithm);
         set(name, computed.header.as_bytes(), computed.body.as_bytes())
     }
 
     /// The hash-set of `algorithm` with another header hash.
-    fn bad_header(name: &str, algorithm: HashAlgorithm) -> String {
+    pub(crate) fn bad_header(name: &str, algorithm: HashAlgorithm) -> String {
         let computed = digests(algorithm);
         set(name, &other(algorithm), computed.body.as_bytes())
     }
 
     /// The hash-set of `algorithm` with another body hash.
-    fn bad_body(name: &str, algorithm: HashAlgorithm) -> String {
+    pub(crate) fn bad_body(name: &str, algorithm: HashAlgorithm) -> String {
         let computed = digests(algorithm);
         set(name, computed.header.as_bytes(), &other(algorithm))
     }

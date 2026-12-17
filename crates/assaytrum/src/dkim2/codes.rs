@@ -46,6 +46,8 @@ pub(crate) enum Dkim2Code {
     Key,
     /// `dkim2.key_record`: one TXT record at a selector.
     KeyRecord,
+    /// `dkim2.hash_set`: one hash-set of a Message-Instance.
+    HashSet,
     /// `dkim2.hint.quoted_local_part`: two local parts that differ only in quoting.
     QuotedLocalPart,
 }
@@ -67,6 +69,7 @@ impl Code for Dkim2Code {
             Dkim2Code::SigSet => "dkim2.sig_set",
             Dkim2Code::Key => "dkim2.key",
             Dkim2Code::KeyRecord => "dkim2.key_record",
+            Dkim2Code::HashSet => "dkim2.hash_set",
             Dkim2Code::QuotedLocalPart => "dkim2.hint.quoted_local_part",
         }
     }

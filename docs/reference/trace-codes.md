@@ -57,6 +57,7 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
   - [`dkim2.key`](#dkim2key)
     - [DKIM2 key problems](#dkim2-key-problems)
   - [`dkim2.key_record`](#dkim2key_record)
+  - [`dkim2.hash_set`](#dkim2hash_set)
 - [DMARC](#dmarc)
   - [The DMARC tree](#the-dmarc-tree)
   - [`dmarc`](#dmarc-1)
@@ -668,6 +669,8 @@ flowchart TD
     key --> txt["1: dns.txt"]
     key --> keyrec["1 + j: dkim2.key_record for the j-th record"]
     verify --> hashes["5: dkim2.hashes"]
+    hashes --> instance["k: dkim2.instance for m=k"]
+    instance --> hashset["2 + s: dkim2.hash_set for the s-th hash-set of h="]
     verify --> from["6: dkim2.from"]
     verify --> result["7: dkim2.result"]
 ```
@@ -693,6 +696,8 @@ flowchart TD
 | `dkim2.sig_set` | 1 | `dkim2.key`, the key of the set's selector, when its sig-name names an algorithm |
 | `dkim2.key` | 1 | `dns.txt`, the key question |
 | `dkim2.key` | 1 + j | `dkim2.key_record` for the j-th TXT record, counted in ascending order of the record's octets, so the order of the answer changes no position |
+| `dkim2.hashes` | k | `dkim2.instance` for the Message-Instance field with `m=k`, which §14.2 makes the field with the k-th lowest `m=` |
+| `dkim2.instance` | 2 + s | `dkim2.hash_set` for the s-th hash-set of `h=`, in the order of the field, when the instance's version was built |
 
 `dkim2.result` holds the state of the message, and the step that decided it carries its own outcome and `draft_text`.
 
@@ -897,6 +902,20 @@ Each keyword names the row of [DKIM2 key records](design/dkim2.md#dkim2-key-reco
 | Requirement | REC-053, DNS-006, [ADR 0043](../adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md) |
 
 When no key comes out, the steps that explain why decide: the `dkim2.key_record` that was left with a problem, each one when more than one was left, and each drop when every record was dropped.
+
+### `dkim2.hash_set`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 2 + s of `dkim2.instance`, for the s-th hash-set of `h=`, in the order of the field, when the instance's version was built |
+| Parameters | `group`: count, the `hash-any` group that holds the set, counted from 1 in the order of `h=`; `algorithm`: data, from the sender, the hash-name as written. When the hash-name is `sha256` or `sha512`: `header` and `body`: keywords, `match` or `mismatch`, the set's header hash and body hash against the ones the check computed for the instance's version. Then `draft_text`: data, from the sender, the string of draft-09 §14.7 for the set's own result, when the outcome isn't `passed` |
+| Outcomes | `passed`, `fail`, `permerror`: the intermediate result of draft-09 §14.7, which is PERMERROR for a hash-name other than `sha256` and `sha512` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §14.7` |
+| English | "The hash-set {algorithm}, in group {group}: {outcome}." |
+| Requirement | DK2-010, [ADR 0088](../adr/0088-a-dkim2-hash-string-names-the-hash-name-and-only-a-single-group-names-its-first-failing-hash-set.md) |
+
+The set that the instance's result names decides, as [ADR 0088](../adr/0088-a-dkim2-hash-string-names-the-hash-name-and-only-a-single-group-names-its-first-failing-hash-set.md) picks it. When every group fails, the set that names each group's own result decides: the first set that fails in a group that fails, and the first set with an unknown hash-name in a group whose result is PERMERROR. When the instance's own hashes pass and a recipe step past the end gives its PERMERROR, no set decides ([ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md)).
 
 ## DMARC
 
