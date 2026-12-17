@@ -57,6 +57,7 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
   - [`dkim2.key`](#dkim2key)
     - [DKIM2 key problems](#dkim2-key-problems)
   - [`dkim2.key_record`](#dkim2key_record)
+  - [`dkim2.hashes` and `dkim2.instance`](#dkim2hashes-and-dkim2instance)
   - [`dkim2.hash_set`](#dkim2hash_set)
 - [DMARC](#dmarc)
   - [The DMARC tree](#the-dmarc-tree)
@@ -902,6 +903,20 @@ Each keyword names the row of [DKIM2 key records](design/dkim2.md#dkim2-key-reco
 | Requirement | REC-053, DNS-006, [ADR 0043](../adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md) |
 
 When no key comes out, the steps that explain why decide: the `dkim2.key_record` that was left with a problem, each one when more than one was left, and each drop when every record was dropped.
+
+### `dkim2.hashes` and `dkim2.instance`
+
+| Field | `dkim2.hashes` | `dkim2.instance` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | Child 5 of `dkim2.verify`, when the check compared the hashes, which run while the body arrives | Child k of `dkim2.hashes`, for the Message-Instance field with `m=k`, which §14.2 makes the field with the k-th lowest `m=` |
+| Parameters | `instance`: count, when the outcome isn't `passed`, the child number of the `dkim2.instance` that decided: the highest `m=` whose result is the combined one ([ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md)) | `number`: number, `m=` as written. When the outcome is `fail` or `permerror`: `set`: count, the child number of the `dkim2.hash_set` that the result names, which a FAIL with several groups and a recipe's PERMERROR don't have; `draft_text`: data, from the sender, the string of draft-09 §14.7, or of §14.2 for a recipe step past the end |
+| Outcomes | `passed`, `fail`, `permerror` | `passed`, `fail`, `permerror`; `skipped`, when a recipe of a higher instance went past the end, so the version that this one describes wasn't built |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §13`, `draft-ietf-dkim-dkim2-spec-09 §14.7` | `draft-ietf-dkim-dkim2-spec-09 §14.7`, and `draft-ietf-dkim-dkim2-spec-09 §14.2` for a recipe step past the end |
+| English | "The DKIM2 hashes: {outcome}.", with " Child {instance} decided." when the step has `instance` | "The Message-Instance field {number}: {outcome}.", with " Child {set} decided." when the step has `set`. When skipped: "A recipe of a higher Message-Instance went past the end, so this version wasn't built." |
+| Requirement | DK2-006, DK2-010, [ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) | DK2-007, DK2-010, [ADR 0088](../adr/0088-a-dkim2-hash-string-names-the-hash-name-and-only-a-single-group-names-its-first-failing-hash-set.md), [ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
+
+Every Message-Instance field gets its `dkim2.instance`, whichever one decides. The instances combine as `hash-all`: FAIL when one fails, and PERMERROR otherwise. An instance with the outcome `skipped` has no child and takes no part. A result of the hashes that isn't PASS is on the decided path once every check before the hashes passed, even when the hashes finished before the signatures (draft-09 §14.1). Below it, the instance that decided is on the path, with the sets that its result names.
 
 ### `dkim2.hash_set`
 
