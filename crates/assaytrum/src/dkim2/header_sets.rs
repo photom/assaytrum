@@ -188,7 +188,12 @@ fn value<'v>(field: &Field<'v>, input: &'v [u8], lines: &[HeaderLine]) -> Option
 
 /// Appends `field` in the `relaxed` form to `output`, and gives `false` when it lies outside
 /// `input`, the current header section split into `lines`.
-fn write(field: &Field<'_>, input: &[u8], lines: &[HeaderLine], output: &mut Vec<u8>) -> bool {
+pub(crate) fn write(
+    field: &Field<'_>,
+    input: &[u8],
+    lines: &[HeaderLine],
+    output: &mut Vec<u8>,
+) -> bool {
     match field {
         Field::Line(index) => match lines.get(*index) {
             Some(line) => write_field(input, line, HeaderMode::Relaxed, output),

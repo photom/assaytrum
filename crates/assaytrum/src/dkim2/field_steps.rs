@@ -568,6 +568,18 @@ pub(crate) mod tests {
     /// parameters `params`, a JSON object whose members come in the order the code's entry
     /// lists them, or `{}` for none. Parsed JSON keeps the order of an object's members.
     pub(crate) fn has(events: &Events, position: &[u64], step: (&str, &str), params: &str) {
+        let (code, outcome) = step;
+        has_step(events, position, (code, Some(outcome)), params);
+    }
+
+    /// The event at `position`, which must have the code of `step`, its outcome or none, and the
+    /// parameters `params`, as [`has`] reads them.
+    pub(crate) fn has_step(
+        events: &Events,
+        position: &[u64],
+        step: (&str, Option<&str>),
+        params: &str,
+    ) {
         let Some(event) = at(events, position) else {
             panic!("no event at {position:?}: {events:?}");
         };
@@ -586,7 +598,7 @@ pub(crate) mod tests {
             }
         }
         let (code, outcome) = (code.as_deref(), outcome.as_deref());
-        assert_eq!((code, outcome), (Some(step.0), Some(step.1)), "{event}");
+        assert_eq!((code, outcome), (Some(step.0), step.1), "{event}");
         assert_eq!(found, json::read(params.as_bytes(), 16).unwrap(), "{event}");
     }
 

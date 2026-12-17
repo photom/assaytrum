@@ -58,7 +58,10 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
     - [DKIM2 key problems](#dkim2-key-problems)
   - [`dkim2.key_record`](#dkim2key_record)
   - [`dkim2.hashes` and `dkim2.instance`](#dkim2hashes-and-dkim2instance)
+  - [`dkim2.header_hash`](#dkim2header_hash)
+  - [`dkim2.taken_field` and `dkim2.left_out_line`](#dkim2taken_field-and-dkim2left_out_line)
   - [`dkim2.hash_set`](#dkim2hash_set)
+  - [DKIM2 cautions](#dkim2-cautions)
 - [DMARC](#dmarc)
   - [The DMARC tree](#the-dmarc-tree)
   - [`dmarc`](#dmarc-1)
@@ -671,6 +674,10 @@ flowchart TD
     key --> keyrec["1 + j: dkim2.key_record for the j-th record"]
     verify --> hashes["5: dkim2.hashes"]
     hashes --> instance["k: dkim2.instance for m=k"]
+    instance --> headerhash["1: dkim2.header_hash"]
+    headerhash --> taken["t: dkim2.taken_field for the t-th field taken"]
+    headerhash --> leftout["T + j: dkim2.left_out_line for the j-th line left out"]
+    leftout --> notfield["1: dkim2.caution.not_a_field"]
     instance --> hashset["2 + s: dkim2.hash_set for the s-th hash-set of h="]
     verify --> from["6: dkim2.from"]
     verify --> result["7: dkim2.result"]
@@ -698,7 +705,11 @@ flowchart TD
 | `dkim2.key` | 1 | `dns.txt`, the key question |
 | `dkim2.key` | 1 + j | `dkim2.key_record` for the j-th TXT record, counted in ascending order of the record's octets, so the order of the answer changes no position |
 | `dkim2.hashes` | k | `dkim2.instance` for the Message-Instance field with `m=k`, which §14.2 makes the field with the k-th lowest `m=` |
+| `dkim2.instance` | 1 | `dkim2.header_hash`, the header hash of the instance's version, when the version was built |
 | `dkim2.instance` | 2 + s | `dkim2.hash_set` for the s-th hash-set of `h=`, in the order of the field, when the instance's version was built |
+| `dkim2.header_hash` | t | `dkim2.taken_field` for the t-th field that the hash took, in the order it took them |
+| `dkim2.header_hash` | T + j | `dkim2.left_out_line` for the j-th line of the header section that the hash left out, counted from the top, where T is the count of fields taken |
+| `dkim2.left_out_line` | 1 | `dkim2.caution.not_a_field`, when the line isn't a header field |
 
 `dkim2.result` holds the state of the message, and the step that decided it carries its own outcome and `draft_text`.
 
@@ -918,6 +929,34 @@ When no key comes out, the steps that explain why decide: the `dkim2.key_record`
 
 Every Message-Instance field gets its `dkim2.instance`, whichever one decides. The instances combine as `hash-all`: FAIL when one fails, and PERMERROR otherwise. An instance with the outcome `skipped` has no child and takes no part. A result of the hashes that isn't PASS is on the decided path once every check before the hashes passed, even when the hashes finished before the signatures (draft-09 §14.1). Below it, the instance that decided is on the path, with the sets that its result names.
 
+### `dkim2.header_hash`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 1 of `dkim2.instance`, when the instance's version was built |
+| Parameters | `sha256`: hash, the SHA-256 hash of the header hash input of the instance's version; `sha512`: hash, the SHA-512 hash of that input |
+| Outcomes | none |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §6.2` |
+| English | "The header hash of this version is {sha256} with sha256 and {sha512} with sha512." |
+| Requirement | HCN-005, HCN-009 |
+
+Each `dkim2.header_hash` records its own whole input (HCN-009): the fields it took, then the lines it left out, in the order of the header section, so each line of the header section has a step under it. The lines that a rule of §4.1, §6.2 or HCN-006 leaves out are the same for every version, so they repeat under each instance whose version was built, with their cautions.
+
+### `dkim2.taken_field` and `dkim2.left_out_line`
+
+| Field | `dkim2.taken_field` | `dkim2.left_out_line` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | Child t of `dkim2.header_hash`, for the t-th field that the hash took | Child T + j of `dkim2.header_hash`, for the j-th line of the header section that the hash left out, counted from the top, where T is the count of fields taken |
+| Parameters | `source`: keyword, `header` for a field of the header section, or `recipe` for a field that a `d` or `u` step of a header recipe gave; `line`: count, with `header`, the field's line in the header section, from 1; `field`: data, from the sender, the field in the `relaxed` form that the hash took | `line`: count, the line in the header section, from 1; `rule`: keyword, `unsigned` for a field that draft-09 §4.1 lists, `dkim2_field` for a Message-Instance or DKIM2-Signature field, `not_a_field` for a line that isn't a header field (HCN-006), or `recipe` for a field that header recipes replaced or removed, so an earlier version has no such field (draft-09 §5.1); `name`: data, from the sender, the field name as written, for every rule but `not_a_field` |
+| Outcomes | none | none |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §6.2`, and `draft-ietf-dkim-dkim2-spec-09 §5.1` for `recipe` | `draft-ietf-dkim-dkim2-spec-09 §4.1` for `unsigned`, `draft-ietf-dkim-dkim2-spec-09 §5.1` for `recipe`, and `draft-ietf-dkim-dkim2-spec-09 §6.2` for the other rules |
+| English | "The header hash took {field}" | "Line {line} stays out of the header hash by the rule {rule}." |
+| Requirement | HCN-005, HCN-009 | HCN-005, HCN-006, HCN-009, [ADR 0029](../adr/0029-the-dkim2-header-hash-leaves-out-lines-that-are-not-header-fields.md) |
+
+A field counts as one line, folds included, as the header section splits into lines (HDR-001).
+
 ### `dkim2.hash_set`
 
 | Field | Value |
@@ -931,6 +970,14 @@ Every Message-Instance field gets its `dkim2.instance`, whichever one decides. T
 | Requirement | DK2-010, [ADR 0088](../adr/0088-a-dkim2-hash-string-names-the-hash-name-and-only-a-single-group-names-its-first-failing-hash-set.md) |
 
 The set that the instance's result names decides, as [ADR 0088](../adr/0088-a-dkim2-hash-string-names-the-hash-name-and-only-a-single-group-names-its-first-failing-hash-set.md) picks it. When every group fails, the set that names each group's own result decides: the first set that fails in a group that fails, and the first set with an unknown hash-name in a group whose result is PERMERROR. When the instance's own hashes pass and a recipe step past the end gives its PERMERROR, no set decides ([ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md)).
+
+### DKIM2 cautions
+
+A caution never changes the result (TRC-003). Every caution goes into the summary, so a line that isn't a header field gives one caution for each instance whose version was built.
+
+| Code | Position | Parameters | Cites | English | Requirement |
+|---|---|---|---|---|---|
+| `dkim2.caution.not_a_field` | Child 1 of `dkim2.left_out_line`, when the line isn't a header field | `raw`: data, from the sender, the line as it arrived | `draft-ietf-dkim-dkim2-spec-09 §2.7`, `draft-ietf-dkim-dkim2-spec-09 §6.2` | "The line isn't a header field, so the DKIM2 header hash leaves it out: {raw}" | HCN-006, [ADR 0029](../adr/0029-the-dkim2-header-hash-leaves-out-lines-that-are-not-header-fields.md) |
 
 ## DMARC
 

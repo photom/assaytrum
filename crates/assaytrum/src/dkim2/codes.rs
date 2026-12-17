@@ -50,10 +50,18 @@ pub(crate) enum Dkim2Code {
     Hashes,
     /// `dkim2.instance`: one Message-Instance field.
     Instance,
+    /// `dkim2.header_hash`: the header hash of one version.
+    HeaderHash,
+    /// `dkim2.taken_field`: one field that a header hash took.
+    TakenField,
+    /// `dkim2.left_out_line`: one line of the header section that a header hash left out.
+    LeftOutLine,
     /// `dkim2.hash_set`: one hash-set of a Message-Instance.
     HashSet,
     /// `dkim2.hint.quoted_local_part`: two local parts that differ only in quoting.
     QuotedLocalPart,
+    /// `dkim2.caution.not_a_field`: a line of the header section that isn't a header field.
+    NotAField,
 }
 
 impl Code for Dkim2Code {
@@ -75,8 +83,12 @@ impl Code for Dkim2Code {
             Dkim2Code::KeyRecord => "dkim2.key_record",
             Dkim2Code::Hashes => "dkim2.hashes",
             Dkim2Code::Instance => "dkim2.instance",
+            Dkim2Code::HeaderHash => "dkim2.header_hash",
+            Dkim2Code::TakenField => "dkim2.taken_field",
+            Dkim2Code::LeftOutLine => "dkim2.left_out_line",
             Dkim2Code::HashSet => "dkim2.hash_set",
             Dkim2Code::QuotedLocalPart => "dkim2.hint.quoted_local_part",
+            Dkim2Code::NotAField => "dkim2.caution.not_a_field",
         }
     }
 }
