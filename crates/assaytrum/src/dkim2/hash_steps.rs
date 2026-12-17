@@ -8,6 +8,7 @@
 
 use core::ops::Range;
 
+use super::body_steps::record_body_hash;
 use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
 use super::fields::instance::MessageInstance;
 use super::fields::set::Fields;
@@ -15,7 +16,10 @@ use super::hashes::{
     Computed, Failed, InstanceHashes, SetHashes, Version, combine_instances, compare, named,
     set_hashes,
 };
+use super::header_steps::record_header_hash;
 use crate::Value;
+use crate::canonical::places::BodyFacts;
+use crate::header::section::HeaderLine;
 use crate::tags::groups::HashValues;
 use crate::trace::recorder::Recorder;
 use crate::trace::wide;
@@ -46,14 +50,15 @@ const BEFORE_SETS: u64 = 2;
 type Instance<'a> = (&'a [u8], &'a MessageInstance);
 
 /// Records `dkim2.hashes` for `instances`, the Message-Instance fields of `fields`, read from the
-/// header section `raw`, in any order, with a `dkim2.instance` and its hash-sets for each. The
-/// instances combine as `hash-all`, and the highest `m=` with the combined state decides
-/// (ADR 0096). `deciding` says whether every check before the hashes passed.
+/// header section `raw`, split into `lines`, in any order, with a `dkim2.instance` and its
+/// hash-sets for each. The instances combine as `hash-all`, and the highest `m=` with the
+/// combined state decides (ADR 0096). `facts` describe the body as received. `deciding` says
+/// whether every check before the hashes passed.
 pub(crate) fn record_hashes(
     recorder: &mut Recorder,
     deciding: bool,
-    (raw, fields): (&[u8], &Fields),
-    instances: &[InstanceHashes],
+    (raw, lines, fields): (&[u8], &[HeaderLine], &Fields),
+    (instances, facts): (&[InstanceHashes<'_>], &BodyFacts),
 ) {
     if !recorder.records() {
         return;
@@ -75,8 +80,12 @@ pub(crate) fn record_hashes(
         if names {
             params.push(("instance", count(hashes.number)));
         }
-        let result = check.result.as_ref();
-        record_instance(recorder, (*place, deciding && names), hashes, result);
+        // §14.2 makes `m=` run from 1 to the count of fields, so the highest instance describes
+        // the body as received.
+        let body = (hashes.number == fields.instances.len()).then_some(facts);
+        let read = ((raw, lines), body);
+        let checked = (*hashes, check.result.as_ref());
+        record_instance(recorder, (*place, deciding && names), checked, read);
     }
     // A result that isn't PASS decides once every check before the hashes passed, even when the
     // hashes finished before the signatures (draft-09 §14.1).
@@ -90,17 +99,29 @@ pub(crate) fn record_hashes(
     recorder.record(&step);
 }
 
-/// Records the `dkim2.instance` of `hashes`, read to `place`, whose check gives `result`, and a
-/// `dkim2.hash_set` for each of its hash-sets when its version was built. `decided` says
-/// whether it decides the hashes.
+/// Records the `dkim2.instance` of `hashes`, read to `place`, whose check gives `result`, and,
+/// when its version was built, its header hash from `section`, the header section split into
+/// lines, its body hash with `body`, the facts of the body as received for the highest instance,
+/// and a `dkim2.hash_set` for each of its hash-sets. `decided` says whether it decides the hashes.
 fn record_instance(
     recorder: &mut Recorder,
     (place, decided): (Instance<'_>, bool),
-    hashes: &InstanceHashes,
-    result: Option<&Result<(), Failed>>,
+    (hashes, result): (&InstanceHashes<'_>, Option<&Result<(), Failed>>),
+    (section, body): ((&[u8], &[HeaderLine]), Option<&BodyFacts>),
 ) {
     let position = [SLOT, HASHES, wide(hashes.number)];
-    if let Version::Built { computed, .. } = &hashes.version {
+    if let Version::Built {
+        computed,
+        header,
+        octets,
+        ..
+    } = &hashes.version
+    {
+        let (header_differs, body_differs) = differing(place, computed);
+        let header_hash = (position.as_slice(), decided && header_differs);
+        record_header_hash(recorder, header_hash, section, header, computed);
+        let body_hash = (position.as_slice(), decided && body_differs);
+        record_body_hash(recorder, body_hash, (computed, *octets), body);
         record_hash_sets(recorder, (&position, decided), place, computed);
     }
     let (field, instance) = place;
@@ -183,6 +204,31 @@ pub(crate) fn record_hash_sets(
     }
 }
 
+/// Whether a set that decides the result of `instance`, read from `field` and compared with
+/// `computed`, has a header hash that differs, and whether one has a matching header hash and a
+/// body hash that differs: the hash steps that go on the decided path with the instance.
+fn differing((field, instance): Instance<'_>, computed: &Computed) -> (bool, bool) {
+    let combined = compare(field, instance, computed);
+    let (mut header, mut body) = (false, false);
+    for sets in &instance.hashes {
+        let named = named(field, sets, computed);
+        for set in sets {
+            let SetHashes::Compared {
+                header: same_header,
+                body: same_body,
+            } = set_hashes(field, set, computed)
+            else {
+                continue;
+            };
+            if decides(&combined, set, named.as_ref()) {
+                header |= !same_header;
+                body |= same_header && !same_body;
+            }
+        }
+    }
+    (header, body)
+}
+
 /// Whether `set` decides `combined`, the result of its instance's hash-sets (ADR 0088): the set
 /// that the result names, or, when every group fails, the set that names the result of its
 /// group, whose hash-name is `named`.
@@ -236,13 +282,16 @@ fn matched(same: bool) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::{record_hash_sets, record_hashes};
+    use crate::canonical::body::{BodyCanonicalizer, BodyMode};
+    use crate::canonical::places::BodyFacts;
     use crate::crypto::HashAlgorithm;
     use crate::dkim2::codes::{Dkim2Code, step};
-    use crate::dkim2::field_steps::tests::{Events, at, events, has};
+    use crate::dkim2::field_steps::tests::{Events, at, events, has, holds};
     use crate::dkim2::fields::instance::read;
     use crate::dkim2::fields::set::{self, Fields};
     use crate::dkim2::hashes::tests::{bad_body, bad_header, both, good};
     use crate::dkim2::hashes::{InstanceHashes, Version};
+    use crate::dkim2::header_sets::HeaderSet;
     use crate::header::section::split;
     use crate::trace::recorder::Recorder;
     use crate::{Level, Limits};
@@ -377,17 +426,22 @@ mod tests {
     );
 
     /// The header section with the Message-Instance `m=2`, whose `h=` is `highest`, above
-    /// `m=1`, whose `h=` is `lowest`, and a DKIM2-Signature with `m=2`, and its DKIM2 fields.
-    fn two(lowest: &str, highest: &str) -> (String, Fields) {
+    /// `m=1`, whose `h=` is `lowest`, and a DKIM2-Signature with `m=2`.
+    fn section(lowest: &str, highest: &str) -> String {
         let signature = concat!(
             "i=1; m=2; t=1700000000; s=a:ed25519-sha256:AAAA; d=void.test; ",
             "mf=PD4=; rt=PGJAdm9pZC50ZXN0Pg=="
         );
-        let raw = format!(
+        format!(
             "Message-Instance: m=2; h={highest}\r\n\
              Message-Instance: m=1; h={lowest}\r\n\
              DKIM2-Signature: {signature}\r\n"
-        );
+        )
+    }
+
+    /// The header section of [`section`] and its DKIM2 fields.
+    fn two(lowest: &str, highest: &str) -> (String, Fields) {
+        let raw = section(lowest, highest);
         let bytes = raw.as_bytes();
         let fields = set::read(bytes, &split(bytes), &Limits::default())
             .unwrap()
@@ -395,11 +449,30 @@ mod tests {
         (raw, fields)
     }
 
-    /// A version that was built, with the digests of [`both`] and `broken`, a `c` step past
-    /// the end, if any.
-    fn built(broken: Option<String>) -> Version {
+    /// A version that was built, with the digests of [`both`], `octets` canonical octets and
+    /// `broken`, a `c` step past the end, if any. Its header set depends only on the field names
+    /// of [`section`], which are the same for any `h=`.
+    fn built(octets: u64, broken: Option<String>) -> Version<'static> {
+        let raw = section("", "");
+        let lines = split(raw.as_bytes()).lines;
+        let header = HeaderSet::current(raw.as_bytes(), &lines).unwrap();
         let computed = Box::new(both());
-        Version::Built { computed, broken }
+        Version::Built {
+            computed,
+            header,
+            octets,
+            broken,
+        }
+    }
+
+    /// The facts of the body as received, `A`, CRLF, CRLF, which ends with one empty line.
+    fn facts() -> BodyFacts {
+        let mut canonicalizer = BodyCanonicalizer::with_place_count(BodyMode::Simple, None, 16);
+        let mut output = [0_u8; 64];
+        assert_eq!(canonicalizer.update(b"A\r\n\r\n", &mut output).read, 5);
+        let mut tail = canonicalizer.finish();
+        while !tail.drain(&mut output).complete {}
+        tail.facts().unwrap().clone()
     }
 
     /// The steps that recording `m=1` with the `h=` value `lowest` and `m=2` with `highest`,
@@ -408,10 +481,11 @@ mod tests {
     /// `m=2` first. At the summary level, a stand-in for the top step is at `[4]`.
     fn hashes(
         (lowest, highest): (&str, &str),
-        (below, above): (Version, Version),
+        (below, above): (Version<'static>, Version<'static>),
         (level, deciding): (Level, bool),
     ) -> Events {
         let (raw, fields) = two(lowest, highest);
+        let lines = split(raw.as_bytes()).lines;
         let (low, high) = (fields.instance_order[0], fields.instance_order[1]);
         let instances = [
             InstanceHashes {
@@ -426,8 +500,8 @@ mod tests {
             },
         ];
         let mut recorder = Recorder::new(level, None, 1 << 20);
-        let section = (raw.as_bytes(), &fields);
-        record_hashes(&mut recorder, deciding, section, &instances);
+        let section = (raw.as_bytes(), lines.as_slice(), &fields);
+        record_hashes(&mut recorder, deciding, section, (&instances, &facts()));
         if level == Level::Summary {
             recorder.record(&step(&[4], &Dkim2Code::Key, None, &[], &[], false));
         }
@@ -437,12 +511,16 @@ mod tests {
     /// The steps of [`hashes`] at the full level, with both versions built and every check
     /// before the hashes passed.
     fn pair(lowest: &str, highest: &str) -> Events {
-        let versions = (built(None), built(None));
+        let versions = (built(7, None), built(3, None));
         hashes((lowest, highest), versions, (Level::Full, true))
     }
 
     /// The positions below `[4]` that [`hashes`] gives at the summary level.
-    fn path(values: (&str, &str), versions: (Version, Version), deciding: bool) -> Vec<Vec<u64>> {
+    fn path(
+        values: (&str, &str),
+        versions: (Version<'static>, Version<'static>),
+        deciding: bool,
+    ) -> Vec<Vec<u64>> {
         let mut positions = Vec::new();
         for (position, _) in hashes(values, versions, (Level::Summary, deciding)) {
             if position.len() > 1 {
@@ -497,7 +575,7 @@ mod tests {
         let permanent = instance("2", &format!(r#","set":3{unknown}"#));
         has(&events, &HIGHEST, (INSTANCE_CODE, "permerror"), &permanent);
         let matching = good("sha256", sha256);
-        let versions = (Version::NotBuilt, built(Some(PAST_END.to_owned())));
+        let versions = (Version::NotBuilt, built(3, Some(PAST_END.to_owned())));
         let events = hashes((&matching, &matching), versions, (Level::Full, true));
         let recipe = instance("2", &text_at("2", "PERMERROR", PAST_END_TEXT));
         has(&events, &HIGHEST, (INSTANCE_CODE, "permerror"), &recipe);
@@ -519,13 +597,88 @@ mod tests {
         let sha256 = HashAlgorithm::Sha256;
         let (matching, differing) = (good("sha256", sha256), bad_body("sha256", sha256));
         let failing = (differing.as_str(), matching.as_str());
-        let decided = vec![HASHES.to_vec(), INSTANCE.to_vec(), FIRST.to_vec()];
-        assert_eq!(path(failing, (built(None), built(None)), true), decided);
-        assert!(path(failing, (built(None), built(None)), false).is_empty());
+        let mut decided = vec![HASHES.to_vec(), INSTANCE.to_vec()];
+        decided.extend([hash_step(2), FIRST.to_vec()]);
+        assert_eq!(path(failing, both_built(), true), decided);
+        assert!(path(failing, both_built(), false).is_empty());
         let passing = (matching.as_str(), matching.as_str());
-        let broken = (Version::NotBuilt, built(Some(PAST_END.to_owned())));
+        let broken = (Version::NotBuilt, built(3, Some(PAST_END.to_owned())));
         let holder = vec![HASHES.to_vec(), HIGHEST.to_vec()];
         assert_eq!(path(passing, broken, true), holder);
-        assert!(path(passing, (built(None), built(None)), true).is_empty());
+        assert!(path(passing, both_built(), true).is_empty());
+    }
+
+    /// Both versions built, with 7 and 3 canonical octets.
+    fn both_built() -> (Version<'static>, Version<'static>) {
+        (built(7, None), built(3, None))
+    }
+
+    /// The position of child `child` of `m=1`: its header hash for 1, its body hash for 2.
+    fn hash_step(child: u64) -> Vec<u64> {
+        [INSTANCE.as_slice(), &[child]].concat()
+    }
+
+    /// The positions of the children of `parent` in `events`.
+    fn children(events: &Events, parent: &[u64]) -> Vec<Vec<u64>> {
+        let mut positions = Vec::new();
+        for (position, _) in events {
+            if position.len() == parent.len() + 1 && position.starts_with(parent) {
+                positions.push(position.clone());
+            }
+        }
+        positions
+    }
+
+    /// HCN-009, TRC-010, draft-09 §6.1, §6.2: each built version gets its header hash and its
+    /// body hash, and only the highest instance's body hash describes the body as received
+    /// (STEP-228).
+    #[test]
+    fn step_228_the_hash_steps_of_each_instance() {
+        let matching = good("sha256", HashAlgorithm::Sha256);
+        let events = pair(&matching, &matching);
+        for (instance, octets) in [(INSTANCE, 7), (HIGHEST, 3)] {
+            let header_hash = [instance.as_slice(), &[1]].concat();
+            let code = [r#""code":"dkim2.header_hash""#];
+            holds(&events, &header_hash, &code, &[]);
+            let lines = children(&events, &header_hash);
+            assert_eq!(lines.len(), 3, "{lines:?}");
+            for line in &lines {
+                holds(&events, line, &[r#""code":"dkim2.left_out_line""#], &[]);
+            }
+            let body_hash = [instance.as_slice(), &[2]].concat();
+            let counted = format!(r#""octets":{octets}"#);
+            holds(
+                &events,
+                &body_hash,
+                &[r#""code":"dkim2.body_hash""#, &counted],
+                &[],
+            );
+        }
+        assert!(children(&events, &hash_step(2)).is_empty());
+        let highest = [HIGHEST.as_slice(), &[2]].concat();
+        let empty = [highest.as_slice(), &[2]].concat();
+        holds(&events, &empty, &[r#""code":"body.empty_lines""#], &[]);
+        assert_eq!(children(&events, &highest), [empty]);
+    }
+
+    /// TRC-004, draft-09 §14.7, ADR 0088: the header hash or the body hash of the instance that
+    /// decided is on the path when a set its result names differs in that hash (STEP-229).
+    #[test]
+    fn step_229_the_hash_steps_on_the_decided_path() {
+        let (sha256, sha512) = (HashAlgorithm::Sha256, HashAlgorithm::Sha512);
+        let matching = good("sha256", sha256);
+        let header = bad_header("sha256", sha256);
+        let top = vec![HASHES.to_vec(), INSTANCE.to_vec()];
+        let mut decided = top.clone();
+        decided.extend([hash_step(1), FIRST.to_vec()]);
+        assert_eq!(path((&header, &matching), both_built(), true), decided);
+        let groups = format!("{header}|{}", bad_body("sha512", sha512));
+        let mut decided = top.clone();
+        decided.extend([hash_step(1), hash_step(2), FIRST.to_vec(), SECOND.to_vec()]);
+        assert_eq!(path((&groups, &matching), both_built(), true), decided);
+        let unknown = good("sha1", sha256);
+        let mut decided = top;
+        decided.push(FIRST.to_vec());
+        assert_eq!(path((&unknown, &matching), both_built(), true), decided);
     }
 }

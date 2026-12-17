@@ -10,6 +10,7 @@
 use core::ops::Range;
 
 use super::fields::instance::MessageInstance;
+use super::header_sets::HeaderSet;
 use crate::crypto::{Digest, HashAlgorithm};
 use crate::tags::groups::{HashValues, OneOrMore};
 
@@ -70,24 +71,28 @@ pub(crate) struct InstanceCheck {
 /// The hashes of one Message-Instance, as the check compared them, for the combination of the
 /// instances and for the trace.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct InstanceHashes {
+pub(crate) struct InstanceHashes<'f> {
     /// `m=`, which runs from 1 to the count of instances once the fields are valid (draft-09
     /// §14.2).
     pub(crate) number: usize,
     /// The place of the field in `Fields::instances`.
     pub(crate) at: usize,
     /// The version that the instance describes, if it was built.
-    pub(crate) version: Version,
+    pub(crate) version: Version<'f>,
 }
 
-/// The version that a Message-Instance describes (draft-09 §13).
+/// The version that a Message-Instance describes (draft-09 §13), whose header recipes live as
+/// long as `'f`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Version {
+pub(crate) enum Version<'f> {
     /// The version was built: `computed` holds its digests, boxed as they outweigh the other
-    /// variant, and `broken` a `c` step of the instance's recipes, as compact JSON, that went
-    /// past the end of the version it reads, if any (ADR 0096).
+    /// variant, `header` the fields its header hash took (HCN-009), `octets` the canonical
+    /// octets its body hash took (§6.1), and `broken` a `c` step of the instance's recipes, as
+    /// compact JSON, that went past the end of the version it reads, if any (ADR 0096).
     Built {
         computed: Box<Computed>,
+        header: HeaderSet<'f>,
+        octets: u64,
         broken: Option<String>,
     },
     /// A recipe of a higher instance went past the end, so the version isn't built (ADR 0096).
@@ -242,13 +247,15 @@ pub(crate) fn named(
     }
 }
 
-impl InstanceHashes {
+impl InstanceHashes<'_> {
     /// The check of the instance, for [`combine_instances`]: `instance`, read from `field`,
     /// compared with the digests of its version, as [`holder`] gives the result, or no result
     /// when the version isn't built (ADR 0096).
     pub(crate) fn check(&self, field: &[u8], instance: &MessageInstance) -> InstanceCheck {
         let result = match &self.version {
-            Version::Built { computed, broken } => {
+            Version::Built {
+                computed, broken, ..
+            } => {
                 let own = compare(field, instance, computed);
                 Some(holder(own, broken.clone()))
             }
