@@ -9,6 +9,7 @@
 
 use super::codes::{Dkim2Code, count, keyword, sender_data, step};
 use super::hash_steps::BEFORE_SETS;
+use super::rebuild::Note;
 use super::recipe::{Body, BrokenStep, LineForm, Recipe, Recipes, Step};
 use crate::Value;
 use crate::tags::number::Number;
@@ -26,6 +27,13 @@ const BODY_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-09 §5.2"];
 const BODY_PAST_END_CITES: [&str; 2] = [
     "draft-ietf-dkim-dkim2-spec-09 §5.2",
     "draft-ietf-dkim-dkim2-spec-09 §14.2",
+];
+
+/// The cites of `dkim2.raw_line` (ADR 0008). `dkim2.added_line_ending` has those of the body
+/// recipe (ADR 0087).
+const RAW_LINE_CITES: [&str; 2] = [
+    "draft-ietf-dkim-dkim2-spec-09 §5.2",
+    "draft-ietf-dkim-dkim2-spec-09 §6.1",
 ];
 
 /// A recipe as the trace names it.
@@ -72,13 +80,14 @@ impl Ran {
 /// Records the recipes of the `dkim2.instance` at `instance`, whose `h=` has `sets` hash-sets,
 /// as its children after them: the header recipes in the order of `h`, then the body recipe,
 /// each with its steps. `broken` is the `c` step that went past the end, if any, and `decided`
-/// says whether the instance decides the hashes with its PERMERROR (ADR 0096). The instance's
-/// version was built, and its `m=` is 2 or more (ADR 0082).
+/// says whether the instance decides the hashes with its PERMERROR (ADR 0096). `notes` are the
+/// notes that the chain gave for the body recipe once the body ended (ADR 0008, ADR 0087). The
+/// instance's version was built, and its `m=` is 2 or more (ADR 0082).
 pub(crate) fn record_recipes(
     recorder: &mut Recorder,
     (instance, decided): (&[u64], bool),
     (sets, recipes): (u64, &Recipes),
-    broken: Option<BrokenStep>,
+    (broken, notes): (Option<BrokenStep>, &[Note]),
 ) {
     if !recorder.records() {
         return;
@@ -92,7 +101,7 @@ pub(crate) fn record_recipes(
             let ran = ran(broken, Recipe::Header(index), &mut past);
             let position = [instance, &[child]].concat();
             let recipe = (Kind::Header(name), steps.as_slice());
-            record_recipe(recorder, (&position, decided), recipe, ran);
+            record_recipe(recorder, (&position, decided), recipe, (ran, &[]));
         }
     }
     match &recipes.body {
@@ -101,7 +110,8 @@ pub(crate) fn record_recipes(
             let ran = ran(broken, Recipe::Body, &mut past);
             let position = [instance, &[child]].concat();
             let recipe = (Kind::Body, steps.as_slice());
-            record_recipe(recorder, (&position, decided), recipe, ran);
+            let notes = by_step(notes, steps.len());
+            record_recipe(recorder, (&position, decided), recipe, (ran, &notes));
         }
         // draft-09 §5.2: no `b` means no change to the body. ADR 0082: the fields hold no null
         // body recipe above m=1.
@@ -124,14 +134,27 @@ fn ran(broken: Option<BrokenStep>, recipe: Recipe, past: &mut bool) -> Ran {
     }
 }
 
+/// `notes`, the notes of a body recipe of `count` steps, grouped by the place of their step.
+fn by_step(notes: &[Note], count: usize) -> Vec<Vec<Note>> {
+    let mut grouped = vec![Vec::new(); count];
+    for note in notes {
+        let (Note::RawLine { step, .. } | Note::AddedLineEnding { step, .. }) = note;
+        // The chain notes only steps of the recipe it runs.
+        if let Some(group) = grouped.get_mut(*step) {
+            group.push(*note);
+        }
+    }
+    grouped
+}
+
 /// Records the `dkim2.recipe` at `position` for the recipe of `kind` with `steps`, which ran as
-/// `ran`, after a `dkim2.recipe_step` for each step. What went past the end is on the decided
-/// path when `decided` says so.
+/// `ran`, after a `dkim2.recipe_step` for each step, with the notes of `notes` at its place when
+/// it ran to its end. What went past the end is on the decided path when `decided` says so.
 fn record_recipe(
     recorder: &mut Recorder,
     (position, decided): (&[u64], bool),
     (kind, steps): (Kind<'_>, &[Step]),
-    ran: Ran,
+    (ran, notes): (Ran, &[Vec<Note>]),
 ) {
     let mut child = 0;
     for (place, recipe_step) in steps.iter().enumerate() {
@@ -139,6 +162,12 @@ fn record_recipe(
         let ran = ran.step(place);
         let params = step_params(recipe_step, ran);
         let at = [position, &[child]].concat();
+        // Only a step that ran to its end copied the lines that the notes name.
+        if ran == Ran::Applied
+            && let Some(noted) = notes.get(place)
+        {
+            record_notes(recorder, &at, noted);
+        }
         let code = &Dkim2Code::RecipeStep;
         record_ran(recorder, (&at, decided), (code, kind), (ran, &params));
     }
@@ -151,6 +180,21 @@ fn record_recipe(
     };
     let (at, code) = ((position, decided), &Dkim2Code::Recipe);
     record_ran(recorder, at, (code, kind), (ran, &params));
+}
+
+/// Records `notes`, the notes of the `c` step at `position`, as its children (ADR 0008, ADR 0087).
+fn record_notes(recorder: &mut Recorder, position: &[u64], notes: &[Note]) {
+    let mut child = 0;
+    for note in notes {
+        child += 1;
+        let (code, cites, line): (_, &[&str], _) = match note {
+            Note::RawLine { line, .. } => (&Dkim2Code::RawLine, &RAW_LINE_CITES, line),
+            Note::AddedLineEnding { line, .. } => (&Dkim2Code::AddedLineEnding, &BODY_CITES, line),
+        };
+        let at = [position, &[child]].concat();
+        let params = [("line", Value::Count(*line))];
+        recorder.record(&step(&at, code, None, &params, cites, false));
+    }
 }
 
 /// Records the step of `code` at `position`, for a recipe of `kind` or one of its steps, which
@@ -223,7 +267,8 @@ mod tests {
     use super::record_recipes;
     use crate::Level;
     use crate::dkim2::codes::{Dkim2Code, step};
-    use crate::dkim2::field_steps::tests::{Events, events, has, holds};
+    use crate::dkim2::field_steps::tests::{Events, at, events, has, has_step, holds};
+    use crate::dkim2::rebuild::Note;
     use crate::dkim2::recipe::tests::{copy, data, encoded};
     use crate::dkim2::recipe::{Body, BrokenStep, Recipe, Recipes, Step, StepNumber};
     use crate::tags::number::Number;
@@ -272,13 +317,32 @@ mod tests {
         (level, decided): (Level, bool),
     ) -> Events {
         let mut recorder = Recorder::new(level, None, 1 << 20);
-        record_recipes(&mut recorder, (&INSTANCE, decided), (sets, recipes), broken);
+        let stopped = (broken, [].as_slice());
+        record_recipes(
+            &mut recorder,
+            (&INSTANCE, decided),
+            (sets, recipes),
+            stopped,
+        );
         if level == Level::Summary {
             for end in 1..=3 {
                 let above = step(&INSTANCE[..end], &Dkim2Code::Key, None, &[], &[], true);
                 recorder.record(&above);
             }
         }
+        events(&mut recorder)
+    }
+
+    /// The steps that recording the body recipe `steps_of` under an instance with one hash-set
+    /// gives, once the body has ended with `notes`.
+    fn noted(steps_of: Vec<Step>, notes: &[Note]) -> Events {
+        let recipes = Recipes {
+            header: None,
+            body: Some(Body::Steps(steps_of)),
+        };
+        let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
+        let at = (INSTANCE.as_slice(), false);
+        record_recipes(&mut recorder, at, (1, &recipes), (None, notes));
         events(&mut recorder)
     }
 
@@ -432,5 +496,55 @@ mod tests {
         assert_eq!(below(&decided), [child(&[4]), child(&[4, 1])]);
         let not_decided = steps((1, &recipes), broken, (Level::Summary, false));
         assert!(below(&not_decided).is_empty());
+    }
+
+    /// TRC-012, DK2-008, ADR 0008, draft-09 §5.2, §6.1: a copy of an empty line at the end of
+    /// the raw body gets its note under the step that copied it (STEP-014).
+    #[test]
+    fn step_014_a_copied_empty_line_at_the_end() {
+        let note = Note::RawLine { step: 0, line: 2 };
+        let events = noted(vec![copy(1, 3)], &[note]);
+        let raw = ("dkim2.raw_line", None);
+        has_step(&events, &child(&[4, 1, 1]), raw, r#"{"line":2}"#);
+        let cites =
+            r#""cite":["draft-ietf-dkim-dkim2-spec-09 §5.2","draft-ietf-dkim-dkim2-spec-09 §6.1"]"#;
+        holds(
+            &events,
+            &child(&[4, 1, 1]),
+            &[r#""kind":"fact""#, cites],
+            &[],
+        );
+        let note = Note::RawLine { step: 2, line: 2 };
+        let steps_of = vec![copy(1, 1), data(&["X"]), copy(2, 3)];
+        let events = noted(steps_of, &[note]);
+        has_step(&events, &child(&[4, 3, 1]), raw, r#"{"line":2}"#);
+        assert!(at(&events, &child(&[4, 1, 1])).is_none());
+        assert!(at(&events, &child(&[4, 2, 1])).is_none());
+    }
+
+    /// TRC-012, DK2-008, ADR 0087, draft-09 §5.2: a copy of a last line with no CRLF gets its
+    /// note under the step that copied it (STEP-096).
+    #[test]
+    fn step_096_a_copied_last_line_with_no_crlf() {
+        let note = Note::AddedLineEnding { step: 0, line: 2 };
+        let events = noted(vec![copy(1, 2)], &[note]);
+        let added = ("dkim2.added_line_ending", None);
+        has_step(&events, &child(&[4, 1, 1]), added, r#"{"line":2}"#);
+        holds(&events, &child(&[4, 1, 1]), &[BODY], &[]);
+    }
+
+    /// DK2-008, ADR 0008, ADR 0096: a step that didn't run gets no note, even when the chain
+    /// gave one (STEP-234).
+    #[test]
+    fn step_234_no_note_under_a_skipped_step() {
+        let notes = [Note::RawLine { step: 0, line: 2 }];
+        let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
+        let (place, recipes) = ((INSTANCE.as_slice(), false), recipes());
+        let stopped = (Some(SUBJECT_COPY), notes.as_slice());
+        record_recipes(&mut recorder, place, (1, &recipes), stopped);
+        let events = events(&mut recorder);
+        let skipped = r#"{"key":"c","start":"1","end":"3"}"#;
+        has(&events, &child(&[6, 1]), (STEP, "skipped"), skipped);
+        assert!(at(&events, &child(&[6, 1, 1])).is_none());
     }
 }
