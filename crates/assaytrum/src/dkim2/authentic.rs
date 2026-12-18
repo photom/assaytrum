@@ -329,7 +329,8 @@ mod tests {
     use crate::dkim2::policy::{
         PolicyFailure, PolicyQuestion, PolicyRule, authorized, policy_question,
     };
-    use crate::dkim2::recipe::Step;
+    use crate::dkim2::recipe::tests::data;
+    use crate::dkim2::recipe::{self, Step};
     use crate::dns::codes::Lookup;
     use crate::dns::{Answer, Record};
     use crate::header::section::split;
@@ -341,17 +342,12 @@ mod tests {
 
     /// A `d` step with `values`.
     fn given(values: &[&str]) -> Vec<Step> {
-        let mut lines = Vec::new();
-        for value in values {
-            lines.push(value.as_bytes().to_vec());
-        }
-        vec![Step::Lines(lines)]
+        vec![data(values)]
     }
 
     /// A `c` step from `start` to `end`.
     fn copy(start: u64, end: u64) -> Vec<Step> {
-        let (start, end) = (Number::Finite(start), Number::Finite(end));
-        vec![Step::Copy { start, end }]
+        vec![recipe::tests::copy(start, end)]
     }
 
     /// A header section with a From field for each value of `from`, from the top, the

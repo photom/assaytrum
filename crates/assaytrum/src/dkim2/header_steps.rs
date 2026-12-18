@@ -204,6 +204,7 @@ mod tests {
     use crate::dkim2::hashes::tests::both;
     use crate::dkim2::header_sets::HeaderSet;
     use crate::dkim2::recipe::Step;
+    use crate::dkim2::recipe::tests::data;
     use crate::header::section::split;
     use crate::trace::recorder::Recorder;
 
@@ -327,7 +328,7 @@ mod tests {
     /// the current one, and the field of the header section that it replaced (STEP-223).
     #[test]
     fn step_223_a_field_from_a_recipe() {
-        let old = vec![Step::Lines(vec![b"Old".to_vec()])];
+        let old = vec![data(&["Old"])];
         let recipes = vec![("subject".to_owned(), old)];
         let events = steps(&recipes, (Level::Full, true));
         let from = from_header(5, r"from:a@void.test\r\n");
