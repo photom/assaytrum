@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use super::header_hash::{LeftOut, fields_by_name};
-use super::recipe::Step;
+use super::recipe::{Step, StepNumber};
 use crate::canonical::header::{HeaderMode, write_field, write_relaxed};
 use crate::header::section::{HeaderLine, LineKind};
 use crate::tags::number::Number;
@@ -217,8 +217,16 @@ fn rebuild<'a>(
     for (step, recipe_step) in steps.iter().enumerate() {
         match recipe_step {
             Step::Copy {
-                start: Number::Finite(start),
-                end: Number::Finite(end),
+                start:
+                    StepNumber {
+                        value: Number::Finite(start),
+                        ..
+                    },
+                end:
+                    StepNumber {
+                        value: Number::Finite(end),
+                        ..
+                    },
             } => {
                 // A field that a recipe emits later stands above one it emits earlier.
                 let copied = copy(fields, *start, *end);
@@ -228,7 +236,7 @@ fn rebuild<'a>(
                 rebuilt.extend_from_slice(copied);
             }
             Step::Copy { .. } => return Err(Broken { name, step }),
-            Step::Lines(values) => {
+            Step::Lines { values, .. } => {
                 for value in values {
                     rebuilt.push(Field::Given { name, value });
                 }
@@ -251,23 +259,8 @@ mod tests {
     use super::{Broken, Field, HeaderSet};
     use crate::dkim2::header_hash::hash_input;
     use crate::dkim2::recipe::Step;
+    use crate::dkim2::recipe::tests::{copy, data};
     use crate::header::section::split;
-    use crate::tags::number::Number;
-
-    /// A `c` step from `start` to `end`.
-    fn copy(start: u64, end: u64) -> Step {
-        let (start, end) = (Number::Finite(start), Number::Finite(end));
-        Step::Copy { start, end }
-    }
-
-    /// A `d` step with `values`.
-    fn lines(values: &[&str]) -> Step {
-        let mut lines = Vec::new();
-        for value in values {
-            lines.push(value.as_bytes().to_vec());
-        }
-        Step::Lines(lines)
-    }
 
     /// One header recipe: the name and its steps.
     fn recipe(name: &str, steps: Vec<Step>) -> Vec<(String, Vec<Step>)> {
@@ -295,7 +288,7 @@ mod tests {
     /// HCN-005, draft-09 §5.1, §6.2: a d step's value in the relaxed form.
     #[test]
     fn can_226_a_given_field_is_relaxed() {
-        let steps = recipe("subject", vec![lines(&["  Hi \t there "])]);
+        let steps = recipe("subject", vec![data(&["  Hi \t there "])]);
         let header = "Subject: [list] Hi there\r\n";
         assert_eq!(earlier(header, &steps), "subject:Hi there\r\n");
     }
@@ -318,7 +311,7 @@ mod tests {
     /// draft-09 §5.1, §6.2: a d step gives a field that the current version doesn't have.
     #[test]
     fn can_362_a_new_field() {
-        let steps = recipe("cc", vec![lines(&["c@void.test"])]);
+        let steps = recipe("cc", vec![data(&["c@void.test"])]);
         let expected = "cc:c@void.test\r\nsubject:S\r\n";
         assert_eq!(earlier("Subject: S\r\n", &steps), expected);
     }
@@ -350,7 +343,7 @@ mod tests {
 
     /// A `d` step with the one value `value`.
     fn lines_step(value: &str) -> Step {
-        lines(&[value])
+        data(&[value])
     }
 
     /// HCN-005, draft-09 §6.2: the current version's set takes what the header hash takes.
