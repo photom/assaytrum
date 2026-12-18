@@ -63,6 +63,7 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
   - [`dkim2.body_hash`](#dkim2body_hash)
   - [`dkim2.hash_set`](#dkim2hash_set)
   - [`dkim2.recipe` and `dkim2.recipe_step`](#dkim2recipe-and-dkim2recipe_step)
+  - [`dkim2.raw_line` and `dkim2.added_line_ending`](#dkim2raw_line-and-dkim2added_line_ending)
   - [DKIM2 cautions](#dkim2-cautions)
 - [DMARC](#dmarc)
   - [The DMARC tree](#the-dmarc-tree)
@@ -685,6 +686,7 @@ flowchart TD
     instance --> hashset["2 + s: dkim2.hash_set for the s-th hash-set of h="]
     instance --> recipe["2 + S + r: dkim2.recipe for the r-th recipe, after the S hash-sets"]
     recipe --> recipestep["j: dkim2.recipe_step for the j-th step"]
+    recipestep --> note["n: dkim2.raw_line or dkim2.added_line_ending for the n-th note of a c step"]
     verify --> from["6: dkim2.from"]
     verify --> result["7: dkim2.result"]
 ```
@@ -720,6 +722,7 @@ flowchart TD
 | `dkim2.left_out_line` | 1 | `dkim2.caution.not_a_field`, when the line isn't a header field |
 | `dkim2.body_hash` | 1 to 6 | The steps of [Body](#body), under the instance with the highest `m=` only |
 | `dkim2.recipe` | j | `dkim2.recipe_step` for the j-th step, in the order of the recipe |
+| `dkim2.recipe_step` | n | `dkim2.raw_line` or `dkim2.added_line_ending` for the n-th note of a `c` step of the body recipe, in the order of the lines they name |
 
 `dkim2.result` holds the state of the message, and the step that decided it carries its own outcome and `draft_text`.
 
@@ -1010,6 +1013,20 @@ The set that the instance's result names decides, as [ADR 0088](../adr/0088-a-dk
 The recipes of `m=k` rebuild version k-1 from version k, the version that `m=k` describes, so only an instance whose version was built has recipe steps. No instance describes the version before `m=1`, so the recipes of `m=1` have none ([ADR 0082](../adr/0082-a-null-body-recipe-gives-permerror-only-above-the-first-message-instance.md)). A null body recipe gets no `dkim2.recipe` either: above `m=1`, it is a PERMERROR of §14.2, which decides before the hashes. The header recipes run in the order of `h`, then the body recipe, as the header section arrives before the body. An empty header recipe has no step, and removes every field of its name (§5.1).
 
 Once a `c` step goes past the end, version k-1 can't be built ([ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md)). The steps after it and the recipes after its recipe are `skipped`. When the instance decides the hashes with the PERMERROR of that step, the step and its recipe join the instance on the decided path, and no other recipe or step does.
+
+### `dkim2.raw_line` and `dkim2.added_line_ending`
+
+| Field | `dkim2.raw_line` | `dkim2.added_line_ending` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | Child n of the `dkim2.recipe_step` of a `c` step of the body recipe that copied an empty line at the end of the raw body, one of the lines that draft-09 §6.1 drops | Child n of the `dkim2.recipe_step` of a `c` step of the body recipe that copied the last line of a body with no CRLF after it |
+| Parameters | `line`: count, the first of those empty lines that the step copied, counted from 1 in the raw body | `line`: count, that last line, counted from 1 |
+| Outcomes | none | none |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §5.2`, `draft-ietf-dkim-dkim2-spec-09 §6.1` | `draft-ietf-dkim-dkim2-spec-09 §5.2` |
+| English | "Recipe line numbers count the raw body, so line {line} exists." | "A copy step emits each line with CRLF, so line {line} gets one." |
+| Requirement | DK2-008, [ADR 0008](../adr/0008-dkim2-recipe-line-numbers-count-the-raw-body.md) | DK2-008, [ADR 0087](../adr/0087-a-dkim2-copy-step-emits-each-line-with-crlf-also-a-last-line-that-has-none.md) |
+
+Each records a reading that assaytrum takes where draft-09 leaves the question open, every time a `c` step relies on it. The chain gives both notes when the body ends, and they sit under the step that copied the line (TRC-012). Neither changes the result, so neither is a caution, and the summary drops them with the other steps off the decided path. Only a step that ran to its end has either, as a step past the end or skipped copied no line.
 
 ### DKIM2 cautions
 

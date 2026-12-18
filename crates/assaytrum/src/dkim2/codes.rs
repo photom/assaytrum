@@ -64,6 +64,10 @@ pub(crate) enum Dkim2Code {
     Recipe,
     /// `dkim2.recipe_step`: one step of a recipe.
     RecipeStep,
+    /// `dkim2.raw_line`: a `c` step copied an empty line at the end of the raw body (ADR 0008).
+    RawLine,
+    /// `dkim2.added_line_ending`: a `c` step copied a last line with no CRLF (ADR 0087).
+    AddedLineEnding,
     /// `dkim2.hint.quoted_local_part`: two local parts that differ only in quoting.
     QuotedLocalPart,
     /// `dkim2.caution.not_a_field`: a line of the header section that isn't a header field.
@@ -96,6 +100,8 @@ impl Code for Dkim2Code {
             Dkim2Code::HashSet => "dkim2.hash_set",
             Dkim2Code::Recipe => "dkim2.recipe",
             Dkim2Code::RecipeStep => "dkim2.recipe_step",
+            Dkim2Code::RawLine => "dkim2.raw_line",
+            Dkim2Code::AddedLineEnding => "dkim2.added_line_ending",
             Dkim2Code::QuotedLocalPart => "dkim2.hint.quoted_local_part",
             Dkim2Code::NotAField => "dkim2.caution.not_a_field",
         }
