@@ -11,6 +11,7 @@ use core::ops::Range;
 
 use super::fields::instance::MessageInstance;
 use super::header_sets::HeaderSet;
+use super::recipe::BrokenStep;
 use crate::crypto::{Digest, HashAlgorithm};
 use crate::tags::groups::{HashValues, OneOrMore};
 
@@ -48,10 +49,9 @@ pub(crate) enum Failed {
     /// PERMERROR: no group passes or fails, and `algorithm` holds the first hash-name in `h=`
     /// that names no hash of draft-09 §3.1.
     Unknown { algorithm: Range<usize> },
-    /// PERMERROR: the instance's own hashes pass, and `step`, a `c` step of its recipes as
-    /// compact JSON, names a body line or a header field past the end of the version it reads
-    /// (ADR 0096).
-    Recipe { step: String },
+    /// PERMERROR: the instance's own hashes pass, and `step`, a `c` step of its recipes, names a
+    /// body line or a header field past the end of the version it reads (ADR 0096).
+    Recipe { step: BrokenStep },
 }
 
 /// One Message-Instance with the result of its hash check, for the combination of the
@@ -87,13 +87,13 @@ pub(crate) struct InstanceHashes<'f> {
 pub(crate) enum Version<'f> {
     /// The version was built: `computed` holds its digests, boxed as they outweigh the other
     /// variant, `header` the fields its header hash took (HCN-009), `octets` the canonical
-    /// octets its body hash took (§6.1), and `broken` a `c` step of the instance's recipes, as
-    /// compact JSON, that went past the end of the version it reads, if any (ADR 0096).
+    /// octets its body hash took (§6.1), and `broken` the `c` step of the instance's recipes
+    /// that went past the end of the version it reads, if any (ADR 0096).
     Built {
         computed: Box<Computed>,
         header: HeaderSet<'f>,
         octets: u64,
-        broken: Option<String>,
+        broken: Option<BrokenStep>,
     },
     /// A recipe of a higher instance went past the end, so the version isn't built (ADR 0096).
     NotBuilt,
@@ -162,10 +162,10 @@ pub(crate) fn compare(
 }
 
 /// The result of a Message-Instance whose own hashes give `hashes`, and one of whose recipes holds
-/// `broken`, a `c` step as compact JSON that went past the end, if any (ADR 0096). Its own FAIL
+/// `broken`, a `c` step that went past the end, if any (ADR 0096). Its own FAIL
 /// or PERMERROR stands, as §14.7 ranks FAIL above PERMERROR within one instance, and the
 /// recipe's PERMERROR stands only when its own hashes pass.
-pub(crate) fn holder(hashes: Result<(), Failed>, broken: Option<String>) -> Result<(), Failed> {
+pub(crate) fn holder(hashes: Result<(), Failed>, broken: Option<BrokenStep>) -> Result<(), Failed> {
     match (hashes, broken) {
         (Ok(()), Some(step)) => Err(Failed::Recipe { step }),
         (own, _) => own,
@@ -257,7 +257,7 @@ impl InstanceHashes<'_> {
                 computed, broken, ..
             } => {
                 let own = compare(field, instance, computed);
-                Some(holder(own, broken.clone()))
+                Some(holder(own, *broken))
             }
             Version::NotBuilt => None,
         };
@@ -306,7 +306,8 @@ impl Failed {
 
     /// The string of draft-09 §14.7, or of §14.2 for a recipe step, with the `m=` digits and the
     /// hash-name as `field` writes them (ADR 0080), or `None` when `field` isn't the field that
-    /// `instance` was read from.
+    /// `instance` was read from, or when its recipes hold no `c` step that a recipe's result
+    /// names.
     pub(crate) fn draft_text(&self, field: &[u8], instance: &MessageInstance) -> Option<String> {
         let digits = written(field, &instance.number.written)?;
         let text = match self {
@@ -327,7 +328,8 @@ impl Failed {
             }
             // draft-09 §14.2 gives the string of an invalid recipe step (ADR 0096).
             Failed::Recipe { step } => {
-                format!("PERMERROR: Message-Instance m={digits} recipe {step} is invalid")
+                let quoted = instance.recipes.as_ref()?.quote(*step)?;
+                format!("PERMERROR: Message-Instance m={digits} recipe {quoted} is invalid")
             }
         };
         Some(text)
@@ -346,6 +348,7 @@ pub(crate) mod tests {
     use crate::base64;
     use crate::crypto::{Digest, HashAlgorithm, HashState};
     use crate::dkim2::fields::instance::{MessageInstance, read};
+    use crate::dkim2::recipe::{BrokenStep, Recipe};
 
     /// The digest of `input`.
     fn hash(algorithm: HashAlgorithm, input: &[u8]) -> Digest {
@@ -508,6 +511,12 @@ pub(crate) mod tests {
     /// The `c` step of DV2-047, past the end of the version it reads.
     const PAST_END: &str = r#"{"c":[3,9]}"#;
 
+    /// The first step of the body recipe.
+    const BODY_STEP: BrokenStep = BrokenStep {
+        recipe: Recipe::Body,
+        step: 0,
+    };
+
     /// One Message-Instance of the tests: `m=`, the field and what it reads to, and its result.
     #[derive(Clone)]
     struct Compared {
@@ -517,16 +526,29 @@ pub(crate) mod tests {
         result: Result<(), Failed>,
     }
 
-    /// The Message-Instance `m=<number>; h=<hashes>` compared with [`both`], one of whose recipes
-    /// holds `broken`, a step past the end, if any.
+    /// The Message-Instance `m=<number>; h=<hashes>` compared with [`both`], whose body recipe
+    /// holds only `broken`, a step past the end, if any.
     fn compared(number: usize, hashes: &str, broken: Option<&str>) -> Compared {
-        let field = format!("m={number}; h={hashes}");
+        match broken {
+            Some(step) => holding(number, hashes, (&format!(r#"{{"b":[{step}]}}"#), BODY_STEP)),
+            None => build(format!("m={number}; h={hashes}"), number, None),
+        }
+    }
+
+    /// The Message-Instance `m=<number>; h=<hashes>` compared with [`both`], whose `r=` encodes
+    /// `json`, where `broken` went past the end.
+    fn holding(number: usize, hashes: &str, (json, broken): (&str, BrokenStep)) -> Compared {
+        let mut encoded = Vec::new();
+        base64::encode(json.as_bytes(), &mut encoded);
+        let encoded = String::from_utf8(encoded).unwrap();
+        let field = format!("m={number}; h={hashes}; r={encoded}");
+        build(field, number, Some(broken))
+    }
+
+    /// The Message-Instance `field`, numbered `number`, compared with [`both`], with `broken`.
+    fn build(field: String, number: usize, broken: Option<BrokenStep>) -> Compared {
         let instance = read(field.as_bytes(), &Limits::default()).unwrap();
         let own = compare(field.as_bytes(), &instance, &both());
-        let broken = match broken {
-            Some(step) => Some(step.to_owned()),
-            None => None,
-        };
         let result = holder(own, broken);
         Compared {
             number,
@@ -632,5 +654,25 @@ pub(crate) mod tests {
         let failing = [compared(3, &bad_body("sha256", sha256), None), holder];
         let body = failed(3, "body hash sha256 mismatch");
         assert_eq!(combined(&failing, Some(1)), body);
+    }
+
+    /// DK2-007, draft-09 §14.2, ADR 0081, ADR 0096: the string quotes the step past the end with
+    /// its numbers as written, and the place in its recipe names it (DV2-049).
+    #[test]
+    fn dv2_049_the_step_as_written() {
+        let good = good("sha256", HashAlgorithm::Sha256);
+        let body = r#"{"b":[{"c":[2,18446744073709551616]}]}"#;
+        let quoted = r#"recipe {"c":[2,18446744073709551616]} is invalid"#;
+        let expected = Err(format!("PERMERROR: Message-Instance m=2 {quoted}"));
+        assert_eq!(text(&holding(2, &good, (body, BODY_STEP))), expected);
+        let header = r#"{"h":{"subject":[{"d":["Old"]},{"c":[1,4]}]}}"#;
+        let second = BrokenStep {
+            recipe: Recipe::Header(0),
+            step: 1,
+        };
+        let expected = Err(String::from(
+            r#"PERMERROR: Message-Instance m=2 recipe {"c":[1,4]} is invalid"#,
+        ));
+        assert_eq!(text(&holding(2, &good, (header, second))), expected);
     }
 }

@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 
 use super::header_hash::{LeftOut, fields_by_name};
-use super::recipe::{Step, StepNumber};
+use super::recipe::{BrokenStep, Recipe, Step, StepNumber};
 use crate::canonical::header::{HeaderMode, write_field, write_relaxed};
 use crate::header::section::{HeaderLine, LineKind};
 use crate::tags::number::Number;
@@ -28,16 +28,6 @@ pub(crate) enum Field<'a> {
         /// The value, with no CR or LF.
         value: &'a [u8],
     },
-}
-
-/// A `c` step of the header recipe for `name` names a field past the count of that name
-/// (draft-09 §5.1, §14.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Broken<'a> {
-    /// The field name of the recipe.
-    pub(crate) name: &'a str,
-    /// The place of the step in the recipe, from 0.
-    pub(crate) step: usize,
 }
 
 /// The fields of one version that the DKIM2 header hash takes: each lowercased name with its
@@ -68,17 +58,24 @@ impl<'a> HeaderSet<'a> {
     }
 
     /// The fields of the version before this one, which the header recipes `recipes`, each a
-    /// lowercase field name with its steps, rebuild (draft-09 §5.1).
+    /// lowercase field name with its steps, rebuild (draft-09 §5.1), or the first `c` step that
+    /// names a field past the count of its name (§14.2).
     pub(crate) fn earlier(
         mut self,
         recipes: &'a [(String, Vec<Step>)],
-    ) -> Result<Self, Broken<'a>> {
-        for (name, steps) in recipes {
+    ) -> Result<Self, BrokenStep> {
+        for (index, (name, steps)) in recipes.iter().enumerate() {
             let fields = match self.names.get(name.as_bytes()) {
                 Some(fields) => fields.as_slice(),
                 None => &[],
             };
-            let rebuilt = rebuild(name, steps, fields)?;
+            let rebuilt = match rebuild(name, steps, fields) {
+                Ok(rebuilt) => rebuilt,
+                Err(step) => {
+                    let recipe = Recipe::Header(index);
+                    return Err(BrokenStep { recipe, step });
+                }
+            };
             // §5.1: an empty recipe removes every field of its name.
             if rebuilt.is_empty() {
                 self.names.remove(name.as_bytes());
@@ -207,12 +204,13 @@ pub(crate) fn write(
 }
 
 /// The fields of `name` that `steps` emit, from the bottom up, out of `fields`, the fields of
-/// that name in the version after, which count from 1 at the bottom.
+/// that name in the version after, which count from 1 at the bottom, or the place of the `c` step
+/// that names a field past them.
 fn rebuild<'a>(
     name: &'a str,
     steps: &'a [Step],
     fields: &[Field<'a>],
-) -> Result<Vec<Field<'a>>, Broken<'a>> {
+) -> Result<Vec<Field<'a>>, usize> {
     let mut rebuilt = Vec::new();
     for (step, recipe_step) in steps.iter().enumerate() {
         match recipe_step {
@@ -231,11 +229,11 @@ fn rebuild<'a>(
                 // A field that a recipe emits later stands above one it emits earlier.
                 let copied = copy(fields, *start, *end);
                 let Some(copied) = copied else {
-                    return Err(Broken { name, step });
+                    return Err(step);
                 };
                 rebuilt.extend_from_slice(copied);
             }
-            Step::Copy { .. } => return Err(Broken { name, step }),
+            Step::Copy { .. } => return Err(step),
             Step::Lines { values, .. } => {
                 for value in values {
                     rebuilt.push(Field::Given { name, value });
@@ -256,10 +254,11 @@ fn copy<'f, 'a>(fields: &'f [Field<'a>], start: u64, end: u64) -> Option<&'f [Fi
 
 #[cfg(test)]
 mod tests {
-    use super::{Broken, Field, HeaderSet};
+    use super::{Field, HeaderSet};
     use crate::dkim2::header_hash::hash_input;
     use crate::dkim2::recipe::Step;
     use crate::dkim2::recipe::tests::{copy, data};
+    use crate::dkim2::recipe::{BrokenStep, Recipe};
     use crate::header::section::split;
 
     /// One header recipe: the name and its steps.
@@ -323,8 +322,8 @@ mod tests {
         let current = HeaderSet::current(THREE.as_bytes(), &lines).unwrap();
         let steps = recipe("subject", vec![copy(1, 4)]);
         let broken = current.earlier(&steps).unwrap_err();
-        let name = "subject";
-        assert_eq!(broken, Broken { name, step: 0 });
+        let recipe = Recipe::Header(0);
+        assert_eq!(broken, BrokenStep { recipe, step: 0 });
     }
 
     /// draft-09 §5.1, §6.2, §9.2: version 1 copies a field that version 2 got from a d step.
