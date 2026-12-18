@@ -62,6 +62,7 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
   - [`dkim2.taken_field` and `dkim2.left_out_line`](#dkim2taken_field-and-dkim2left_out_line)
   - [`dkim2.body_hash`](#dkim2body_hash)
   - [`dkim2.hash_set`](#dkim2hash_set)
+  - [`dkim2.recipe` and `dkim2.recipe_step`](#dkim2recipe-and-dkim2recipe_step)
   - [DKIM2 cautions](#dkim2-cautions)
 - [DMARC](#dmarc)
   - [The DMARC tree](#the-dmarc-tree)
@@ -682,6 +683,8 @@ flowchart TD
     instance --> bodyhash["2: dkim2.body_hash"]
     bodyhash --> bodysteps["1 to 6: the body.* steps, under the highest m="]
     instance --> hashset["2 + s: dkim2.hash_set for the s-th hash-set of h="]
+    instance --> recipe["2 + S + r: dkim2.recipe for the r-th recipe, after the S hash-sets"]
+    recipe --> recipestep["j: dkim2.recipe_step for the j-th step"]
     verify --> from["6: dkim2.from"]
     verify --> result["7: dkim2.result"]
 ```
@@ -711,10 +714,12 @@ flowchart TD
 | `dkim2.instance` | 1 | `dkim2.header_hash`, the header hash of the instance's version, when the version was built |
 | `dkim2.instance` | 2 | `dkim2.body_hash`, the body hash of the instance's version, when the version was built |
 | `dkim2.instance` | 2 + s | `dkim2.hash_set` for the s-th hash-set of `h=`, in the order of the field, when the instance's version was built |
+| `dkim2.instance` | 2 + S + r | `dkim2.recipe` for the r-th recipe of `r=`, the header recipes in the order of `h` and then the body recipe, where S is the count of hash-sets of `h=`, when the instance's version was built and `m=` is 2 or more |
 | `dkim2.header_hash` | t | `dkim2.taken_field` for the t-th field that the hash took, in the order it took them |
 | `dkim2.header_hash` | T + j | `dkim2.left_out_line` for the j-th line of the header section that the hash left out, counted from the top, where T is the count of fields taken |
 | `dkim2.left_out_line` | 1 | `dkim2.caution.not_a_field`, when the line isn't a header field |
 | `dkim2.body_hash` | 1 to 6 | The steps of [Body](#body), under the instance with the highest `m=` only |
+| `dkim2.recipe` | j | `dkim2.recipe_step` for the j-th step, in the order of the recipe |
 
 `dkim2.result` holds the state of the message, and the step that decided it carries its own outcome and `draft_text`.
 
@@ -989,6 +994,22 @@ The instance with the highest `m=` describes the body as received, and only its 
 | Requirement | DK2-010, [ADR 0088](../adr/0088-a-dkim2-hash-string-names-the-hash-name-and-only-a-single-group-names-its-first-failing-hash-set.md) |
 
 The set that the instance's result names decides, as [ADR 0088](../adr/0088-a-dkim2-hash-string-names-the-hash-name-and-only-a-single-group-names-its-first-failing-hash-set.md) picks it. When every group fails, the set that names each group's own result decides: the first set that fails in a group that fails, and the first set with an unknown hash-name in a group whose result is PERMERROR. When the instance's own hashes pass and a recipe step past the end gives its PERMERROR, no set decides ([ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md)).
+
+### `dkim2.recipe` and `dkim2.recipe_step`
+
+| Field | `dkim2.recipe` | `dkim2.recipe_step` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | Child 2 + S + r of `dkim2.instance`, for the r-th recipe of `r=`: the header recipes in the order of `h`, then the body recipe, where S is the count of hash-sets of `h=`. Only when the instance's version was built and `m=` is 2 or more | Child j of `dkim2.recipe`, for the j-th step, in the order of the recipe |
+| Parameters | `kind`: keyword, `header` or `body`; `name`: data, from the sender, for a header recipe, the field name as the key of `h` writes it, in lowercase (draft-09 §5) | `key`: keyword, `c`, `d` or `u`; `start` and `end`: numbers, the two numbers of a `c` step as written; `count`: count, when the outcome is `applied`, the header fields or body lines that the step emitted |
+| Outcomes | `applied`; `past_end`, when one of its `c` steps names a header field past the count of its name or a body line past the end of the version it reads; `skipped`, when a recipe before it went past the end | `applied`; `past_end`, for that `c` step; `skipped`, for the steps after it and for every step of a recipe that was skipped |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §5.1` for a header recipe or `draft-ietf-dkim-dkim2-spec-09 §5.2` for the body recipe, and `draft-ietf-dkim-dkim2-spec-09 §14.2` for `past_end` | `draft-ietf-dkim-dkim2-spec-09 §5.1` in a header recipe or `draft-ietf-dkim-dkim2-spec-09 §5.2` in the body recipe, and `draft-ietf-dkim-dkim2-spec-09 §14.2` for `past_end` |
+| English | "The header recipe for {name}: {outcome}." or "The body recipe: {outcome}." | "The {key} step: {outcome}.", with " It names {start} to {end}." for a `c` step and " It emitted {count}." when the step has `count` |
+| Requirement | DK2-004, DK2-007, [ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) | DK2-004, DK2-007, [ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
+
+The recipes of `m=k` rebuild version k-1 from version k, the version that `m=k` describes, so only an instance whose version was built has recipe steps. No instance describes the version before `m=1`, so the recipes of `m=1` have none ([ADR 0082](../adr/0082-a-null-body-recipe-gives-permerror-only-above-the-first-message-instance.md)). A null body recipe gets no `dkim2.recipe` either: above `m=1`, it is a PERMERROR of §14.2, which decides before the hashes. The header recipes run in the order of `h`, then the body recipe, as the header section arrives before the body. An empty header recipe has no step, and removes every field of its name (§5.1).
+
+Once a `c` step goes past the end, version k-1 can't be built ([ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md)). The steps after it and the recipes after its recipe are `skipped`. When the instance decides the hashes with the PERMERROR of that step, the step and its recipe join the instance on the decided path, and no other recipe or step does.
 
 ### DKIM2 cautions
 

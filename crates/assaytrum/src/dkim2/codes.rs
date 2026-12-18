@@ -60,6 +60,10 @@ pub(crate) enum Dkim2Code {
     BodyHash,
     /// `dkim2.hash_set`: one hash-set of a Message-Instance.
     HashSet,
+    /// `dkim2.recipe`: one recipe of a Message-Instance.
+    Recipe,
+    /// `dkim2.recipe_step`: one step of a recipe.
+    RecipeStep,
     /// `dkim2.hint.quoted_local_part`: two local parts that differ only in quoting.
     QuotedLocalPart,
     /// `dkim2.caution.not_a_field`: a line of the header section that isn't a header field.
@@ -90,6 +94,8 @@ impl Code for Dkim2Code {
             Dkim2Code::LeftOutLine => "dkim2.left_out_line",
             Dkim2Code::BodyHash => "dkim2.body_hash",
             Dkim2Code::HashSet => "dkim2.hash_set",
+            Dkim2Code::Recipe => "dkim2.recipe",
+            Dkim2Code::RecipeStep => "dkim2.recipe_step",
             Dkim2Code::QuotedLocalPart => "dkim2.hint.quoted_local_part",
             Dkim2Code::NotAField => "dkim2.caution.not_a_field",
         }

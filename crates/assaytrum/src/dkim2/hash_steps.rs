@@ -44,7 +44,7 @@ const RECIPE_CITES: [&str; 2] = [
 
 /// The child number before the first hash-set: children 1 and 2 of `dkim2.instance` are its
 /// header hash and its body hash.
-const BEFORE_SETS: u64 = 2;
+pub(super) const BEFORE_SETS: u64 = 2;
 
 /// A Message-Instance field and what it reads to.
 type Instance<'a> = (&'a [u8], &'a MessageInstance);
