@@ -75,6 +75,25 @@ pub(crate) enum LineForm {
     Base64,
 }
 
+/// One recipe of [`Recipes`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Recipe {
+    /// The header recipe at this place in `h`, from 0.
+    Header(usize),
+    /// The body recipe.
+    Body,
+}
+
+/// A `c` step that names a header field past the count of its name, or a body line past the
+/// end of the version it reads (draft-09 §5.1, §5.2, ADR 0096).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BrokenStep {
+    /// The recipe that holds it.
+    pub(crate) recipe: Recipe,
+    /// The place of the step in the recipe, from 0.
+    pub(crate) step: usize,
+}
+
 /// Why the recipes break the schema of draft-09 §5 or the rules of §5.1 and §5.2.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Fault {
