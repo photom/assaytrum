@@ -94,6 +94,32 @@ pub(crate) struct BrokenStep {
     pub(crate) step: usize,
 }
 
+impl Recipes {
+    /// The steps of `recipe`, or `None` when these recipes have no such recipe or `b` is null.
+    pub(crate) fn steps(&self, recipe: Recipe) -> Option<&[Step]> {
+        match recipe {
+            Recipe::Header(index) => {
+                let (_, steps) = self.header.as_ref()?.get(index)?;
+                Some(steps)
+            }
+            Recipe::Body => match &self.body {
+                Some(Body::Steps(steps)) => Some(steps),
+                Some(Body::Null) | None => None,
+            },
+        }
+    }
+
+    /// `broken` as compact JSON with its numbers as written, as the string of draft-09 §14.2
+    /// quotes a recipe step (ADR 0081, ADR 0096), or `None` when it names no `c` step of these
+    /// recipes.
+    pub(crate) fn quote(&self, broken: BrokenStep) -> Option<String> {
+        let Some(Step::Copy { start, end }) = self.steps(broken.recipe)?.get(broken.step) else {
+            return None;
+        };
+        Some(format!(r#"{{"c":[{},{}]}}"#, start.digits, end.digits))
+    }
+}
+
 /// Why the recipes break the schema of draft-09 §5 or the rules of §5.1 and §5.2.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Fault {

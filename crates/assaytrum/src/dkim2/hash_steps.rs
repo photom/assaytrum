@@ -7,6 +7,7 @@
 )]
 
 use core::ops::Range;
+use std::collections::BTreeMap;
 
 use super::body_steps::record_body_hash;
 use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
@@ -17,6 +18,9 @@ use super::hashes::{
     set_hashes,
 };
 use super::header_steps::record_header_hash;
+use super::rebuild::Note;
+use super::recipe::BrokenStep;
+use super::recipe_steps::record_recipes;
 use crate::Value;
 use crate::canonical::places::BodyFacts;
 use crate::header::section::HeaderLine;
@@ -49,19 +53,27 @@ pub(super) const BEFORE_SETS: u64 = 2;
 /// A Message-Instance field and what it reads to.
 type Instance<'a> = (&'a [u8], &'a MessageInstance);
 
+/// The header section as received and its lines.
+type Section<'a> = (&'a [u8], &'a [HeaderLine]);
+
 /// Records `dkim2.hashes` for `instances`, the Message-Instance fields of `fields`, read from the
 /// header section `raw`, split into `lines`, in any order, with a `dkim2.instance` and its
 /// hash-sets for each. The instances combine as `hash-all`, and the highest `m=` with the
-/// combined state decides (ADR 0096). `facts` describe the body as received. `deciding` says
+/// combined state decides (ADR 0096). `facts` describe the body as received, and `notes` are the
+/// chain's notes of the body recipes, each with the `m=` that holds its recipe. `deciding` says
 /// whether every check before the hashes passed.
 pub(crate) fn record_hashes(
     recorder: &mut Recorder,
     deciding: bool,
     (raw, lines, fields): (&[u8], &[HeaderLine], &Fields),
-    (instances, facts): (&[InstanceHashes<'_>], &BodyFacts),
+    (instances, facts, notes): (&[InstanceHashes<'_>], &BodyFacts, &[(u64, Note)]),
 ) {
     if !recorder.records() {
         return;
+    }
+    let mut noted: BTreeMap<u64, Vec<Note>> = BTreeMap::new();
+    for (number, note) in notes {
+        noted.entry(*number).or_default().push(*note);
     }
     let (mut places, mut checks) = (Vec::new(), Vec::new());
     for hashes in instances {
@@ -83,7 +95,12 @@ pub(crate) fn record_hashes(
         // §14.2 makes `m=` run from 1 to the count of fields, so the highest instance describes
         // the body as received.
         let body = (hashes.number == fields.instances.len()).then_some(facts);
-        let read = ((raw, lines), body);
+        let own = match noted.get(&wide(hashes.number)) {
+            Some(own) => own.as_slice(),
+            // The chain gave no note for the body recipe of this instance.
+            None => &[],
+        };
+        let read = ((raw, lines), (body, own));
         let checked = (*hashes, check.result.as_ref());
         record_instance(recorder, (*place, deciding && names), checked, read);
     }
@@ -102,19 +119,20 @@ pub(crate) fn record_hashes(
 /// Records the `dkim2.instance` of `hashes`, read to `place`, whose check gives `result`, and,
 /// when its version was built, its header hash from `section`, the header section split into
 /// lines, its body hash with `body`, the facts of the body as received for the highest instance,
-/// and a `dkim2.hash_set` for each of its hash-sets. `decided` says whether it decides the hashes.
+/// a `dkim2.hash_set` for each of its hash-sets, and its recipes with `notes`, the chain's notes
+/// of its body recipe. `decided` says whether it decides the hashes.
 fn record_instance(
     recorder: &mut Recorder,
     (place, decided): (Instance<'_>, bool),
     (hashes, result): (&InstanceHashes<'_>, Option<&Result<(), Failed>>),
-    (section, body): ((&[u8], &[HeaderLine]), Option<&BodyFacts>),
+    (section, (body, notes)): (Section<'_>, (Option<&BodyFacts>, &[Note])),
 ) {
     let position = [SLOT, HASHES, wide(hashes.number)];
     if let Version::Built {
         computed,
         header,
         octets,
-        ..
+        broken,
     } = &hashes.version
     {
         let (header_differs, body_differs) = differing(place, computed);
@@ -123,6 +141,9 @@ fn record_instance(
         let body_hash = (position.as_slice(), decided && body_differs);
         record_body_hash(recorder, body_hash, (computed, *octets), body);
         record_hash_sets(recorder, (&position, decided), place, computed);
+        let recipe = decided && matches!(result, Some(Err(Failed::Recipe { .. })));
+        let holder = (place, hashes.number);
+        record_holder_recipes(recorder, (&position, recipe), holder, (*broken, notes));
     }
     let (field, instance) = place;
     let mut params = Vec::new();
@@ -149,6 +170,38 @@ fn record_instance(
     let code = &Dkim2Code::Instance;
     let step = step(&position, code, Some(outcome), &params, cites, decided);
     recorder.record(&step);
+}
+
+/// Records the recipes of `instance`, numbered `number`, after the hash-sets of its
+/// `dkim2.instance` at `position`, with `broken`, its step past the end, if any, and `notes`, the
+/// chain's notes of its body recipe. `decided` says whether the instance decides the hashes with
+/// the PERMERROR of `broken` (ADR 0096).
+fn record_holder_recipes(
+    recorder: &mut Recorder,
+    (position, decided): (&[u64], bool),
+    ((_, instance), number): (Instance<'_>, usize),
+    (broken, notes): (Option<BrokenStep>, &[Note]),
+) {
+    // ADR 0082: no instance describes the version before m=1, so its recipes rebuild none that
+    // the check compares.
+    if number < 2 {
+        return;
+    }
+    let Some(recipes) = &instance.recipes else {
+        return;
+    };
+    let mut sets = 0;
+    for group in &instance.hashes {
+        for _ in group {
+            sets += 1;
+        }
+    }
+    record_recipes(
+        recorder,
+        (position, decided),
+        (sets, recipes),
+        (broken, notes),
+    );
 }
 
 /// The child number of the hash-set of `instance` that `failed` names, or `None` for a result
@@ -286,15 +339,17 @@ mod tests {
     use crate::canonical::places::BodyFacts;
     use crate::crypto::HashAlgorithm;
     use crate::dkim2::codes::{Dkim2Code, step};
-    use crate::dkim2::field_steps::tests::{Events, at, events, has, holds};
+    use crate::dkim2::field_steps::tests::{Events, at, events, has, has_step, holds};
     use crate::dkim2::fields::instance::read;
     use crate::dkim2::fields::set::{self, Fields};
     use crate::dkim2::hashes::tests::{bad_body, bad_header, both, good};
     use crate::dkim2::hashes::{InstanceHashes, Version};
     use crate::dkim2::header_sets::HeaderSet;
+    use crate::dkim2::rebuild::Note;
+    use crate::dkim2::recipe::{BrokenStep, Recipe};
     use crate::header::section::split;
     use crate::trace::recorder::Recorder;
-    use crate::{Level, Limits};
+    use crate::{Level, Limits, base64};
 
     /// The positions of the `dkim2.instance` and of its first two hash-sets.
     const INSTANCE: [u64; 3] = [4, 5, 1];
@@ -419,6 +474,24 @@ mod tests {
     const PAST_END: &str = r#"{"c":[3,9]}"#;
     const PAST_END_TEXT: &str = r#"recipe {\"c\":[3,9]} is invalid"#;
 
+    /// The place of that step: the first of the body recipe.
+    const BODY_STEP: BrokenStep = BrokenStep {
+        recipe: Recipe::Body,
+        step: 0,
+    };
+
+    /// `hashes`, then `r=` with the recipes `json`, as the value of `h=` in [`section`].
+    fn with_recipes(hashes: &str, json: &str) -> String {
+        let mut encoded = Vec::new();
+        base64::encode(json.as_bytes(), &mut encoded);
+        format!("{hashes}; r={}", String::from_utf8(encoded).unwrap())
+    }
+
+    /// `hashes`, then `r=` with the body recipe that holds only the step of [`PAST_END`].
+    fn holding(hashes: &str) -> String {
+        with_recipes(hashes, &format!(r#"{{"b":[{PAST_END}]}}"#))
+    }
+
     /// The cites of an instance whose recipe step went past the end.
     const RECIPE_CITES: &str = concat!(
         r#""cite":["draft-ietf-dkim-dkim2-spec-09 §14.7","#,
@@ -451,8 +524,8 @@ mod tests {
 
     /// A version that was built, with the digests of [`both`], `octets` canonical octets and
     /// `broken`, a `c` step past the end, if any. Its header set depends only on the field names
-    /// of [`section`], which are the same for any `h=`.
-    fn built(octets: u64, broken: Option<String>) -> Version<'static> {
+    /// of [`section`], which are the same for any `h=` and `r=`.
+    fn built(octets: u64, broken: Option<BrokenStep>) -> Version<'static> {
         let raw = section("", "");
         let lines = split(raw.as_bytes()).lines;
         let header = HeaderSet::current(raw.as_bytes(), &lines).unwrap();
@@ -480,9 +553,19 @@ mod tests {
     /// hashes passed or not. The instances are handed over in the order of the header section,
     /// `m=2` first. At the summary level, a stand-in for the top step is at `[4]`.
     fn hashes(
+        values: (&str, &str),
+        versions: (Version<'static>, Version<'static>),
+        mode: (Level, bool),
+    ) -> Events {
+        noted(values, versions, mode, &[])
+    }
+
+    /// The steps of [`hashes`], with `notes`, the chain's notes of the body recipes.
+    fn noted(
         (lowest, highest): (&str, &str),
         (below, above): (Version<'static>, Version<'static>),
         (level, deciding): (Level, bool),
+        notes: &[(u64, Note)],
     ) -> Events {
         let (raw, fields) = two(lowest, highest);
         let lines = split(raw.as_bytes()).lines;
@@ -501,7 +584,8 @@ mod tests {
         ];
         let mut recorder = Recorder::new(level, None, 1 << 20);
         let section = (raw.as_bytes(), lines.as_slice(), &fields);
-        record_hashes(&mut recorder, deciding, section, (&instances, &facts()));
+        let body = (&instances[..], &facts(), notes);
+        record_hashes(&mut recorder, deciding, section, body);
         if level == Level::Summary {
             recorder.record(&step(&[4], &Dkim2Code::Key, None, &[], &[], false));
         }
@@ -574,9 +658,9 @@ mod tests {
         let unknown = text_at("2", "PERMERROR", "algorithm sha1 unknown");
         let permanent = instance("2", &format!(r#","set":3{unknown}"#));
         has(&events, &HIGHEST, (INSTANCE_CODE, "permerror"), &permanent);
-        let matching = good("sha256", sha256);
-        let versions = (Version::NotBuilt, built(3, Some(PAST_END.to_owned())));
-        let events = hashes((&matching, &matching), versions, (Level::Full, true));
+        let (matching, held) = (good("sha256", sha256), holding(&good("sha256", sha256)));
+        let versions = (Version::NotBuilt, built(3, Some(BODY_STEP)));
+        let events = hashes((&matching, &held), versions, (Level::Full, true));
         let recipe = instance("2", &text_at("2", "PERMERROR", PAST_END_TEXT));
         has(&events, &HIGHEST, (INSTANCE_CODE, "permerror"), &recipe);
         assert!(at(&events, &HIGHEST).unwrap().contains(RECIPE_CITES));
@@ -601,9 +685,12 @@ mod tests {
         decided.extend([hash_step(2), FIRST.to_vec()]);
         assert_eq!(path(failing, both_built(), true), decided);
         assert!(path(failing, both_built(), false).is_empty());
-        let passing = (matching.as_str(), matching.as_str());
-        let broken = (Version::NotBuilt, built(3, Some(PAST_END.to_owned())));
-        let holder = vec![HASHES.to_vec(), HIGHEST.to_vec()];
+        let held = holding(&matching);
+        let passing = (matching.as_str(), held.as_str());
+        let broken = (Version::NotBuilt, built(3, Some(BODY_STEP)));
+        let recipe = [HIGHEST.as_slice(), &[4]].concat();
+        let past_end = [recipe.as_slice(), &[1]].concat();
+        let holder = vec![HASHES.to_vec(), HIGHEST.to_vec(), recipe, past_end];
         assert_eq!(path(passing, broken, true), holder);
         assert!(path(passing, both_built(), true).is_empty());
     }
@@ -680,5 +767,31 @@ mod tests {
         let mut decided = top;
         decided.push(FIRST.to_vec());
         assert_eq!(path((&unknown, &matching), both_built(), true), decided);
+    }
+
+    /// DK2-004, DK2-008, ADR 0082, ADR 0087: each instance above `m=1` has its recipes after its
+    /// hash-sets, with the chain's notes under their steps (STEP-235).
+    #[test]
+    fn step_235_the_recipes_of_each_instance() {
+        let matching = good("sha256", HashAlgorithm::Sha256);
+        let lowest = with_recipes(&matching, r#"{"h":{"subject":[]}}"#);
+        let highest = with_recipes(&matching, r#"{"b":[{"c":[1,2]}]}"#);
+        let notes = [(2, Note::AddedLineEnding { step: 0, line: 2 })];
+        let full = (Level::Full, true);
+        let events = noted((&lowest, &highest), both_built(), full, &notes);
+        let recipe = [HIGHEST.as_slice(), &[4]].concat();
+        has(
+            &events,
+            &recipe,
+            ("dkim2.recipe", "applied"),
+            r#"{"kind":"body"}"#,
+        );
+        let copied = [recipe.as_slice(), &[1]].concat();
+        let params = r#"{"key":"c","start":"1","end":"2","count":2}"#;
+        has(&events, &copied, ("dkim2.recipe_step", "applied"), params);
+        let note = [copied.as_slice(), &[1]].concat();
+        let added = ("dkim2.added_line_ending", None);
+        has_step(&events, &note, added, r#"{"line":2}"#);
+        assert!(at(&events, &[INSTANCE.as_slice(), &[4]].concat()).is_none());
     }
 }
