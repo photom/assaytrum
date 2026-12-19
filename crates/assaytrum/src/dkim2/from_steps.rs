@@ -8,15 +8,16 @@
 
 use std::collections::BTreeMap;
 
-use super::authentic::{FromCheck, FromFailed, Matched, Unauthentic};
+use super::authentic::{FromCheck, FromFailed, Matched, NotAuthentic, Unauthentic};
 use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
 use super::custody::digits;
 use super::fields::set::Fields;
 use super::signature_steps::state_outcome;
-use crate::Value;
+use crate::address::header::{AddressError, Rule};
 use crate::tags::groups::OneOrMore;
 use crate::trace::recorder::Recorder;
 use crate::trace::wide;
+use crate::{Limit, Value};
 
 /// The child number of `dkim2.from` under `dkim2.verify`.
 const FROM: u64 = 6;
@@ -38,6 +39,14 @@ const SUBDOMAIN_CITES: [&str; 4] = [
     "draft-ietf-dkim-dkim2-spec-09 §11",
     "draft-ietf-dkim-dkim2-spec-09 §11.1",
     "draft-ietf-dkim-dkim2-spec-09 §14.8",
+];
+
+/// The cites of `dkim2.from_version` with a From field that doesn't parse.
+const PARSE_CITES: [&str; 4] = [
+    "draft-ietf-dkim-dkim2-spec-09 §7.1",
+    "draft-ietf-dkim-dkim2-spec-09 §11",
+    "draft-ietf-dkim-dkim2-spec-09 §14.8",
+    "RFC 5322 §3.6.2",
 ];
 
 /// The parameters of a step.
@@ -162,7 +171,7 @@ fn checked(
         Err(why) => why,
     };
     let cites = match why {
-        Unauthentic::Fields(_) => VERSION_CITES.as_slice(),
+        Unauthentic::Fields(reason) => push_problem(params, reason),
         Unauthentic::Policy {
             removed, domain, ..
         } => push_match(params, (Direction::Subdomain, *removed, domain)),
@@ -189,9 +198,71 @@ fn push_match(
     cites
 }
 
+/// Adds `domain` when the From field gave one, `problem` for `reason`, and what the problem
+/// names, and gives the cites of the version.
+fn push_problem(params: &mut Params, reason: &NotAuthentic) -> &'static [&'static str] {
+    let (problem, counted) = match reason {
+        NotAuthentic::SeveralFields { count } => ("several_fields", Some(*count)),
+        NotAuthentic::NoField => ("no_field", None),
+        NotAuthentic::Unparsable(error) => {
+            params.push(("problem", keyword("unparsable")));
+            push_unparsable(params, *error);
+            return PARSE_CITES.as_slice();
+        }
+        NotAuthentic::NoAddress => ("no_address", None),
+        NotAuthentic::SeveralAddresses { count } => ("several_addresses", Some(*count)),
+        NotAuthentic::DomainLiteral => ("domain_literal", None),
+        NotAuthentic::NoLookupForm => ("no_lookup_form", None),
+        NotAuthentic::SigningNoLookupForm { domain } => {
+            params.push(("domain", sender_data(domain.as_bytes())));
+            ("signing_no_lookup_form", None)
+        }
+        NotAuthentic::NoMatch { domain } => {
+            params.push(("domain", sender_data(domain.as_bytes())));
+            ("no_match", None)
+        }
+    };
+    params.push(("problem", keyword(problem)));
+    if let Some(counted) = counted {
+        params.push(("count", count(counted)));
+    }
+    VERSION_CITES.as_slice()
+}
+
+/// Adds the `rule` or the `limit` that a From field value broke, and the `offset` where it
+/// broke it.
+fn push_unparsable(params: &mut Params, error: AddressError) {
+    let (name, broken, offset) = match error {
+        AddressError::Syntax(rule, offset) => ("rule", rule_keyword(rule), offset),
+        AddressError::CommentDepth(offset) => ("limit", Limit::CommentDepth.name(), offset),
+        AddressError::MailboxCount(offset) => ("limit", Limit::MailboxCount.name(), offset),
+        AddressError::TooLong(offset) => ("limit", Limit::AddressSize.name(), offset),
+    };
+    params.push((name, keyword(broken)));
+    params.push(("offset", count(offset)));
+}
+
+/// The name of `rule` in the ABNF of RFC 5322, or of RFC 6532 for UTF-8.
+fn rule_keyword(rule: Rule) -> &'static str {
+    match rule {
+        Rule::Utf8 => "UTF8-non-ascii",
+        Rule::Comment => "comment",
+        Rule::QuotedString => "quoted-string",
+        Rule::LocalPart => "local-part",
+        Rule::AddrSpec => "addr-spec",
+        Rule::Domain => "domain",
+        Rule::DomainLiteral => "domain-literal",
+        Rule::AddressList => "address-list",
+        Rule::Group => "group",
+        Rule::Mailbox => "mailbox",
+        Rule::AngleAddr => "angle-addr",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::record_from;
+    use crate::address::header::{AddressError, Rule};
     use crate::dkim2::authentic::{
         FromCheck, Matched, NotAuthentic, Relevant, Unauthentic, combine,
     };
@@ -326,6 +397,12 @@ mod tests {
         format!(r#","draft_text":{}"#, data(text))
     }
 
+    /// The members of From fields that fail with `problem`, then `more`, and `draft_text` with
+    /// `draft`.
+    fn problem(problem: &str, more: &str, draft: &str) -> String {
+        format!(r#","problem":"{problem}"{more}{}"#, text(draft))
+    }
+
     /// The From checks of STEP-238 that fail: two From fields in version 1, and a From domain in
     /// version 3 that matches neither way.
     fn failed() -> Vec<Read> {
@@ -342,10 +419,13 @@ mod tests {
         let events = from(&header(3, THREE), failed(), (Level::Full, true));
         let code = "dkim2.from_version";
         let several = "FAIL: DKIM2-Signature i=1 From has more than one address";
-        let first = version("1", "void.test", &text(several));
+        let fields = problem("several_fields", r#","count":2"#, several);
+        let first = version("1", "void.test", &fields);
         has(&events, &[4, 6, 1], (code, "fail"), &first);
         let other = "FAIL: DKIM2-Signature i=2 matching From is not authentic";
-        let third = version("2", "void.test", &text(other));
+        let domain = format!(r#","domain":{}"#, data("other.test"));
+        let unmatched = format!("{domain}{}", problem("no_match", "", other));
+        let third = version("2", "void.test", &unmatched);
         has(&events, &[4, 6, 3], (code, "fail"), &third);
         has(&events, &[4, 6], ("dkim2.from", "fail"), r#"{"version":1}"#);
         let failure = PolicyFailure::Failed(None);
@@ -382,5 +462,105 @@ mod tests {
     fn step_239_the_decided_path() {
         assert_eq!(path(true), [vec![4, 6], vec![4, 6, 1]]);
         assert_eq!(path(false), Vec::<Vec<u64>>::new());
+    }
+
+    /// The one signature `i=1` with `m=1` and `d=void.test`.
+    const ONE: &[(u64, u64, &str)] = &[(1, 1, "void.test")];
+
+    /// The steps of a version of `raw` whose From fields fail by `reason`.
+    fn failing(raw: &str, reason: NotAuthentic) -> Events {
+        let versions = vec![(1, 1, Err(Unauthentic::Fields(reason)))];
+        from(raw, versions, (Level::Full, true))
+    }
+
+    /// DK2-012, draft-09 §11, §14.8, ADR 0092: each problem of the From fields (STEP-240).
+    #[test]
+    fn step_240_each_problem() {
+        let not_authentic = "FAIL: DKIM2-Signature i=1 matching From is not authentic";
+        let several = "FAIL: DKIM2-Signature i=1 From has more than one address";
+        let literal = "FAIL: DKIM2-Signature i=1 From uses a domain literal";
+        let bracket = AddressError::Syntax(Rule::AngleAddr, 18);
+        let broken = r#","rule":"angle-addr","offset":18"#;
+        let cases = [
+            (NotAuthentic::NoField, "no_field", "", not_authentic),
+            (
+                NotAuthentic::Unparsable(bracket),
+                "unparsable",
+                broken,
+                not_authentic,
+            ),
+            (NotAuthentic::NoAddress, "no_address", "", not_authentic),
+            (
+                NotAuthentic::SeveralAddresses { count: 2 },
+                "several_addresses",
+                r#","count":2"#,
+                several,
+            ),
+            (NotAuthentic::DomainLiteral, "domain_literal", "", literal),
+            (
+                NotAuthentic::NoLookupForm,
+                "no_lookup_form",
+                "",
+                not_authentic,
+            ),
+        ];
+        let raw = header(1, ONE);
+        let code = "dkim2.from_version";
+        for (reason, keyword, more, draft) in cases {
+            let events = failing(&raw, reason);
+            let expected = version("1", "void.test", &problem(keyword, more, draft));
+            has(&events, &[4, 6, 1], (code, "fail"), &expected);
+        }
+        // A `d=` whose first label is too long for a lookup form (ADS-003).
+        let long = format!("{}.void.test", "x".repeat(64));
+        let domain = String::from("void.test");
+        let reason = NotAuthentic::SigningNoLookupForm { domain };
+        let events = failing(&header(1, &[(1, 1, &long)]), reason);
+        let domain = format!(r#","domain":{}"#, data("void.test"));
+        let signing = problem("signing_no_lookup_form", "", not_authentic);
+        let expected = version("1", &long, &format!("{domain}{signing}"));
+        has(&events, &[4, 6, 1], (code, "fail"), &expected);
+    }
+
+    /// PAR-001, SAF-002, RFC 5322 §3.6.2, ADR 0092: the rule or the limit of a From field that
+    /// doesn't parse (STEP-241).
+    #[test]
+    fn step_241_unparsable() {
+        let rules = [
+            (Rule::Utf8, "UTF8-non-ascii"),
+            (Rule::Comment, "comment"),
+            (Rule::QuotedString, "quoted-string"),
+            (Rule::LocalPart, "local-part"),
+            (Rule::AddrSpec, "addr-spec"),
+            (Rule::Domain, "domain"),
+            (Rule::DomainLiteral, "domain-literal"),
+            (Rule::AddressList, "address-list"),
+            (Rule::Group, "group"),
+            (Rule::Mailbox, "mailbox"),
+            (Rule::AngleAddr, "angle-addr"),
+        ];
+        let mut cases = Vec::new();
+        for (rule, name) in rules {
+            let more = format!(r#","rule":"{name}","offset":5"#);
+            cases.push((AddressError::Syntax(rule, 5), more));
+        }
+        let limits = [
+            (AddressError::CommentDepth(7), "comment_depth"),
+            (AddressError::MailboxCount(7), "mailbox_count"),
+            (AddressError::TooLong(7), "address_size"),
+        ];
+        for (error, name) in limits {
+            cases.push((error, format!(r#","limit":"{name}","offset":7"#)));
+        }
+        let raw = header(1, ONE);
+        let code = "dkim2.from_version";
+        let draft = "FAIL: DKIM2-Signature i=1 matching From is not authentic";
+        let cites = r#""draft-ietf-dkim-dkim2-spec-09 §14.8","RFC 5322 §3.6.2"]"#;
+        for (error, more) in cases {
+            let events = failing(&raw, NotAuthentic::Unparsable(error));
+            let expected = version("1", "void.test", &problem("unparsable", &more, draft));
+            has(&events, &[4, 6, 1], (code, "fail"), &expected);
+            holds(&events, &[4, 6, 1], &[cites], &[]);
+        }
     }
 }
