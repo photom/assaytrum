@@ -135,7 +135,7 @@ fn domain(field: &[u8], list: &TagList) -> Option<Range<usize>> {
 }
 
 /// `bytes`, from the message, as a data value.
-fn sender(bytes: &[u8]) -> Data {
+pub(crate) fn sender(bytes: &[u8]) -> Data {
     Data {
         bytes: bytes.to_vec(),
         from: Parties {
