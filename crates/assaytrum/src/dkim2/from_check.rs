@@ -231,7 +231,7 @@ pub(crate) mod tests {
         let (bytes, limits) = (raw.as_bytes(), Limits::default());
         let section = split(bytes);
         let fields = read(bytes, &section, &limits).unwrap().unwrap();
-        let checks = versions((bytes, &section.lines), &fields, &limits);
+        let checks = versions((bytes, section.lines()), &fields, &limits);
         (fields, checks)
     }
 

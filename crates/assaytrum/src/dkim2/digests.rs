@@ -159,7 +159,7 @@ mod tests {
         reading.body(body.as_bytes());
         let bodies = reading.finish();
         let bytes = raw.as_bytes();
-        instance_hashes((bytes, &split(bytes).lines), fields, &bodies).unwrap()
+        instance_hashes((bytes, split(bytes).lines()), fields, &bodies).unwrap()
     }
 
     /// The digests of the header section `head`, above the DKIM2 fields, and of the canonical
@@ -168,7 +168,7 @@ mod tests {
         let (raw, _) = section(head, &[None]);
         let bytes = raw.as_bytes();
         let mut input = Vec::new();
-        hash_input(bytes, &split(bytes).lines, &mut input).unwrap();
+        hash_input(bytes, split(bytes).lines(), &mut input).unwrap();
         let body = body.as_bytes();
         Computed {
             sha256: digests(HashAlgorithm::Sha256, &input, body),

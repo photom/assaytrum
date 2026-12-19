@@ -456,7 +456,7 @@ impl Checking {
                     false => None,
                 };
                 let reading = Reading::new(&fields, place_count);
-                let from = versions((raw, &section.lines), &fields, limits);
+                let from = versions((raw, section.lines()), &fields, limits);
                 let mut questions = asked(raw, &fields);
                 if let Some(from) = &from {
                     questions.ask_policies(policy_names(from));
@@ -518,7 +518,7 @@ impl Checking {
     ) -> Evaluation {
         let answers = self.questions.answers(lookups);
         let ((raw, _), fields) = (header, &self.fields);
-        let Some(verified) = verify(raw, fields, &answers, limits) else {
+        let Some(verified) = verify(header, fields, &answers, limits) else {
             return Evaluation::Checking(self);
         };
         record_signatures(recorder, (raw, fields), &verified);
@@ -736,7 +736,7 @@ fn hash_decision(
     ((raw, section), fields): ((&[u8], &HeaderSection), &Fields),
     bodies: &Bodies,
 ) -> Option<Result<(), Decision>> {
-    let lines = section.lines.as_slice();
+    let lines = section.lines();
     let instances = instance_hashes((raw, lines), fields, bodies)?;
     if let Some(facts) = bodies.facts() {
         let compared = (instances.as_slice(), facts, bodies.notes.as_slice());
@@ -1555,7 +1555,7 @@ pub(crate) mod tests {
         let unsigned = format!("{head}{signature}");
         let bytes = unsigned.as_bytes();
         let mut input = Vec::new();
-        hash_input(bytes, &split(bytes).lines, &mut input).unwrap();
+        hash_input(bytes, split(bytes).lines(), &mut input).unwrap();
         let mut hashes = b"Message-Instance: m=1; h=sha256:".to_vec();
         base64::encode(hash(HashAlgorithm::Sha256, &input).as_bytes(), &mut hashes);
         hashes.push(b':');

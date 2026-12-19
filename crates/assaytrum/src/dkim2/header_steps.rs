@@ -227,14 +227,15 @@ mod tests {
     /// the path.
     fn steps(recipes: &[(String, Vec<Step>)], (level, decided): (Level, bool)) -> Events {
         let input = HEADER.as_bytes();
-        let lines = split(input).lines;
-        let mut set = HeaderSet::current(input, &lines).unwrap();
+        let section = split(input);
+        let lines = section.lines();
+        let mut set = HeaderSet::current(input, lines).unwrap();
         if !recipes.is_empty() {
             set = set.earlier(recipes).unwrap();
         }
         let mut recorder = Recorder::new(level, None, 1 << 20);
         let place = (INSTANCE.as_slice(), decided);
-        record_header_hash(&mut recorder, place, (input, &lines), &set, &both());
+        record_header_hash(&mut recorder, place, (input, lines), &set, &both());
         if level == Level::Summary {
             for end in 1..=3 {
                 let above = step(&INSTANCE[..end], &Dkim2Code::Key, None, &[], &[], true);

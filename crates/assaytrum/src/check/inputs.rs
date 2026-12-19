@@ -63,7 +63,7 @@ impl HeaderInput {
     /// ASCII case, in header order, as the splitter gave them (HDR-002).
     pub(super) fn values(&self, name: &str) -> Vec<&[u8]> {
         let mut values = Vec::new();
-        for line in &self.section.lines {
+        for line in self.section.lines() {
             if let LineKind::Field { value, .. } = &line.kind
                 && line.has_name(&self.raw, name)
                 && let Some(bytes) = self.raw.get(value.clone())

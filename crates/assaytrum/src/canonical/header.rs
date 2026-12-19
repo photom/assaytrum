@@ -106,7 +106,7 @@ mod tests {
     /// The form `mode` of each field of the header section `input`.
     fn forms(input: &[u8], mode: HeaderMode) -> Vec<Vec<u8>> {
         let mut fields = Vec::new();
-        for line in &split(input).lines {
+        for line in split(input).lines() {
             let mut output = Vec::new();
             assert!(write_field(input, line, mode, &mut output));
             fields.push(output);
@@ -211,7 +211,8 @@ mod tests {
     #[test]
     fn can_269_a_malformed_line_has_no_form() {
         let input = b"not a field\r\n";
-        let line = &split(input).lines[0];
+        let section = split(input);
+        let line = &section.lines()[0];
         for mode in [Simple, Relaxed, Dkim2Signing] {
             let mut output = Vec::new();
             assert!(!write_field(input, line, mode, &mut output));

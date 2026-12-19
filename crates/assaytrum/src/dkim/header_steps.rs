@@ -224,7 +224,8 @@ mod tests {
     /// the From caution when it `passed`.
     fn steps(header: &str, passed: bool) -> Events {
         let input = header.as_bytes();
-        let lines = split(input).lines;
+        let section = split(input);
+        let lines = section.lines();
         let LineKind::Field { value, .. } = &lines[0].kind else {
             panic!("{header}");
         };
@@ -251,7 +252,7 @@ mod tests {
             header: canonicalization(c_value).unwrap().header,
         };
         let mut hashed = Vec::new();
-        let picks = hash_input(input, &lines, &signed, &mut hashed).unwrap();
+        let picks = hash_input(input, lines, &signed, &mut hashed).unwrap();
         let mut state = HashState::new(HashAlgorithm::Sha256);
         state.update(&hashed);
         let digest: [u8; 32] = state.finish().as_bytes().try_into().unwrap();
@@ -260,7 +261,7 @@ mod tests {
         record_header_hash(
             &mut recorder,
             (&HEADER_HASH_STEP[..2], HEADER_HASH_STEP[2]),
-            (input, &lines),
+            (input, lines),
             (&signed, &picks),
             built,
         );

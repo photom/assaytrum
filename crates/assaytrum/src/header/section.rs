@@ -2,25 +2,27 @@
 //! header field or a malformed line, as byte ranges into the raw bytes
 //! (HDR-001, PAR-002).
 
-// The check and the signing, which split their header sections here, come in
-// later changes, so only the tests use this module for now.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the check and the signing come later")
-)]
-
 use crate::limits::as_size;
 use crate::{HeaderLimit, Limits};
 use core::ops::Range;
 
-/// A raw header section, split into lines (HDR-001).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A raw header section, split into lines (HDR-001). Only [`split`] and
+/// [`split_within`] build one. Nothing changes or copies it afterwards: the
+/// check keeps it once and lends it to each call that reads it (ADR 0101).
+#[derive(Debug)]
 pub(crate) struct HeaderSection {
     /// The header fields and malformed lines, in message order.
-    pub(crate) lines: Vec<HeaderLine>,
+    lines: Vec<HeaderLine>,
     /// The offset of the body, after the empty line that ends the header
     /// section. `None` when the input holds no empty line.
-    pub(crate) body: Option<usize>,
+    body: Option<usize>,
+}
+
+impl HeaderSection {
+    /// The header fields and malformed lines, in message order.
+    pub(crate) fn lines(&self) -> &[HeaderLine] {
+        &self.lines
+    }
 }
 
 /// One line of a header section: a header field with its folded lines, or a
@@ -75,29 +77,6 @@ impl HeaderLine {
             Some(bytes) => bytes.eq_ignore_ascii_case(name.as_bytes()),
             None => false,
         }
-    }
-
-    /// The value of a field, unfolded: without the CRLF of each fold
-    /// (RFC 5322 §2.2.3, HDR-003). `None` for a malformed line.
-    pub(crate) fn unfolded_value(&self, input: &[u8]) -> Option<Vec<u8>> {
-        let LineKind::Field { value, .. } = &self.kind else {
-            return None;
-        };
-        // A field goes on only over lines that start with WSP, so every CRLF
-        // inside its value is a fold.
-        let mut rest = input.get(value.clone())?;
-        let mut unfolded = Vec::with_capacity(rest.len());
-        while let Some((&byte, after)) = rest.split_first() {
-            if byte == b'\r'
-                && let Some(folded) = after.strip_prefix(b"\n")
-            {
-                rest = folded;
-                continue;
-            }
-            unfolded.push(byte);
-            rest = after;
-        }
-        Some(unfolded)
     }
 }
 
@@ -294,9 +273,27 @@ mod tests {
         }
     }
 
-    /// The unfolded value of the field `line`.
+    /// The value of the field `line`, unfolded: without the CRLF of each fold
+    /// (RFC 5322 §2.2.3, HDR-003).
     fn value(input: &[u8], line: &HeaderLine) -> Vec<u8> {
-        line.unfolded_value(input).unwrap()
+        let LineKind::Field { value, .. } = &line.kind else {
+            panic!("a malformed line: {line:?}");
+        };
+        // A field goes on only over lines that start with WSP, so every CRLF
+        // inside its value is a fold.
+        let mut rest = &input[value.clone()];
+        let mut unfolded = Vec::with_capacity(rest.len());
+        while let Some((&byte, after)) = rest.split_first() {
+            if byte == b'\r'
+                && let Some(folded) = after.strip_prefix(b"\n")
+            {
+                rest = folded;
+                continue;
+            }
+            unfolded.push(byte);
+            rest = after;
+        }
+        unfolded
     }
 
     #[test]

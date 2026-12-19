@@ -904,7 +904,7 @@ mod tests {
         let second = rfc_8463_results(section);
         let mut fields = dkim_at(1_700_000_000);
         let split = crate::header::section::split(header.as_bytes());
-        for line in &split.lines {
+        for line in split.lines() {
             let crate::header::section::LineKind::Field { name, value } = &line.kind else {
                 panic!("only fields");
             };
