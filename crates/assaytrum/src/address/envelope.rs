@@ -3,8 +3,6 @@
 //! UTF-8 that RFC 6531 §3.3 adds to atoms, quoted strings and domain labels (ADS-020, ADS-021),
 //! and the HELO or EHLO name (§4.1.1.1, ADS-022).
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the envelope comes later"))]
-
 use super::parts::{DomainName, Host, Literal, LocalPart};
 use crate::ip::{Grammar, IpError, IpRule, ipv4, ipv6};
 use std::ops::Range;
@@ -75,6 +73,10 @@ pub(crate) enum ReversePath {
 }
 
 /// An RCPT TO value (RFC 5321 §4.1.1.3).
+#[cfg_attr(
+    not(any(test, feature = "unstable-dkim2")),
+    expect(dead_code, reason = "only DKIM2 reads RCPT TO")
+)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ForwardPath {
     /// `<Postmaster>`, in any case, with no domain.
@@ -95,6 +97,10 @@ pub(crate) fn reverse_path(input: &[u8], limit: usize) -> Result<ReversePath, Pa
 
 /// Reads `input`, an RCPT TO value without its Rcpt-parameters, as a Forward-path. `limit` is
 /// `address_size`.
+#[cfg_attr(
+    not(any(test, feature = "unstable-dkim2")),
+    expect(dead_code, reason = "only DKIM2 reads RCPT TO")
+)]
 pub(crate) fn forward_path(input: &[u8], limit: usize) -> Result<ForwardPath, PathError> {
     check_text(input, limit)?;
     if input.eq_ignore_ascii_case(b"<Postmaster>") {

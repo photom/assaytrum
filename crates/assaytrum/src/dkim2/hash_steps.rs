@@ -1,11 +1,6 @@
 //! The trace steps of draft-09 §14.7: a `dkim2.hash_set` for each hash-set of a Message-Instance
 //! (TRC-002, DK2-010).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use core::ops::Range;
 use std::collections::BTreeMap;
 

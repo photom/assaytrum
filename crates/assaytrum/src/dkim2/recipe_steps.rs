@@ -2,11 +2,6 @@
 //! `dkim2.recipe` for each recipe, after the hash-sets of its `dkim2.instance`, with a
 //! `dkim2.recipe_step` for each of its steps.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use super::codes::{Dkim2Code, count, keyword, sender_data, step};
 use super::hash_steps::BEFORE_SETS;
 use super::rebuild::Note;

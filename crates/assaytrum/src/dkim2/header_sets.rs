@@ -3,11 +3,6 @@
 //! the header hash of draft-09 §6.2 reads each version's fields. The header section is held
 //! whole, so a version's set refers to its lines and to the values of the recipes.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use std::collections::BTreeMap;
 
 use super::header_hash::{LeftOut, fields_by_name};

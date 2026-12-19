@@ -4,10 +4,14 @@
 use super::identifiers::from_sources;
 use super::inputs::HeaderInput;
 use super::{CheckOptions, DkimSource, DmarcMode, Envelope, Kind, SpfSource};
+#[cfg(feature = "unstable-dkim2")]
+use crate::Dkim2Result;
 use crate::address::envelope::{ReversePath, helo, reverse_path};
 use crate::address::header::ListLimits;
 use crate::address::parts::{DomainName, Host};
 use crate::dkim::evaluation::Dkim;
+#[cfg(feature = "unstable-dkim2")]
+use crate::dkim2::evaluation::Dkim2;
 use crate::dmarc::discovery::rfc7489::SuffixLookup;
 use crate::dmarc::evaluation::Dmarc;
 use crate::dmarc::record::Mode;
@@ -37,6 +41,8 @@ pub(super) struct Evaluations {
     spf_helo: Option<Spf>,
     spf_mail_from: Option<Spf>,
     dkim: Option<Dkim>,
+    #[cfg(feature = "unstable-dkim2")]
+    dkim2: Option<Dkim2>,
     dmarc: Option<Dmarc>,
     /// The lookup form of the receiving host for SPF's `%{r}`, which
     /// `Check::new` worked out (VAL-215, REC-014).
@@ -51,6 +57,8 @@ impl Evaluations {
             spf_helo: None,
             spf_mail_from: None,
             dkim: None,
+            #[cfg(feature = "unstable-dkim2")]
+            dkim2: None,
             dmarc: None,
             receiver,
         };
@@ -63,21 +71,36 @@ impl Evaluations {
         if kinds.contains(&Kind::Dkim) {
             evaluations.dkim = Some(Dkim::Header);
         }
+        #[cfg(feature = "unstable-dkim2")]
+        if kinds.contains(&Kind::Dkim2) {
+            evaluations.dkim2 = Some(Dkim2::Envelope);
+        }
         if kinds.contains(&Kind::Dmarc) {
             evaluations.dmarc = Some(Dmarc::Header);
         }
         evaluations
     }
 
-    /// Starts SPF for each identity from `envelope`, which `Check::envelope`
-    /// checked: when the kinds hold SPF, the envelope has the client address
-    /// and the HELO name, and MAIL FROM for SPF MAIL FROM (VAL-102 to VAL-104).
+    /// Gives DKIM2 MAIL FROM and RCPT TO, and starts SPF for each identity,
+    /// from `envelope`, which `Check::envelope` checked: when the kinds hold
+    /// SPF, the envelope has the client address and the HELO name, and MAIL
+    /// FROM for SPF MAIL FROM; when they hold DKIM2, MAIL FROM and one RCPT
+    /// TO path at least (VAL-102 to VAL-105).
     pub(super) fn envelope(
         &mut self,
         envelope: &Envelope,
         options: &CheckOptions,
         recorder: &mut Recorder,
     ) {
+        #[cfg(feature = "unstable-dkim2")]
+        if let (Some(dkim2), Some(mail_from), [first, rest @ ..]) = (
+            &mut self.dkim2,
+            envelope.mail_from.as_deref(),
+            envelope.rcpt_to.as_slice(),
+        ) {
+            let address_size = as_size(options.limits.address_size);
+            dkim2.envelope(mail_from, (first, rest), address_size);
+        }
         let (Some(client), Some(name)) = (envelope.client_ip, envelope.helo.as_deref()) else {
             return;
         };
@@ -109,6 +132,13 @@ impl Evaluations {
             let context = (&options.limits, options.time, options.time_checks);
             dkim.start(split, header.limit(), context, recorder);
         }
+        #[cfg(feature = "unstable-dkim2")]
+        if let Some(dkim2) = &mut self.dkim2 {
+            let split = (header.raw(), header.section());
+            let context = (&options.limits, options.time, options.time_checks);
+            // The verifying caller names no domain that it signs as yet.
+            dkim2.start(split, header.limit(), context, (&[], recorder));
+        }
         if let Some(dmarc) = &mut self.dmarc {
             let limits = &options.limits;
             let list = ListLimits {
@@ -130,6 +160,10 @@ impl Evaluations {
         if let Some(dkim) = &mut self.dkim {
             dkim.body(chunk);
         }
+        #[cfg(feature = "unstable-dkim2")]
+        if let Some(dkim2) = &mut self.dkim2 {
+            dkim2.body(chunk);
+        }
     }
 
     /// Ends the body for the evaluations that hash it.
@@ -137,11 +171,21 @@ impl Evaluations {
         if let Some(dkim) = &mut self.dkim {
             dkim.end_body(recorder);
         }
+        #[cfg(feature = "unstable-dkim2")]
+        if let Some(dkim2) = &mut self.dkim2 {
+            dkim2.end_body(recorder);
+        }
     }
 
     /// The DKIM results, once every signature has one.
     pub(super) fn dkim_results(&self) -> Option<DkimResults> {
         self.dkim.as_ref()?.results()
+    }
+
+    /// The DKIM2 result, once decided.
+    #[cfg(feature = "unstable-dkim2")]
+    pub(super) fn dkim2_result(&self) -> Option<&Dkim2Result> {
+        self.dkim2.as_ref()?.result()
     }
 
     /// The questions that the evaluations wait for, by type and name. Each
@@ -218,6 +262,12 @@ impl Evaluations {
         }
         if let Some(dkim) = &self.dkim
             && dkim.results().is_none()
+        {
+            return false;
+        }
+        #[cfg(feature = "unstable-dkim2")]
+        if let Some(dkim2) = &self.dkim2
+            && dkim2.result().is_none()
         {
             return false;
         }
@@ -367,6 +417,8 @@ mod tests {
         Limits, Parties, Position, Question, QuestionType, Record, SpfIdentity, SpfOutcome,
         SpfReason, SpfResult, SuffixAnswer, SuffixQuestion, VerificationTime,
     };
+    #[cfg(feature = "unstable-dkim2")]
+    use crate::{Dkim2Reason, Dkim2State, dkim2::custody::tests as custody};
 
     /// A check of `kinds` at the full trace level that has taken an envelope
     /// from the client 192.0.2.1 with `mail_from` and `helo`.
@@ -1712,5 +1764,72 @@ mod tests {
         let computed = String::from_utf8(computed).unwrap();
         let parameter = format!(r#""computed":"{computed}""#);
         assert!(trace.contains(&parameter), "{trace}");
+    }
+
+    /// A DKIM2 check at the time of the DKIM2 test fields, at the full trace
+    /// level, that has taken MAIL FROM `<>` and RCPT TO `rcpt_to`, the header
+    /// section `header` and the end of the message.
+    #[cfg(feature = "unstable-dkim2")]
+    fn dkim2_ended(rcpt_to: &str, header: &str) -> Check {
+        let time = VerificationTime::from_unix_seconds(1_700_000_000).unwrap();
+        let mut options = CheckOptions::new(vec![Kind::Dkim2], time);
+        options.trace_level = Level::Full;
+        let mut check = Check::new(options).unwrap();
+        let envelope = Envelope {
+            mail_from: Some(b"<>".to_vec()),
+            rcpt_to: vec![rcpt_to.as_bytes().to_vec()],
+            ..Envelope::default()
+        };
+        check.envelope(envelope).unwrap();
+        check.header_section(header.as_bytes()).unwrap();
+        check.end_of_message().unwrap();
+        check
+    }
+
+    /// RUN-022, CHK-002, DK2-013, draft-09 §14.2: a DKIM2 check of a header
+    /// section with no DKIM2 field finishes with `none`, and its trace holds
+    /// the step of the header section, which DKIM2 reads.
+    #[cfg(feature = "unstable-dkim2")]
+    #[test]
+    fn run_022_a_dkim2_check_without_dkim2_fields() {
+        let mut check = dkim2_ended("<b@void.test>", "From: a@void.test\r\n");
+        assert!(check.take_requests().is_empty());
+        let dkim2 = check.take_results().unwrap().dkim2.unwrap();
+        assert_eq!(dkim2.state, Dkim2State::None);
+        assert_eq!(dkim2.reason, Dkim2Reason::NoFields);
+        let trace = read_all(&mut check);
+        for event in [
+            r#""pos":[8],"kind":"fact","code":"header.section""#,
+            r#""pos":[4],"kind":"fact","code":"dkim2.verify""#,
+        ] {
+            assert!(trace.contains(event), "{trace}");
+        }
+    }
+
+    /// RUN-023, CHK-001, CHK-002, ADS-021, ADR 0101, draft-09 §14.4: the
+    /// check parses RCPT TO when the envelope arrives, and the DKIM2
+    /// evaluation compares it with the chain of custody when the header
+    /// section ends. A chain that holds leaves the later checks to run.
+    #[cfg(feature = "unstable-dkim2")]
+    #[test]
+    fn run_023_dkim2_compares_the_envelope_that_came_first() {
+        let fields = [
+            ("2", "void.test", custody::null()),
+            ("1", "void.test", custody::null()),
+        ];
+        let header = custody::header(&fields);
+        let mut held = dkim2_ended("<b@void.test>", &header);
+        let waiting = held.take_results();
+        assert!(matches!(waiting, Err(CheckError::NotFinished(_))));
+        let mut check = dkim2_ended("<c@void.test>", &header);
+        assert!(check.take_requests().is_empty());
+        let dkim2 = check.take_results().unwrap().dkim2.unwrap();
+        assert_eq!(dkim2.state, Dkim2State::Fail);
+        let step = Position {
+            path: vec![4, 3, 1],
+        };
+        assert_eq!(dkim2.reason, Dkim2Reason::ChainOfCustody { step });
+        let text = "FAIL: DKIM2-Signature i=2 RCPT TO <c@void.test> did not match";
+        assert_eq!(dkim2.draft_text.as_deref(), Some(text));
     }
 }

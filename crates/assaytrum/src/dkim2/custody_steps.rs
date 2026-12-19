@@ -3,11 +3,6 @@
 //! a path that differs only in quoting, a `dkim2.domain_match` for each signature, and a
 //! `dkim2.link` for each step of the walk (TRC-002).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
 use super::custody::{Broken, Chain, Link, Passed, Sent, SentPath, Walk, digits};
 use super::field_steps::path_rule;

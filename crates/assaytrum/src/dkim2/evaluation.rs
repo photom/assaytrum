@@ -278,6 +278,81 @@ impl Evaluation {
     }
 }
 
+/// The DKIM2 evaluation of a message from its first state, in which it waits for the envelope
+/// (ADR 0101).
+pub(crate) enum Dkim2 {
+    /// The envelope hasn't arrived.
+    Envelope,
+    /// The envelope arrived, and the header section hasn't ended.
+    Header(Box<Envelope>),
+    /// The evaluation runs, or has its result.
+    Running(Evaluation),
+    /// Only while the evaluation moves from one state to the next.
+    Moving,
+}
+
+impl Dkim2 {
+    /// Takes MAIL FROM and RCPT TO, the first path and the rest, as [`Envelope::new`] parses
+    /// them under `address_size`.
+    pub(crate) fn envelope(
+        &mut self,
+        mail_from: &[u8],
+        rcpt_to: (&[u8], &[Vec<u8>]),
+        address_size: usize,
+    ) {
+        if let Dkim2::Envelope = self {
+            let envelope = Envelope::new(mail_from, rcpt_to, address_size);
+            *self = Dkim2::Header(Box::new(envelope));
+        }
+    }
+
+    /// Starts the evaluation once the header section ends, as [`Evaluation::start`] does, with
+    /// the envelope and `signs_as`, the domains that the verifying caller signs as.
+    pub(crate) fn start(
+        &mut self,
+        header: (&[u8], &HeaderSection),
+        header_limit: Option<HeaderLimit>,
+        context: (&Limits, VerificationTime, bool),
+        (signs_as, recorder): (&[Domain], &mut Recorder),
+    ) {
+        if !matches!(self, Dkim2::Header(_)) {
+            return;
+        }
+        let Dkim2::Header(envelope) = core::mem::replace(self, Dkim2::Moving) else {
+            return;
+        };
+        let party = (*envelope, signs_as);
+        let evaluation = Evaluation::start(header, header_limit, context, party, recorder);
+        *self = Dkim2::Running(evaluation);
+    }
+
+    /// Takes the next chunk of the body.
+    pub(crate) fn body(&mut self, chunk: &[u8]) {
+        if let Dkim2::Running(evaluation) = self {
+            evaluation.body(chunk);
+        }
+    }
+
+    /// Ends the body, as [`Evaluation::end_body`] does.
+    pub(crate) fn end_body(&mut self, recorder: &mut Recorder) {
+        if !matches!(self, Dkim2::Running(_)) {
+            return;
+        }
+        let Dkim2::Running(evaluation) = core::mem::replace(self, Dkim2::Moving) else {
+            return;
+        };
+        *self = Dkim2::Running(evaluation.end_body(recorder));
+    }
+
+    /// The result, once decided.
+    pub(crate) fn result(&self) -> Option<&Dkim2Result> {
+        match self {
+            Dkim2::Running(evaluation) => evaluation.result(),
+            Dkim2::Envelope | Dkim2::Header(_) | Dkim2::Moving => None,
+        }
+    }
+}
+
 impl Checking {
     /// Runs the timestamp checks of draft-09 §14.3 on `fields`, read from the header section
     /// `raw`, at the time of `time`, with time checks on or off, and records their steps. A

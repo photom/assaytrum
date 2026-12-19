@@ -2,11 +2,6 @@
 //! and a `dkim2.tag` for each tag of a field whose tag list parses (TRC-002, PAR-002). Offsets
 //! count in the raw field, name included.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use core::ops::Range;
 
 use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};

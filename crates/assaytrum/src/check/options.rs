@@ -104,7 +104,7 @@ pub enum Kind {
     Dkim,
     /// DKIM2 verification (DK2-003). Available with the `unstable-dkim2`
     /// feature.
-    #[cfg(all(doc, feature = "unstable-dkim2"))]
+    #[cfg(feature = "unstable-dkim2")]
     Dkim2,
     /// DMARC evaluation (DMC-001).
     Dmarc,

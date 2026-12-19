@@ -2,11 +2,6 @@
 //! `dkim2.taken_field` for each field it took, a `dkim2.left_out_line` for each line it left out,
 //! with `dkim2.caution.not_a_field` under a line that isn't a header field (HCN-006).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use super::codes::{Dkim2Code, count, keyword, sender_data, step};
 use super::hashes::Computed;
 use super::header_hash::{LeftOut, Rule};

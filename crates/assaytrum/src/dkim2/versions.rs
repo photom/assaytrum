@@ -4,11 +4,6 @@
 //! the current body. Each level hands out the `simple` canonical octets of its version, which
 //! the body hashes take (draft-09 §6.1), all in one pass over the body (DK2-006).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use std::sync::Arc;
 
 use super::fields::instance::MessageInstance;

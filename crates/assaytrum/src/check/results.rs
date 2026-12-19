@@ -1,6 +1,6 @@
 //! The results of a check.
 
-#[cfg(all(doc, feature = "unstable-dkim2"))]
+#[cfg(feature = "unstable-dkim2")]
 use crate::Dkim2Result;
 // The doc comments link to items of other modules.
 #[cfg(doc)]
@@ -25,7 +25,7 @@ pub struct CheckResults {
     pub dkim: Option<DkimResults>,
     /// Present when the kinds hold `Dkim2` (DK2-013). Available with the
     /// `unstable-dkim2` feature.
-    #[cfg(all(doc, feature = "unstable-dkim2"))]
+    #[cfg(feature = "unstable-dkim2")]
     pub dkim2: Option<Dkim2Result>,
     /// Present when the kinds hold `Dmarc` (DMC-002).
     pub dmarc: Option<DmarcResult>,

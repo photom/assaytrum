@@ -2,11 +2,6 @@
 //! DKIM2-Signature that each version is checked against, the check of one version's From fields
 //! against the `d=` of that signature, and the combination of the checks (ADR 0092).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use super::State;
 use super::custody::digits;
 use super::domain_match::{Relaxed, relaxed_forms};

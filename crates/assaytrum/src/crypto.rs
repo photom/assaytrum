@@ -19,7 +19,6 @@ pub(crate) enum HashAlgorithm {
     Sha256,
     /// SHA-512 (FIPS 180-4), DKIM2's `sha512` (draft-09 §3.1).
     #[cfg(feature = "unstable-dkim2")]
-    #[cfg_attr(not(test), expect(dead_code, reason = "DKIM2 comes in phase 12"))]
     Sha512,
 }
 

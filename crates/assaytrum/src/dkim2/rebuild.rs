@@ -3,11 +3,6 @@
 //! line (ADR 0037), and line numbers count the raw body (ADR 0008). The stage holds its place,
 //! never a line of the body (DK2-006).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use std::sync::Arc;
 
 use super::recipe::{Step, StepNumber};

@@ -2,11 +2,11 @@
 //! draft-09 §8, HDR-006). It keeps each tag as byte ranges into the input
 //! (PAR-002), and the value decoders read the values.
 
-// DKIM and DKIM2, which read their tag lists here, come in later changes, so
-// only the tests and the fuzz entry points use this module for now.
+// Some parsers here read only DKIM2 tags, so a build without DKIM2, the
+// tests and the fuzz entry points leaves them unused.
 #![cfg_attr(
-    not(any(test, feature = "fuzzing")),
-    expect(dead_code, reason = "DKIM and DKIM2 come later")
+    not(any(test, feature = "fuzzing", feature = "unstable-dkim2")),
+    expect(dead_code, reason = "only DKIM2 reads some of these tags")
 )]
 
 pub(crate) mod canon;
