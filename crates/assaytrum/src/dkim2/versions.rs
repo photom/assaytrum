@@ -424,7 +424,15 @@ pub(crate) mod tests {
     /// The DKIM2 fields of a message whose Message-Instance `m=k` has the recipes of entry
     /// `k-1` of `recipes`, JSON or no `r=`, with one signature.
     pub(crate) fn fields(recipes: &[Option<&str>]) -> Fields {
-        let mut raw = String::from("From: a@void.test\r\n");
+        let (_, fields) = section("From: a@void.test\r\n", recipes);
+        fields
+    }
+
+    /// The header section of `head`, then the Message-Instance fields whose `m=k` has the
+    /// recipes of entry `k-1` of `recipes`, JSON or no `r=`, then one signature, with its DKIM2
+    /// fields.
+    pub(crate) fn section(head: &str, recipes: &[Option<&str>]) -> (String, Fields) {
+        let mut raw = String::from(head);
         for (at, recipe) in recipes.iter().enumerate() {
             let number = (at + 1).to_string();
             raw.push_str("Message-Instance: m=");
@@ -444,9 +452,10 @@ pub(crate) mod tests {
         raw.push_str("; t=1700000000; d=void.test; s=one:rsa-sha256:AAAA; mf=PD4=; ");
         raw.push_str("rt=PGJAdm9pZC50ZXN0Pg==\r\n");
         let bytes = raw.as_bytes();
-        read(bytes, &split(bytes), &Limits::default())
+        let fields = read(bytes, &split(bytes), &Limits::default())
             .unwrap()
-            .unwrap()
+            .unwrap();
+        (raw, fields)
     }
 
     /// The canonical octets of each version that `fields` rebuild from `body`, read `chunk`

@@ -8,6 +8,7 @@ pub(crate) mod body_steps;
 pub(crate) mod codes;
 pub(crate) mod custody;
 pub(crate) mod custody_steps;
+pub(crate) mod digests;
 pub(crate) mod domain_match;
 pub(crate) mod envelope_match;
 pub(crate) mod evaluation;

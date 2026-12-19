@@ -354,6 +354,7 @@ The header recipes of Message-Instance `m=k` rebuild the header fields of versio
 
 | Case | What the rebuild does | Requirements |
 |---|---|---|
+| Message-Instance `m=1` | No rebuild: no version comes before the first instance, so its header recipes don't run | draft-09 §9.2 |
 | A field name with no recipe | Its fields stay as they are | draft-09 §5.1 |
 | A field name with a recipe | The recipe's output replaces all of its fields. An empty recipe removes them | draft-09 §5.1 |
 | A `c` step | Copies the fields of that name numbered from start to end, which count from 1 at the bottom of the header section | draft-09 §5.1 |
@@ -365,6 +366,8 @@ A field that a recipe emits later stands above one it emits earlier (§5.1), so 
 ## The hash comparison
 
 Each Message-Instance's `h=` is compared with the header and body hashes of the version it describes, which the verifier computes as draft-09 §6.1 and §6.2 set out, with the earlier versions rebuilt from the recipes (draft-09 §14.7). The verifier computes them with both hashes of draft-09 §3.1, which §3 requires every verifier to implement. A hash-name matches as written, and only `sha256` and `sha512` name a hash (draft-09 §2.14, §3.1).
+
+The evaluation builds the versions from the highest `m=` down. Each built version's header hash takes its set of fields, as [Header recipes](#header-recipes) rebuilds them, and its body hash comes from the body as it arrived (DK2-006). A Message-Instance whose recipes have a `c` step past the end holds that step, and the versions below it aren't built. When a header recipe and the body recipe of one instance both have such a step, the instance holds the first in the order of the trace: the header recipes in the order of `h`, then the body recipe.
 
 | Case | Intermediate result | Requirements |
 |---|---|---|
