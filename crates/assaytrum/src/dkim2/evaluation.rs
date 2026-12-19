@@ -213,13 +213,13 @@ impl Evaluation {
         }
     }
 
-    /// Finishes an evaluation that is still checking, once the later checks of draft-09 §14 ran,
-    /// with `later`, the first of them that decided, if one did. A decided evaluation stays as
-    /// it is, and so does one that hasn't checked its signatures, since they come before every
-    /// later check (§14.1).
-    pub(crate) fn finish(self, recorder: &mut Recorder, later: Option<Decision>) -> Evaluation {
+    /// Finishes an evaluation that is still checking, once the message ended: one whose From
+    /// check passed gives PASS, or FAIL for an `nd=` that awaits the verifying caller's
+    /// signature (draft-09 §14.1, ADR 0086). A decided evaluation stays as it is, and so does
+    /// one that hasn't run its From check, the last check of §14.
+    pub(crate) fn finish(self, recorder: &mut Recorder) -> Evaluation {
         match self {
-            Evaluation::Checking(checking) => checking.finish(recorder, later),
+            Evaluation::Checking(checking) => checking.finish(recorder),
             decided @ Evaluation::Decided(_) => decided,
         }
     }
@@ -454,11 +454,11 @@ impl Checking {
         self.end(recorder, Some(decision))
     }
 
-    /// Finishes the evaluation with `later`, as [`Evaluation::finish`] says.
-    fn finish(self: Box<Self>, recorder: &mut Recorder, later: Option<Decision>) -> Evaluation {
+    /// Finishes the evaluation, as [`Evaluation::finish`] says.
+    fn finish(self: Box<Self>, recorder: &mut Recorder) -> Evaluation {
         match self.stage {
             Stage::Asking | Stage::Signed | Stage::Hashed => Evaluation::Checking(self),
-            Stage::Passed => self.end(recorder, later),
+            Stage::Passed => self.end(recorder, None),
         }
     }
 
@@ -501,9 +501,9 @@ impl Checking {
     }
 
     /// Records the steps of the chain of custody, with the PASS of every later check when
-    /// `later` is `None`, and `dkim2.result` for `later`, or else for an `nd=` that awaits the
-    /// caller's signature, or else for PASS (ADR 0086).
-    fn end(self, recorder: &mut Recorder, later: Option<Decision>) -> Evaluation {
+    /// `decided` is `None`, and `dkim2.result` for `decided`, the decision of a later check, or
+    /// else for an `nd=` that awaits the caller's signature, or else for PASS (ADR 0086).
+    fn end(self, recorder: &mut Recorder, decided: Option<Decision>) -> Evaluation {
         let raw = self.raw.as_slice();
         // The signatures decided after the body ended: the hashes were compared, and their steps
         // stay off the decided path.
@@ -519,9 +519,9 @@ impl Checking {
             recorder,
             ((raw, &self.fields), &sent),
             &walk,
-            later.is_none(),
+            decided.is_none(),
         );
-        let decision = match (later, self.chain) {
+        let decision = match (decided, self.chain) {
             (Some(decision), _) => decision,
             (None, Chain::Awaiting { at }) => Decision {
                 state: Dkim2State::Fail,
@@ -723,7 +723,7 @@ fn decide(recorder: &mut Recorder, decision: Decision, header_d: Option<Data>) -
 
 #[cfg(test)]
 mod tests {
-    use super::{Decision, Evaluation, NONE_TEXT, Stage};
+    use super::{Evaluation, NONE_TEXT, Stage};
     use crate::address::Domain;
     use crate::crypto::HashAlgorithm;
     use crate::dkim2::custody::Envelope;
@@ -830,14 +830,9 @@ mod tests {
     }
 
     /// The evaluation of the header section `raw`, started at `NOW` with time checks on or off
-    /// and the SMTP values of `context`, and finished after later checks of which `later`
-    /// decided, and its steps at `level`.
-    fn finished(
-        raw: &str,
-        context: (bool, Smtp<'_>),
-        later: Option<Decision>,
-        level: Level,
-    ) -> (Evaluation, Events) {
+    /// and the SMTP values of `context`, and finished after later checks that pass, and its
+    /// steps at `level`.
+    fn finished(raw: &str, context: (bool, Smtp<'_>), level: Level) -> (Evaluation, Events) {
         let mut recorder = Recorder::new(level, None, 1 << 20);
         let limits = Limits::default();
         let mut evaluation = begin(raw, (&limits, None), context, &mut recorder);
@@ -846,7 +841,19 @@ mod tests {
         if let Evaluation::Checking(checking) = &mut evaluation {
             checking.stage = Stage::Passed;
         }
-        let evaluation = evaluation.finish(&mut recorder, later);
+        let evaluation = evaluation.finish(&mut recorder);
+        (evaluation, events(&mut recorder))
+    }
+
+    /// The evaluation of the header section `raw`, started with the context of `finished` and
+    /// handed the answer that `one._domainkey.void.test` has no records, and its steps at
+    /// `level`.
+    fn keyless(raw: &str, context: (bool, Smtp<'_>), level: Level) -> (Evaluation, Events) {
+        let mut recorder = Recorder::new(level, None, 1 << 20);
+        let limits = Limits::default();
+        let evaluation = begin(raw, (&limits, None), context, &mut recorder);
+        let none = [Lookup::Answer(&Answer::NoRecords)];
+        let evaluation = evaluation.answers(&none, &limits, &mut recorder);
         (evaluation, events(&mut recorder))
     }
 
@@ -859,16 +866,16 @@ mod tests {
     }
 
     /// The parts of the result of `raw` with the context of `begun`: once the evaluation starts,
-    /// when it decides then; once it finishes after later checks that pass; and once it
-    /// finishes after the PERMERROR of `later`.
+    /// when it decides then; once it finishes after later checks that pass; and once the check
+    /// hands over the answer of `keyless`.
     fn outcomes(raw: &str, context: (bool, Smtp<'_>)) -> (Option<Parts>, Parts, Parts) {
         let (evaluation, _) = begun(raw, context, Level::Off);
         let start = match evaluation.result() {
             Some(result) => Some(parts(result)),
             None => None,
         };
-        let (passed, _) = finished(raw, context, None, Level::Off);
-        let (failed, _) = finished(raw, context, Some(later()), Level::Off);
+        let (passed, _) = finished(raw, context, Level::Off);
+        let (failed, _) = keyless(raw, context, Level::Off);
         let finish = (
             parts(passed.result().unwrap()),
             parts(failed.result().unwrap()),
@@ -876,32 +883,23 @@ mod tests {
         (start, finish.0, finish.1)
     }
 
-    /// A later check that gives PERMERROR: draft-09 §14.5, a key of the signature `i=1` that the
-    /// DNS doesn't hold.
-    fn later() -> Decision {
+    /// The parts of the result that the answer of `keyless` decides, draft-09 §14.5: the key of
+    /// the signature `i=1` that the DNS doesn't hold, and of PASS, each with `header.d`
+    /// `void.test`.
+    fn keyless_and_pass() -> (Parts, Parts) {
         let step = Position {
             path: vec![4, 4, 1, 1, 1],
         };
         let draft = some("PERMERROR: DKIM2-Signature i=1 public key one does not exist");
-        Decision {
-            state: Dkim2State::Permerror,
-            reason: Dkim2Reason::Keys { step },
-            draft_text: draft.clone(),
-            text: draft,
-            header_i: None,
-        }
-    }
-
-    /// The parts of the result of `later` with `header.d` `void.test`, and of PASS.
-    fn later_and_pass() -> (Parts, Parts) {
-        let (later, domain) = (later(), some("void.test"));
-        let strings = [later.draft_text, later.text, domain.clone(), None];
+        let domain = some("void.test");
+        let strings = [draft.clone(), draft, domain.clone(), some("1")];
+        let keyless = (Dkim2State::Permerror, Dkim2Reason::Keys { step }, strings);
         let pass = (
             Dkim2State::Pass,
             Dkim2Reason::Verified,
             [None, None, domain, None],
         );
-        ((later.state, later.reason, strings), pass)
+        (keyless, pass)
     }
 
     /// A header section with DKIM2-Signature fields of `void.test` with the `i=` and custody tags
@@ -1068,7 +1066,7 @@ mod tests {
     fn dv2_059_the_timestamps_decide_first() {
         let expired = timestamped(&[("2", "1699827200"), ("1", "1698704000")]);
         let in_bounds = timestamped(&[("2", "1700000000"), ("1", "1700000000")]);
-        let ((failed, pass), domain) = (later_and_pass(), some("void.test"));
+        let ((failed, pass), domain) = (keyless_and_pass(), some("void.test"));
         let reason = Dkim2Reason::Timestamps {
             step: Position {
                 path: vec![4, 2, 1],
@@ -1109,7 +1107,7 @@ mod tests {
         has(&events, &[4, 7], ("dkim2.result", "fail"), &params);
         assert!(at(&events, &[4, 3]).is_none(), "{events:?}");
         let in_bounds = timestamped(&[("2", "1700000000"), ("1", "1700000000")]);
-        let (_, events) = finished(&in_bounds, (true, MATCHED), None, Level::Summary);
+        let (_, events) = finished(&in_bounds, (true, MATCHED), Level::Summary);
         assert!(at(&events, &[4, 2]).is_none(), "{events:?}");
         has(&events, &[4, 7], ("dkim2.result", "pass"), "{}");
     }
@@ -1122,7 +1120,7 @@ mod tests {
         let held = chain(&[("2", null()), ("1", null())]);
         let next = chain(&[("2", null()), ("1", "nd=other.test".to_owned())]);
         let awaiting = chain(&[("2", "nd=next.test".to_owned()), ("1", null())]);
-        let (failed, pass) = later_and_pass();
+        let (failed, pass) = keyless_and_pass();
         let text = "FAIL: DKIM2-Signature i=2 RCPT TO <c@void.test> did not match";
         let unmatched = broke(&[4, 3, 1], text, "2");
         let unmatched = (Some(unmatched.clone()), unmatched.clone(), unmatched);
@@ -1173,7 +1171,7 @@ mod tests {
         }
         let (_, events) = begun(&awaiting, signs, Level::Summary);
         assert!(at(&events, &[4, 3]).is_none(), "{events:?}");
-        let (_, events) = finished(&awaiting, signs, None, Level::Summary);
+        let (_, events) = finished(&awaiting, signs, Level::Summary);
         for (position, outcome) in [
             (&[4, 3][..], waits),
             (&[4, 3, 1][..], waits),
@@ -1181,8 +1179,8 @@ mod tests {
         ] {
             holds(&events, position, &[outcome], &[]);
         }
-        let (_, events) = finished(&awaiting, signs, Some(later()), Level::Summary);
-        let (_, passed) = finished(&held, (true, MATCHED), None, Level::Summary);
+        let (_, events) = keyless(&awaiting, signs, Level::Summary);
+        let (_, passed) = finished(&held, (true, MATCHED), Level::Summary);
         for steps in [&events, &passed] {
             for position in [&[4, 3][..], &[4, 3, 1][..]] {
                 assert!(at(steps, position).is_none(), "{steps:?}");
@@ -1316,12 +1314,12 @@ mod tests {
         let checking = handed(&both, &[record(ONE), record(TWO)], &mut recorder);
         assert!(checking.result().is_none());
         assert!(checking.questions().is_empty() && checking.asked().is_none());
-        let passed = checking.finish(&mut recorder, None);
+        let passed = checking.finish(&mut recorder);
         assert!(passed.result().is_none());
         let short = handed(&both, &[record(ONE)], &mut recorder);
         assert!(short.result().is_none());
         assert_eq!(short.asked(), Some(names.to_vec()));
-        let unchecked = short.finish(&mut recorder, None);
+        let unchecked = short.finish(&mut recorder);
         assert!(unchecked.result().is_none());
         assert_eq!(unchecked.asked(), Some(names.to_vec()));
     }
@@ -1412,8 +1410,13 @@ mod tests {
 
     /// The header section of [`hashed`] with `d=<signing>`.
     fn hashed_as(signing: &str, over_input: bool) -> String {
-        let head = "From: a@void.test\r\n";
         let signature = field("1", "one:ed25519-sha256:S1S1").replace("void.test", signing);
+        whole(&signature, over_input)
+    }
+
+    /// The header section of [`hashed`] with the DKIM2-Signature field `signature`.
+    fn whole(signature: &str, over_input: bool) -> String {
+        let head = "From: a@void.test\r\n";
         let unsigned = format!("{head}{signature}");
         let bytes = unsigned.as_bytes();
         let mut input = Vec::new();
@@ -1467,7 +1470,7 @@ mod tests {
             let (evaluation, _) = checked(&raw, &answers, ("Hi\r\n", first), Level::Off);
             assert!(evaluation.result().is_none());
             let mut recorder = Recorder::new(Level::Off, None, 1 << 20);
-            let finished = evaluation.finish(&mut recorder, None);
+            let finished = evaluation.finish(&mut recorder);
             assert_eq!(finished.result().unwrap().state, Dkim2State::Pass);
         }
         let (bye, decided) = checked(&raw, &answers, ("Bye\r\n", false), Level::Summary);
@@ -1493,7 +1496,7 @@ mod tests {
         let limits = Limits::default();
         let started = begin(&raw, (&limits, None), (true, MATCHED), &mut recorder);
         let signed = started.answers(&answers, &limits, &mut recorder);
-        assert!(signed.finish(&mut recorder, None).result().is_none());
+        assert!(signed.finish(&mut recorder).result().is_none());
     }
 
     /// The parts of the failure of DV2-069 that `reason` gives with `state`, the draft string
@@ -1522,7 +1525,7 @@ mod tests {
             let (evaluation, _) = checked(&raw, &authorized, ("Hi\r\n", first), Level::Off);
             assert!(evaluation.result().is_none());
             let mut recorder = Recorder::new(Level::Off, None, 1 << 20);
-            let finished = evaluation.finish(&mut recorder, None);
+            let finished = evaluation.finish(&mut recorder);
             assert_eq!(finished.result().unwrap().state, Dkim2State::Pass);
         }
         let mut recorder = Recorder::new(Level::Off, None, 1 << 20);
@@ -1536,10 +1539,10 @@ mod tests {
         assert_eq!(ended.asked(), Some(names));
         let short = ended.answers(&authorized[..1], &limits, &mut recorder);
         assert!(short.asked().is_some());
-        let unfinished = short.finish(&mut recorder, None);
+        let unfinished = short.finish(&mut recorder);
         assert!(unfinished.result().is_none());
         let passed = unfinished.answers(&authorized, &limits, &mut recorder);
-        let finished = passed.finish(&mut recorder, None);
+        let finished = passed.finish(&mut recorder);
         assert_eq!(finished.result().unwrap().state, Dkim2State::Pass);
         let strict = Answer::Records(vec![Record::Txt(vec![b"v=DKIM1; f=strict".to_vec()])]);
         let forbids = [Lookup::Answer(&key), Lookup::Answer(&strict)];
@@ -1574,7 +1577,71 @@ mod tests {
         assert_eq!(parts(failed.result().unwrap()), expected);
         let plain = [Lookup::Answer(&key)];
         let (evaluation, _) = checked(&hashed(true), &plain, ("Hi\r\n", false), Level::Off);
-        let finished = evaluation.finish(&mut recorder, None);
+        let finished = evaluation.finish(&mut recorder);
         assert_eq!(finished.result().unwrap().state, Dkim2State::Pass);
+    }
+
+    /// The parts of the result of the whole message whose header section is `raw` and whose
+    /// body is `Hi\r\n`, started with `smtp`: the check hands over the key record of `one`, the
+    /// body ends, the check hands over the answer again, and the evaluation finishes, with no
+    /// result before; and its steps at `level`.
+    fn delivered(raw: &str, smtp: Smtp<'_>, level: Level) -> (Parts, Events) {
+        let mut recorder = Recorder::new(level, None, 1 << 20);
+        let (limits, key) = (Limits::default(), record(ONE));
+        let answers = [Lookup::Answer(&key)];
+        let mut evaluation = begin(raw, (&limits, None), (true, smtp), &mut recorder);
+        evaluation = evaluation.answers(&answers, &limits, &mut recorder);
+        evaluation.body(b"Hi\r\n");
+        evaluation = evaluation.end_body(&mut recorder);
+        evaluation = evaluation.answers(&answers, &limits, &mut recorder);
+        assert!(evaluation.result().is_none());
+        let finished = evaluation.finish(&mut recorder);
+        (parts(finished.result().unwrap()), events(&mut recorder))
+    }
+
+    /// DV2-070, DK2-013, ADR 0085, ADR 0086, draft-09 §12.3, §13, §14.1: whole messages from the
+    /// start of the evaluation to its result.
+    #[test]
+    fn dv2_070_whole_messages() {
+        let (passed, _) = delivered(&hashed(true), MATCHED, Level::Off);
+        let domain = some("void.test");
+        let strings = [None, None, domain.clone(), None];
+        assert_eq!(passed, (Dkim2State::Pass, Dkim2Reason::Verified, strings));
+        let custody = "mf=PD4=; rt=PGJAdm9pZC50ZXN0Pg==";
+        let next = field("1", "one:ed25519-sha256:S1S1").replace(custody, "nd=next.test");
+        let signs: Smtp<'_> = ("<>", &["<b@void.test>"], &["next.test"]);
+        let (waits, _) = delivered(&whole(&next, true), signs, Level::Off);
+        let reason = Dkim2Reason::AwaitingSignature {
+            step: step(&[4, 3, 1]),
+        };
+        let text = some("FAIL: DKIM2-Signature i=1 awaits the signature of next.test");
+        let strings = [None, text, domain, some("1")];
+        assert_eq!(waits, (Dkim2State::Fail, reason, strings));
+    }
+
+    /// STEP-254, TRC-002, DK2-013, draft-09 §14.1: the steps of a whole message that passes.
+    #[test]
+    fn step_254_the_steps_of_a_whole_message() {
+        let raw = hashed(true);
+        let (_, events) = delivered(&raw, MATCHED, Level::Full);
+        has(&events, &[4], ("dkim2.verify", "checked"), &counts(1, 1));
+        for (path, code, outcome) in [
+            (&[4, 1][..], "dkim2.fields", "valid"),
+            (&[4, 2], "dkim2.timestamps", "passed"),
+            (&[4, 3], "dkim2.custody", "holds"),
+            (&[4, 4], "dkim2.signatures", "passed"),
+            (&[4, 5], "dkim2.hashes", "passed"),
+            (&[4, 6], "dkim2.from", "passed"),
+            (&[4, 7], "dkim2.result", "pass"),
+        ] {
+            let code = format!(r#""code":"{code}","outcome":"{outcome}""#);
+            holds(&events, path, &[&code], &[]);
+        }
+        let (_, summary) = delivered(&raw, MATCHED, Level::Summary);
+        has(&summary, &[4], ("dkim2.verify", "checked"), &counts(1, 1));
+        has(&summary, &[4, 7], ("dkim2.result", "pass"), "{}");
+        for (path, event) in &summary {
+            assert!(matches!(path.as_slice(), [] | [4] | [4, 7]), "{event}");
+        }
     }
 }
