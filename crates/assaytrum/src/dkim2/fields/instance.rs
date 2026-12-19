@@ -300,7 +300,7 @@ mod tests {
         }
         assert_eq!(names, [b"sha256", b"sha512"]);
         assert_eq!(group.rest[0].body, [0x0c, 0x30, 0xc3]);
-        let body = Some(Body::Steps(vec![copy(1, 2)]));
+        let body = Some(Body::Steps(vec![copy(1, 2)].into()));
         let recipes = Recipes { header: None, body };
         assert_eq!(instance.recipes, Some(recipes));
         let field = "m=1; h=sha256:AAAA:BBBB|sha512:CCCC:DDDD";
@@ -424,7 +424,7 @@ mod tests {
         let Some(Body::Steps(steps)) = recipes(json).body else {
             panic!("a body recipe");
         };
-        let [Step::Copy { start, end }, utf8, base64] = steps.as_slice() else {
+        let [Step::Copy { start, end }, utf8, base64] = &*steps else {
             panic!("three steps: {steps:?}");
         };
         let first = (start.value, start.digits.as_str());
@@ -444,14 +444,17 @@ mod tests {
         let body = vec![copy(1, 3), encoded(&["A"])];
         let expected = Recipes {
             header: Some(vec![("subject".to_owned(), header)]),
-            body: Some(Body::Steps(body)),
+            body: Some(Body::Steps(body.into())),
         };
         assert_eq!(recipes(full), expected);
         assert_eq!(recipes(r#"{"b":null}"#).body, Some(Body::Null));
         let removed = recipes(r#"{"h":{"subject":[]}}"#);
         assert_eq!(removed.header, Some(vec![("subject".to_owned(), vec![])]));
         assert_eq!(removed.body, None);
-        assert_eq!(recipes(r#"{"b":[],"x":1}"#).body, Some(Body::Steps(vec![])));
+        assert_eq!(
+            recipes(r#"{"b":[],"x":1}"#).body,
+            Some(Body::Steps(vec![].into()))
+        );
     }
 
     /// DK2-013, ADR 0079, draft-09 §4, §5, §5.1, §14.2: faults outside any step.

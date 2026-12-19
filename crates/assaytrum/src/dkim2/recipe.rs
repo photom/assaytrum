@@ -9,6 +9,7 @@
 )]
 
 use core::fmt::Write;
+use std::sync::Arc;
 
 use super::fields::size;
 use super::header_hash::rule_for;
@@ -32,8 +33,8 @@ pub(crate) struct Recipes {
 pub(crate) enum Body {
     /// `null`: the earlier body can't be rebuilt.
     Null,
-    /// The steps that rebuild it.
-    Steps(Vec<Step>),
+    /// The steps that rebuild it, shared with the stage that rebuilds the body (ADR 0097).
+    Steps(Arc<[Step]>),
 }
 
 /// One step of a recipe (draft-09 §5.1, §5.2).
@@ -235,7 +236,7 @@ fn read_header(value: &Json, limits: &Limits) -> Result<Vec<(String, Vec<Step>)>
 fn read_body(value: &Json, limits: &Limits) -> Result<Body, Fault> {
     match value {
         Json::Null => Ok(Body::Null),
-        Json::Array(steps) => Ok(Body::Steps(read_steps(steps, limits)?)),
+        Json::Array(steps) => Ok(Body::Steps(read_steps(steps, limits)?.into())),
         Json::Bool(_) | Json::Number(_) | Json::String(_) | Json::Object(_) => Err(Fault::Body),
     }
 }

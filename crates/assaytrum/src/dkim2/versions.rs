@@ -9,10 +9,12 @@
     expect(dead_code, reason = "the DKIM2 evaluation comes later")
 )]
 
+use std::sync::Arc;
+
 use super::fields::instance::MessageInstance;
 use super::fields::set::Fields;
 use super::rebuild::{End, Note, PastEnd, Stage};
-use super::recipe::{Body, Recipes};
+use super::recipe::{Body, Recipes, Step};
 use crate::canonical::body::{BodyCanonicalizer, BodyMode, BodyTail};
 use crate::tags::number::Number;
 use crate::trace::wide;
@@ -40,11 +42,11 @@ pub(crate) struct Rejected {
 
 /// What a level does with the octets it reads.
 #[derive(Debug, Clone)]
-enum Produce<'f> {
+enum Produce {
     /// The body, or the version above, still comes.
-    Running(Stage<'f>),
+    Running(Stage),
     /// The version above has ended.
-    Ending(End<'f>),
+    Ending(End),
     /// The version is written, with its notes for the trace.
     Done(Vec<Note>),
 }
@@ -62,11 +64,11 @@ enum Canon {
 
 /// One version that a body recipe rebuilds.
 #[derive(Debug, Clone)]
-struct Level<'f> {
+struct Level {
     /// The `m=` of the Message-Instance whose body recipe rebuilds the version.
     instance: u64,
     /// The stage.
-    produce: Produce<'f>,
+    produce: Produce,
     /// The octets of the version written and not yet read by both readers.
     raw: Box<[u8]>,
     /// How many of `raw` hold octets.
@@ -81,9 +83,9 @@ struct Level<'f> {
 
 /// The chain of a message's earlier versions.
 #[derive(Debug, Clone)]
-pub(crate) struct Chain<'f> {
+pub(crate) struct Chain {
     /// The levels, from the highest version down.
-    levels: Vec<Level<'f>>,
+    levels: Vec<Level>,
     /// Each version that no body recipe changes, with the version whose body it is.
     same: Vec<(u64, u64)>,
     /// The room for canonical output.
@@ -105,18 +107,18 @@ enum Work {
 /// without the rest of the chunk, as a pass of the body pipeline does.
 #[derive(Debug)]
 #[must_use = "the levels read the chunk only while its output is taken"]
-pub(crate) struct ChainPass<'c, 'b, 'f> {
+pub(crate) struct ChainPass<'c, 'b> {
     /// The chain.
-    chain: &'c mut Chain<'f>,
+    chain: &'c mut Chain,
     /// The chunk.
     chunk: &'b [u8],
     /// Octets of the chunk that the first level read.
     read: usize,
 }
 
-impl<'f> Chain<'f> {
+impl Chain {
     /// The chain of the earlier versions that the Message-Instance fields of `fields` describe.
-    pub(crate) fn new(fields: &'f Fields) -> Self {
+    pub(crate) fn new(fields: &Fields) -> Self {
         let mut levels = Vec::new();
         let mut same = Vec::new();
         let instances = descending(fields);
@@ -154,7 +156,7 @@ impl<'f> Chain<'f> {
     }
 
     /// Starts `chunk` of the current body through the chain.
-    pub(crate) fn pass<'c, 'b>(&'c mut self, chunk: &'b [u8]) -> ChainPass<'c, 'b, 'f> {
+    pub(crate) fn pass<'c, 'b>(&'c mut self, chunk: &'b [u8]) -> ChainPass<'c, 'b> {
         ChainPass {
             chain: self,
             chunk,
@@ -231,7 +233,7 @@ impl<'f> Chain<'f> {
     }
 }
 
-impl ChainPass<'_, '_, '_> {
+impl ChainPass<'_, '_> {
     /// The next canonical octets of a version, or `None` when the chain has read the whole
     /// chunk and handed out what it can.
     pub(crate) fn output(&mut self) -> Option<Output<'_>> {
@@ -256,11 +258,12 @@ impl ChainPass<'_, '_, '_> {
     }
 }
 
-impl<'f> Level<'f> {
+impl Level {
     /// A level that rebuilds the version below Message-Instance `instance` with `steps`.
-    fn new(instance: u64, steps: &'f [super::recipe::Step]) -> Self {
+    fn new(instance: u64, steps: &Arc<[Step]>) -> Self {
         let canon = Canon::Running(BodyCanonicalizer::new(BodyMode::Simple, None));
-        let (produce, raw) = (Produce::Running(Stage::new(steps)), vec![0; ROOM]);
+        let stage = Stage::new(Arc::clone(steps));
+        let (produce, raw) = (Produce::Running(stage), vec![0; ROOM]);
         Level {
             instance,
             produce,
@@ -285,7 +288,7 @@ impl<'f> Level<'f> {
     }
 
     /// Hands this level's octets to its canonicalizer and to `child`, the level below, once.
-    fn work(&mut self, child: Option<&mut Level<'f>>, room: &mut [u8]) -> Work {
+    fn work(&mut self, child: Option<&mut Level>, room: &mut [u8]) -> Work {
         let Some(held) = self.raw.get(..self.len) else {
             return Work::Idle;
         };
@@ -440,7 +443,8 @@ mod tests {
     /// The canonical octets of each version that `fields` rebuild from `body`, read `chunk`
     /// octets at a time, by version from the highest down, and the versions named the same.
     fn versions(fields: &Fields, body: &str, chunk: usize) -> Result<Versions, Rejected> {
-        let mut chain = Chain::new(fields);
+        // ADR 0097: the chain holds its recipes, so it outlives the fields it is built from.
+        let mut chain = Chain::new(&fields.clone());
         let mut out: Vec<(u64, Vec<u8>)> = Vec::new();
         for piece in body.as_bytes().chunks(chunk) {
             let mut pass = chain.pass(piece);

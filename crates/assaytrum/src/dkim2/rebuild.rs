@@ -8,6 +8,8 @@
     expect(dead_code, reason = "the DKIM2 evaluation comes later")
 )]
 
+use std::sync::Arc;
+
 use super::recipe::{Step, StepNumber};
 use crate::canonical::body::{Drained, Moved};
 use crate::tags::number::Number;
@@ -83,9 +85,9 @@ enum Took {
 
 /// One recipe stage, which reads the body in chunks.
 #[derive(Debug, Clone)]
-pub(crate) struct Stage<'r> {
-    /// The steps of the body recipe.
-    steps: &'r [Step],
+pub(crate) struct Stage {
+    /// The steps of the body recipe, which the stage shares with the fields (ADR 0097).
+    steps: Arc<[Step]>,
     /// The running step.
     step: usize,
     /// In a `d` or `u` step, the line that it writes.
@@ -105,9 +107,9 @@ pub(crate) struct Stage<'r> {
 
 /// What a stage hands out once the body has ended.
 #[derive(Debug, Clone)]
-pub(crate) struct End<'r> {
+pub(crate) struct End {
     /// The stage.
-    stage: Stage<'r>,
+    stage: Stage,
     /// A CR that ends the body inside a copied line, still to write.
     cr: bool,
     /// The octets of the CRLF after a copied last line with none, still to write (ADR 0087).
@@ -116,9 +118,9 @@ pub(crate) struct End<'r> {
     notes: Vec<Note>,
 }
 
-impl<'r> Stage<'r> {
+impl Stage {
     /// A stage that rebuilds the body that `steps` describe.
-    pub(crate) fn new(steps: &'r [Step]) -> Self {
+    pub(crate) fn new(steps: Arc<[Step]>) -> Self {
         let (line, lf_owed, run) = (Line::Between, false, Vec::new());
         let (step, piece, offset, number) = (0, 0, 0, 0);
         Stage {
@@ -152,7 +154,7 @@ impl<'r> Stage<'r> {
     }
 
     /// Ends the body.
-    pub(crate) fn finish(mut self) -> End<'r> {
+    pub(crate) fn finish(mut self) -> End {
         let (mut cr, mut added, mut last) = (false, 0, None);
         // The body ends inside a line, with no CRLF: a CR read last is an octet of it.
         if let Line::Reading {
@@ -235,7 +237,7 @@ impl<'r> Stage<'r> {
     /// Writes the lines of the `d` and `u` steps from the running step to the next `c` step or
     /// the end of the recipe, each with CRLF, and gives whether the output had room for them.
     fn lines(&mut self, out: &mut Out<'_>) -> bool {
-        let steps = self.steps;
+        let steps = &self.steps;
         while let Some(Step::Lines { values, .. }) = steps.get(self.step) {
             let Some(value) = values.get(self.piece) else {
                 (self.step, self.piece) = (self.step + 1, 0);
@@ -315,7 +317,7 @@ fn write_line(value: &[u8], offset: &mut usize, out: &mut Out<'_>) -> bool {
     true
 }
 
-impl End<'_> {
+impl End {
     /// Writes the rest of the rebuilt body to `output`, or gives the `c` step that names a line
     /// past the end.
     pub(crate) fn drain(&mut self, output: &mut [u8]) -> Result<Drained, PastEnd> {
@@ -369,7 +371,8 @@ mod tests {
     /// The body that `steps` rebuild from `body`, read `chunk` octets at a time with room for
     /// `room` octets of output, and the notes; or the step past the end.
     fn rebuild(steps: &[Step], body: &str, chunk: usize, room: usize) -> Rebuilt {
-        let (mut stage, mut out, mut rebuilt) = (Stage::new(steps), vec![0; room], Vec::new());
+        let stage = Stage::new(steps.into());
+        let (mut stage, mut out, mut rebuilt) = (stage, vec![0; room], Vec::new());
         for mut rest in body.as_bytes().chunks(chunk) {
             let mut full = true;
             while !rest.is_empty() || full {
