@@ -14,6 +14,7 @@ use std::collections::btree_map::Entry;
 use super::fields::set::Fields;
 use super::keys::key_name;
 use super::signatures::algorithm;
+use crate::dns::codes::Lookup;
 use crate::tags::groups::SignatureValue;
 
 /// One key question.
@@ -30,6 +31,26 @@ pub(crate) struct Questions {
     asked: Vec<Question>,
     /// The place in `asked` of each key name, in ASCII lowercase (DNS-007, ADS-003).
     places: BTreeMap<String, usize>,
+}
+
+/// The answers to the key questions of an evaluation, which the check hands over from its
+/// question table once each question has one (DNS-007).
+pub(crate) struct Answers<'a> {
+    /// The questions.
+    questions: &'a Questions,
+    /// The answer to each question, in the order of the questions.
+    lookups: &'a [Lookup<'a>],
+}
+
+impl<'a> Answers<'a> {
+    /// The key name as the evaluation asked it and the answer to its question, for the key name
+    /// `name`, without regard to ASCII case (ADS-003). `None` for a name that the evaluation
+    /// didn't ask, or that has no answer among the lookups.
+    pub(crate) fn lookup(&self, name: &str) -> Option<(&'a str, &'a Lookup<'a>)> {
+        let place = *self.questions.places.get(&name.to_ascii_lowercase())?;
+        let question = self.questions.asked.get(place)?;
+        Some((question.name.as_str(), self.lookups.get(place)?))
+    }
 }
 
 /// The key questions of the signatures of `fields`, read from the header section `raw`, by
@@ -77,6 +98,14 @@ impl Questions {
                 self.asked.push(Question { name, answered });
             }
             Entry::Occupied(_) => {}
+        }
+    }
+
+    /// The answers in `lookups`, one for each question in the order the evaluation asked them.
+    pub(crate) fn answers<'a>(&'a self, lookups: &'a [Lookup<'a>]) -> Answers<'a> {
+        Answers {
+            questions: self,
+            lookups,
         }
     }
 

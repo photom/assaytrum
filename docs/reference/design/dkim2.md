@@ -171,6 +171,8 @@ The key question of a selector gives TXT records, each with its strings joined (
 
 Each sig-set of a DKIM2-Signature's `s=` is checked with the key of its selector over the signing input of draft-09 §12.8 and §14.6 (HCN-007), which gives the set an intermediate result. A sig-name matches as written, and only `rsa-sha256`, `ed25519-sha256` and `mldsa44` name an algorithm (draft-09 §2.14, §3). Each string follows `DKIM2-Signature i=<x>`, with the `i=` digits and the selector as the field writes them ([ADR 0080](../../adr/0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md)).
 
+The evaluation checks the signatures by ascending `i=` once the check has handed over the answers to its key questions. A sig-set whose sig-name names an algorithm takes the answer for its key name, so sets that share a key name share one answer. A key name with no lookup form gives no key (ADR 0089), and a sig-set with another sig-name needs none. A missing answer leaves the signatures unchecked.
+
 | Case | Intermediate result | String | Requirements |
 |---|---|---|---|
 | Another sig-name | PERMERROR | `selector <s1> algorithm unknown` | DK2-010, draft-09 §14.6 |

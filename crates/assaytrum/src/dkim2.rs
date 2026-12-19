@@ -34,6 +34,7 @@ pub(crate) mod signatures;
 pub(crate) mod signing_input;
 pub(crate) mod timestamp_steps;
 pub(crate) mod timestamps;
+pub(crate) mod verification;
 pub(crate) mod versions;
 
 use crate::{HeaderLimit, Limits};
