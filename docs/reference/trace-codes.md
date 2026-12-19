@@ -67,6 +67,8 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
   - [`dkim2.from` and `dkim2.from_version`](#dkim2from-and-dkim2from_version)
     - [DKIM2 From problems](#dkim2-from-problems)
     - [DKIM2 From field rules](#dkim2-from-field-rules)
+  - [`dkim2.policy` and `dkim2.policy_record`](#dkim2policy-and-dkim2policy_record)
+    - [DKIM2 policy cases](#dkim2-policy-cases)
   - [DKIM2 cautions](#dkim2-cautions)
 - [DMARC](#dmarc)
   - [The DMARC tree](#the-dmarc-tree)
@@ -692,6 +694,9 @@ flowchart TD
     recipestep --> note["n: dkim2.raw_line or dkim2.added_line_ending for the n-th note of a c step"]
     verify --> from["6: dkim2.from"]
     from --> fromversion["k: dkim2.from_version for version k"]
+    fromversion --> policy["1: dkim2.policy, with match subdomain"]
+    policy --> policytxt["1: dns.txt"]
+    policy --> policyrec["1 + j: dkim2.policy_record for the j-th record"]
     verify --> result["7: dkim2.result"]
 ```
 
@@ -728,6 +733,9 @@ flowchart TD
 | `dkim2.recipe` | j | `dkim2.recipe_step` for the j-th step, in the order of the recipe |
 | `dkim2.recipe_step` | n | `dkim2.raw_line` or `dkim2.added_line_ending` for the n-th note of a `c` step of the body recipe, in the order of the lines they name |
 | `dkim2.from` | k | `dkim2.from_version` for version k, the message that the Message-Instance field with `m=k` describes |
+| `dkim2.from_version` | 1 | `dkim2.policy`, the Domain Policy Record of the From domain, when `d=` matches the From domain as its subdomain |
+| `dkim2.policy` | 1 | `dns.txt`, the policy question, when one went out and the check didn't refuse it |
+| `dkim2.policy` | 1 + j | `dkim2.policy_record` for the j-th TXT record, counted in ascending order of the record's octets, so the order of the answer changes no position |
 
 `dkim2.result` holds the state of the message, and the step that decided it carries its own outcome and `draft_text`.
 
@@ -1080,6 +1088,33 @@ The address list of the From field reads from the start of its value, and the fi
 | `group` | A group without its `;`, or a group inside another (RFC 5322 §3.4) |
 | `mailbox` | A member that is neither a mailbox nor the start of a group (RFC 5322 §3.4) |
 | `angle-addr` | An angle-addr without its `>`, or an `obs-route` out of order (RFC 5322 §3.4, §4.4) |
+
+### `dkim2.policy` and `dkim2.policy_record`
+
+| Field | `dkim2.policy` | `dkim2.policy_record` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | Child 1 of `dkim2.from_version`, when `match` is `subdomain` | Child 1 + j of `dkim2.policy`, for the j-th TXT record in ascending order of its octets |
+| Parameters | `policy`: keyword, as [DKIM2 policy cases](#dkim2-policy-cases) names it, except when the question failed or the check refused it; `limit`: keyword, `dns_question_count`, when the check refused the policy question, which then has no `dns.txt` step (SAF-002) | `record`: data, from DNS, the record with its strings joined (DNS-006); `rule` and `offset`: when the outcome is `permerror`, the rule that the record broke and the byte offset in the record (PAR-001). The rule is a keyword of [DKIM2 field rules](#dkim2-field-rules) for the tag list or a tag named twice, or `dpr-f-tag` of dns-03 §5.2 |
+| Outcomes | `authorized`; `fail`, for `strict`; `temperror`, when the policy question failed or its answer went over `answer_size`, as its `dns.txt` shows; `permerror` | `dropped`, when its first tag isn't `v=` with the value `DKIM1` ([ADR 0083](../adr/0083-a-dkim2-domain-policy-record-applies-only-when-its-first-tag-is-v-dkim1.md)); `multiple`, one of more than one record that applies, none of which is read; `passed`, the one record that applies, read; `permerror`, the one record that applies, with a rule that it broke |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §11.1`, `draft-ietf-dkim-dkim2-dns-03 §5` | `draft-ietf-dkim-dkim2-dns-03 §5`, `draft-ietf-dkim-dkim2-dns-03 §5.1`, `draft-ietf-dkim-dkim2-dns-03 §5.2` |
+| English | "The Domain Policy Record of the From domain: {outcome}.", with " The case is {policy}." when the step has `policy`, or " The policy question reached the limit {limit}." when it has `limit` | "The policy record {record}: {outcome}.", with " It breaks {rule} at byte {offset}." when the step has `rule` |
+| Requirement | DK2-012, REC-054, SAF-002, [ADR 0094](../adr/0094-a-dkim2-policy-name-with-no-lookup-form-asks-no-question-and-its-domain-has-no-domain-policy-record.md) | REC-054, DNS-006, PAR-001, [ADR 0027](../adr/0027-a-malformed-dkim2-domain-policy-record-gives-permerror.md), [ADR 0083](../adr/0083-a-dkim2-domain-policy-record-applies-only-when-its-first-tag-is-v-dkim1.md) |
+
+The step of the version gives the string of draft-09 §14.8, and `dkim2.policy` gives the case. A policy name with no lookup form asks no question, so the step has no `dns.txt` and no `dkim2.policy_record` ([ADR 0094](../adr/0094-a-dkim2-policy-name-with-no-lookup-form-asks-no-question-and-its-domain-has-no-domain-policy-record.md)). Two versions with the same From domain share one question, and each shows its answer. When the policy decides the From check, the steps that explain it decide too: the `dns.txt` of a question that failed, the record that applies with `strict` or with a rule that it broke, and each record that applies when there are several.
+
+#### DKIM2 policy cases
+
+Each keyword names the row of [Domain Policy Records](design/dkim2.md#domain-policy-records) that decided.
+
+| Keyword | Outcome | Case |
+|---|---|---|
+| `no_lookup_form` | `authorized` | The policy name has no lookup form within ADS-004, so no question goes out and the domain has no policy ([ADR 0094](../adr/0094-a-dkim2-policy-name-with-no-lookup-form-asks-no-question-and-its-domain-has-no-domain-policy-record.md)) |
+| `absent` | `authorized` | The name doesn't exist, has no TXT records, or holds none whose first tag is `v=DKIM1`, so the domain has no policy (dns-03 §5) |
+| `not_strict` | `authorized` | The one record that applies lacks `strict` among its flags (dns-03 §5.2) |
+| `strict` | `fail` | The one record that applies holds `strict` (dns-03 §5.2) |
+| `multiple` | `permerror` | More than one record applies (dns-03 §5) |
+| `syntax` | `permerror` | The one record that applies breaks a rule, which its `dkim2.policy_record` names ([ADR 0027](../adr/0027-a-malformed-dkim2-domain-policy-record-gives-permerror.md)) |
 
 ### DKIM2 cautions
 

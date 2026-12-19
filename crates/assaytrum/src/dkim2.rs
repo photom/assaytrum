@@ -21,6 +21,7 @@ pub(crate) mod key;
 pub(crate) mod key_steps;
 pub(crate) mod keys;
 pub(crate) mod policy;
+pub(crate) mod policy_steps;
 pub(crate) mod rebuild;
 pub(crate) mod recipe;
 pub(crate) mod recipe_steps;
