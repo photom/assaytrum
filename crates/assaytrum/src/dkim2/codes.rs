@@ -18,6 +18,8 @@ pub(crate) const SLOT: u64 = 4;
 
 /// A code of the `dkim2` area.
 pub(crate) enum Dkim2Code {
+    /// `dkim2.verify`: DKIM2 verification of the message (draft-09 §14).
+    Verify,
     /// `dkim2.fields`: the checks of draft-09 §14.2.
     Fields,
     /// `dkim2.field`: one Message-Instance or DKIM2-Signature field.
@@ -117,6 +119,7 @@ impl Code for Dkim2Code {
             Dkim2Code::Policy => "dkim2.policy",
             Dkim2Code::PolicyRecord => "dkim2.policy_record",
             Dkim2Code::Result => "dkim2.result",
+            Dkim2Code::Verify => "dkim2.verify",
             Dkim2Code::QuotedLocalPart => "dkim2.hint.quoted_local_part",
             Dkim2Code::NotAField => "dkim2.caution.not_a_field",
         }

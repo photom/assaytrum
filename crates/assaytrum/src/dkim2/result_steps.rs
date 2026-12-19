@@ -1,5 +1,5 @@
-//! The trace step of the output state of draft-09 §14.1: `dkim2.result`, the last child of
-//! `dkim2.verify` (DK2-013, ADR 0093).
+//! The trace steps of the whole message: `dkim2.verify`, the top step of DKIM2, and
+//! `dkim2.result`, its last child, with the output state of draft-09 §14.1 (DK2-013, ADR 0093).
 
 #![cfg_attr(
     not(test),
@@ -7,14 +7,53 @@
 )]
 
 use super::State;
-use super::codes::{Dkim2Code, SLOT, keyword, sender_data, step};
+use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
 use super::signature_steps::state_outcome;
-use crate::Limit;
 use crate::trace::recorder::Recorder;
+use crate::{HeaderLimit, Limit};
 
 /// `dkim2.result`, child 7 of `dkim2.verify`
 /// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim2-tree)).
 pub(crate) const RESULT: u64 = 7;
+
+/// What `dkim2.verify` says of the header section (draft-09 §14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Verify {
+    /// The fields of each kind in the header section, also past the count limits.
+    Checked {
+        /// The Message-Instance fields.
+        instances: usize,
+        /// The DKIM2-Signature fields.
+        signatures: usize,
+    },
+    /// The splitter stopped at this limit, so DKIM2 read no field (SAF-002).
+    Stopped(HeaderLimit),
+}
+
+/// The cite of `dkim2.verify`.
+const VERIFY_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-09 §14"];
+
+/// Records `dkim2.verify` for `verify`, on the decided path.
+pub(crate) fn record_verify(recorder: &mut Recorder, verify: Verify) {
+    if !recorder.records() {
+        return;
+    }
+    let (outcome, params) = match verify {
+        Verify::Checked {
+            instances,
+            signatures,
+        } => {
+            let params = vec![
+                ("instances", count(instances)),
+                ("signatures", count(signatures)),
+            ];
+            ("checked", params)
+        }
+        Verify::Stopped(limit) => ("permerror", vec![("limit", keyword(limit.name()))]),
+    };
+    let (code, outcome) = (&Dkim2Code::Verify, Some(outcome));
+    recorder.record(&step(&[SLOT], code, outcome, &params, &VERIFY_CITES, true));
+}
 
 /// The output of DKIM2 verification (draft-09 §14.1), with what `dkim2.result` records of a
 /// state other than PASS (DK2-013).
@@ -73,12 +112,12 @@ pub(crate) fn record_result(recorder: &mut Recorder, output: &Output) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Output, record_result};
+    use super::{Output, Verify, record_result, record_verify};
     use crate::dkim2::State;
     use crate::dkim2::codes::{Dkim2Code, step};
     use crate::dkim2::field_steps::tests::{Events, events, has, holds};
     use crate::trace::recorder::Recorder;
-    use crate::{Level, Limit};
+    use crate::{HeaderLimit, Level, Limit};
 
     /// The steps that recording `output` at the summary level gives, which holds the decided
     /// path alone. A stand-in top step at `[4]` keeps the path.
@@ -87,6 +126,42 @@ mod tests {
         record_result(&mut recorder, output);
         recorder.record(&step(&[4], &Dkim2Code::Key, None, &[], &[], false));
         events(&mut recorder)
+    }
+
+    /// The steps that recording `verify` at the summary level gives.
+    fn verified(verify: Verify) -> Events {
+        let mut recorder = Recorder::new(Level::Summary, None, 1 << 20);
+        record_verify(&mut recorder, verify);
+        events(&mut recorder)
+    }
+
+    /// DK2-003, DK2-013, SAF-002, draft-09 §14: the top step counts the fields of each kind, or
+    /// names the header limit that stopped DKIM2, on the decided path (STEP-248).
+    #[test]
+    fn step_248_the_top_step() {
+        let cite = r#""cite":["draft-ietf-dkim-dkim2-spec-09 §14"]"#;
+        let checked = ("dkim2.verify", "checked");
+        let counts = Verify::Checked {
+            instances: 2,
+            signatures: 3,
+        };
+        let events = verified(counts);
+        has(&events, &[4], checked, r#"{"instances":2,"signatures":3}"#);
+        holds(&events, &[4], &[cite], &[]);
+        let none = Verify::Checked {
+            instances: 0,
+            signatures: 0,
+        };
+        has(
+            &verified(none),
+            &[4],
+            checked,
+            r#"{"instances":0,"signatures":0}"#,
+        );
+        let events = verified(Verify::Stopped(HeaderLimit::HeaderFieldCount));
+        let stopped = ("dkim2.verify", "permerror");
+        has(&events, &[4], stopped, r#"{"limit":"header_field_count"}"#);
+        holds(&events, &[4], &[cite], &[]);
     }
 
     /// The code `dkim2.result` with `outcome`.

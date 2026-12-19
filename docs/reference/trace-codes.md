@@ -44,6 +44,7 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
   - [DKIM cautions](#dkim-cautions)
 - [DKIM2 verification](#dkim2-verification)
   - [The DKIM2 tree](#the-dkim2-tree)
+  - [`dkim2.verify`](#dkim2verify)
   - [`dkim2.fields`](#dkim2fields)
   - [`dkim2.field` and `dkim2.tag`](#dkim2field-and-dkim2tag)
     - [DKIM2 field rules](#dkim2-field-rules)
@@ -662,7 +663,7 @@ The steps of DKIM2 verification (draft-09 §14), as [DKIM2](design/dkim2.md) des
 
 ### The DKIM2 tree
 
-`dkim2.verify` holds one step for each verifier action of draft-09 §14.2 to §14.8, in the order of the sections, with the key questions of §14.5 under the signatures of §14.6, then `dkim2.result` for the output state of §14.1. Each has a fixed number, and a step that didn't happen leaves its number unused. The entry for `dkim2.verify` comes with its scenarios.
+`dkim2.verify` holds one step for each verifier action of draft-09 §14.2 to §14.8, in the order of the sections, with the key questions of §14.5 under the signatures of §14.6, then `dkim2.result` for the output state of §14.1. Each has a fixed number, and a step that didn't happen leaves its number unused.
 
 ```mermaid
 flowchart TD
@@ -739,6 +740,20 @@ flowchart TD
 | `dkim2.policy` | 1 + j | `dkim2.policy_record` for the j-th TXT record, counted in ascending order of the record's octets, so the order of the answer changes no position |
 
 `dkim2.result` holds the state of the message, and the step that decided it carries its own outcome and `draft_text`.
+
+### `dkim2.verify`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | `[4]` |
+| Parameters | `instances`: count, when the outcome is `checked`, the Message-Instance fields in the header section; `signatures`: count, when the outcome is `checked`, the DKIM2-Signature fields in the header section; `limit`: keyword, when the outcome is `permerror`, the `HeaderLimit` that stopped DKIM2: `header_field_count`, `header_field_size` or `header_section_size` |
+| Outcomes | `checked`, `permerror` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §14` |
+| English | "DKIM2 verification of {instances} Message-Instance fields and {signatures} DKIM2-Signature fields." or "A header limit ({limit}) stopped DKIM2 before any field." |
+| Requirement | DK2-003, DK2-013, SAF-002 |
+
+The step is on the decided path. The counts take in every field of each kind, also past `message_instance_count` or `dkim2_signature_count`, which `dkim2.fields` reports. A message with no DKIM2 field gives `checked` with both counts 0. After a header limit, `dkim2.result` is the only other step.
 
 ### `dkim2.fields`
 
