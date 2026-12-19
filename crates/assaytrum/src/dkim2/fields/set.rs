@@ -387,23 +387,23 @@ impl Invalid {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{CountLimit, Fields, Invalid, read};
     use crate::header::section::split;
     use crate::{Limit, Limits};
 
     /// A Message-Instance field with `m=<number>`, valid otherwise.
-    fn instance(number: &str) -> String {
+    pub(crate) fn instance(number: &str) -> String {
         format!("Message-Instance: m={number}; h=sha256:AAAA:BBBB\r\n")
     }
 
     /// A Message-Instance field with `m=<number>` and a null body recipe, `{"b":null}`.
-    fn null_instance(number: &str) -> String {
+    pub(crate) fn null_instance(number: &str) -> String {
         instance(number).replace("BBBB", "BBBB; r=eyJiIjpudWxsfQ==")
     }
 
     /// A DKIM2-Signature field with `i=<sequence>` and `m=<instance>`, valid otherwise.
-    fn signature(sequence: &str, instance: &str) -> String {
+    pub(crate) fn signature(sequence: &str, instance: &str) -> String {
         let tags = "t=1700000000; d=void.test; s=one:rsa-sha256:AAAA; mf=PD4=";
         let header = format!("DKIM2-Signature: i={sequence}; m={instance}; {tags}");
         format!("{header}; rt=PGJAdm9pZC50ZXN0Pg==\r\n")
@@ -411,7 +411,7 @@ mod tests {
 
     /// Message-Instance fields numbered `instances`, then DKIM2-Signature fields with the `i=`
     /// and `m=` of `signatures`, from the top.
-    fn header(instances: &[&str], signatures: &[(&str, &str)]) -> Vec<String> {
+    pub(crate) fn header(instances: &[&str], signatures: &[(&str, &str)]) -> Vec<String> {
         let mut fields = Vec::new();
         for number in instances {
             fields.push(instance(number));
@@ -438,7 +438,7 @@ mod tests {
     }
 
     /// A header section with a From field and `fields`.
-    fn section(fields: &[String]) -> String {
+    pub(crate) fn section(fields: &[String]) -> String {
         let mut raw = String::from("From: a@void.test\r\n");
         for field in fields {
             raw.push_str(field);
