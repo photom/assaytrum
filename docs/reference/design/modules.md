@@ -92,7 +92,7 @@ flowchart TB
 | `json` | Kernel | | No | JSON reader with a depth limit, and the writer of the fixed form | HDR-008, TRC-007 |
 | `limits` | Kernel | | Yes | `Limits`, `DocumentLimits`, `Limit`, `HeaderLimit`, `LimitsError` | SAF-002, PAR-004 |
 | `time` | Kernel | | Yes | `VerificationTime`, `TimeError` | TIM-001 |
-| `write_once` | Kernel | | No | `WriteOnce<T>`, a slot that takes one value and keeps it ([ADR 0063](../../adr/0063-checks-and-signings-fix-their-evaluations-when-created-and-each-input-once-it-arrives.md)) | CHK-004, INV-003, INV-017 |
+| `write_once` | Kernel | | No | `WriteOnce<T>`, a slot that takes one value and keeps it ([ADR 0101](../../adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md)) | CHK-004, INV-003, INV-017 |
 | `trace` | Kernel | Trace | Yes | The recorder and the `Code` trait (crate-private), the `trace` codes, `Level`, `Event`, `EventKind`, `Version`, `Param`, `Value`, `Position`, `Data`, `Parties`, `Place`, `sort_trace`, `TraceError` | TRC-001 to TRC-014 |
 | `header` | Supporting | Message | Partly | Header section splitter, fields from a milter, `FieldForm`, `LineBreak`, `LeadingSpace`, `HeaderFieldOut`, `HeaderFieldError`, the `header` codes | HDR-001 to HDR-005, HDR-012, STR-002, STR-008, STR-009 |
 | `canonical` | Supporting | Message | No | The body state machine, the `l=` cut, places in the body, the `simple` and `relaxed` forms of a header field and its form in the DKIM2 signing input, a rebuild that applies copy and insert steps to the body as it streams, the `BodyPipeline` that passes each chunk once through every canonicalizer and rebuild that a check or a signing needs, and the `body` codes | HCN-001, HCN-002, HCN-005 to HCN-008, STR-001, STR-010, STR-011, TRC-010, DK2-006 |
@@ -122,7 +122,7 @@ flowchart TB
 
 ## Inside the check
 
-`Check` is the aggregate root of the Check context. It keeps the input order, and it holds the values below, each in a crate-private submodule ([ADR 0063](../../adr/0063-checks-and-signings-fix-their-evaluations-when-created-and-each-input-once-it-arrives.md)).
+`Check` is the aggregate root of the Check context. It keeps the input order, and it holds the values below, each in a crate-private submodule ([ADR 0101](../../adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md)).
 
 ```mermaid
 flowchart TB
@@ -140,8 +140,8 @@ flowchart TB
 | `check` | `Check`, its states, and the public types of the context | The only module that takes the verifying caller's input and gives requests and results | CHK-001 to CHK-005 |
 | `check::options` | `CheckOptions` | Public. The verifying caller fills them, and the check takes them by value (INV-015) | GEN-001 |
 | `check::results` | `CheckResults` | Public | GEN-004 |
-| `check::inputs` | `Inputs`: a write-once slot for the envelope as the verifying caller passed it, one for the `ParsedEnvelope`, and one for the header section | Header fields that arrive one at a time collect in the check until the end of the header fields, and only the finished header section goes into its slot. A second envelope or a second end of the header fields is the slot's error, which the check gives as `check.out_of_order` | CHK-004, STR-008, INV-017 |
-| `check::evaluations` | `Evaluations`, with a field for SPF HELO, SPF MAIL FROM, DKIM, DKIM2 and DMARC | Private fields. `new` alone decides which fields hold an evaluation, and `None` means the verifying caller didn't ask for that kind. Accessors give `Option<&T>`, and no method gives `&mut Option<T>`. Input methods pass each input to the evaluations that exist | GEN-001, INV-016 |
+| `check::inputs` | `Inputs`: a write-once slot for the envelope as the verifying caller passed it, and one for the header section | Header fields that arrive one at a time collect in the check until the end of the header fields, and only the finished header section goes into its slot. A second envelope or a second end of the header fields is the slot's error, which the check gives as `check.out_of_order` | CHK-004, STR-008, INV-017 |
+| `check::evaluations` | `Evaluations`, with a field for SPF HELO, SPF MAIL FROM, DKIM, DKIM2 and DMARC | Private fields. `new` alone decides which fields hold an evaluation, and `None` means the verifying caller didn't ask for that kind. Accessors give `Option<&T>`, and no method gives `&mut Option<T>`. Input methods pass each input to the evaluations that exist. A later call lends the header section again to each evaluation that reads it | GEN-001, INV-016 |
 | `check::requests` | The question table and the table of public suffix questions | Each entry keeps its answer in a write-once slot, so a second answer is `check.already_answered` and the first stays. The tables number requests and turn each answer back into the needs of the evaluations that asked | DNS-007, CHK-004, INV-001 to INV-003 |
 | `check::identifiers` | The translation of SPF and DKIM results, from this check or from earlier results, into DMARC's authenticated identifiers | The only place where DMARC meets SPF and DKIM results | DMC-005 |
 
@@ -150,7 +150,7 @@ The states of [Lifecycle](lifecycle.md#check) cover only the order of the input.
 | Part | Lifecycle | Kept in |
 |---|---|---|
 | Which evaluations the check runs | None. `Check::new` fixes them from the options (INV-016) | `Evaluations` |
-| Each input that the check keeps: the envelope, the parsed envelope and the header section | Empty until the input is complete, then set once and never changed (INV-017). The header section is complete at the end of the header fields | `Inputs` |
+| Each input that the check keeps: the envelope and the header section | Empty until the input is complete, then set once and never changed (INV-017). The header section is complete at the end of the header fields | `Inputs` |
 | Each evaluation | Its own states, from its first state on, even before its input arrives | Its protocol context: [SPF](spf.md#evaluation-without-recursion), [DKIM](dkim.md#one-signature), [DKIM2](dkim2.md#verification) and [DMARC](dmarc.md#flow) |
 
 An answer from the verifying caller reaches the evaluations through the question table, which is the anti-corruption layer between the language of the exchange and the language of the protocols:
@@ -174,7 +174,7 @@ sequenceDiagram
 
 ## Inside the signing
 
-`Signing` is the aggregate root of the Signing context. It keeps the input order, and it holds the values below, each in a crate-private submodule, under the same rules as the check ([ADR 0062](../../adr/0062-verification-and-signing-have-separate-entry-types.md), [ADR 0063](../../adr/0063-checks-and-signings-fix-their-evaluations-when-created-and-each-input-once-it-arrives.md)).
+`Signing` is the aggregate root of the Signing context. It keeps the input order, and it holds the values below, each in a crate-private submodule, under the same rules as the check ([ADR 0062](../../adr/0062-verification-and-signing-have-separate-entry-types.md), [ADR 0101](../../adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md)).
 
 ```mermaid
 flowchart TB
@@ -199,16 +199,16 @@ The states of [Lifecycle](lifecycle.md#signing) cover only the order of the inpu
 
 ## Inside a protocol context
 
-Each protocol context has a crate-private aggregate root for verification, and DKIM and DKIM2 have one for signing too. The check holds the first in `Evaluations`, and the signing holds the second in `Signings`. Other modules talk only to the aggregate root and read only the context's public results. The aggregate is a state machine that does no I/O: it takes input by shared reference and gives back what it needs next.
+Each protocol context has a crate-private aggregate root for verification, and DKIM and DKIM2 have one for signing too. The check holds the first in `Evaluations`, and the signing holds the second in `Signings`. Other modules talk only to the aggregate root and read only the context's public results. The aggregate is a state machine that does no I/O: it takes input by shared reference and gives back what it needs next. It keeps no copy of a whole input, only the values it builds, and a later call that reads an input gets it lent again.
 
 | Call from the check or the signing | Taken by | Gives back |
 |---|---|---|
-| The parsed envelope | SPF, DKIM2, DMARC | Questions, by type and lookup name. In RFC 7489 mode, the domains whose public suffix DMARC needs |
-| The header section | DKIM, DKIM2, DMARC, DKIM and DKIM2 signing | Questions, and the body hashes it needs |
+| The envelope, which SPF and DKIM2 each parse for themselves | SPF, DKIM2 | Questions, by type and lookup name |
+| The header section | DKIM, DKIM2, DMARC, DKIM and DKIM2 signing | Questions, and the body hashes it needs. In RFC 7489 mode, the author domain, whose public suffix DMARC needs |
 | The canonical body from the pipeline | DKIM and DKIM2 verification, and DKIM and DKIM2 signing, which hash it with `crypto` | Nothing, or for signing the data to sign |
 | An answer, with its type and lookup name | The evaluations that asked for it | Questions that follow from it, such as an SPF `include` |
 | A public suffix answer | DMARC | Questions, such as the query at the organizational domain of RFC 7489 §6.6.3 step 3 |
-| The authenticated identifiers | DMARC | Nothing new. With an aligned identifier, the result no longer depends on the answer to the author domain question of REC-032 ([ADR 0076](../../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md)) |
+| The authenticated identifiers | DMARC | In RFC 7489 mode, the domains whose public suffix DMARC needs to align them, and otherwise nothing new. With an aligned identifier, the result no longer depends on the answer to the author domain question of REC-032 ([ADR 0076](../../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md)) |
 | A signature, from the signing | DKIM and DKIM2 signing | The header fields to add, or the error that stopped the signing |
 
 Every call also takes the recorder and the position of the evaluation's slot ([Trace codes](../trace-codes.md#slots-under-the-root)), and records with the context's own codes.
@@ -256,8 +256,8 @@ Each code belongs to the module that owns its area, which declares it in a crate
 | A supporting context uses only the kernel and its own modules | Each supporting context keeps its own model | ADR 0059 |
 | A protocol context uses no other protocol context | Each protocol is a bounded context, and a change to one specification touches one context | ADR 0059 |
 | Only `check` turns SPF and DKIM results into DMARC's authenticated identifiers | DMARC knows its own model, not SPF's or DKIM's | DMC-005 |
-| Only `check` sees question IDs, and only `sign` sees signing request IDs. Protocols ask by question type and lookup name | The request tables are the anti-corruption layer between the exchange and the protocols | INV-001, INV-002, [ADR 0063](../../adr/0063-checks-and-signings-fix-their-evaluations-when-created-and-each-input-once-it-arrives.md) |
-| No method of `Evaluations` or `Signings` gives `&mut Option<T>`, and an input value that assaytrum builds has only `&self` methods | Which evaluations and signings exist, and each input once set, never change | INV-016, INV-017, [ADR 0063](../../adr/0063-checks-and-signings-fix-their-evaluations-when-created-and-each-input-once-it-arrives.md) |
+| Only `check` sees question IDs, and only `sign` sees signing request IDs. Protocols ask by question type and lookup name | The request tables are the anti-corruption layer between the exchange and the protocols | INV-001, INV-002, [ADR 0101](../../adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md) |
+| No method of `Evaluations` or `Signings` gives `&mut Option<T>`, and an input value that assaytrum builds has only `&self` methods | Which evaluations and signings exist, and each input once set, never change | INV-016, INV-017, [ADR 0101](../../adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md) |
 | A context records only its own codes | The codes of a specification change with it | [ADR 0061](../../adr/0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md) |
 | Only `trace` writes trace bytes. Other modules record steps through the recorder | The deciding code records, and one writer keeps the fixed form | TRC-001, TRC-007 |
 | No module outside `keys` holds a private key | The core never holds a key that an outside signer keeps | SGN-001, SEC-002 |
@@ -272,7 +272,7 @@ Review checks each `use crate::` path against these rules, and once the modules 
 | Principle | Where assaytrum applies it |
 |---|---|
 | Single responsibility | Each protocol context follows one specification, and each of its submodules one part of it, such as the record grammar or the results. `canonical` makes the canonical forms, and the protocol whose specification picks the header fields builds the hash input |
-| Open/closed | The specifications fix the kinds of check and of signing, so the check and the signing name each one in a field instead of loading them as plug-ins ([ADR 0063](../../adr/0063-checks-and-signings-fix-their-evaluations-when-created-and-each-input-once-it-arrives.md)). The caller extends the core through traits that it implements, `Resolver`, `SuffixSource`, `Signer` and `RandomSource`, without changing the core ([Crates](crates.md#traits-the-caller-implements)) |
+| Open/closed | The specifications fix the kinds of check and of signing, so the check and the signing name each one in a field instead of loading them as plug-ins ([ADR 0101](../../adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md)). The caller extends the core through traits that it implements, `Resolver`, `SuffixSource`, `Signer` and `RandomSource`, without changing the core ([Crates](crates.md#traits-the-caller-implements)) |
 | Liskov substitution | Any implementation of the caller's traits can stand in for another, because the core checks what it gets back instead of trusting it: the shape of an answer (VAL-120 to VAL-125), a public suffix answer (VAL-130 to VAL-134), and the size of a signature and, when `verify` is on, its verification (VAL-142, VAL-143) |
 | Interface segregation | Each trait covers one capability, and `NoSuffixSource` serves a verifying caller that needs no suffix source. A verifying caller and a signing caller each see only their own entry type, options and driver ([ADR 0062](../../adr/0062-verification-and-signing-have-separate-entry-types.md)). Inside the crate, each protocol takes only the input it reads, so SPF never gets the body, and a context sees the recorder only through the `Code` trait |
 | Dependency inversion | The core defines the exchange values and the caller's traits, and the verifying caller's resolver and the signing caller's signer depend on them ([ADR 0017](../../adr/0017-the-core-does-no-io-and-the-caller-drives-it.md), [ADR 0071](../../adr/0071-signing-goes-through-a-signer-the-caller-supplies-the-caller-can-have-each-signature-verified-and-the-memory-signer-takes-random-values-from-the-caller.md)). In the kernel, the recorder depends on the `Code` trait, which each code owner implements. `crypto` calls the cryptography crates directly, because they do no I/O and assaytrum has no second implementation ([ADR 0059](../../adr/0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md)) |

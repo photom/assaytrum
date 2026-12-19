@@ -80,7 +80,7 @@ pub(crate) enum Source {
 }
 
 /// The SPF evaluation of one identity from its first state, in which it waits
-/// for the envelope that gives the identity (ADR 0063).
+/// for the envelope that gives the identity (ADR 0101).
 pub(crate) enum Spf {
     /// The envelope hasn't arrived.
     Envelope,

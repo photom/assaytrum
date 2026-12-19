@@ -485,7 +485,7 @@ fn without_dot(domain: &str) -> &str {
 }
 
 /// The DMARC evaluation of a message from its first state, in which it waits for the end of
-/// the header section (ADR 0063).
+/// the header section (ADR 0101).
 pub(crate) enum Dmarc {
     /// The header section hasn't ended.
     Header,

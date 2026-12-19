@@ -1,5 +1,5 @@
 //! The inputs that a check keeps, each in a write-once slot
-//! ([ADR 0063](https://github.com/photom/assaytrum/blob/main/docs/adr/0063-checks-and-signings-fix-their-evaluations-when-created-and-each-input-once-it-arrives.md)).
+//! ([ADR 0101](https://github.com/photom/assaytrum/blob/main/docs/adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md)).
 
 use super::{CheckError, Envelope};
 use crate::header::rebuild::Rebuilt;

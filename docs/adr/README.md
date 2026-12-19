@@ -66,7 +66,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0060](0060-a-check-fixes-its-evaluations-when-created-and-each-input-once-it-arrives.md) | A check fixes its evaluations when created, and each input once it arrives | Superseded by ADR 0063 |
 | [0061](0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md) | Each context owns its trace codes, and the English renderer sits in the application layer | Accepted |
 | [0062](0062-verification-and-signing-have-separate-entry-types.md) | Verification and signing have separate entry types | Accepted |
-| [0063](0063-checks-and-signings-fix-their-evaluations-when-created-and-each-input-once-it-arrives.md) | Checks and signings fix their evaluations when created, and each input once it arrives | Accepted |
+| [0063](0063-checks-and-signings-fix-their-evaluations-when-created-and-each-input-once-it-arrives.md) | Checks and signings fix their evaluations when created, and each input once it arrives | Superseded by ADR 0101 |
 | [0064](0064-rust-code-is-procedural-and-lints-types-and-size-limits-keep-it-efficient-and-reviewable.md) | Rust code is procedural, and lints, types and size limits keep it efficient and reviewable | Accepted |
 | [0065](0065-the-public-api-follows-one-set-of-conventions-and-each-api-checks-the-limits-it-takes.md) | The public API follows one set of conventions, and each API checks the limits it takes | Accepted |
 | [0066](0066-base64-values-decode-only-in-their-canonical-form.md) | base64 values decode only in their canonical form | Accepted |
@@ -104,6 +104,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0098](0098-a-dkim2-permerror-that-a-limit-decides-has-the-reason-limit-also-where-the-draft-gives-it-a-string.md) | A DKIM2 PERMERROR that a limit decides has the reason Limit, also where the draft gives it a string | Accepted |
 | [0099](0099-the-dkim2-header-d-and-header-i-of-a-field-failure-come-from-the-tags-that-keep-their-rules.md) | The DKIM2 header.d and header.i of a field failure come from the tags that keep their rules | Accepted |
 | [0100](0100-a-mail-from-or-rcpt-to-that-doesnt-parse-matches-no-path-of-a-dkim2-signature.md) | A MAIL FROM or RCPT TO that doesn't parse matches no path of a DKIM2 signature | Accepted |
+| [0101](0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md) | Checks and signings fix their evaluations when created, keep each input once, and lend it to each call that reads it | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.
