@@ -47,12 +47,22 @@ pub(super) struct Evaluations {
     /// The lookup form of the receiving host for SPF's `%{r}`, which
     /// `Check::new` worked out (VAL-215, REC-014).
     receiver: Option<Vec<u8>>,
+    /// The domains that the verifying caller signs as next, which
+    /// `Check::new` read from the options, for the DKIM2 chain of custody
+    /// (VAL-216, ADR 0086).
+    #[cfg(feature = "unstable-dkim2")]
+    signs_as: Vec<Domain>,
 }
 
 impl Evaluations {
     /// The evaluations of `kinds`, each in its first state, with `receiver`,
-    /// the lookup form of the receiving host.
-    pub(super) fn new(kinds: &[Kind], receiver: Option<Vec<u8>>) -> Evaluations {
+    /// the lookup form of the receiving host, and `signs_as`, the domains
+    /// that the verifying caller signs as next.
+    pub(super) fn new(
+        kinds: &[Kind],
+        receiver: Option<Vec<u8>>,
+        #[cfg(feature = "unstable-dkim2")] signs_as: Vec<Domain>,
+    ) -> Evaluations {
         let mut evaluations = Evaluations {
             spf_helo: None,
             spf_mail_from: None,
@@ -61,6 +71,8 @@ impl Evaluations {
             dkim2: None,
             dmarc: None,
             receiver,
+            #[cfg(feature = "unstable-dkim2")]
+            signs_as,
         };
         if kinds.contains(&Kind::SpfHelo) {
             evaluations.spf_helo = Some(Spf::Envelope);
@@ -136,8 +148,7 @@ impl Evaluations {
         if let Some(dkim2) = &mut self.dkim2 {
             let split = (header.raw(), header.section());
             let context = (&options.limits, options.time, options.time_checks);
-            // The verifying caller names no domain that it signs as yet.
-            dkim2.start(split, header.limit(), context, (&[], recorder));
+            dkim2.start(split, header.limit(), context, (&self.signs_as, recorder));
         }
         if let Some(dmarc) = &mut self.dmarc {
             let limits = &options.limits;
@@ -445,7 +456,7 @@ mod tests {
     };
     use crate::crypto::{HashAlgorithm, HashState};
     #[cfg(feature = "unstable-dkim2")]
-    use crate::dkim2::evaluation::tests::{hashed, two_signatures};
+    use crate::dkim2::evaluation::tests::{hashed, hashed_next, two_signatures};
     #[cfg(feature = "unstable-dkim2")]
     use crate::dkim2::verification::tests::{ONE, record};
     use crate::dmarc::discovery::rfc7489::SuffixLookup;
@@ -1818,10 +1829,25 @@ mod tests {
     /// `dns_question_count` set to `count`, whose header section has ended.
     #[cfg(feature = "unstable-dkim2")]
     fn dkim2_header(rcpt_to: &str, header: &str, count: u32) -> Check {
+        dkim2_started(dkim2_options(count), rcpt_to, header)
+    }
+
+    /// The options of a DKIM2 check at the time of the DKIM2 test fields, at
+    /// the full trace level, with the limit `dns_question_count` set to
+    /// `count`.
+    #[cfg(feature = "unstable-dkim2")]
+    fn dkim2_options(count: u32) -> CheckOptions {
         let time = VerificationTime::from_unix_seconds(1_700_000_000).unwrap();
         let mut options = CheckOptions::new(vec![Kind::Dkim2], time);
         options.trace_level = Level::Full;
         options.limits.dns_question_count = count;
+        options
+    }
+
+    /// A check with `options` that has taken MAIL FROM `<>` and RCPT TO
+    /// `rcpt_to` and the header section `header`, which has ended.
+    #[cfg(feature = "unstable-dkim2")]
+    fn dkim2_started(options: CheckOptions, rcpt_to: &str, header: &str) -> Check {
         let mut check = Check::new(options).unwrap();
         let envelope = Envelope {
             mail_from: Some(b"<>".to_vec()),
@@ -1946,5 +1972,39 @@ mod tests {
             "limit of 1 distinct DNS queries for the message"
         );
         assert_eq!(dkim2.text.as_deref(), Some(text));
+    }
+
+    /// RUN-026, CHK-001, DK2-013, ADR 0086, draft-09 §12.3, §14.4: a DKIM2
+    /// check hands the evaluation the domains that its options name, so an
+    /// `nd=` that names one awaits the verifying caller's signature, and one
+    /// that names none breaks the chain of custody.
+    #[cfg(feature = "unstable-dkim2")]
+    #[test]
+    fn run_026_a_dkim2_check_that_awaits_the_callers_signature() {
+        let raw = hashed_next();
+        let mut options = dkim2_options(Limits::default().dns_question_count);
+        options.dkim2_next_domains = vec!["next.test".to_owned()];
+        let mut check = dkim2_started(options, "<b@void.test>", &raw);
+        let question = only_question(&mut check, "one._domainkey.void.test");
+        check.answer(question.id, record(ONE)).unwrap();
+        check.body_chunk(b"Hi\r\n").unwrap();
+        check.end_of_message().unwrap();
+        let dkim2 = check.take_results().unwrap().dkim2.unwrap();
+        assert_eq!(dkim2.state, Dkim2State::Fail);
+        let step = Position {
+            path: vec![4, 3, 1],
+        };
+        let awaiting = Dkim2Reason::AwaitingSignature { step: step.clone() };
+        assert_eq!(dkim2.reason, awaiting);
+        assert_eq!(dkim2.draft_text, None);
+        let text = "FAIL: DKIM2-Signature i=1 awaits the signature of next.test";
+        assert_eq!(dkim2.text.as_deref(), Some(text));
+        let mut check = dkim2_ended("<b@void.test>", &raw);
+        assert!(check.take_requests().is_empty());
+        let dkim2 = check.take_results().unwrap().dkim2.unwrap();
+        assert_eq!(dkim2.state, Dkim2State::Fail);
+        assert_eq!(dkim2.reason, Dkim2Reason::ChainOfCustody { step });
+        let text = "FAIL: DKIM2-Signature i=1 unexpected nd= tag";
+        assert_eq!(dkim2.draft_text.as_deref(), Some(text));
     }
 }

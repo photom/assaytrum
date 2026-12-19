@@ -1510,6 +1510,14 @@ pub(crate) mod tests {
         whole(&signature, over_input)
     }
 
+    /// The header section of [`hashed`] with `nd=next.test` in place of the custody tags of its
+    /// DKIM2-Signature (DV2-070).
+    pub(crate) fn hashed_next() -> String {
+        let custody = "mf=PD4=; rt=PGJAdm9pZC50ZXN0Pg==";
+        let next = field("1", "one:ed25519-sha256:S1S1").replace(custody, "nd=next.test");
+        whole(&next, true)
+    }
+
     /// The header section of [`hashed`] with the DKIM2-Signature field `signature`.
     fn whole(signature: &str, over_input: bool) -> String {
         let head = "From: a@void.test\r\n";
@@ -1693,10 +1701,8 @@ pub(crate) mod tests {
         let domain = some("void.test");
         let strings = [None, None, domain.clone(), None];
         assert_eq!(passed, (Dkim2State::Pass, Dkim2Reason::Verified, strings));
-        let custody = "mf=PD4=; rt=PGJAdm9pZC50ZXN0Pg==";
-        let next = field("1", "one:ed25519-sha256:S1S1").replace(custody, "nd=next.test");
         let signs: Smtp<'_> = ("<>", &["<b@void.test>"], &["next.test"]);
-        let (waits, _) = delivered(&whole(&next, true), signs, Level::Off);
+        let (waits, _) = delivered(&hashed_next(), signs, Level::Off);
         let reason = Dkim2Reason::AwaitingSignature {
             step: step(&[4, 3, 1]),
         };
