@@ -225,11 +225,9 @@ fn push_broken<'a>(
     quoted: &mut Option<(&'a [u8], &'a [u8])>,
 ) -> Option<&'static [&'static str]> {
     let cite: &'static [&'static str] = match broken {
-        Broken::MailFrom {
-            at,
-            quoting,
-            sent: octets,
-        } => {
+        // ADR 0102: `sent` holds the path whole, as the verifying caller gave it.
+        Broken::MailFrom { at, quoting, .. } => {
+            let octets = &sent.mail_from.octets;
             push_path(params, source, *at, ("mail_from", None, octets));
             if *quoting {
                 *quoted = mail_from_parts(source, *at, sent);
@@ -240,18 +238,21 @@ fn push_broken<'a>(
             at,
             index,
             quoting,
-            sent: octets,
-        } => {
-            push_path(params, source, *at, ("rcpt_to", Some(*index), octets));
-            if let Some(place) = quoting {
-                *quoted = rcpt_to_parts(source, (*at, *place), (sent, *index));
+            sent: shown,
+        } => match nth_rcpt_to(sent, *index) {
+            Some(path) => {
+                push_path(params, source, *at, ("rcpt_to", Some(*index), &path.octets));
+                if let Some(place) = quoting {
+                    *quoted = rcpt_to_parts(source, (*at, *place), (sent, *index));
+                }
+                push_unparsed(params, &path.path)
             }
-            match nth_rcpt_to(sent, *index) {
-                Some(path) => push_unparsed(params, &path.path),
-                // The walk takes `index` from `sent`, so it names a RCPT TO.
-                None => &ENVELOPE_CITES,
+            // The walk takes `index` from `sent`, so it names a RCPT TO.
+            None => {
+                push_path(params, source, *at, ("rcpt_to", Some(*index), shown));
+                &ENVELOPE_CITES
             }
-        }
+        },
         Broken::UnexpectedNext { at } => {
             push_number(params, source, *at);
             push_next(params, source, *at);
@@ -310,7 +311,7 @@ fn push_path(
 }
 
 /// Adds `path_rule` or `limit`, and `path_offset`, when `path`, of a MAIL FROM or RCPT TO,
-/// doesn't parse, and gives the cites of the step (ADR 0100).
+/// doesn't parse, and gives the cites of the step (ADR 0102).
 fn push_unparsed<T>(params: &mut Params, path: &Result<T, PathError>) -> &'static [&'static str] {
     match path {
         Ok(_) => &ENVELOPE_CITES,
@@ -611,7 +612,7 @@ mod tests {
         assert!(at(&events, &[4, 3, 1, 1]).is_none());
     }
 
-    /// TRC-002, draft-09 §12.2, §14.4, RFC 5321 §4.1.2, ADR 0100: a MAIL FROM or RCPT TO that
+    /// TRC-002, draft-09 §12.2, §14.4, RFC 5321 §4.1.2, ADR 0102: a MAIL FROM or RCPT TO that
     /// doesn't parse gives the rule it broke or the limit, and the byte where the parser stopped
     /// (STEP-255).
     #[test]
@@ -642,6 +643,37 @@ mod tests {
         let cite = r#"},"cite":["draft-ietf-dkim-dkim2-spec-09 §12.2","draft-ietf-dkim-dkim2-spec-09 §14.4"]"#;
         holds(&events, &[4, 3, 1], &[limit, cite], &["path_rule"]);
         assert!(at(&events, &[4, 3, 1, 1]).is_none());
+    }
+
+    /// TRC-002, draft-09 §14.4, ADR 0102: `sent` keeps a MAIL FROM that doesn't parse whole, and
+    /// `draft_text` shows its first `address_size` octets with no control octet (STEP-256).
+    #[test]
+    fn step_256_the_trace_keeps_the_whole_value() {
+        let mail = envelope("<a@void.test>", &["<b@void.test>"]);
+        let signatures = [("1", "void.test", mail)];
+        let to = ["<b@void.test>"];
+        // One octet more than the default address_size.
+        let long = format!("<{}@void.test>", "a".repeat(1024 - 11));
+        let events = steps(&signatures, &long, &to, &[]);
+        let sent = format!(r#""sent":{},"#, data(&long));
+        // The first 1,024 octets: all but the `>`.
+        let first = format!("<{}@void.test", "a".repeat(1024 - 11));
+        let shown = format!("FAIL: DKIM2-Signature i=1 MAIL FROM {first} did not match");
+        let text = format!(r#""draft_text":{}"#, data(&shown));
+        holds(&events, &[4, 3, 1], &[&sent, &text], &[]);
+        let long = format!("<{}@void.test>", "c".repeat(1024 - 11));
+        let events = steps(&signatures, "<a@void.test>", &[&long], &[]);
+        let sent = format!(r#""sent":{},"#, data(&long));
+        let first = format!("<{}@void.test", "c".repeat(1024 - 11));
+        let shown = format!("FAIL: DKIM2-Signature i=1 RCPT TO {first} did not match");
+        let text = format!(r#""draft_text":{}"#, data(&shown));
+        holds(&events, &[4, 3, 1], &[&sent, &text], &[]);
+        let events = steps(&signatures, "<a@void.test>\r\nX", &to, &[]);
+        let sent = format!(r#""sent":{},"#, data(r"<a@void.test>\r\nX"));
+        let cleaned = "<a@void.test>\u{FFFD}\u{FFFD}X";
+        let shown = format!("FAIL: DKIM2-Signature i=1 MAIL FROM {cleaned} did not match");
+        let text = format!(r#""draft_text":{}"#, data(&shown));
+        holds(&events, &[4, 3, 1], &[&sent, &text], &[]);
     }
 
     /// TRC-002, draft-09 §7.1, §14.4: a chain that holds gives a step for each check, in the

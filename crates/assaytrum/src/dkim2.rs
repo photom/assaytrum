@@ -54,7 +54,7 @@ pub(crate) enum State {
 }
 
 /// The text for a header section that the splitter stopped at `limit`, with the value that
-/// `limits` sets (ADR 0093). The draft has no string for it.
+/// `limits` sets (ADR 0103). The draft has no string for it.
 pub(crate) fn section_text(limit: HeaderLimit, limits: &Limits) -> String {
     let problem = match limit {
         HeaderLimit::HeaderFieldCount => {
@@ -91,13 +91,15 @@ pub struct Dkim2Result {
     /// in, for a state other than PASS. `None` where the draft has no string
     /// (DK2-013).
     pub draft_text: Option<String>,
-    /// The text for a state other than PASS (ADR 0093): the string of
+    /// The text for a state other than PASS (ADR 0103): the string of
     /// `draft_text` when the draft has one, otherwise a string of
     /// assaytrum's own in the same form, as
     /// [DKIM2](https://github.com/photom/assaytrum/blob/main/docs/reference/design/dkim2.md#the-text-of-a-result)
     /// lists. `None` only for PASS. Each placeholder is filled as that design
     /// gives it, unescaped and whole, so a value can be as long as the limit
-    /// on its input, such as `recipe_size` for a recipe step. No value holds
+    /// on its input, such as `recipe_size` for a recipe step. Only a MAIL
+    /// FROM or RCPT TO longer than `Limits.address_size` shows its first
+    /// `address_size` octets. No value holds
     /// CR, LF or another control character below U+0020, but a value can
     /// hold DEL or UTF-8 beyond ASCII. A caller that puts the text into an
     /// SMTP reply or a delivery status notification must fit it to the
@@ -255,7 +257,7 @@ mod tests {
         }
     }
 
-    /// DV2-053, SAF-002, ADR 0093: the text of each header section limit gives the value that
+    /// DV2-053, SAF-002, ADR 0103: the text of each header section limit gives the value that
     /// the caller set.
     #[test]
     fn dv2_053_the_text_of_a_header_section_limit() {

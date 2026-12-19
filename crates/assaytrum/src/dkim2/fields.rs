@@ -70,7 +70,7 @@ fn permerror(
     Some(format!("PERMERROR: {label}={digits} {problem}"))
 }
 
-/// The text of a field that failed its checks, `PERMERROR: <field> <problem>` (ADR 0093): the
+/// The text of a field that failed its checks, `PERMERROR: <field> <problem>` (ADR 0103): the
 /// string of `permerror` for a field with digits, or, for a field with none, the field named
 /// by `place`, its kind and its place among the fields of that kind from the top of the header
 /// section.

@@ -1,6 +1,6 @@
 # ADR 0100: A MAIL FROM or RCPT TO that doesn't parse matches no path of a DKIM2 signature
 
-- Status: Accepted
+- Status: Superseded by ADR 0102
 - Date: 2026-12-19
 - Affects: the DKIM2 chain-of-custody check and the `dkim2.envelope` step
 
