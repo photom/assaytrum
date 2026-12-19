@@ -349,7 +349,7 @@ mod tests {
     use crate::dkim2::fields::set::{Fields, read};
     use crate::dkim2::header_sets::HeaderSet;
     use crate::dkim2::policy::{
-        PolicyFailure, PolicyQuestion, PolicyRule, authorized, policy_question,
+        Authorized, PolicyFailure, PolicyQuestion, PolicyRule, authorized, policy_question,
     };
     use crate::dkim2::recipe::tests::data;
     use crate::dkim2::recipe::{self, Step};
@@ -721,16 +721,18 @@ mod tests {
         Answer::Records(answer)
     }
 
-    /// The policy step of the From field `from` checked against `d=<signing>`, with `lookup` as
-    /// the answer to its question: the failure, if any, with its string for the signature `i=1`.
+    /// What the policy step of the From field `from` checked against `d=<signing>` gives, with
+    /// `lookup` as the answer to its question: why the subdomains are authorized, or the failure
+    /// with its string for the signature `i=1`.
     fn policy_of(
         from: &str,
         signing: &str,
         lookup: &Lookup<'_>,
-    ) -> Result<(), (PolicyFailure, Option<String>)> {
+    ) -> Result<Authorized, (PolicyFailure, Option<String>)> {
         let domain = subdomain(from, signing);
-        let Err(failure) = authorized(lookup) else {
-            return Ok(());
+        let failure = match authorized(lookup) {
+            Ok(why) => return Ok(why),
+            Err(failure) => failure,
         };
         let (raw, fields) = signed();
         let text = failure.draft_text(raw.as_bytes(), &fields, 0, &domain);
@@ -738,7 +740,7 @@ mod tests {
     }
 
     /// The policy step of the From field `a@void.test` checked against `d=mail.void.test`.
-    fn policy(lookup: &Lookup<'_>) -> Result<(), (PolicyFailure, Option<String>)> {
+    fn policy(lookup: &Lookup<'_>) -> Result<Authorized, (PolicyFailure, Option<String>)> {
         policy_of(" a@void.test", "mail.void.test", lookup)
     }
 
@@ -753,9 +755,9 @@ mod tests {
         let repeated = PolicyFailure::Malformed(PolicyRule::Duplicate, 19);
         let flag = PolicyFailure::Malformed(PolicyRule::Flags, 11);
         let cases = [
-            (Answer::NoRecords, Ok(())),
+            (Answer::NoRecords, Ok(Authorized::Absent)),
             (txt(&["v=DKIM1; f=strict"]), forbids.clone()),
-            (txt(&["v=DKIM1; f="]), Ok(())),
+            (txt(&["v=DKIM1; f="]), Ok(Authorized::NotStrict)),
             (txt(&["v=DKIM1; f=strict:future-flag"]), forbids),
             (txt(&["v=DKIM1; f=strict; f=strict"]), Err((repeated, None))),
             (txt(&["v=DKIM1; f=1x"]), Err((flag, None))),
@@ -767,7 +769,7 @@ mod tests {
                 Answer::TemporaryFailure(None),
                 Err((PolicyFailure::Failed(None), Some(String::from(unavailable)))),
             ),
-            (txt(&["f=strict"]), Ok(())),
+            (txt(&["f=strict"]), Ok(Authorized::Absent)),
         ];
         for (answer, expected) in cases {
             assert_eq!(policy(&Lookup::Answer(&answer)), expected, "{answer:?}");
@@ -788,7 +790,7 @@ mod tests {
         let name = String::from("_domainkey.sub.void.test");
         assert_eq!(question, PolicyQuestion::Ask(name));
         let none = Lookup::Answer(&Answer::NoRecords);
-        assert_eq!(policy_of(from, signing, &none), Ok(()));
+        assert_eq!(policy_of(from, signing, &none), Ok(Authorized::Absent));
     }
 
     /// KEY-092, DNS-008, ADS-002, REC-054, draft-09 §14.8: the From domain in lookup form, its
@@ -840,7 +842,8 @@ mod tests {
         let over = PolicyFailure::Limited(Limit::AnswerSize);
         let limited = policy(&Lookup::Limited(Limit::AnswerSize));
         assert_eq!(limited, Err((over, Some(String::from(unavailable)))));
-        assert_eq!(policy(&Lookup::Answer(&Answer::NameNotFound)), Ok(()));
+        let absent = policy(&Lookup::Answer(&Answer::NameNotFound));
+        assert_eq!(absent, Ok(Authorized::Absent));
         assert!(!PolicyFailure::Refused.temporary());
         assert!(PolicyFailure::Limited(Limit::AnswerSize).temporary());
     }

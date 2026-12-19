@@ -52,6 +52,17 @@ pub(crate) enum PolicyFailure {
     Malformed(PolicyRule, usize),
 }
 
+/// Why the answer to a policy question lets the subdomains of the From domain make a From field
+/// that uses it Authentic (dns-03 §5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Authorized {
+    /// The domain has no Domain Policy Record: the name doesn't exist, it has no TXT records, or
+    /// none of them applies.
+    Absent,
+    /// The one record that applies doesn't hold `strict` among its flags (dns-03 §5.2).
+    NotStrict,
+}
+
 /// What the TXT records at `_domainkey.<domain>` gave.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PolicyRead {
@@ -97,9 +108,9 @@ pub(crate) fn policy_question(domain: &str) -> PolicyQuestion {
     }
 }
 
-/// Whether `lookup`, the answer to a policy question, lets the subdomains of its domain make a
-/// From field that uses the domain Authentic (draft-09 §3.8, §11.1, dns-03 §5).
-pub(crate) fn authorized(lookup: &Lookup<'_>) -> Result<(), PolicyFailure> {
+/// Why `lookup`, the answer to a policy question, lets the subdomains of its domain make a From
+/// field that uses the domain Authentic, or why it doesn't (draft-09 §3.8, §11.1, dns-03 §5).
+pub(crate) fn authorized(lookup: &Lookup<'_>) -> Result<Authorized, PolicyFailure> {
     let records = match lookup {
         // The check passes a question that it refused as a lookup that reached this limit.
         Lookup::Limited(Limit::DnsQuestionCount) => return Err(PolicyFailure::Refused),
@@ -108,7 +119,7 @@ pub(crate) fn authorized(lookup: &Lookup<'_>) -> Result<(), PolicyFailure> {
             return Err(PolicyFailure::Failed(description.clone()));
         }
         // dns-03 §5: with no Domain Policy Record, subdomains are authorized.
-        Lookup::Answer(Answer::NameNotFound | Answer::NoRecords) => return Ok(()),
+        Lookup::Answer(Answer::NameNotFound | Answer::NoRecords) => return Ok(Authorized::Absent),
         Lookup::Answer(Answer::Records(records)) => records,
     };
     let texts = record_texts(records);
@@ -117,7 +128,8 @@ pub(crate) fn authorized(lookup: &Lookup<'_>) -> Result<(), PolicyFailure> {
         joined.push(text.as_slice());
     }
     match read(&joined) {
-        PolicyRead::Absent | PolicyRead::Policy(Policy { strict: false }) => Ok(()),
+        PolicyRead::Absent => Ok(Authorized::Absent),
+        PolicyRead::Policy(Policy { strict: false }) => Ok(Authorized::NotStrict),
         PolicyRead::Policy(Policy { strict: true }) => Err(PolicyFailure::Strict),
         PolicyRead::Multiple => Err(PolicyFailure::Multiple),
         PolicyRead::Malformed(rule, offset) => Err(PolicyFailure::Malformed(rule, offset)),
@@ -157,13 +169,18 @@ impl PolicyFailure {
     }
 }
 
+/// Whether `record`, a TXT record at `_domainkey.<domain>` with its strings joined, applies:
+/// dns-03 §5 ignores records "that do not begin with v=DKIM1", whatever the rest of them holds,
+/// and a record begins with its first tag (ADR 0083).
+pub(crate) fn applies(record: &[u8]) -> bool {
+    matches!(version(record), Some(b"DKIM1"))
+}
+
 /// Reads `records`, the TXT records at `_domainkey.<domain>`, each with its strings joined.
 pub(crate) fn read(records: &[&[u8]]) -> PolicyRead {
     let mut left = None;
     for record in records {
-        // dns-03 §5, ADR 0083: records "that do not begin with v=DKIM1 are ignored", whatever
-        // the rest of them holds, and a record begins with its first tag.
-        if !matches!(version(record), Some(b"DKIM1")) {
+        if !applies(record) {
             continue;
         }
         if left.is_some() {
