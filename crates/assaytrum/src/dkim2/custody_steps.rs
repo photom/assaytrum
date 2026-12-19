@@ -26,6 +26,9 @@ pub(crate) const CUSTODY: u64 = 3;
 /// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim2-tree)).
 const FIRST: u64 = 1;
 
+/// The position of `dkim2.envelope`, which finds an `nd=` that awaits the caller's signature.
+pub(crate) const ENVELOPE: [u64; 3] = [SLOT, CUSTODY, FIRST];
+
 /// The cites of `dkim2.envelope`.
 const ENVELOPE_CITES: [&str; 2] = [
     "draft-ietf-dkim-dkim2-spec-09 §12.2",
@@ -103,6 +106,16 @@ pub(crate) fn record_custody(
     let cite = ["draft-ietf-dkim-dkim2-spec-09 §14.4"];
     let custody = step(&position, code, Some(outcome), &params, &cite, decided);
     recorder.record(&custody);
+}
+
+/// The position of the step of a check that broke a rule after the checks `passed`, numbered
+/// as `record_custody` numbers it.
+pub(crate) fn broken_step(passed: &[Passed]) -> Vec<u64> {
+    let mut child = 0_u64;
+    for _ in passed {
+        child = child.saturating_add(1);
+    }
+    vec![SLOT, CUSTODY, child.saturating_add(1)]
 }
 
 /// Records the step at `position` for `passed`, a check after the envelope that passed.

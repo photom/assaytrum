@@ -1,13 +1,14 @@
 //! The DKIM2 evaluation of one message (DK2-013). It reads the DKIM2 fields of the header
 //! section and decides the result of draft-09 §14.2. A message whose fields pass goes on to the
-//! timestamps of §14.3, which decide the result when they fail, and then to the later checks.
-//! The steps go under the `dkim2` slot.
+//! timestamps of §14.3 and the chain of custody of §14.4, which decide the result when they
+//! fail, and then to the later checks. The steps go under the `dkim2` slot.
 #![cfg_attr(
     not(test),
     expect(dead_code, reason = "the DKIM2 evaluation comes later")
 )]
 
-use super::custody::digits;
+use super::custody::{self, Chain, Envelope, Passed, Walk, awaiting_text, digits};
+use super::custody_steps::{ENVELOPE, broken_step, record_custody};
 use super::field_steps::{decided_step, record_fields};
 use super::fields::set::{Fields, pick, read};
 use super::properties::{header_d, header_i, sender};
@@ -15,6 +16,7 @@ use super::result_steps::{Output, RESULT, Verify, record_result, record_verify};
 use super::timestamp_steps::{failed_stamp, record_timestamps};
 use super::timestamps;
 use super::{Dkim2Reason, Dkim2Result, Dkim2State, State, section_text};
+use crate::address::Domain;
 use crate::dkim2::codes::SLOT;
 use crate::header::section::HeaderSection;
 use crate::trace::recorder::Recorder;
@@ -40,31 +42,43 @@ pub(crate) struct Decision {
     pub(crate) header_i: Option<Data>,
 }
 
-/// An evaluation whose fields passed draft-09 §14.2 and §14.3, while the later checks run.
+/// An evaluation whose fields passed draft-09 §14.2, §14.3 and §14.4, while the later checks
+/// run.
 pub(crate) struct Checking {
     /// The fields.
     pub(crate) fields: Fields,
+    /// The header section that the fields were read from, which the later checks and the steps
+    /// of the chain of custody read.
+    raw: Vec<u8>,
     /// The `header.d` property, which every result carries (ADR 0099).
     header_d: Option<Data>,
+    /// The envelope, which the steps of the chain of custody show.
+    envelope: Envelope,
+    /// The checks of the chain of custody that passed, in the order they ran.
+    passed: Vec<Passed>,
+    /// The chain that they give.
+    chain: Chain,
 }
 
 /// The DKIM2 evaluation of one message.
 pub(crate) enum Evaluation {
     /// The result is decided.
     Decided(Box<Dkim2Result>),
-    /// The fields passed draft-09 §14.2 and §14.3, and the later checks run.
+    /// The fields passed draft-09 §14.2, §14.3 and §14.4, and the later checks run.
     Checking(Box<Checking>),
 }
 
 impl Evaluation {
     /// Starts the evaluation of `raw`, the header section that `section` splits, with
     /// `header_limit`, the header limit that stopped the splitter, if one did (SAF-002), under
-    /// `limits`, at `time`, with time checks on or off. It records `dkim2.verify`, the steps of
-    /// draft-09 §14.2 and §14.3 that run, and `dkim2.result` when they decide.
+    /// `limits`, at `time`, with time checks on or off, for `party`: the envelope and the domains
+    /// that the verifying caller signs as. It records `dkim2.verify`, the steps of draft-09
+    /// §14.2 to §14.4 that run, and `dkim2.result` when they decide.
     pub(crate) fn start(
         (raw, section): (&[u8], &HeaderSection),
         header_limit: Option<HeaderLimit>,
         (limits, time, time_checks): (&Limits, VerificationTime, bool),
+        party: (Envelope, &[Domain]),
         recorder: &mut Recorder,
     ) -> Evaluation {
         if let Some(limit) = header_limit {
@@ -94,7 +108,8 @@ impl Evaluation {
         let header_d = header_d(raw, section, limits);
         let invalid = match read {
             Ok(Some(fields)) => {
-                return Checking::start(raw, fields, header_d, (time, time_checks), recorder);
+                let time = (time, time_checks);
+                return Checking::start(raw, fields, header_d, time, party, recorder);
             }
             Ok(None) => {
                 let none = Some(NONE_TEXT.to_owned());
@@ -149,25 +164,23 @@ impl Evaluation {
 impl Checking {
     /// Runs the timestamp checks of draft-09 §14.3 on `fields`, read from the header section
     /// `raw`, at the time of `time`, with time checks on or off, and records their steps. A
-    /// failure decides the result, since no check of §14 runs after it.
+    /// failure decides the result, since no check of §14 runs after it. Otherwise the chain of
+    /// custody runs, for the envelope and domains of `party`.
     fn start(
         raw: &[u8],
         fields: Fields,
         header_d: Option<Data>,
         time: (VerificationTime, bool),
+        party: (Envelope, &[Domain]),
         recorder: &mut Recorder,
     ) -> Evaluation {
         let (time, on) = time;
         let timestamps = timestamps::check(&fields, time, on);
         record_timestamps(recorder, raw, &fields, &timestamps);
         let Some((failure, path)) = failed_stamp(&timestamps) else {
-            return Evaluation::Checking(Box::new(Checking { fields, header_d }));
+            return Checking::custody(raw, fields, header_d, party, recorder);
         };
         let text = failure.draft_text(raw, &fields);
-        let header_i = match digits(raw, &fields, failure.at) {
-            Some(digits) => Some(sender(digits.as_bytes())),
-            None => None,
-        };
         let decision = Decision {
             state: Dkim2State::Fail,
             reason: Dkim2Reason::Timestamps {
@@ -175,19 +188,85 @@ impl Checking {
             },
             draft_text: text.clone(),
             text,
-            header_i,
+            header_i: named(raw, &fields, failure.at),
         };
         decide(recorder, decision, header_d)
     }
 
-    /// Records `dkim2.result` for `later`, the first of the later checks that decided, or else
-    /// for PASS.
+    /// Runs the chain of custody of draft-09 §14.4 on `fields`, read from the header section
+    /// `raw`, against the envelope for a caller that signs as `signs_as`. A broken rule decides
+    /// the result, since no check of §14 runs after it, and its steps are recorded at once. A
+    /// chain that holds or awaits the caller's signature is kept for `finish`.
+    fn custody(
+        raw: &[u8],
+        fields: Fields,
+        header_d: Option<Data>,
+        (envelope, signs_as): (Envelope, &[Domain]),
+        recorder: &mut Recorder,
+    ) -> Evaluation {
+        let walk = custody::check(&fields, &envelope.sent(), signs_as);
+        let broken = match &walk.chain {
+            Ok(chain) => {
+                return Evaluation::Checking(Box::new(Checking {
+                    chain: *chain,
+                    passed: walk.passed,
+                    fields,
+                    raw: raw.to_vec(),
+                    header_d,
+                    envelope,
+                }));
+            }
+            Err(broken) => broken,
+        };
+        // No check runs after a broken rule, so none of them passes.
+        record_custody(recorder, ((raw, &fields), &envelope.sent()), &walk, false);
+        let text = broken.draft_text(raw, &fields);
+        let decision = Decision {
+            state: Dkim2State::Fail,
+            reason: Dkim2Reason::ChainOfCustody {
+                step: Position {
+                    path: broken_step(&walk.passed),
+                },
+            },
+            draft_text: text.clone(),
+            text,
+            header_i: named(raw, &fields, broken.signature()),
+        };
+        decide(recorder, decision, header_d)
+    }
+
+    /// Records the steps of the chain of custody, with the PASS of every later check when
+    /// `later` is `None`, and `dkim2.result` for `later`, or else for an `nd=` that awaits the
+    /// caller's signature, or else for PASS (ADR 0086).
     fn finish(self, recorder: &mut Recorder, later: Option<Decision>) -> Evaluation {
-        let decision = match later {
-            Some(decision) => decision,
+        let raw = self.raw.as_slice();
+        let walk = Walk {
+            passed: self.passed,
+            chain: Ok(self.chain),
+        };
+        let sent = self.envelope.sent();
+        record_custody(
+            recorder,
+            ((raw, &self.fields), &sent),
+            &walk,
+            later.is_none(),
+        );
+        let decision = match (later, self.chain) {
+            (Some(decision), _) => decision,
+            (None, Chain::Awaiting { at }) => Decision {
+                state: Dkim2State::Fail,
+                reason: Dkim2Reason::AwaitingSignature {
+                    step: Position {
+                        path: ENVELOPE.to_vec(),
+                    },
+                },
+                draft_text: None,
+                text: awaiting_text(raw, &self.fields, at),
+                header_i: named(raw, &self.fields, at),
+            },
             // draft-09 §13, §14.1: a message that passes every check is a Fully Verified DKIM2
             // Message, which is PASS.
-            None => Decision {
+            (None, Chain::Holds) => Decision {
                 state: Dkim2State::Pass,
                 reason: Dkim2Reason::Verified,
                 draft_text: None,
@@ -196,6 +275,15 @@ impl Checking {
             },
         };
         decide(recorder, decision, self.header_d)
+    }
+}
+
+/// The `header.i` property for the signature at `at` of `fields`: its `i=` digits as the header
+/// section `raw` writes them (ADR 0080).
+fn named(raw: &[u8], fields: &Fields, at: usize) -> Option<Data> {
+    match digits(raw, fields, at) {
+        Some(digits) => Some(sender(digits.as_bytes())),
+        None => None,
     }
 }
 
@@ -247,44 +335,87 @@ fn decide(recorder: &mut Recorder, decision: Decision, header_d: Option<Data>) -
 #[cfg(test)]
 mod tests {
     use super::{Decision, Evaluation, NONE_TEXT};
+    use crate::address::Domain;
+    use crate::dkim2::custody::Envelope;
+    use crate::dkim2::custody::tests::{header as custodied, null, paths};
     use crate::dkim2::field_steps::tests::{Events, at, events, has, holds};
     use crate::dkim2::fields::set::tests::{header, instance, limited, section, signature};
     use crate::dkim2::timestamps::tests::header as timestamped;
     use crate::header::section::split;
     use crate::trace::recorder::Recorder;
     use crate::{Data, Dkim2Reason, Dkim2Result, Dkim2State, HeaderLimit, Level, Limit, Limits};
-    use crate::{Position, VerificationTime};
+    use crate::{Parties, Position, VerificationTime};
 
     /// The verification time of the scenarios.
     const NOW: u64 = 1_700_000_000;
+
+    /// The caller as the only party.
+    const CALLER: Parties = Parties {
+        caller: true,
+        dns: false,
+        sender: false,
+    };
+
+    /// MAIL FROM, the RCPT TO paths, and the domains that the verifying caller signs as.
+    type Smtp<'a> = (&'a str, &'a [&'a str], &'a [&'a str]);
+
+    /// The envelope that the custody tags of `null` record, for a caller that signs as no domain.
+    const MATCHED: Smtp<'static> = ("<>", &["<b@void.test>"], &[]);
 
     /// The state and the reason of a result, then its draft string, text, `header.d` and
     /// `header.i`.
     type Parts = (Dkim2State, Dkim2Reason, [Option<String>; 4]);
 
     /// The evaluation of a header section with `fields`, started under `limits` with the header
-    /// limit `stopped` at `NOW` with time checks on, and its steps at `level`.
+    /// limit `stopped` at `NOW` with time checks on and the SMTP values `MATCHED`, and its steps
+    /// at `level`.
     fn started(
         fields: &[String],
         (limits, stopped): (&Limits, Option<HeaderLimit>),
         level: Level,
     ) -> (Evaluation, Events) {
         let mut recorder = Recorder::new(level, None, 1 << 20);
-        let evaluation = begin(&section(fields), (limits, stopped), true, &mut recorder);
+        let context = (true, MATCHED);
+        let evaluation = begin(&section(fields), (limits, stopped), context, &mut recorder);
         (evaluation, events(&mut recorder))
     }
 
     /// Starts the evaluation of the header section `raw` under `limits` with the header limit
-    /// `stopped` at `NOW`, with time checks on or off, into `recorder`.
+    /// `stopped` at `NOW`, with time checks on or off and the SMTP values `smtp`, into
+    /// `recorder`.
     fn begin(
         raw: &str,
         (limits, stopped): (&Limits, Option<HeaderLimit>),
-        time_checks: bool,
+        (time_checks, smtp): (bool, Smtp<'_>),
         recorder: &mut Recorder,
     ) -> Evaluation {
         let header = (raw.as_bytes(), &split(raw.as_bytes()));
         let time = VerificationTime::from_unix_seconds(NOW).unwrap();
-        Evaluation::start(header, stopped, (limits, time, time_checks), recorder)
+        let (mail_from, rcpt_to, names) = smtp;
+        let mut signs_as = Vec::new();
+        for name in names {
+            signs_as.push(Domain::new(name.as_bytes(), name, CALLER).unwrap());
+        }
+        let party = (envelope(mail_from, rcpt_to), signs_as.as_slice());
+        Evaluation::start(
+            header,
+            stopped,
+            (limits, time, time_checks),
+            party,
+            recorder,
+        )
+    }
+
+    /// The envelope of MAIL FROM `mail_from` and RCPT TO `rcpt_to`, which holds one path at
+    /// least.
+    fn envelope(mail_from: &str, rcpt_to: &[&str]) -> Envelope {
+        let (mail_from, rcpt_to) = paths(mail_from, rcpt_to);
+        let mut rcpt_to = rcpt_to.into_iter();
+        let first = rcpt_to.next().unwrap();
+        Envelope {
+            mail_from,
+            rcpt_to: (first, rcpt_to.collect()),
+        }
     }
 
     /// The parts of the decided result of `fields`, started with no trace, which is at `[4,7]`.
@@ -303,39 +434,40 @@ mod tests {
     }
 
     /// The evaluation of the header section `raw`, started at `NOW` with time checks on or off
-    /// and finished after later checks of which `later` decided, and its steps at `level`.
+    /// and the SMTP values of `context`, and finished after later checks of which `later`
+    /// decided, and its steps at `level`.
     fn finished(
         raw: &str,
-        time_checks: bool,
+        context: (bool, Smtp<'_>),
         later: Option<Decision>,
         level: Level,
     ) -> (Evaluation, Events) {
         let mut recorder = Recorder::new(level, None, 1 << 20);
         let limits = Limits::default();
-        let evaluation = begin(raw, (&limits, None), time_checks, &mut recorder);
+        let evaluation = begin(raw, (&limits, None), context, &mut recorder);
         let evaluation = evaluation.finish(&mut recorder, later);
         (evaluation, events(&mut recorder))
     }
 
-    /// The evaluation of the header section `raw`, started at `NOW` with time checks on or off,
-    /// and its steps at `level`.
-    fn begun(raw: &str, time_checks: bool, level: Level) -> (Evaluation, Events) {
+    /// The evaluation of the header section `raw`, started at `NOW` with time checks on or off
+    /// and the SMTP values of `context`, and its steps at `level`.
+    fn begun(raw: &str, context: (bool, Smtp<'_>), level: Level) -> (Evaluation, Events) {
         let mut recorder = Recorder::new(level, None, 1 << 20);
-        let evaluation = begin(raw, (&Limits::default(), None), time_checks, &mut recorder);
+        let evaluation = begin(raw, (&Limits::default(), None), context, &mut recorder);
         (evaluation, events(&mut recorder))
     }
 
-    /// The parts of the result of `raw` with time checks on or off: once the evaluation starts,
+    /// The parts of the result of `raw` with the context of `begun`: once the evaluation starts,
     /// when it decides then; once it finishes after later checks that pass; and once it
     /// finishes after the PERMERROR of `later`.
-    fn outcomes(raw: &str, time_checks: bool) -> (Option<Parts>, Parts, Parts) {
-        let (evaluation, _) = begun(raw, time_checks, Level::Off);
+    fn outcomes(raw: &str, context: (bool, Smtp<'_>)) -> (Option<Parts>, Parts, Parts) {
+        let (evaluation, _) = begun(raw, context, Level::Off);
         let start = match evaluation.result() {
             Some(result) => Some(parts(result)),
             None => None,
         };
-        let (passed, _) = finished(raw, time_checks, None, Level::Off);
-        let (failed, _) = finished(raw, time_checks, Some(later()), Level::Off);
+        let (passed, _) = finished(raw, context, None, Level::Off);
+        let (failed, _) = finished(raw, context, Some(later()), Level::Off);
         let finish = (
             parts(passed.result().unwrap()),
             parts(failed.result().unwrap()),
@@ -369,6 +501,28 @@ mod tests {
             [None, None, domain, None],
         );
         ((later.state, later.reason, strings), pass)
+    }
+
+    /// A header section with DKIM2-Signature fields of `void.test` with the `i=` and custody tags
+    /// of `signatures`, from the top, and `t=` at `NOW`.
+    fn chain(signatures: &[(&str, String)]) -> String {
+        let mut fields = Vec::new();
+        for (sequence, custody) in signatures {
+            fields.push((*sequence, "void.test", custody.clone()));
+        }
+        custodied(&fields)
+    }
+
+    /// The parts of a FAIL of the chain of custody at `path`, with `text` as both strings,
+    /// `header.d` `void.test` and `header.i` `sequence`.
+    fn broke(path: &[u64], text: &str, sequence: &str) -> Parts {
+        let reason = Dkim2Reason::ChainOfCustody {
+            step: Position {
+                path: path.to_vec(),
+            },
+        };
+        let strings = [some(text), some(text), some("void.test"), some(sequence)];
+        (Dkim2State::Fail, reason, strings)
     }
 
     /// The text of `data`, which the sender controls.
@@ -532,7 +686,7 @@ mod tests {
             (&expired, false, &checking),
             (&in_bounds, true, &checking),
         ] {
-            assert_eq!(&outcomes(raw, on), expected, "{raw}");
+            assert_eq!(&outcomes(raw, (on, MATCHED)), expected, "{raw}");
         }
     }
 
@@ -541,7 +695,7 @@ mod tests {
     #[test]
     fn step_250_the_steps_of_the_timestamps() {
         let expired = timestamped(&[("2", "1699827200"), ("1", "1698704000")]);
-        let (_, events) = begun(&expired, true, Level::Summary);
+        let (_, events) = begun(&expired, (true, MATCHED), Level::Summary);
         let fail = r#""outcome":"fail""#;
         for (position, code) in [
             (&[4, 2][..], r#""code":"dkim2.timestamps""#),
@@ -554,8 +708,85 @@ mod tests {
         has(&events, &[4, 7], ("dkim2.result", "fail"), &params);
         assert!(at(&events, &[4, 3]).is_none(), "{events:?}");
         let in_bounds = timestamped(&[("2", "1700000000"), ("1", "1700000000")]);
-        let (_, events) = finished(&in_bounds, true, None, Level::Summary);
+        let (_, events) = finished(&in_bounds, (true, MATCHED), None, Level::Summary);
         assert!(at(&events, &[4, 2]).is_none(), "{events:?}");
         has(&events, &[4, 7], ("dkim2.result", "pass"), "{}");
+    }
+
+    /// DV2-060, DK2-013, ADR 0085, ADR 0086, ADR 0093, authres-02 §3.2.2, draft-09 §12.3, §14.1,
+    /// §14.4: a broken chain of custody decides the result once the evaluation starts, and an
+    /// `nd=` that awaits the caller's signature decides it only after later checks that pass.
+    #[test]
+    fn dv2_060_the_chain_of_custody() {
+        let held = chain(&[("2", null()), ("1", null())]);
+        let next = chain(&[("2", null()), ("1", "nd=other.test".to_owned())]);
+        let awaiting = chain(&[("2", "nd=next.test".to_owned()), ("1", null())]);
+        let (failed, pass) = later_and_pass();
+        let text = "FAIL: DKIM2-Signature i=2 RCPT TO <c@void.test> did not match";
+        let unmatched = broke(&[4, 3, 1], text, "2");
+        let unmatched = (Some(unmatched.clone()), unmatched.clone(), unmatched);
+        let link = broke(
+            &[4, 3, 4],
+            "FAIL: DKIM2-Signature i=1 nd= does not match",
+            "1",
+        );
+        let link = (Some(link.clone()), link.clone(), link);
+        let reason = Dkim2Reason::AwaitingSignature {
+            step: Position {
+                path: vec![4, 3, 1],
+            },
+        };
+        let text = some("FAIL: DKIM2-Signature i=2 awaits the signature of next.test");
+        let strings = [None, text, some("void.test"), some("2")];
+        let waits = (None, (Dkim2State::Fail, reason, strings), failed.clone());
+        let checking = (None, pass, failed);
+        let other: Smtp<'_> = ("<>", &["<c@void.test>"], &[]);
+        let signs: Smtp<'_> = ("<>", &["<b@void.test>"], &["next.test"]);
+        for (raw, smtp, expected) in [
+            (&held, MATCHED, &checking),
+            (&held, other, &unmatched),
+            (&next, MATCHED, &link),
+            (&awaiting, signs, &waits),
+        ] {
+            assert_eq!(&outcomes(raw, (true, smtp)), expected, "{raw}");
+        }
+    }
+
+    /// STEP-251, TRC-002, ADR 0086, draft-09 §14.1, §14.4: the steps of the chain of custody,
+    /// once the evaluation starts for a broken chain, and once it finishes for a chain that holds
+    /// or awaits the caller's signature.
+    #[test]
+    fn step_251_the_steps_of_the_chain_of_custody() {
+        let held = chain(&[("2", null()), ("1", null())]);
+        let awaiting = chain(&[("2", "nd=next.test".to_owned()), ("1", null())]);
+        let other: Smtp<'_> = ("<>", &["<c@void.test>"], &[]);
+        let signs = (true, ("<>", &["<b@void.test>"][..], &["next.test"][..]));
+        let (fail, waits) = (r#""outcome":"fail""#, r#""outcome":"awaiting""#);
+        let (_, events) = begun(&held, (true, other), Level::Summary);
+        for (position, code) in [
+            (&[4, 3][..], r#""code":"dkim2.custody""#),
+            (&[4, 3, 1][..], r#""code":"dkim2.envelope""#),
+            (&[4, 7][..], r#""code":"dkim2.result""#),
+        ] {
+            holds(&events, position, &[code, fail], &[]);
+        }
+        let (_, events) = begun(&awaiting, signs, Level::Summary);
+        assert!(at(&events, &[4, 3]).is_none(), "{events:?}");
+        let (_, events) = finished(&awaiting, signs, None, Level::Summary);
+        for (position, outcome) in [
+            (&[4, 3][..], waits),
+            (&[4, 3, 1][..], waits),
+            (&[4, 7][..], fail),
+        ] {
+            holds(&events, position, &[outcome], &[]);
+        }
+        let (_, events) = finished(&awaiting, signs, Some(later()), Level::Summary);
+        let (_, passed) = finished(&held, (true, MATCHED), None, Level::Summary);
+        for steps in [&events, &passed] {
+            for position in [&[4, 3][..], &[4, 3, 1][..]] {
+                assert!(at(steps, position).is_none(), "{steps:?}");
+            }
+        }
+        has(&passed, &[4, 7], ("dkim2.result", "pass"), "{}");
     }
 }
