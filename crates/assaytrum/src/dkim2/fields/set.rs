@@ -22,6 +22,8 @@ pub(crate) const SIGNATURE: &str = "DKIM2-Signature";
 /// One field that passed its own checks, with the value's range in the header section.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Placed<T> {
+    /// The place of the field's line in the lines of the header section.
+    pub(crate) line: usize,
     /// Where the field's value stands in the header section.
     pub(crate) value: Range<usize>,
     /// The field as read.
@@ -121,13 +123,13 @@ impl CountLimit {
     }
 }
 
-/// The DKIM2 fields of a header section, each kind from the top, each with its value's range in
-/// the header section.
+/// The DKIM2 fields of a header section, each kind from the top, each with the place of its line
+/// in the lines of the header section, its value's range in the header section, and its value.
 pub(crate) struct Picked<'a> {
     /// The Message-Instance fields.
-    pub(crate) instances: Vec<(Range<usize>, &'a [u8])>,
+    pub(crate) instances: Vec<(usize, Range<usize>, &'a [u8])>,
     /// The DKIM2-Signature fields.
-    pub(crate) signatures: Vec<(Range<usize>, &'a [u8])>,
+    pub(crate) signatures: Vec<(usize, Range<usize>, &'a [u8])>,
 }
 
 /// Picks the DKIM2 fields of `section`, which splits `raw`, by their names.
@@ -136,7 +138,7 @@ pub(crate) fn pick<'a>(raw: &'a [u8], section: &HeaderSection) -> Picked<'a> {
         instances: Vec::new(),
         signatures: Vec::new(),
     };
-    for line in &section.lines {
+    for (place, line) in section.lines.iter().enumerate() {
         let LineKind::Field { value, .. } = &line.kind else {
             continue;
         };
@@ -145,9 +147,9 @@ pub(crate) fn pick<'a>(raw: &'a [u8], section: &HeaderSection) -> Picked<'a> {
         };
         // draft-09 §9, §10: the ABNF quotes the field names, which ignore case (RFC 5234 §2.3).
         if line.has_name(raw, INSTANCE) {
-            picked.instances.push((value.clone(), bytes));
+            picked.instances.push((place, value.clone(), bytes));
         } else if line.has_name(raw, SIGNATURE) {
-            picked.signatures.push((value.clone(), bytes));
+            picked.signatures.push((place, value.clone(), bytes));
         }
     }
     picked
@@ -173,9 +175,9 @@ pub(crate) fn read(
         return Err(Invalid::Limit(CountLimit::Dkim2SignatureCount));
     }
     let mut instances = Vec::new();
-    for (value, bytes) in instance_values {
+    for (line, value, bytes) in instance_values {
         match instance::read(bytes, limits) {
-            Ok(field) => instances.push(Placed { value, field }),
+            Ok(field) => instances.push(Placed { line, value, field }),
             Err(invalid) => {
                 let place = instances.len() + 1;
                 return Err(Invalid::Instance {
@@ -187,9 +189,9 @@ pub(crate) fn read(
         }
     }
     let mut signatures = Vec::new();
-    for (value, bytes) in signature_values {
+    for (line, value, bytes) in signature_values {
         match signature::read(bytes, limits) {
-            Ok(field) => signatures.push(Placed { value, field }),
+            Ok(field) => signatures.push(Placed { line, value, field }),
             Err(invalid) => {
                 let place = signatures.len() + 1;
                 return Err(Invalid::Signature {

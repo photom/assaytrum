@@ -8,10 +8,12 @@
     expect(dead_code, reason = "verification and signing come later")
 )]
 
+use super::fields::set::Fields;
 use crate::canonical::header::{HeaderMode, write_field};
 use crate::header::section::{HeaderLine, LineKind, split};
 use crate::tags::Tag;
 use crate::tags::groups;
+use crate::tags::number::Number;
 
 /// The DKIM2-Signature field whose signing input is built. Its raw bytes run from the field
 /// name to the CRLF that ends it, if one does; the form adds a missing CRLF (HCN-008).
@@ -67,6 +69,46 @@ pub(crate) fn signing_input(
     written
 }
 
+/// The signing input of the DKIM2-Signature at `at` of `fields`, which were read from the header
+/// section `raw` that `lines` split (HCN-007, §14.6 steps 1 and 2): the Message-Instance fields
+/// up to its `m=` and the DKIM2-Signature fields below its `i=`, each from its line, wherever it
+/// stands, then its own field with its signature values emptied. `None` when `fields` don't come
+/// from `lines`.
+pub(crate) fn signature_input(
+    raw: &[u8],
+    lines: &[HeaderLine],
+    fields: &Fields,
+    at: usize,
+) -> Option<Vec<u8>> {
+    let own = fields.signatures.get(at)?;
+    let mut instances = Vec::new();
+    for place in fields
+        .instance_order
+        .get(..count(own.field.instance.value)?)?
+    {
+        instances.push(fields.instances.get(*place)?.line);
+    }
+    let below = count(own.field.sequence.value)?.checked_sub(1)?;
+    let mut signatures = Vec::new();
+    for place in fields.signature_order.get(..below)? {
+        signatures.push(fields.signatures.get(*place)?.line);
+    }
+    let field = raw.get(lines.get(own.line)?.raw.clone())?;
+    let s_tag = &own.field.s_tag;
+    let own = OwnField::Checked { raw: field, s_tag };
+    let mut input = Vec::new();
+    signing_input(raw, lines, &instances, &signatures, &own, &mut input).then_some(input)
+}
+
+/// The count that `number`, an `i=` or `m=` of valid fields, gives: valid fields number each kind
+/// from 1, so the first `number` fields in ascending order run up to it (§14.2).
+fn count(number: Number) -> Option<usize> {
+    match number {
+        Number::Finite(number) => usize::try_from(number).ok(),
+        Number::Infinite => None,
+    }
+}
+
 /// Appends the field `raw` in the form of the signing input, which ends in CRLF (§12.8).
 fn write_own(raw: &[u8], output: &mut Vec<u8>) -> bool {
     match split(raw).lines.first() {
@@ -104,7 +146,9 @@ fn emptied_field(raw: &[u8], s_tag: &Tag) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{OwnField, signing_input};
+    use super::{OwnField, signature_input, signing_input};
+    use crate::Limits;
+    use crate::dkim2::fields::set::read;
     use crate::header::section::{LineKind, split};
     use crate::tags::{Grammar, Tag, TagList};
 
@@ -243,5 +287,56 @@ mod tests {
         let input = text(&[3], &[], own);
         let end = "s=sel1:ed25519-sha256:\r\n";
         assert!(input.ends_with(end), "{input}");
+    }
+
+    /// The tags of a DKIM2-Signature of `void.test` with `i=`, `m=` and `s=` set to `numbers`
+    /// and `sets`, and with `t=`, `mf=<>` and `rt=<b@void.test>`.
+    fn tags((sequence, instance): (&str, &str), sets: &str) -> String {
+        let custody = "mf=PD4=; rt=PGJAdm9pZC50ZXN0Pg==";
+        format!("i={sequence}; m={instance}; t=1700000000; s={sets}; d=void.test; {custody}")
+    }
+
+    /// The DKIM2-Signature of [`tags`] in the form of the signing input.
+    fn formed(numbers: (&str, &str), sets: &str) -> String {
+        let tags = tags(numbers, sets).replace(' ', "");
+        format!("dkim2-signature:{tags}\r\n")
+    }
+
+    /// CAN-250, HCN-007, draft-09 §12.8 and §14.6: a verifier builds the signing input of each
+    /// signature from the fields read, each from its line, by ascending `m=` and `i=`.
+    #[test]
+    fn can_250_a_verifier_takes_the_fields_of_each_signature() {
+        let (one, two) = (("1", "1"), ("2", "1"));
+        let three = ("3", "2");
+        let section = format!(
+            "DKIM2-Signature: {}\r\nMessage-Instance: m=2; h=sha256:EEEE:FFFF\r\n\
+             DKIM2-Signature: {}\r\nDKIM2-Signature: {}\r\n\
+             Message-Instance: m=1; h=sha256:AAAA:BBBB\r\nFrom: a@void.test\r\n",
+            tags(three, "sel3:ed25519-sha256:DDDD"),
+            tags(one, "sel1:ed25519-sha256:BBBB"),
+            tags(two, "sel2:ed25519-sha256:CCCC"),
+        );
+        let raw = section.as_bytes();
+        let lines = split(raw).lines;
+        let fields = read(raw, &split(raw), &Limits::default()).unwrap().unwrap();
+        let first = "message-instance:m=1;h=sha256:AAAA:BBBB\r\n";
+        let second = "message-instance:m=2;h=sha256:EEEE:FFFF\r\n";
+        let signed = formed(one, "sel1:ed25519-sha256:BBBB");
+        let cases = [
+            (1, format!("{first}{}", formed(one, "sel1:ed25519-sha256:"))),
+            (
+                2,
+                format!("{first}{signed}{}", formed(two, "sel2:ed25519-sha256:")),
+            ),
+            (0, {
+                let below = formed(two, "sel2:ed25519-sha256:CCCC");
+                let own = formed(three, "sel3:ed25519-sha256:");
+                format!("{first}{second}{signed}{below}{own}")
+            }),
+        ];
+        for (at, expected) in cases {
+            let input = signature_input(raw, &lines, &fields, at).unwrap();
+            assert_eq!(String::from_utf8(input).unwrap(), expected, "{at}");
+        }
     }
 }

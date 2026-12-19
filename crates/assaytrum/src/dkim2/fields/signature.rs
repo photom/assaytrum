@@ -14,7 +14,7 @@ use crate::base64::{self, Base64Error};
 use crate::tags::flags::{FlagsError, flags};
 use crate::tags::groups::{Groups, GroupsError, SignatureValue, signatures};
 use crate::tags::number::{Digits, Number, decimal};
-use crate::tags::{Grammar, TagList, TagListError};
+use crate::tags::{Grammar, Tag, TagList, TagListError};
 use crate::{Limit, Limits};
 
 /// A DKIM2-Signature field that passed the checks of one field.
@@ -31,6 +31,8 @@ pub(crate) struct Signature {
     /// `s=`, the groups of signatures, whose ranges count from the start of the field
     /// (draft-09 §10.9).
     pub(crate) signatures: Groups<SignatureValue>,
+    /// The `s=` tag, as ranges of the field, which the signing input empties (HCN-007).
+    pub(crate) s_tag: Tag,
     /// Whether `f=` holds the `exploded` flag (draft-09 §10.10).
     pub(crate) exploded: bool,
     /// `mf=` and `rt=`, or `nd=`.
@@ -284,7 +286,7 @@ fn decode(field: &[u8], list: &TagList, limits: &Limits) -> Result<Signature, Fa
             b"m" => instance = Some(read_number(NumberTag::Instance, value, start)?),
             b"t" => timestamp = Some(read_number(NumberTag::Timestamp, value, start)?),
             b"d" => domain = Some(read_domain("d", value, start)?),
-            b"s" => groups = Some(read_signatures(value, start)?),
+            b"s" => groups = Some((read_signatures(value, start)?, tag.clone())),
             b"n" => check_nonce(value, start)?,
             b"f" => exploded = read_exploded(value, start)?,
             b"mf" => mail_from = Some(read_mail_from(value, start, limits)?),
@@ -306,7 +308,7 @@ fn decode(field: &[u8], list: &TagList, limits: &Limits) -> Result<Signature, Fa
     let Some(domain) = domain else {
         return Err(Fault::Missing("d"));
     };
-    let Some(signatures) = groups else {
+    let Some((signatures, s_tag)) = groups else {
         return Err(Fault::Missing("s"));
     };
     let custody = custody(mail_from, recipients, next)?;
@@ -320,6 +322,7 @@ fn decode(field: &[u8], list: &TagList, limits: &Limits) -> Result<Signature, Fa
         timestamp,
         domain,
         signatures,
+        s_tag,
         exploded,
         custody,
     })
