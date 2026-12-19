@@ -187,12 +187,12 @@ pub(crate) mod tests {
     use crate::header::section::split;
 
     /// The seeds of the Ed25519 keys of `one` and `two`.
-    const ONE: [u8; 32] = [1; 32];
-    const TWO: [u8; 32] = [2; 32];
+    pub(crate) const ONE: [u8; 32] = [1; 32];
+    pub(crate) const TWO: [u8; 32] = [2; 32];
 
     /// A DKIM2-Signature field of `void.test` with `i=` `sequence` and `s=` `sets`, whose chain
     /// of custody holds for MAIL FROM `<>` and RCPT TO `<b@void.test>`.
-    fn field(sequence: &str, sets: &str) -> String {
+    pub(crate) fn field(sequence: &str, sets: &str) -> String {
         let custody = "mf=PD4=; rt=PGJAdm9pZC50ZXN0Pg==";
         let tags = format!("i={sequence}; m=1; t=1700000000; s={sets}; d=void.test; {custody}");
         format!("DKIM2-Signature: {tags}\r\n")
@@ -202,7 +202,7 @@ pub(crate) mod tests {
     /// place of the fields, replaced by the base64 of the Ed25519 signature that the key of a
     /// seed makes over its signing input, or over other data. The signers come by ascending
     /// `i=`, so each signs the values below it.
-    fn signed(raw: &str, signers: &[(&str, usize, [u8; 32], bool)]) -> String {
+    pub(crate) fn signed(raw: &str, signers: &[(&str, usize, [u8; 32], bool)]) -> String {
         let mut raw = raw.to_owned();
         for (placeholder, at, seed, over_input) in signers {
             let bytes = raw.as_bytes();
@@ -223,7 +223,7 @@ pub(crate) mod tests {
     }
 
     /// The answer that holds the key record of the Ed25519 key of `seed`.
-    fn record(seed: [u8; 32]) -> Answer {
+    pub(crate) fn record(seed: [u8; 32]) -> Answer {
         let public = ed25519::SecretKey::from_bytes(&seed)
             .public_key()
             .to_bytes();

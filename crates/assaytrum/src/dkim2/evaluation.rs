@@ -14,11 +14,15 @@ use super::fields::set::{Fields, pick, read};
 use super::properties::{header_d, header_i, sender};
 use super::questions::{Questions, asked};
 use super::result_steps::{Output, RESULT, Verify, record_result, record_verify};
+use super::signature_steps::{reason, record_signatures};
+use super::signatures::combine_signatures;
 use super::timestamp_steps::{failed_stamp, record_timestamps};
 use super::timestamps;
+use super::verification::{Verified, verify};
 use super::{Dkim2Reason, Dkim2Result, Dkim2State, State, section_text};
 use crate::address::Domain;
 use crate::dkim2::codes::SLOT;
+use crate::dns::codes::Lookup;
 use crate::header::section::HeaderSection;
 use crate::trace::recorder::Recorder;
 use crate::{Data, HeaderLimit, Limits, Position, VerificationTime};
@@ -59,8 +63,16 @@ pub(crate) struct Checking {
     passed: Vec<Passed>,
     /// The chain that they give.
     chain: Chain,
-    /// The key questions, which the check answers.
-    questions: Questions,
+    /// Where the signatures stand.
+    stage: Stage,
+}
+
+/// Where the signatures of an evaluation stand.
+enum Stage {
+    /// The key questions wait for the check to hand over their answers.
+    Asking(Questions),
+    /// The signatures passed.
+    Signed,
 }
 
 /// The DKIM2 evaluation of one message.
@@ -147,7 +159,8 @@ impl Evaluation {
 
     /// Finishes an evaluation that is still checking, once the later checks of draft-09 §14 ran,
     /// with `later`, the first of them that decided, if one did. A decided evaluation stays as
-    /// it is.
+    /// it is, and so does one that hasn't checked its signatures, since they come before every
+    /// later check (§14.1).
     pub(crate) fn finish(self, recorder: &mut Recorder, later: Option<Decision>) -> Evaluation {
         match self {
             Evaluation::Checking(checking) => checking.finish(recorder, later),
@@ -160,7 +173,10 @@ impl Evaluation {
     /// nothing.
     pub(crate) fn questions(&self) -> Vec<&str> {
         match self {
-            Evaluation::Checking(checking) => checking.questions.open(),
+            Evaluation::Checking(checking) => match &checking.stage {
+                Stage::Asking(questions) => questions.open(),
+                Stage::Signed => Vec::new(),
+            },
             Evaluation::Decided(_) => Vec::new(),
         }
     }
@@ -168,8 +184,40 @@ impl Evaluation {
     /// Notes that the check has the answer to the key question `name`, which the check keeps
     /// (DNS-007). A name that the evaluation didn't ask changes nothing.
     pub(crate) fn answered(&mut self, name: &str) {
-        if let Evaluation::Checking(checking) = self {
-            checking.questions.answered(name);
+        if let Evaluation::Checking(checking) = self
+            && let Stage::Asking(questions) = &mut checking.stage
+        {
+            questions.answered(name);
+        }
+    }
+
+    /// Every key name that the evaluation asked, in lookup form and in the order it asked them,
+    /// for the check to hand over their answers in that order. A decided evaluation, or one that
+    /// checked its signatures, asks nothing.
+    pub(crate) fn asked(&self) -> Vec<&str> {
+        match self {
+            Evaluation::Checking(checking) => match &checking.stage {
+                Stage::Asking(questions) => questions.names(),
+                Stage::Signed => Vec::new(),
+            },
+            Evaluation::Decided(_) => Vec::new(),
+        }
+    }
+
+    /// Checks the signatures with `lookups`, the answers to the questions of [`Self::asked`] in
+    /// that order, which the check hands over from its question table once each has one
+    /// (draft-09 §14.5, §14.6), under `limits`, and records their steps. A result other than PASS
+    /// decides, with the steps of the chain of custody. Signatures that pass leave the result to
+    /// the later checks, and a missing answer leaves the evaluation as it was.
+    pub(crate) fn signatures(
+        self,
+        lookups: &[Lookup<'_>],
+        limits: &Limits,
+        recorder: &mut Recorder,
+    ) -> Evaluation {
+        match self {
+            Evaluation::Checking(checking) => checking.signatures(lookups, limits, recorder),
+            Evaluation::Decided(_) => self,
         }
     }
 
@@ -229,7 +277,7 @@ impl Checking {
         let broken = match &walk.chain {
             Ok(chain) => {
                 return Evaluation::Checking(Box::new(Checking {
-                    questions: asked(raw, &fields),
+                    stage: Stage::Asking(asked(raw, &fields)),
                     chain: *chain,
                     passed: walk.passed,
                     fields,
@@ -257,10 +305,49 @@ impl Checking {
         decide(recorder, decision, header_d)
     }
 
+    /// Checks the signatures with `lookups`, as [`Evaluation::signatures`] says.
+    fn signatures(
+        mut self: Box<Self>,
+        lookups: &[Lookup<'_>],
+        limits: &Limits,
+        recorder: &mut Recorder,
+    ) -> Evaluation {
+        let checked = match &self.stage {
+            Stage::Signed => None,
+            Stage::Asking(questions) => {
+                let answers = questions.answers(lookups);
+                let (raw, fields) = (self.raw.as_slice(), &self.fields);
+                match verify(raw, fields, &answers, limits) {
+                    Some(verified) => {
+                        record_signatures(recorder, (raw, fields), &verified);
+                        Some(signature_decision((raw, fields), &verified, limits))
+                    }
+                    None => None,
+                }
+            }
+        };
+        match checked {
+            None => Evaluation::Checking(self),
+            Some(None) => {
+                self.stage = Stage::Signed;
+                Evaluation::Checking(self)
+            }
+            Some(Some(decision)) => self.end(recorder, Some(decision)),
+        }
+    }
+
+    /// Finishes the evaluation with `later`, as [`Evaluation::finish`] says.
+    fn finish(self: Box<Self>, recorder: &mut Recorder, later: Option<Decision>) -> Evaluation {
+        match self.stage {
+            Stage::Asking(_) => Evaluation::Checking(self),
+            Stage::Signed => self.end(recorder, later),
+        }
+    }
+
     /// Records the steps of the chain of custody, with the PASS of every later check when
     /// `later` is `None`, and `dkim2.result` for `later`, or else for an `nd=` that awaits the
     /// caller's signature, or else for PASS (ADR 0086).
-    fn finish(self, recorder: &mut Recorder, later: Option<Decision>) -> Evaluation {
+    fn end(self, recorder: &mut Recorder, later: Option<Decision>) -> Evaluation {
         let raw = self.raw.as_slice();
         let walk = Walk {
             passed: self.passed,
@@ -298,6 +385,33 @@ impl Checking {
         };
         decide(recorder, decision, self.header_d)
     }
+}
+
+/// The decision of the signatures `verified`, checked from the header section `raw` with its
+/// `fields`, under `limits`, when they don't give PASS: the signature with the lowest `i=` whose
+/// state is the combined one decides (ADR 0095), with its string and its `i=` as `header.i`.
+fn signature_decision(
+    (raw, fields): (&[u8], &Fields),
+    verified: &[Verified<'_>],
+    limits: &Limits,
+) -> Option<Decision> {
+    let mut checks = Vec::new();
+    for signature in verified {
+        checks.push(signature.sets.check());
+    }
+    let failed = combine_signatures(&checks).err()?;
+    let state = match failed.failed.state() {
+        State::Fail => Dkim2State::Fail,
+        State::Temporary => Dkim2State::Temperror,
+        State::Permanent => Dkim2State::Permerror,
+    };
+    Some(Decision {
+        state,
+        reason: reason(verified, &failed),
+        draft_text: failed.failed.draft_text(raw, fields, failed.at),
+        text: failed.failed.text(raw, fields, failed.at, limits),
+        header_i: named(raw, fields, failed.at),
+    })
 }
 
 /// The `header.i` property for the signature at `at` of `fields`: its `i=` digits as the header
@@ -356,13 +470,16 @@ fn decide(recorder: &mut Recorder, decision: Decision, header_d: Option<Data>) -
 
 #[cfg(test)]
 mod tests {
-    use super::{Decision, Evaluation, NONE_TEXT};
+    use super::{Decision, Evaluation, NONE_TEXT, Stage};
     use crate::address::Domain;
     use crate::dkim2::custody::Envelope;
     use crate::dkim2::custody::tests::{header as custodied, null, paths};
     use crate::dkim2::field_steps::tests::{Events, at, events, has, holds};
     use crate::dkim2::fields::set::tests::{header, instance, limited, section, signature};
     use crate::dkim2::timestamps::tests::header as timestamped;
+    use crate::dkim2::verification::tests::{ONE, TWO, answers, field, message, record, signed};
+    use crate::dns::codes::Lookup;
+    use crate::dns::{Answer, Record};
     use crate::header::section::split;
     use crate::trace::recorder::Recorder;
     use crate::{Data, Dkim2Reason, Dkim2Result, Dkim2State, HeaderLimit, Level, Limit, Limits};
@@ -466,7 +583,11 @@ mod tests {
     ) -> (Evaluation, Events) {
         let mut recorder = Recorder::new(level, None, 1 << 20);
         let limits = Limits::default();
-        let evaluation = begin(raw, (&limits, None), context, &mut recorder);
+        let mut evaluation = begin(raw, (&limits, None), context, &mut recorder);
+        // A stand-in for signatures that pass, which DV2-063 checks.
+        if let Evaluation::Checking(checking) = &mut evaluation {
+            checking.stage = Stage::Signed;
+        }
         let evaluation = evaluation.finish(&mut recorder, later);
         (evaluation, events(&mut recorder))
     }
@@ -850,5 +971,150 @@ mod tests {
         }
         let (decided, _) = started(&broken(), (&Limits::default(), None), Level::Off);
         assert!(decided.questions().is_empty());
+    }
+
+    /// The Message-Instance of the signed scenarios.
+    const INSTANCE: &str = "Message-Instance: m=1; h=sha256:EEEE:FFFF\r\n";
+
+    /// The evaluation of the header section `raw`, started with `MATCHED` and handed `answers`,
+    /// the answers to its questions in their order, into `recorder`.
+    fn handed(raw: &str, answers: &[Answer], recorder: &mut Recorder) -> Evaluation {
+        let limits = Limits::default();
+        let evaluation = begin(raw, (&limits, None), (true, MATCHED), recorder);
+        let mut lookups = Vec::new();
+        for answer in answers {
+            lookups.push(Lookup::Answer(answer));
+        }
+        evaluation.signatures(&lookups, &limits, recorder)
+    }
+
+    /// The parts of the result that handing `answers` to the evaluation of `raw` decides.
+    fn decided_by(raw: &str, answers: &[Answer]) -> Parts {
+        let mut recorder = Recorder::new(Level::Off, None, 1 << 20);
+        parts(handed(raw, answers, &mut recorder).result().unwrap())
+    }
+
+    /// The parts of a failure that `reason` gives with `state`, `text` as both strings,
+    /// `header.d` `void.test` and `header.i` `number`.
+    fn failure((state, reason): (Dkim2State, Dkim2Reason), text: &str, number: &str) -> Parts {
+        let text = some(text);
+        (
+            state,
+            reason,
+            [text.clone(), text, some("void.test"), some(number)],
+        )
+    }
+
+    /// The position of a step.
+    fn step(path: &[u64]) -> Position {
+        Position {
+            path: path.to_vec(),
+        }
+    }
+
+    /// DV2-063, DK2-009, DK2-010, ADR 0095, draft-09 §14.1, §14.6: signatures that pass leave the
+    /// result to the later checks, and a missing answer leaves the evaluation checking, even
+    /// when it finishes.
+    #[test]
+    fn dv2_063_the_signatures_pass() {
+        let both = format!(
+            "{INSTANCE}{}{}",
+            field("2", "two:ed25519-sha256:S2S2"),
+            field("1", "one:ed25519-sha256:S1S1")
+        );
+        let both = signed(&both, &[("S1S1", 1, ONE, true), ("S2S2", 0, TWO, true)]);
+        let mut recorder = Recorder::new(Level::Off, None, 1 << 20);
+        let limits = Limits::default();
+        let started = begin(&both, (&limits, None), (true, MATCHED), &mut recorder);
+        let names = ["one._domainkey.void.test", "two._domainkey.void.test"];
+        assert_eq!(started.asked(), names);
+        let checking = handed(&both, &[record(ONE), record(TWO)], &mut recorder);
+        assert!(checking.result().is_none());
+        assert!(checking.questions().is_empty() && checking.asked().is_empty());
+        let passed = checking.finish(&mut recorder, None);
+        assert_eq!(passed.result().unwrap().state, Dkim2State::Pass);
+        let short = handed(&both, &[record(ONE)], &mut recorder);
+        assert!(short.result().is_none());
+        assert_eq!(short.asked(), names);
+        let unchecked = short.finish(&mut recorder, None);
+        assert!(unchecked.result().is_none());
+        assert_eq!(unchecked.asked(), names);
+    }
+
+    /// DV2-063, DK2-009, DK2-010, DK2-013, ADR 0090, ADR 0093, ADR 0095, ADR 0098, draft-09
+    /// §14.1, §14.5, §14.6: a failed signature decides once the check hands over the answers.
+    #[test]
+    fn dv2_063_the_signatures_decide() {
+        let (section, _) = message();
+        let signatures = Dkim2Reason::Signatures {
+            step: step(&[4, 4, 2]),
+        };
+        let none = "FAIL: DKIM2-Signature i=2 no group of signatures passed";
+        let expected = failure((Dkim2State::Fail, signatures), none, "2");
+        assert_eq!(decided_by(&section, &answers()), expected);
+        let alone = format!("{INSTANCE}{}", field("1", "one:ed25519-sha256:S1S1"));
+        let one = signed(&alone, &[("S1S1", 0, ONE, true)]);
+        let other = signed(&alone, &[("S1S1", 0, ONE, false)]);
+        let revoked = Answer::Records(vec![Record::Txt(vec![b"k=ed25519; p=".to_vec()])]);
+        let key = Dkim2Reason::Keys {
+            step: step(&[4, 4, 1, 1, 1]),
+        };
+        let record_step = Dkim2Reason::Keys {
+            step: step(&[4, 4, 1, 1, 1, 2]),
+        };
+        let prefix = "DKIM2-Signature i=1 public key one";
+        let cases = [
+            (
+                &one,
+                Answer::NoRecords,
+                (Dkim2State::Permerror, key.clone()),
+                format!("PERMERROR: {prefix} does not exist"),
+            ),
+            (
+                &one,
+                Answer::TemporaryFailure(None),
+                (Dkim2State::Temperror, key),
+                format!("TEMPERROR: {prefix} could not be fetched"),
+            ),
+            (
+                &one,
+                revoked,
+                (Dkim2State::Permerror, record_step),
+                format!("PERMERROR: {prefix} has been revoked"),
+            ),
+            (
+                &other,
+                record(ONE),
+                (
+                    Dkim2State::Fail,
+                    Dkim2Reason::Signatures {
+                        step: step(&[4, 4, 1, 1]),
+                    },
+                ),
+                "FAIL: DKIM2-Signature i=1 selector one incorrect signature".to_owned(),
+            ),
+        ];
+        for (raw, answer, decision, text) in cases {
+            assert_eq!(
+                decided_by(raw, &[answer]),
+                failure(decision, &text, "1"),
+                "{text}"
+            );
+        }
+        let mut recorder = Recorder::new(Level::Off, None, 1 << 20);
+        let limits = Limits::default();
+        let started = begin(&one, (&limits, None), (true, MATCHED), &mut recorder);
+        let refused = [Lookup::Limited(Limit::DnsQuestionCount)];
+        let decided = started.signatures(&refused, &limits, &mut recorder);
+        let text = concat!(
+            "PERMERROR: DKIM2-Signature i=1 public key one not fetched, past the verifier's ",
+            "limit of 512 distinct DNS queries for the message"
+        );
+        let limit = (
+            Dkim2State::Permerror,
+            Dkim2Reason::Limit(Limit::DnsQuestionCount),
+            [None, some(text), some("void.test"), some("1")],
+        );
+        assert_eq!(parts(decided.result().unwrap()), limit);
     }
 }
