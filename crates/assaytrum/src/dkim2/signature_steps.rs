@@ -16,10 +16,10 @@ use super::key_steps::fault_keyword;
 use super::signatures::{
     Checked, Failed, SetError, SetResult, SignatureSets, combine, combine_signatures, named,
 };
-use crate::Value;
 use crate::tags::groups::Groups;
 use crate::trace::recorder::Recorder;
 use crate::trace::wide;
+use crate::{Limit, Value};
 
 /// The child of `dkim2.verify` that `dkim2.signatures` is.
 const SIGNATURES: u64 = 4;
@@ -246,8 +246,8 @@ fn push_problem(params: &mut Params, error: &SetError) {
     let (problem, bits) = match error {
         SetError::Unknown => ("unknown_algorithm", None),
         SetError::TooShort { bits } => ("too_short", Some(*bits)),
-        SetError::OverLimit { limit, bits } => {
-            params.push(("limit", keyword(limit.name())));
+        SetError::OverLimit { bits } => {
+            params.push(("limit", keyword(Limit::RsaKeyBits.name())));
             params.push(("bits", Value::Count(*bits)));
             return;
         }
@@ -273,7 +273,7 @@ mod tests {
     use crate::dkim2::signatures::{SetError, SetResult, SignatureSets};
     use crate::header::section::split;
     use crate::trace::recorder::Recorder;
-    use crate::{Level, Limit, Limits};
+    use crate::{Level, Limits};
 
     /// The positions of the `dkim2.signature` and of its first three sets.
     const SIGNATURE: [u64; 3] = [4, 4, 1];
@@ -361,7 +361,6 @@ mod tests {
         let short = format!(r#","problem":"too_short","bits":1023{short}"#);
         let malformed = text("PERMERROR", "public key a is malformed");
         let malformed = format!(r#","problem":"malformed"{malformed}"#);
-        let limit = Limit::RsaKeyBits;
         let cases = [
             (
                 SetError::TooShort { bits: 1023 },
@@ -369,7 +368,7 @@ mod tests {
                 short.as_str(),
             ),
             (
-                SetError::OverLimit { limit, bits: 4097 },
+                SetError::OverLimit { bits: 4097 },
                 "permerror",
                 r#","limit":"rsa_key_bits","bits":4097"#,
             ),
@@ -535,8 +534,7 @@ mod tests {
         let text = text_at("2", "FAIL", "no group of signatures passed");
         let none = signature("2", &text);
         has(&events, &HIGHEST, (SIGNATURE_CODE, "fail"), &none);
-        let limit = Limit::RsaKeyBits;
-        let over = SetResult::Error(SetError::OverLimit { limit, bits: 4097 });
+        let over = SetResult::Error(SetError::OverLimit { bits: 4097 });
         let events = pair(over, pass, Level::Full);
         let named = signature("1", r#","set":1"#);
         has(&events, &LOWEST, (SIGNATURE_CODE, "permerror"), &named);

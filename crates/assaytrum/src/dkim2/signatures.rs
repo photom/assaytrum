@@ -14,11 +14,11 @@ use super::State;
 use super::custody::digits;
 use super::fields::set::Fields;
 use super::key::{Algorithm, Key, KeyFault};
-use super::keys::KeyFailure;
+use super::keys::{KeyFailure, public_key_text};
+use crate::Limits;
 use crate::crypto::rsa::{KeyData, PublicKey};
 use crate::crypto::sha256;
 use crate::tags::groups::{Groups, OneOrMore, SignatureValue};
-use crate::{Limit, Limits};
 
 /// The fewest bits of an RSA modulus that draft-09 §3.2 lets a signer use. DKIM has its own
 /// floor from RFC 8301 §3.2, which a later revision of either text can move apart.
@@ -46,9 +46,9 @@ pub(crate) enum SetError {
     /// PERMERROR: an RSA modulus of `bits`, fewer than 1,024: `public key <s1> too short`
     /// (§3.2, ADR 0090).
     TooShort { bits: u64 },
-    /// PERMERROR: an RSA modulus of `bits`, more than `limit` allows, for which the draft has no
-    /// string (SAF-002).
-    OverLimit { limit: Limit, bits: u64 },
+    /// PERMERROR: an RSA modulus of `bits`, more than `rsa_key_bits` allows, for which the draft
+    /// has no string (SAF-002).
+    OverLimit { bits: u64 },
     /// TEMPERROR or PERMERROR: the selector's key couldn't be had (§14.5).
     Key(KeyFailure),
     /// PERMERROR: the selector's key was found for the algorithm but can't check the signature
@@ -159,8 +159,7 @@ pub(crate) fn check_set(
                 return SetResult::Error(SetError::TooShort { bits });
             }
             if bits > u64::from(limits.rsa_key_bits) {
-                let limit = Limit::RsaKeyBits;
-                return SetResult::Error(SetError::OverLimit { limit, bits });
+                return SetResult::Error(SetError::OverLimit { bits });
             }
             // The key check decoded this key data already, so only the arithmetic can refuse
             // it here. Such key data can't be used, which is what `is malformed` says (§14.5).
@@ -358,6 +357,34 @@ impl Failed {
             }
         }
     }
+
+    /// The text for the signature at `at` of `fields` (ADR 0093): the draft string, or a string
+    /// of assaytrum's own with the value that `limits` sets, for a key over `rsa_key_bits` or a
+    /// key question refused past `dns_question_count`.
+    pub(crate) fn text(
+        &self,
+        raw: &[u8],
+        fields: &Fields,
+        at: usize,
+        limits: &Limits,
+    ) -> Option<String> {
+        let (selector, error) = match self {
+            Failed::NoGroupPassed | Failed::Incorrect { .. } => {
+                return self.draft_text(raw, fields, at);
+            }
+            Failed::Error { selector, error } => (selector, error),
+        };
+        match error {
+            SetError::OverLimit { .. } => {
+                let problem = format!("has more than {} bits", limits.rsa_key_bits);
+                public_key_text(raw, fields, (at, selector), ("PERMERROR", &problem))
+            }
+            SetError::Key(failure) => failure.text(raw, fields, (at, selector), limits),
+            SetError::Unknown | SetError::TooShort { .. } | SetError::KeyIssue(_) => {
+                self.draft_text(raw, fields, at)
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -366,6 +393,7 @@ pub(crate) mod tests {
         Checked, Failed, SetError, SetResult, SignatureCheck, algorithm, check_set, combine,
         combine_signatures,
     };
+    use crate::Limits;
     use crate::crypto::rsa::secret::tests::{Counter, signer};
     use crate::crypto::{ed25519, mldsa, sha256};
     use crate::dkim2::custody::digits;
@@ -374,7 +402,6 @@ pub(crate) mod tests {
     use crate::dkim2::keys::KeyFailure;
     use crate::header::section::split;
     use crate::tags::groups::{Groups, OneOrMore, SignatureValue};
-    use crate::{Limit, Limits};
 
     /// The signing input of the scenarios.
     const INPUT: &[u8] = b"message-instance:m=1;h=sha256:AAAA:BBBB\r\n";
@@ -447,8 +474,7 @@ pub(crate) mod tests {
             ..Limits::default()
         };
         let over = check_set(rsa, &Ok(rsa_key(&der, 1025)), INPUT, &signature, &limits);
-        let limit = Limit::RsaKeyBits;
-        let expected = SetResult::Error(SetError::OverLimit { limit, bits: 1025 });
+        let expected = SetResult::Error(SetError::OverLimit { bits: 1025 });
         assert_eq!(over, expected);
     }
 
@@ -583,8 +609,7 @@ pub(crate) mod tests {
         assert_eq!(combined(ONE_GROUP, &[unknown(), temporary()]), unknown_a);
         let too_short = text("PERMERROR", "public key a too short");
         assert_eq!(combined(ONE_GROUP, &[short(), pass.clone()]), too_short);
-        let limit = Limit::RsaKeyBits;
-        let over = SetResult::Error(SetError::OverLimit { limit, bits: 4097 });
+        let over = SetResult::Error(SetError::OverLimit { bits: 4097 });
         assert_eq!(combined(ONE_GROUP, &[over, pass]), Err(None));
     }
 
@@ -640,10 +665,7 @@ pub(crate) mod tests {
             Gives::Temporary => SetError::Key(KeyFailure::Failed(None)),
             Gives::Unknown => SetError::Unknown,
             Gives::Short => SetError::TooShort { bits: 1023 },
-            Gives::Over => SetError::OverLimit {
-                limit: Limit::RsaKeyBits,
-                bits: 4097,
-            },
+            Gives::Over => SetError::OverLimit { bits: 4097 },
         };
         Err(Failed::Error { selector, error })
     }
@@ -701,5 +723,46 @@ pub(crate) mod tests {
         assert_eq!(over, Err(("1".to_owned(), None)));
         let fail_a = decided("1", "FAIL", "selector a incorrect signature");
         assert_eq!(signatures((Gives::Fail, Gives::NoGroup)), fail_a);
+    }
+
+    /// The draft string and the text of the combination of the sets of `s=`, `value`, in a
+    /// DKIM2-Signature `i=1`, whose results are `results`, with `limits`. The sets must not pass.
+    fn strings(
+        value: &str,
+        results: &[SetResult],
+        limits: &Limits,
+    ) -> (Option<String>, Option<String>) {
+        let (raw, fields) = signed(value);
+        let failed = combine(&checked(&fields, 0, results)).unwrap_err();
+        let raw = raw.as_bytes();
+        let draft = failed.draft_text(raw, &fields, 0);
+        (draft, failed.text(raw, &fields, 0, limits))
+    }
+
+    /// DV2-051, SAF-002, ADR 0093, draft-09 §3.2, §14.5, §14.6: a key over `rsa_key_bits` and a
+    /// refused key question give the limit that the caller set, and a set with a draft string
+    /// takes it as its text.
+    #[test]
+    fn dv2_051_the_text_of_a_set() {
+        let limits = Limits {
+            rsa_key_bits: 2048,
+            ..Limits::default()
+        };
+        let over = SetResult::Error(SetError::OverLimit { bits: 4097 });
+        let bits = "PERMERROR: DKIM2-Signature i=1 public key a has more than 2048 bits";
+        let given = strings(ONE_GROUP, &[over, SetResult::Pass], &limits);
+        assert_eq!(given, (None, Some(bits.to_owned())));
+        let incorrect = "FAIL: DKIM2-Signature i=1 selector a incorrect signature";
+        let incorrect = Some(incorrect.to_owned());
+        let given = strings(ONE_GROUP, &[SetResult::Incorrect, SetResult::Pass], &limits);
+        assert_eq!(given, (incorrect.clone(), incorrect));
+        let refused = SetResult::Error(SetError::Key(KeyFailure::Refused));
+        let count = limits.dns_question_count;
+        let text = format!(
+            "PERMERROR: DKIM2-Signature i=1 public key a not fetched, past the verifier's limit \
+             of {count} distinct DNS queries for the message"
+        );
+        let given = strings(ONE_GROUP, &[refused, SetResult::Pass], &limits);
+        assert_eq!(given, (None, Some(text)));
     }
 }

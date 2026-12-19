@@ -12,6 +12,7 @@ use super::custody::digits;
 use super::domain_match::{Relaxed, relaxed_forms};
 use super::fields::set::Fields;
 use super::policy::PolicyFailure;
+use crate::Limits;
 use crate::address::header::{AddressError, ListLimits, address_list};
 use crate::address::parts::{DomainName, Host};
 use crate::tags::groups::OneOrMore;
@@ -322,6 +323,23 @@ impl Unauthentic {
             } => failure.draft_text(raw, fields, at, domain),
         }
     }
+
+    /// The text for the version checked against the signature at `at` of `fields` (ADR 0093):
+    /// the draft string, or the policy's own text with the values that `limits` sets.
+    pub(crate) fn text(
+        &self,
+        raw: &[u8],
+        fields: &Fields,
+        at: usize,
+        limits: &Limits,
+    ) -> Option<String> {
+        match self {
+            Unauthentic::Fields(reason) => reason.draft_text(raw, fields, at),
+            Unauthentic::Policy {
+                domain, failure, ..
+            } => failure.text(raw, fields, (at, domain), limits),
+        }
+    }
 }
 
 impl FromFailed {
@@ -335,6 +353,11 @@ impl FromFailed {
     /// no string, or when `raw` doesn't hold the digits.
     pub(crate) fn draft_text(&self, raw: &[u8], fields: &Fields) -> Option<String> {
         self.why.draft_text(raw, fields, self.relevant.at)
+    }
+
+    /// The text for the check that decides (ADR 0093), with the values that `limits` sets.
+    pub(crate) fn text(&self, raw: &[u8], fields: &Fields, limits: &Limits) -> Option<String> {
+        self.why.text(raw, fields, self.relevant.at, limits)
     }
 }
 
@@ -987,5 +1010,53 @@ mod tests {
             assert_eq!((failed.state(), text), (State::Permanent, None));
             assert_eq!(Err(failed.why), first);
         }
+    }
+
+    /// The draft text and the text of the policy step of the From field `a@void.test` checked
+    /// against `d=mail.void.test` and `i=1`, with `lookup` as the answer and `limits`. The step
+    /// must fail.
+    fn policy_strings(lookup: &Lookup<'_>, limits: &Limits) -> (Option<String>, Option<String>) {
+        let domain = subdomain(" a@void.test", "mail.void.test");
+        let failure = authorized(lookup).unwrap_err();
+        let (raw, fields) = signed();
+        let raw = raw.as_bytes();
+        let draft = failure.draft_text(raw, &fields, 0, &domain);
+        (draft, failure.text(raw, &fields, (0, &domain), limits))
+    }
+
+    /// KEY-095, REC-054, SAF-002, ADR 0027, ADR 0093, draft-09 §14.8: a malformed record and a
+    /// refused question get a text of their own, a failure with a draft text takes it as its
+    /// text, and the combined From checks take the text of the check that decides.
+    #[test]
+    fn key_095_the_text_of_a_policy() {
+        let four = Limits {
+            dns_question_count: 4,
+            ..Limits::default()
+        };
+        let syntax = "PERMERROR: DKIM2-Signature i=1 policy for void.test has a syntax error";
+        let malformed = txt(&["v=DKIM1; f=1x"]);
+        let given = policy_strings(&Lookup::Answer(&malformed), &four);
+        assert_eq!(given, (None, Some(syntax.to_owned())));
+        let refused = concat!(
+            "PERMERROR: DKIM2-Signature i=1 policy for void.test not fetched, past the ",
+            "verifier's limit of 4 distinct DNS queries for the message"
+        );
+        let given = policy_strings(&Lookup::Limited(Limit::DnsQuestionCount), &four);
+        assert_eq!(given, (None, Some(refused.to_owned())));
+        let strict = "FAIL: DKIM2-Signature i=1 From void.test forbids subdomain signing";
+        let strict = Some(strict.to_owned());
+        let forbidding = txt(&["v=DKIM1; f=strict"]);
+        let given = policy_strings(&Lookup::Answer(&forbidding), &four);
+        assert_eq!(given, (strict.clone(), strict));
+        let malformed = record(PolicyFailure::Malformed(PolicyRule::Flags, 11));
+        let multiple = record(PolicyFailure::Multiple);
+        let (failed, draft) = combined(malformed, multiple).unwrap_err();
+        assert_eq!(draft, None);
+        let raw = header(&[], 2, TWO);
+        let bytes = raw.as_bytes();
+        let fields = read(bytes, &split(bytes), &Limits::default());
+        let fields = fields.unwrap().unwrap();
+        let text = failed.text(bytes, &fields, &four);
+        assert_eq!(text.as_deref(), Some(syntax));
     }
 }

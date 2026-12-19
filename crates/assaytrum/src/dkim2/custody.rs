@@ -381,9 +381,26 @@ pub(super) fn digits<'a>(raw: &'a [u8], fields: &Fields, at: usize) -> Option<&'
     placed.field.sequence.digits(raw.get(placed.value.clone())?)
 }
 
+/// The text of a message that awaits the verifying caller's signature (ADR 0086, ADR 0093):
+/// the highest signature, at `at` of `fields`, with its `i=` digits and its `nd=` as the header
+/// section `raw` writes them. The draft has no string for it. `None` when the signature has no
+/// `nd=`, or when `raw` doesn't hold them.
+pub(crate) fn awaiting_text(raw: &[u8], fields: &Fields, at: usize) -> Option<String> {
+    let placed = fields.signatures.get(at)?;
+    let Custody::Next(next) = &placed.field.custody else {
+        return None;
+    };
+    let field = raw.get(placed.value.clone())?;
+    let written = core::str::from_utf8(field.get(next.written.clone())?).ok()?;
+    let digits = digits(raw, fields, at)?;
+    Some(format!(
+        "FAIL: DKIM2-Signature i={digits} awaits the signature of {written}"
+    ))
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{Broken, Chain, Link, Passed, Sent, Walk, across, ascending, check};
+    use super::{Broken, Chain, Link, Passed, Sent, Walk, across, ascending, awaiting_text, check};
     use crate::address::Domain;
     use crate::address::envelope::{ForwardPath, ReversePath, forward_path, reverse_path};
     use crate::base64;
@@ -746,6 +763,22 @@ pub(crate) mod tests {
                 sent: sent.as_bytes().to_vec(),
             };
             assert_eq!(custody(&fields, "<>", &[sent], &[]), Err((line, broken)));
+        }
+    }
+
+    /// DV2-052, ADR 0086, ADR 0093, draft-09 §12.3, §14.4: the text of a message that awaits the
+    /// caller's signature names `nd=` as the field writes it.
+    #[test]
+    fn dv2_052_the_text_of_an_awaited_signature() {
+        for next in ["next.void.test", "NEXT.void.test"] {
+            let signatures = [
+                ("2", "void.test", format!("nd={next}")),
+                ("1", "void.test", null()),
+            ];
+            let raw = header(&signatures);
+            let fields = fields(&raw);
+            let text = format!("FAIL: DKIM2-Signature i=2 awaits the signature of {next}");
+            assert_eq!(awaiting_text(raw.as_bytes(), &fields, 0), Some(text));
         }
     }
 }

@@ -10,12 +10,12 @@
 use super::custody::digits;
 use super::fields::set::Fields;
 use super::key::{fws, hyphenated_word, version};
-use super::keys::record_texts;
-use crate::Limit;
+use super::keys::{not_fetched, record_texts};
 use crate::dns::Answer;
 use crate::dns::codes::Lookup;
 use crate::idna::lookup::{NoLookupForm, lookup_form};
 use crate::tags::{Grammar, Rule, TagList, TagListError};
+use crate::{Limit, Limits};
 
 /// The question that the policy step of the From check asks for a From domain (dns-03 §5).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -166,6 +166,28 @@ impl PolicyFailure {
         };
         let digits = digits(raw, fields, at)?;
         Some(format!("{state}: DKIM2-Signature i={digits} {text}"))
+    }
+
+    /// The text for the signature at `at` of `fields` and the From domain `domain` (ADR 0093):
+    /// the draft string, or a string of assaytrum's own for a malformed record, and for a
+    /// question refused past `dns_question_count`, with the value that `limits` sets.
+    pub(crate) fn text(
+        &self,
+        raw: &[u8],
+        fields: &Fields,
+        (at, domain): (usize, &str),
+        limits: &Limits,
+    ) -> Option<String> {
+        let problem = match self {
+            PolicyFailure::Refused => format!("policy for {domain} {}", not_fetched(limits)),
+            PolicyFailure::Malformed(..) => format!("policy for {domain} has a syntax error"),
+            PolicyFailure::Strict
+            | PolicyFailure::Failed(_)
+            | PolicyFailure::Limited(_)
+            | PolicyFailure::Multiple => return self.draft_text(raw, fields, at, domain),
+        };
+        let digits = digits(raw, fields, at)?;
+        Some(format!("PERMERROR: DKIM2-Signature i={digits} {problem}"))
     }
 }
 

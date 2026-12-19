@@ -12,10 +12,10 @@ use core::ops::Range;
 use super::custody::digits;
 use super::fields::set::Fields;
 use super::key::{self, Algorithm, Key, KeyFault, KeyRead, Problem};
-use crate::Limit;
 use crate::dns::codes::Lookup;
 use crate::dns::{Answer, Record};
 use crate::idna::lookup::lookup_form;
+use crate::{Limit, Limits};
 
 /// Why a selector has no key to verify with (draft-09 §14.5).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,9 +108,6 @@ impl KeyFailure {
         at: usize,
         selector: &Range<usize>,
     ) -> Option<String> {
-        let digits = digits(raw, fields, at)?;
-        let field = raw.get(fields.signatures.get(at)?.value.clone())?;
-        let name = core::str::from_utf8(field.get(selector.clone())?).ok()?;
         let (state, problem) = match self {
             KeyFailure::NoLookupForm => ("PERMERROR", Problem::Missing.text()),
             KeyFailure::Refused => return None,
@@ -118,10 +115,58 @@ impl KeyFailure {
             KeyFailure::Records(problem) => ("PERMERROR", problem.text()),
             KeyFailure::Key(fault) => ("PERMERROR", fault.text()),
         };
-        Some(format!(
-            "{state}: DKIM2-Signature i={digits} public key {name} {problem}"
-        ))
+        public_key_text(raw, fields, (at, selector), (state, problem))
     }
+
+    /// The text for the signature at `at` of `fields` and the selector `selector` (ADR 0093):
+    /// the draft string, or for a refused question, a string of assaytrum's own with the value
+    /// that `limits` sets for `dns_question_count`.
+    pub(crate) fn text(
+        &self,
+        raw: &[u8],
+        fields: &Fields,
+        (at, selector): (usize, &Range<usize>),
+        limits: &Limits,
+    ) -> Option<String> {
+        match self {
+            KeyFailure::Refused => {
+                let problem = not_fetched(limits);
+                public_key_text(raw, fields, (at, selector), ("PERMERROR", &problem))
+            }
+            KeyFailure::NoLookupForm
+            | KeyFailure::Failed(_)
+            | KeyFailure::Limited(_)
+            | KeyFailure::Records(_)
+            | KeyFailure::Key(_) => self.draft_text(raw, fields, at, selector),
+        }
+    }
+}
+
+/// `<state>: DKIM2-Signature i=<x> public key <s1> <problem>`, the form of draft-09 §14.5, for
+/// the signature at `at` of `fields` and the selector `selector`, a range of the signature's
+/// field, with the `i=` digits and the selector as the header section `raw` writes them (ADR
+/// 0080). `None` when `raw` doesn't hold them.
+pub(super) fn public_key_text(
+    raw: &[u8],
+    fields: &Fields,
+    (at, selector): (usize, &Range<usize>),
+    (state, problem): (&str, &str),
+) -> Option<String> {
+    let digits = digits(raw, fields, at)?;
+    let field = raw.get(fields.signatures.get(at)?.value.clone())?;
+    let name = core::str::from_utf8(field.get(selector.clone())?).ok()?;
+    Some(format!(
+        "{state}: DKIM2-Signature i={digits} public key {name} {problem}"
+    ))
+}
+
+/// The end of the text for a question that the check refused, with the value that `limits`
+/// sets for `dns_question_count` (ADR 0093).
+pub(super) fn not_fetched(limits: &Limits) -> String {
+    let count = limits.dns_question_count;
+    format!(
+        "not fetched, past the verifier's limit of {count} distinct DNS queries for the message"
+    )
 }
 
 #[cfg(test)]
@@ -174,6 +219,11 @@ mod tests {
 
     /// The string of `failure` for the selector of `HEADER`.
     fn text(failure: &KeyFailure) -> Option<String> {
+        strings(failure, &Limits::default()).0
+    }
+
+    /// The draft string and the text of `failure` for the selector of `HEADER`, with `limits`.
+    fn strings(failure: &KeyFailure, limits: &Limits) -> (Option<String>, Option<String>) {
         let fields = fields();
         let selector = fields.signatures[0]
             .field
@@ -182,7 +232,9 @@ mod tests {
             .first
             .selector
             .clone();
-        failure.draft_text(HEADER.as_bytes(), &fields, 0, &selector)
+        let raw = HEADER.as_bytes();
+        let draft = failure.draft_text(raw, &fields, 0, &selector);
+        (draft, failure.text(raw, &fields, (0, &selector), limits))
     }
 
     /// KEY-083, dns-03 §3, DNS-008, ADS-004, ADR 0089, RFC 1035 §2.3.4: the key name.
@@ -246,5 +298,25 @@ mod tests {
         let expected = "PERMERROR: DKIM2-Signature i=01 public key sel algorithm mismatch";
         assert_eq!(text(&mismatch).as_deref(), Some(expected));
         assert!(!mismatch.temporary());
+    }
+
+    /// DV2-051, SAF-002, ADR 0093, draft-09 §14.5: a refused key question gives the limit that
+    /// the caller set, and a failure with a draft string takes it as its text.
+    #[test]
+    fn dv2_051_the_text_of_a_key() {
+        let four = Limits {
+            dns_question_count: 4,
+            ..Limits::default()
+        };
+        let refused = concat!(
+            "PERMERROR: DKIM2-Signature i=01 public key sel not fetched, past the verifier's ",
+            "limit of 4 distinct DNS queries for the message"
+        );
+        let refused = (None, Some(refused.to_owned()));
+        assert_eq!(strings(&KeyFailure::Refused, &four), refused);
+        let missing = "PERMERROR: DKIM2-Signature i=01 public key sel does not exist";
+        let missing = Some(missing.to_owned());
+        let both = (missing.clone(), missing);
+        assert_eq!(strings(&KeyFailure::NoLookupForm, &four), both);
     }
 }
