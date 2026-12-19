@@ -444,6 +444,17 @@ The checks of the versions combine as `sig-all` in draft-09 §14.6 step 6 ([ADR 
 | No check fails, and each that isn't Authentic is TEMPERROR | TEMPERROR | GEN-005, draft-09 §14.6, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
 | No check fails, and at least one is PERMERROR | PERMERROR | DK2-012, draft-09 §14.6, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
 
+The evaluation runs the From check once the hashes pass, with the answers that the check hands over. When the body has ended before the hand-over that checks the signatures, the From check runs in that hand-over. When the hashes pass at the end of the body, the evaluation lists its key names and policy names again, and the check hands over the same answers a second time. A result other than PASS decides at once, since every check of §14 before the From check passed (§14.1). Its reason names a step of the version that decides:
+
+| Failure | Reason | Step |
+|---|---|---|
+| From fields that don't match `d=` | `AuthenticFrom` | The version's `dkim2.from_version` |
+| A Domain Policy Record that breaks a rule | `AuthenticFrom` | That `dkim2.policy_record` |
+| A policy question that the check refused, past `dns_question_count` | `Limit` with the limit | None ([ADR 0098](../../adr/0098-a-dkim2-permerror-that-a-limit-decides-has-the-reason-limit-also-where-the-draft-gives-it-a-string.md)) |
+| Any other policy failure | `AuthenticFrom` | The version's `dkim2.policy`, since a `dns.txt` outcome isn't a DKIM2 state |
+
+`header.i` is the `i=` of the signature that the version is checked against, which the string names. An evaluation finishes as PASS only once its From check passed, and one that hasn't run the From check has no result when it finishes. When the version checks are missing although the hashes passed, the From check doesn't run and the evaluation stays without a result.
+
 ## Output states
 
 | State | Meaning | Requirements |
