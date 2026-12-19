@@ -103,6 +103,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0097](0097-a-dkim2-body-recipes-steps-are-shared-through-arc-so-a-check-holds-its-fields-and-the-body-chain-together.md) | A DKIM2 body recipe's steps are shared through Arc, so a check holds its fields and the body chain together | Accepted |
 | [0098](0098-a-dkim2-permerror-that-a-limit-decides-has-the-reason-limit-also-where-the-draft-gives-it-a-string.md) | A DKIM2 PERMERROR that a limit decides has the reason Limit, also where the draft gives it a string | Accepted |
 | [0099](0099-the-dkim2-header-d-and-header-i-of-a-field-failure-come-from-the-tags-that-keep-their-rules.md) | The DKIM2 header.d and header.i of a field failure come from the tags that keep their rules | Accepted |
+| [0100](0100-a-mail-from-or-rcpt-to-that-doesnt-parse-matches-no-path-of-a-dkim2-signature.md) | A MAIL FROM or RCPT TO that doesn't parse matches no path of a DKIM2 signature | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

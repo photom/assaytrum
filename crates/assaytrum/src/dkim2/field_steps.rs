@@ -414,7 +414,7 @@ fn signatures_rule(error: &GroupsError) -> (&'static str, usize) {
 }
 
 /// The ABNF name in RFC 5321 §4.1.2 and §4.1.3 of the rule that a path broke.
-fn path_rule(rule: PathRule) -> &'static str {
+pub(super) fn path_rule(rule: PathRule) -> &'static str {
     match rule {
         // `ehlo` ends a HELO name, and the path readers give it for no octet.
         PathRule::Path | PathRule::Ehlo => "Path",

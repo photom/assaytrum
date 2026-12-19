@@ -11,7 +11,7 @@ use super::domain_match::{Relaxed, relaxed_forms};
 use super::envelope_match::{self, PathMatch};
 use super::fields::set::Fields;
 use super::fields::signature::{Custody, Recorded, Signature};
-use crate::address::envelope::{ForwardPath, ReversePath};
+use crate::address::envelope::{ForwardPath, PathError, ReversePath};
 use crate::address::parts::{DomainName, Host};
 use crate::address::{Domain, without_root};
 
@@ -51,25 +51,30 @@ pub(crate) enum Broken {
     DomainLink { at: usize, below: usize },
 }
 
+/// A path of the envelope: the octets that the verifying caller gave, and the path they hold,
+/// or why they don't parse as one (ADS-020, ADS-021). A value that doesn't parse matches no
+/// path (ADR 0100).
+pub(crate) type SentPath<T> = Recorded<Result<T, PathError>>;
+
 /// The SMTP envelope, each path with the octets that the verifying caller gave (ADS-020,
 /// ADS-021).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Sent<'a> {
     /// MAIL FROM.
-    pub(crate) mail_from: &'a Recorded<ReversePath>,
+    pub(crate) mail_from: &'a SentPath<ReversePath>,
     /// The first RCPT TO and the rest, in the caller's order: SMTP has one at least, and
     /// VAL-105 checks it.
-    pub(crate) rcpt_to: (&'a Recorded<ForwardPath>, &'a [Recorded<ForwardPath>]),
+    pub(crate) rcpt_to: (&'a SentPath<ForwardPath>, &'a [SentPath<ForwardPath>]),
 }
 
 /// The SMTP envelope that the verifying caller gave, which the evaluation keeps until the trace
 /// of the chain of custody is written (ADS-020, ADS-021).
 pub(crate) struct Envelope {
     /// MAIL FROM.
-    pub(crate) mail_from: Recorded<ReversePath>,
+    pub(crate) mail_from: SentPath<ReversePath>,
     /// The first RCPT TO and the rest, in the caller's order: SMTP has one at least, and
     /// VAL-105 checks it.
-    pub(crate) rcpt_to: (Recorded<ForwardPath>, Vec<Recorded<ForwardPath>>),
+    pub(crate) rcpt_to: (SentPath<ForwardPath>, Vec<SentPath<ForwardPath>>),
 }
 
 impl Envelope {
@@ -188,7 +193,11 @@ fn envelope(
             recipients,
         } => {
             let from = sent.mail_from;
-            let found = envelope_match::mail_from(&from.octets, &from.path, mail_from);
+            let found = match &from.path {
+                Ok(path) => envelope_match::mail_from(&from.octets, path, mail_from),
+                // ADR 0100: a MAIL FROM that doesn't parse matches no path.
+                Err(_) => PathMatch::NoMatch { quoting: false },
+            };
             if let PathMatch::NoMatch { quoting } = found {
                 let sent = from.octets.clone();
                 return Err(Broken::MailFrom { at, quoting, sent });
@@ -198,25 +207,40 @@ fn envelope(
     };
     // §12.2: rt= may hold more paths than RCPT TO uses, and each RCPT TO has to be in it.
     let (first, rest) = sent.rcpt_to;
-    'sent: for (index, sent) in core::iter::once(first).chain(rest).enumerate() {
-        let mut quoting = None;
-        for (place, recorded) in recipients.iter().enumerate() {
-            match envelope_match::rcpt_to(&sent.octets, &sent.path, recorded) {
-                PathMatch::Match => continue 'sent,
-                // The hint names the first path that differs only in quoting.
-                PathMatch::NoMatch { quoting: true } if quoting.is_none() => quoting = Some(place),
-                PathMatch::NoMatch { .. } => {}
-            }
+    for (index, sent) in core::iter::once(first).chain(rest).enumerate() {
+        if let Err(quoting) = recipient(sent, recipients) {
+            let sent = sent.octets.clone();
+            return Err(Broken::RcptTo {
+                at,
+                index,
+                quoting,
+                sent,
+            });
         }
-        let sent = sent.octets.clone();
-        return Err(Broken::RcptTo {
-            at,
-            index,
-            quoting,
-            sent,
-        });
     }
     Ok(Chain::Holds)
+}
+
+/// Compares the RCPT TO `sent` with each path of `rt=`, `recipients`: a match, or the place in
+/// `rt=` of the first path that differs from it only in quoting, for the hint of ADS-024.
+fn recipient(
+    sent: &SentPath<ForwardPath>,
+    recipients: &[Recorded<ForwardPath>],
+) -> Result<(), Option<usize>> {
+    // ADR 0100: a RCPT TO that doesn't parse matches no path.
+    let Ok(path) = &sent.path else {
+        return Err(None);
+    };
+    let mut quoting = None;
+    for (place, recorded) in recipients.iter().enumerate() {
+        match envelope_match::rcpt_to(&sent.octets, path, recorded) {
+            PathMatch::Match => return Ok(()),
+            // The hint names the first path that differs only in quoting.
+            PathMatch::NoMatch { quoting: true } if quoting.is_none() => quoting = Some(place),
+            PathMatch::NoMatch { .. } => {}
+        }
+    }
+    Err(quoting)
 }
 
 /// Checks `d=` against `mf=` for each signature of `order`, in ascending order of `i=`, then
@@ -437,7 +461,9 @@ pub(crate) fn awaiting_text(raw: &[u8], fields: &Fields, at: usize) -> Option<St
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{Broken, Chain, Link, Passed, Sent, Walk, across, ascending, awaiting_text, check};
+    use super::{
+        Broken, Chain, Link, Passed, Sent, SentPath, Walk, across, ascending, awaiting_text, check,
+    };
     use crate::address::Domain;
     use crate::address::envelope::{ForwardPath, ReversePath, forward_path, reverse_path};
     use crate::base64;
@@ -503,21 +529,22 @@ pub(crate) mod tests {
             .unwrap()
     }
 
-    /// The envelope paths of MAIL FROM `mail_from` and RCPT TO `rcpt_to`.
+    /// The envelope paths of MAIL FROM `mail_from` and RCPT TO `rcpt_to`, each with the rule it
+    /// broke when it doesn't parse.
     pub(crate) fn paths(
         mail_from: &str,
         rcpt_to: &[&str],
-    ) -> (Recorded<ReversePath>, Vec<Recorded<ForwardPath>>) {
+    ) -> (SentPath<ReversePath>, Vec<SentPath<ForwardPath>>) {
         let octets = mail_from.as_bytes().to_vec();
         let from = Recorded {
-            path: reverse_path(&octets, SIZE).unwrap(),
+            path: reverse_path(&octets, SIZE),
             octets,
         };
         let mut to = Vec::new();
         for path in rcpt_to {
             let octets = path.as_bytes().to_vec();
             to.push(Recorded {
-                path: forward_path(&octets, SIZE).unwrap(),
+                path: forward_path(&octets, SIZE),
                 octets,
             });
         }
@@ -719,6 +746,41 @@ pub(crate) mod tests {
         };
         let found = custody(&fields, "<>", &[quoted], &[]);
         assert_eq!(found, Err((line, broken)));
+    }
+
+    /// draft-09 §12.2, §14.4, ADS-020, ADS-021, ADR 0100: a MAIL FROM or RCPT TO that doesn't
+    /// parse matches no path.
+    #[test]
+    fn dv2_071_a_value_that_isnt_a_path() {
+        let mail = envelope("<a@void.test>", &["<b@void.test>"]);
+        let fields = [("1", "void.test", mail)];
+        let to = ["<b@void.test>"];
+        let line = "FAIL: DKIM2-Signature i=1 MAIL FROM a@void.test did not match";
+        let broken = Broken::MailFrom {
+            at: 0,
+            quoting: false,
+            sent: b"a@void.test".to_vec(),
+        };
+        let found = custody(&fields, "a@void.test", &to, &[]);
+        assert_eq!(found, Err((String::from(line), broken)));
+        let line = "FAIL: DKIM2-Signature i=1 RCPT TO <c@void.test did not match";
+        let broken = Broken::RcptTo {
+            at: 0,
+            index: 1,
+            quoting: None,
+            sent: b"<c@void.test".to_vec(),
+        };
+        let two = ["<b@void.test>", "<c@void.test"];
+        let found = custody(&fields, "<a@void.test>", &two, &[]);
+        assert_eq!(found, Err((String::from(line), broken)));
+        // One octet more than the default address_size.
+        let long = format!("<{}@void.test>", "a".repeat(SIZE - 11));
+        let line = format!("FAIL: DKIM2-Signature i=1 MAIL FROM {long} did not match");
+        assert_eq!(text(custody(&fields, &long, &to, &[])), Err(line));
+        let next = String::from("nd=next.void.test");
+        let fields = [("2", "void.test", next), ("1", "void.test", null())];
+        let awaiting = custody(&fields, "a@void.test", &to, &["next.void.test"]);
+        assert_eq!(text(awaiting), Ok(Chain::Awaiting { at: 0 }));
     }
 
     /// draft-09 §12.3, §14.4, ADR 0085: an `nd=` in the highest signature, for a caller that

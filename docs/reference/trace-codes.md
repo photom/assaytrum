@@ -806,7 +806,7 @@ The tag list comes first, then the tag names, then each tag that draft-09 define
 | `unsigned_field` | `h` names a field that draft-09 §4 or §6.2 leaves unsigned (draft-09 §5.1) |
 | `recipe_step` | A step breaks the schema of draft-09 §5 or the rules of §5.1 and §5.2, with `step` |
 | `sig-i-tag`, `sig-m-tag`, `sig-t-tag` | The digits of `i=`, `m=` or `t=` in a DKIM2-Signature field (draft-09 §10.1, §10.2, §10.4) |
-| `Domain` | `d=` or `nd=` (draft-09 §10.7, §10.8), or the domain of a path that `mf=` or `rt=` decodes to, with `path` and `path_offset` |
+| `Domain` | `d=` or `nd=` (draft-09 §10.7, §10.8), or the domain of a path that `mf=` or `rt=` decodes to, with `path` and `path_offset`, or of a MAIL FROM or RCPT TO, as `path_rule` of `dkim2.envelope` |
 | `sig-name` | A signature algorithm name in `s=` |
 | `selector` | A selector in `s=`, by the Domain rule of RFC 5321 §4.1.2 |
 | `sig-set` | The colon after a selector or a signature algorithm name in `s=` |
@@ -815,7 +815,7 @@ The tag list comes first, then the tag names, then each tag that draft-09 define
 | `nonce-value` | `n=`, with more than 64 octets or an octet outside the rule (draft-09 §10.3) |
 | `sig-f-tag-data` | A place in `f=` where a flag must start |
 | `sig-f-tag` | A flag in `f=` that neither `,` nor the end of the value follows |
-| `Path`, `Mailbox`, `Dot-string`, `Quoted-string`, `address-literal`, `Snum`, `IPv4-address-literal`, `IPv6-hex`, `IPv6-addr` | A path that `mf=` or `rt=` decodes to (RFC 5321 §4.1.2, §4.1.3), with `path` and `path_offset` |
+| `Path`, `Mailbox`, `Dot-string`, `Quoted-string`, `address-literal`, `Snum`, `IPv4-address-literal`, `IPv6-hex`, `IPv6-addr` | A path that `mf=` or `rt=` decodes to (RFC 5321 §4.1.2, §4.1.3), with `path` and `path_offset`, or a MAIL FROM or RCPT TO, as `path_rule` of `dkim2.envelope` |
 | `missing_tag` | A tag that the field requires, with `missing`: `m` or `h` for a Message-Instance field (draft-09 §9); `i`, `m`, `t`, `d` or `s`, or `mf` or `rt` in a field without `nd=`, for a DKIM2-Signature field (draft-09 §10) |
 | `unexpected_tag` | `nd=` with `mf=` or `rt=`, which it excludes, with `tag` `mf` if the field has it, else `rt` (draft-09 §10.7) |
 | `exploded_first` | The exploded flag in `f=` of the field with `i=1`, with `tag` `f` (draft-09 §12.5) |
@@ -856,11 +856,11 @@ A `fail` decides the result, since no check of draft-09 §14 runs after it. Afte
 |---|---|
 | Kind | `fact` |
 | Position | Child 1 of `dkim2.custody` |
-| Parameters | `number`: number, `i=` of the highest signature as written; `next`: data, from the sender, its `nd=` as written, when it has one. When the outcome is `fail`: `rule`: keyword, `mail_from`, `rcpt_to` or `unexpected_next`; `index`: count, for `rcpt_to`, the RCPT TO that matches no path, counted from 1 in the order the verifying caller gave them; `sent`: data, from the sender, for `mail_from` and `rcpt_to`, that MAIL FROM or RCPT TO as the verifying caller gave it; `draft_text`: data, from the sender, the string of draft-09 §14.4 |
+| Parameters | `number`: number, `i=` of the highest signature as written; `next`: data, from the sender, its `nd=` as written, when it has one. When the outcome is `fail`: `rule`: keyword, `mail_from`, `rcpt_to` or `unexpected_next`; `index`: count, for `rcpt_to`, the RCPT TO that matches no path, counted from 1 in the order the verifying caller gave them; `sent`: data, from the sender, for `mail_from` and `rcpt_to`, that MAIL FROM or RCPT TO as the verifying caller gave it; when `sent` doesn't parse as a path ([ADR 0100](../adr/0100-a-mail-from-or-rcpt-to-that-doesnt-parse-matches-no-path-of-a-dkim2-signature.md)): `path_rule`: keyword, the rule of RFC 5321 that it broke, as [DKIM2 field rules](#dkim2-field-rules) names it, or `limit`: keyword, `address_size`, when it is longer than that limit (SAF-002); `path_offset`: count, the byte of `sent` where the rule failed, from 0, or for `limit` the first byte past it; `draft_text`: data, from the sender, the string of draft-09 §14.4 |
 | Outcomes | `matched`; `awaiting`, when `nd=` names a domain that the verifying caller signs as, and the envelope isn't compared; `fail` |
-| Cites | `draft-ietf-dkim-dkim2-spec-09 §12.2`, `draft-ietf-dkim-dkim2-spec-09 §14.4`, and `draft-ietf-dkim-dkim2-spec-09 §12.3` when the signature has `nd=` |
-| English | "The envelope against the DKIM2-Signature field {number}: {outcome}.", with " It breaks {rule}." when the step has `rule` |
-| Requirement | ADS-024, DK2-013, [ADR 0085](../adr/0085-the-dkim2-chain-of-custody-follows-the-order-of-section-14-4-and-an-nd-in-the-highest-signature-awaits-a-caller-that-signs-as-it.md), [ADR 0086](../adr/0086-a-dkim2-message-that-awaits-the-callers-signature-is-fail-with-a-reason-of-its-own-and-the-check-options-name-the-domains-the-caller-signs-as.md) |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §12.2`, `draft-ietf-dkim-dkim2-spec-09 §14.4`, and `draft-ietf-dkim-dkim2-spec-09 §12.3` when the signature has `nd=`, or `RFC 5321 §4.1.2` when the step has `path_rule` |
+| English | "The envelope against the DKIM2-Signature field {number}: {outcome}.", with " It breaks {rule}." when the step has `rule`, then " The value doesn't parse ({path_rule} at byte {path_offset})." when it has `path_rule`, or " The value goes over {limit}." when it has `limit` |
+| Requirement | ADS-024, DK2-013, [ADR 0085](../adr/0085-the-dkim2-chain-of-custody-follows-the-order-of-section-14-4-and-an-nd-in-the-highest-signature-awaits-a-caller-that-signs-as-it.md), [ADR 0086](../adr/0086-a-dkim2-message-that-awaits-the-callers-signature-is-fail-with-a-reason-of-its-own-and-the-check-options-name-the-domains-the-caller-signs-as.md), [ADR 0100](../adr/0100-a-mail-from-or-rcpt-to-that-doesnt-parse-matches-no-path-of-a-dkim2-signature.md) |
 
 ### `dkim2.domain_match`
 

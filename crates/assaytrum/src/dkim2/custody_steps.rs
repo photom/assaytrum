@@ -9,10 +9,11 @@
 )]
 
 use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
-use super::custody::{Broken, Chain, Link, Passed, Sent, Walk, digits};
+use super::custody::{Broken, Chain, Link, Passed, Sent, SentPath, Walk, digits};
+use super::field_steps::path_rule;
 use super::fields::set::Fields;
 use super::fields::signature::{Custody, Signature};
-use crate::address::envelope::{ForwardPath, Mailbox, ReversePath};
+use crate::address::envelope::{ForwardPath, Mailbox, PathError, ReversePath};
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
 use crate::{EventKind, Value};
@@ -40,6 +41,13 @@ const NEXT_CITES: [&str; 3] = [
     "draft-ietf-dkim-dkim2-spec-09 §12.2",
     "draft-ietf-dkim-dkim2-spec-09 §14.4",
     "draft-ietf-dkim-dkim2-spec-09 §12.3",
+];
+
+/// The cites of `dkim2.envelope` when a MAIL FROM or RCPT TO breaks a rule of RFC 5321.
+const UNPARSED_CITES: [&str; 3] = [
+    "draft-ietf-dkim-dkim2-spec-09 §12.2",
+    "draft-ietf-dkim-dkim2-spec-09 §14.4",
+    "RFC 5321 §4.1.2",
 ];
 
 /// The cites of `dkim2.domain_match`.
@@ -231,7 +239,7 @@ fn push_broken<'a>(
             if *quoting {
                 *quoted = mail_from_parts(source, *at, sent);
             }
-            &ENVELOPE_CITES
+            push_unparsed(params, &sent.mail_from.path)
         }
         Broken::RcptTo {
             at,
@@ -243,7 +251,11 @@ fn push_broken<'a>(
             if let Some(place) = quoting {
                 *quoted = rcpt_to_parts(source, (*at, *place), (sent, *index));
             }
-            &ENVELOPE_CITES
+            match nth_rcpt_to(sent, *index) {
+                Some(path) => push_unparsed(params, &path.path),
+                // The walk takes `index` from `sent`, so it names a RCPT TO.
+                None => &ENVELOPE_CITES,
+            }
         }
         Broken::UnexpectedNext { at } => {
             push_number(params, source, *at);
@@ -300,6 +312,25 @@ fn push_path(
         params.push(("index", count(index.saturating_add(1))));
     }
     params.push(("sent", sender_data(sent)));
+}
+
+/// Adds `path_rule` or `limit`, and `path_offset`, when `path`, of a MAIL FROM or RCPT TO,
+/// doesn't parse, and gives the cites of the step (ADR 0100).
+fn push_unparsed<T>(params: &mut Params, path: &Result<T, PathError>) -> &'static [&'static str] {
+    match path {
+        Ok(_) => &ENVELOPE_CITES,
+        Err(PathError::Syntax(rule, offset)) => {
+            params.push(("path_rule", keyword(path_rule(*rule))));
+            params.push(("path_offset", count(*offset)));
+            &UNPARSED_CITES
+        }
+        // A path over address_size (SAF-002) breaks no rule of RFC 5321 to cite.
+        Err(PathError::TooLong(limit)) => {
+            params.push(("limit", keyword("address_size")));
+            params.push(("path_offset", count(*limit)));
+            &ENVELOPE_CITES
+        }
+    }
 }
 
 /// Adds `number`, the `i=` digits of the signature at `at` as written. Valid fields hold them.
@@ -374,7 +405,7 @@ fn mail_from_parts<'a>(
     let Custody::Envelope { mail_from, .. } = &signature.custody else {
         return None;
     };
-    let (ReversePath::Mailbox(recorded), ReversePath::Mailbox(envelope)) =
+    let (ReversePath::Mailbox(recorded), Ok(ReversePath::Mailbox(envelope))) =
         (&mail_from.path, &sent.mail_from.path)
     else {
         return None;
@@ -395,18 +426,23 @@ fn rcpt_to_parts<'a>(
         return None;
     };
     let recorded = recipients.get(place)?;
-    let (first, rest) = sent.rcpt_to;
-    let envelope = match index.checked_sub(1) {
-        None => first,
-        Some(later) => rest.get(later)?,
-    };
-    let (ForwardPath::Mailbox(left), ForwardPath::Mailbox(right)) =
+    let envelope = nth_rcpt_to(sent, index)?;
+    let (ForwardPath::Mailbox(left), Ok(ForwardPath::Mailbox(right))) =
         (&recorded.path, &envelope.path)
     else {
         return None;
     };
     let recorded_part = local_part(&recorded.octets, left)?;
     Some((recorded_part, local_part(&envelope.octets, right)?))
+}
+
+/// The RCPT TO at `index` of `sent`, counted from 0 in the caller's order.
+fn nth_rcpt_to<'a>(sent: &Sent<'a>, index: usize) -> Option<&'a SentPath<ForwardPath>> {
+    let (first, rest) = sent.rcpt_to;
+    match index.checked_sub(1) {
+        None => Some(first),
+        Some(later) => rest.get(later),
+    }
 }
 
 /// The local part of `mailbox` as `octets` writes it.
@@ -577,6 +613,39 @@ mod tests {
         holds(&events, &[4, 3, 1, 1], &[&hint], &[]);
         let events = steps(&signatures, "<a@void.test>", &["<d@void.test>"], &[]);
         holds(&events, &[4, 3, 1], &[r#""rule":"rcpt_to","index":1"#], &[]);
+        assert!(at(&events, &[4, 3, 1, 1]).is_none());
+    }
+
+    /// TRC-002, draft-09 §12.2, §14.4, RFC 5321 §4.1.2, ADR 0100: a MAIL FROM or RCPT TO that
+    /// doesn't parse gives the rule it broke or the limit, and the byte where the parser stopped
+    /// (STEP-255).
+    #[test]
+    fn step_255_a_value_that_isnt_a_path() {
+        let mail = envelope("<a@void.test>", &["<b@void.test>"]);
+        let signatures = [("1", "void.test", mail)];
+        let to = ["<b@void.test>"];
+        let events = steps(&signatures, "a@void.test", &to, &[]);
+        let failed = format!(
+            r#""outcome":"fail","params":{{"number":"1","rule":"mail_from","sent":{},"path_rule":"Path","path_offset":0,"draft_text":{}}},"cite":["draft-ietf-dkim-dkim2-spec-09 §12.2","draft-ietf-dkim-dkim2-spec-09 §14.4","RFC 5321 §4.1.2"]"#,
+            data("a@void.test"),
+            data("FAIL: DKIM2-Signature i=1 MAIL FROM a@void.test did not match")
+        );
+        holds(&events, &[4, 3, 1], &[&failed], &[]);
+        assert!(at(&events, &[4, 3, 1, 1]).is_none());
+        let two = ["<b@void.test>", "<c@void.test"];
+        let events = steps(&signatures, "<a@void.test>", &two, &[]);
+        let rcpt = format!(
+            r#""rule":"rcpt_to","index":2,"sent":{},"path_rule":"Path","path_offset":12,"#,
+            data("<c@void.test")
+        );
+        holds(&events, &[4, 3, 1], &[&rcpt], &[]);
+        assert!(at(&events, &[4, 3, 1, 1]).is_none());
+        // One octet more than the default address_size.
+        let long = format!("<{}@void.test>", "a".repeat(1024 - 11));
+        let events = steps(&signatures, &long, &to, &[]);
+        let limit = r#""limit":"address_size","path_offset":1024,"#;
+        let cite = r#"},"cite":["draft-ietf-dkim-dkim2-spec-09 §12.2","draft-ietf-dkim-dkim2-spec-09 §14.4"]"#;
+        holds(&events, &[4, 3, 1], &[limit, cite], &["path_rule"]);
         assert!(at(&events, &[4, 3, 1, 1]).is_none());
     }
 
