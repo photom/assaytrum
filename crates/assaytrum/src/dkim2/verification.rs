@@ -171,12 +171,12 @@ fn checked(set: &SignatureValue, result: SetResult) -> Checked {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{SetKey, Verified, verify};
     use crate::Limits;
     use crate::base64;
     use crate::crypto::{ed25519, sha256};
-    use crate::dkim2::fields::set::read;
+    use crate::dkim2::fields::set::{Fields, read};
     use crate::dkim2::key::Problem;
     use crate::dkim2::keys::KeyFailure;
     use crate::dkim2::questions::asked;
@@ -263,25 +263,8 @@ mod tests {
     /// signatures, checked with the keys of the answers that the check hands over.
     #[test]
     fn dv2_062_the_signatures_with_the_answers() {
-        let long = "a".repeat(64);
-        let top = format!(
-            "ONE:ed25519-sha256:S3S3,two:ed25519-sha256:S4S4|four:ed25519-sha256:S5S5|\
-             {long}:ed25519-sha256:S6S6"
-        );
-        let below = "one:ed25519-sha256:S1S1,three:x-unknown:S2S2";
-        let unsigned = format!(
-            "Message-Instance: m=1; h=sha256:EEEE:FFFF\r\n{}{}",
-            field("2", &top),
-            field("1", below),
-        );
-        let signers = [
-            ("S1S1", 1, ONE, true),
-            ("S3S3", 0, ONE, true),
-            ("S4S4", 0, TWO, false),
-        ];
-        let section = signed(&unsigned, &signers);
+        let (section, fields) = message();
         let raw = section.as_bytes();
-        let fields = read(raw, &split(raw), &Limits::default()).unwrap().unwrap();
         let questions = asked(raw, &fields);
         let names = ["one", "two", "four"];
         let mut expected_names = Vec::new();
@@ -289,10 +272,11 @@ mod tests {
             expected_names.push(format!("{name}._domainkey.void.test"));
         }
         assert_eq!(questions.open(), expected_names);
+        let records = answers();
         let lookups = [
-            Lookup::Answer(&record(ONE)),
-            Lookup::Answer(&record(TWO)),
-            Lookup::Answer(&Answer::NoRecords),
+            Lookup::Answer(&records[0]),
+            Lookup::Answer(&records[1]),
+            Lookup::Answer(&records[2]),
         ];
         let answers = questions.answers(&lookups);
         let verified = verify(raw, &fields, &answers, &Limits::default()).unwrap();
@@ -317,5 +301,35 @@ mod tests {
         assert_eq!((verified[0].sets.number, verified[1].sets.number), (1, 2));
         let fewer = questions.answers(&lookups[..2]);
         assert!(verify(raw, &fields, &fewer, &Limits::default()).is_none());
+    }
+
+    /// The signed header section of DV2-062 and its DKIM2 fields: `i=1` with `one` and `three`,
+    /// and `i=2` with the groups `ONE,two`, `four` and a selector of 64 octets.
+    pub(crate) fn message() -> (String, Fields) {
+        let long = "a".repeat(64);
+        let top = format!(
+            "ONE:ed25519-sha256:S3S3,two:ed25519-sha256:S4S4|four:ed25519-sha256:S5S5|\
+             {long}:ed25519-sha256:S6S6"
+        );
+        let below = "one:ed25519-sha256:S1S1,three:x-unknown:S2S2";
+        let unsigned = format!(
+            "Message-Instance: m=1; h=sha256:EEEE:FFFF\r\n{}{}",
+            field("2", &top),
+            field("1", below),
+        );
+        let signers = [
+            ("S1S1", 1, ONE, true),
+            ("S3S3", 0, ONE, true),
+            ("S4S4", 0, TWO, false),
+        ];
+        let section = signed(&unsigned, &signers);
+        let raw = section.as_bytes();
+        let fields = read(raw, &split(raw), &Limits::default()).unwrap().unwrap();
+        (section, fields)
+    }
+
+    /// The answers of DV2-062: the key records of `one` and `two`, and no records for `four`.
+    pub(crate) fn answers() -> [Answer; 3] {
+        [record(ONE), record(TWO), Answer::NoRecords]
     }
 }

@@ -12,10 +12,9 @@ use super::State;
 use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
 use super::custody::digits;
 use super::fields::set::Fields;
-use super::key_steps::fault_keyword;
-use super::signatures::{
-    Checked, Failed, SetError, SetResult, SignatureSets, combine, combine_signatures, named,
-};
+use super::key_steps::{fault_keyword, record_key};
+use super::signatures::{Checked, Failed, SetError, SetResult, combine, combine_signatures, named};
+use super::verification::{SetKey, Verified};
 use crate::tags::groups::Groups;
 use crate::trace::recorder::Recorder;
 use crate::trace::wide;
@@ -45,29 +44,30 @@ type Params = Vec<(&'static str, Value)>;
 type Signature<'a> = (&'a [u8], &'a Fields, usize);
 
 /// Records `dkim2.signatures` for `signatures`, the DKIM2-Signature fields of `fields`, read
-/// from the header section `raw`, in any order, with a `dkim2.signature` and its sets for each.
+/// from the header section `raw`, in any order, with a `dkim2.signature` and its sets for each,
+/// and the `dkim2.key` of each set that has a key.
 /// The signatures combine as `sig-all`, and the lowest `i=` with the combined state decides
 /// (ADR 0095).
 pub(crate) fn record_signatures(
     recorder: &mut Recorder,
     (raw, fields): (&[u8], &Fields),
-    signatures: &[SignatureSets],
+    signatures: &[Verified<'_>],
 ) {
     if !recorder.records() {
         return;
     }
     let mut checks = Vec::new();
     for signature in signatures {
-        checks.push(signature.check());
+        checks.push(signature.sets.check());
     }
     let combined = combine_signatures(&checks);
     let mut params = Vec::new();
     for (signature, check) in signatures.iter().zip(&checks) {
-        let decided = matches!(&combined, Err(failed) if failed.at == signature.at);
+        let decided = matches!(&combined, Err(failed) if failed.at == signature.sets.at);
         if decided {
-            params.push(("signature", count(signature.number)));
+            params.push(("signature", count(signature.sets.number)));
         }
-        let place = (raw, fields, signature.at);
+        let place = (raw, fields, signature.sets.at);
         record_signature(recorder, place, (signature, &check.result), decided);
     }
     // The checks of §14 before the signatures passed, and the check reports the first state that
@@ -88,11 +88,13 @@ pub(crate) fn record_signatures(
 fn record_signature(
     recorder: &mut Recorder,
     place: Signature<'_>,
-    (signature, result): (&SignatureSets, &Result<(), Failed>),
+    (verified, result): (&Verified<'_>, &Result<(), Failed>),
     decided: bool,
 ) {
+    let signature = &verified.sets;
     let position = [SLOT, SIGNATURES, wide(signature.number)];
-    record_sets(recorder, (&position, decided), place, &signature.sets);
+    let sets = (&signature.sets, verified.keys.as_slice());
+    record_sets(recorder, (&position, decided), place, sets);
     let (raw, fields, at) = place;
     let mut params = Vec::new();
     if let Some(digits) = digits(raw, fields, at) {
@@ -145,19 +147,21 @@ pub(super) fn state_outcome(state: State) -> &'static str {
 }
 
 /// Records a `dkim2.sig_set` for each set of `sets`, the sig-sets of `signature`, as children of
-/// its `dkim2.signature` at `position`, which `deciding` says is on the decided path or not. The
-/// sets that the sets' combined result names decide (ADR 0090).
+/// its `dkim2.signature` at `position`, which `deciding` says is on the decided path or not, and
+/// the `dkim2.key` of each set with a key in `keys`, which holds one entry for each set in the
+/// order of `s=`. The sets that the sets' combined result names decide (ADR 0090).
 fn record_sets(
     recorder: &mut Recorder,
     (position, deciding): (&[u64], bool),
     signature: Signature<'_>,
-    sets: &Groups<Checked>,
+    (sets, keys): (&Groups<Checked>, &[Option<SetKey<'_>>]),
 ) {
     if !recorder.records() {
         return;
     }
     let combined = combine(sets);
     let (mut group, mut child) = (0, 0);
+    let mut keys = keys.iter();
     for sets in sets {
         group += 1;
         let named = named(sets);
@@ -166,6 +170,12 @@ fn record_sets(
             let decided = deciding && decides(&combined, set, named);
             let position = [position, &[child]].concat();
             record_set(recorder, (&position, decided), signature, (group, set));
+            if let Some(Some(key)) = keys.next() {
+                let (raw, fields, at) = signature;
+                let selector = ((raw, fields), at, &set.selector);
+                let asked = (key.asked, &key.key);
+                record_key(recorder, (&position, decided), selector, asked);
+            }
         }
     }
 }
@@ -265,12 +275,17 @@ fn push_problem(params: &mut Params, error: &SetError) {
 mod tests {
     use super::{record_sets, record_signatures};
     use crate::dkim2::codes::{Dkim2Code, step};
+    use crate::dkim2::field_steps::tests::at;
     use crate::dkim2::field_steps::tests::{Events, events, has};
     use crate::dkim2::fields::set::{Fields, read};
     use crate::dkim2::key::KeyFault;
     use crate::dkim2::keys::KeyFailure;
+    use crate::dkim2::questions::asked;
     use crate::dkim2::signatures::tests::{checked, signed};
     use crate::dkim2::signatures::{SetError, SetResult, SignatureSets};
+    use crate::dkim2::verification::tests::{answers, message};
+    use crate::dkim2::verification::{Verified, verify};
+    use crate::dns::codes::Lookup;
     use crate::header::section::split;
     use crate::trace::recorder::Recorder;
     use crate::{Level, Limits};
@@ -300,7 +315,7 @@ mod tests {
         let sets = checked(&fields, 0, results);
         let mut recorder = Recorder::new(level, None, 1 << 20);
         let place = (raw.as_bytes(), &fields, 0);
-        record_sets(&mut recorder, (&SIGNATURE, deciding), place, &sets);
+        record_sets(&mut recorder, (&SIGNATURE, deciding), place, (&sets, &[]));
         if level == Level::Summary {
             for (end, decided) in [(1, false), (2, true), (3, deciding)] {
                 let above = step(&SIGNATURE[..end], &Dkim2Code::Key, None, &[], &[], decided);
@@ -451,11 +466,14 @@ mod tests {
         (raw, fields)
     }
 
-    /// The sets of the signature `i=number` of `fields`, whose results are `results`.
-    fn sets(fields: &Fields, number: usize, results: &[SetResult]) -> SignatureSets {
+    /// The sets of the signature `i=number` of `fields`, whose results are `results`, with no
+    /// key.
+    fn sets(fields: &Fields, number: usize, results: &[SetResult]) -> Verified<'static> {
         let at = fields.signature_order[number - 1];
         let sets = checked(fields, at, results);
-        SignatureSets { number, at, sets }
+        let sets = SignatureSets { number, at, sets };
+        let keys = Vec::new();
+        Verified { sets, keys }
     }
 
     /// The steps that recording `i=1` with the `s=` value `lowest` and `i=2` with `highest`,
@@ -548,5 +566,79 @@ mod tests {
         let decided = vec![PARENT.to_vec(), HIGHEST.to_vec(), HIGHEST_FIRST.to_vec()];
         assert_eq!(path(pass.clone(), fail), decided);
         assert!(path(pass.clone(), pass).is_empty());
+    }
+
+    /// Whether the event at `position` of `events` has the code and the outcome of `step`.
+    fn is(events: &Events, position: &[u64], (code, outcome): (&str, &str)) -> bool {
+        let Some(event) = at(events, position) else {
+            return false;
+        };
+        let code = format!(r#""code":"{code}""#);
+        event.contains(&code) && event.contains(&format!(r#""outcome":"{outcome}""#))
+    }
+
+    /// The steps that recording `verified`, checked from the header section `raw` with its
+    /// `fields`, gives at `level`, with a stand-in top step at `[4]` at the summary level.
+    fn recorded(raw: &[u8], fields: &Fields, verified: &[Verified<'_>], level: Level) -> Events {
+        let mut recorder = Recorder::new(level, None, 1 << 20);
+        record_signatures(&mut recorder, (raw, fields), verified);
+        if level == Level::Summary {
+            recorder.record(&step(&[4], &Dkim2Code::Key, None, &[], &[], false));
+        }
+        events(&mut recorder)
+    }
+
+    /// TRC-002, TRC-004, DNS-007, draft-09 §14.5, §14.6, ADR 0090: the `dkim2.key` of each set
+    /// that has a key, under its set, and the key steps on the decided path (STEP-252).
+    #[test]
+    fn step_252_the_key_steps() {
+        let (section, fields) = message();
+        let raw = section.as_bytes();
+        let records = answers();
+        let lookups = [
+            Lookup::Answer(&records[0]),
+            Lookup::Answer(&records[1]),
+            Lookup::Answer(&records[2]),
+        ];
+        let questions = asked(raw, &fields);
+        let answers = questions.answers(&lookups);
+        let verified = verify(raw, &fields, &answers, &Limits::default()).unwrap();
+        let full = recorded(raw, &fields, &verified, Level::Full);
+        let (key, txt) = ("dkim2.key", "dns.txt");
+        let steps: [(&[u64], (&str, &str)); 8] = [
+            (&[4, 4, 1, 1, 1], (key, "found")),
+            (&[4, 4, 1, 1, 1, 1], (txt, "records")),
+            (&[4, 4, 1, 1, 1, 2], ("dkim2.key_record", "passed")),
+            (&[4, 4, 2, 1, 1], (key, "found")),
+            (&[4, 4, 2, 2, 1], (key, "found")),
+            (&[4, 4, 2, 3, 1], (key, "permerror")),
+            (&[4, 4, 2, 3, 1, 1], (txt, "nodata")),
+            (&[4, 4, 2, 4, 1], (key, "permerror")),
+        ];
+        for (position, step) in steps {
+            assert!(is(&full, position, step), "{position:?}: {full:?}");
+        }
+        assert!(at(&full, &[4, 4, 1, 2, 1]).is_none());
+        assert!(at(&full, &[4, 4, 2, 4, 1, 1]).is_none());
+        let asked_one = at(&full, &[4, 4, 2, 1, 1, 1]).unwrap();
+        assert!(
+            asked_one.contains("one._domainkey.void.test"),
+            "{asked_one}"
+        );
+        let long = at(&full, &[4, 4, 2, 4, 1]).unwrap();
+        assert!(long.contains(r#""problem":"no_lookup_form""#), "{long}");
+        let mut decided = Vec::new();
+        for (position, _) in recorded(raw, &fields, &verified, Level::Summary) {
+            if position.len() > 4 {
+                decided.push(position);
+            }
+        }
+        decided.sort();
+        let expected = [
+            vec![4, 4, 2, 3, 1],
+            vec![4, 4, 2, 3, 1, 1],
+            vec![4, 4, 2, 4, 1],
+        ];
+        assert_eq!(decided, expected);
     }
 }
