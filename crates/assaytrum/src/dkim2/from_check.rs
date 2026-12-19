@@ -1,16 +1,21 @@
 //! The From check of draft-09 §11 and §14.8 as the evaluation runs it: the From fields of each
-//! version, read and checked against `d=` when the header section ends, and the policy names of
-//! the versions whose `d=` matches the From domain as its subdomain (ADR 0092, ADR 0094).
+//! version, read and checked against `d=` when the header section ends, the policy names of the
+//! versions whose `d=` matches the From domain as its subdomain, and the check of each version
+//! once those names have their answers (ADR 0092, ADR 0094).
 
 #![cfg_attr(
     not(test),
     expect(dead_code, reason = "the DKIM2 evaluation comes later")
 )]
 
-use super::authentic::{Matched, NotAuthentic, Relevant, check, relevant};
+use std::collections::BTreeMap;
+
+use super::authentic::{FromCheck, Matched, NotAuthentic, Relevant, Unauthentic, check, relevant};
 use super::fields::set::Fields;
 use super::header_sets::HeaderSet;
-use super::policy::{PolicyQuestion, policy_question};
+use super::policy::{PolicyQuestion, authorized, policy_question};
+use super::policy_steps::Asked;
+use super::questions::Answers;
 use super::recipe::Recipes;
 use crate::Limits;
 use crate::address::header::ListLimits;
@@ -38,6 +43,11 @@ pub(crate) struct VersionCheck {
     /// The match of the From domain with `d=`, or why the From fields don't match.
     pub(crate) matched: Result<Matched, NotAuthentic>,
 }
+
+/// What the From check gives once its policy names have their answers: the check of each
+/// version, and the policy name and answer of each version whose `d=` matches the From domain as
+/// its subdomain, by version, for the trace.
+pub(crate) type Checked<'a> = (OneOrMore<FromCheck>, BTreeMap<usize, Asked<'a>>);
 
 /// The checks of the versions of `fields` that the From check reads, in ascending order, from
 /// the header section `raw`, split into `lines`, with the address lists read under `limits`
@@ -124,16 +134,76 @@ pub(crate) fn policy_names(checks: &OneOrMore<VersionCheck>) -> Vec<String> {
     names
 }
 
+/// The From checks of `versions` with the answers to their policy names in `answers` (draft-09
+/// §11.1, §14.8): a version whose `d=` matches the From domain as its subdomain is Authentic when
+/// the answer authorizes the subdomains. `None` when a policy name has no answer.
+pub(crate) fn checked<'a>(
+    versions: OneOrMore<VersionCheck>,
+    answers: &Answers<'a>,
+) -> Option<Checked<'a>> {
+    let mut policies = BTreeMap::new();
+    let first = from_check(versions.first, answers, &mut policies)?;
+    let mut rest = Vec::with_capacity(versions.rest.len());
+    for version in versions.rest {
+        rest.push(from_check(version, answers, &mut policies)?);
+    }
+    Some((OneOrMore { first, rest }, policies))
+}
+
+/// The From check of `version` with the answer to its policy name in `answers`, which goes into
+/// `policies` when `d=` matches the From domain as its subdomain. `None` when the name has no
+/// answer.
+fn from_check<'a>(
+    version: VersionCheck,
+    answers: &Answers<'a>,
+    policies: &mut BTreeMap<usize, Asked<'a>>,
+) -> Option<FromCheck> {
+    let relevant = version.relevant;
+    let result = match version.matched {
+        Ok(Matched::Subdomain { removed, domain }) => {
+            let asked = match policy_question(&domain) {
+                // ADR 0094: no question goes out, and the domain has no policy.
+                PolicyQuestion::NoPolicy(_) => None,
+                PolicyQuestion::Ask(name) => Some(answers.lookup(&name)?),
+            };
+            policies.insert(relevant.version, asked);
+            let failure = match asked {
+                Some((_, lookup)) => authorized(lookup).err(),
+                None => None,
+            };
+            match failure {
+                None => Ok(Matched::Subdomain { removed, domain }),
+                Some(failure) => Err(Unauthentic::Policy {
+                    removed,
+                    domain,
+                    failure,
+                }),
+            }
+        }
+        Ok(matched @ Matched::Authentic { .. }) => Ok(matched),
+        Err(why) => Err(Unauthentic::Fields(why)),
+    };
+    Some(FromCheck { relevant, result })
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{VersionCheck, policy_names, versions};
-    use crate::Limits;
+    use std::collections::BTreeMap;
+
+    use super::{VersionCheck, checked, policy_names, versions};
     use crate::base64;
-    use crate::dkim2::authentic::{Matched, Relevant};
+    use crate::dkim2::State;
+    use crate::dkim2::authentic::{FromCheck, Matched, Relevant, Unauthentic};
     use crate::dkim2::custody::tests::{envelope, null};
     use crate::dkim2::fields::set::{Fields, read};
+    use crate::dkim2::policy::PolicyFailure;
+    use crate::dkim2::policy_steps::Asked;
+    use crate::dkim2::questions::asked;
+    use crate::dns::codes::Lookup;
+    use crate::dns::{Answer, Record};
     use crate::header::section::split;
     use crate::tags::groups::OneOrMore;
+    use crate::{Limit, Limits};
 
     /// The header recipe of DV2-067 that gives version 1 its own From field.
     pub(crate) const NEWS: &str = r#"{"h":{"from":[{"d":[" b@News.void.test"]}]}}"#;
@@ -231,5 +301,108 @@ pub(crate) mod tests {
         assert_eq!(policy_names(&checks), ["_domainkey.News.void.test"]);
         let raw = two_versions("void.test", PAST, (low, "mail.void.test"));
         assert_eq!(read_versions(&raw).1, None);
+    }
+
+    /// The policy name and the place of the answer of each version in `policies`, with `lookups`
+    /// the answers.
+    fn shown(policies: &BTreeMap<usize, Asked<'_>>, lookups: &[Lookup<'_>]) -> ShownPolicies {
+        let mut shown = Vec::new();
+        for (version, asked) in policies {
+            let Some((name, lookup)) = asked else {
+                shown.push((*version, None));
+                continue;
+            };
+            let place = place(lookup, lookups);
+            shown.push((*version, Some(((*name).to_owned(), place))));
+        }
+        shown
+    }
+
+    /// The place of `lookup` among `lookups`, which hold it.
+    fn place(lookup: &Lookup<'_>, lookups: &[Lookup<'_>]) -> usize {
+        for (at, given) in lookups.iter().enumerate() {
+            if std::ptr::eq(lookup, given) {
+                return at;
+            }
+        }
+        panic!("the lookups hold the answer");
+    }
+
+    /// Each version with its policy name and the place of its answer, if it asked one.
+    type ShownPolicies = Vec<(usize, Option<(String, usize)>)>;
+
+    /// DV2-068, DK2-012, REC-054, ADR 0094, dns-03 §5, draft-09 §11.1, §14.8: the From check
+    /// with the answers to its policy names.
+    #[test]
+    fn dv2_068_the_policy_answers() {
+        let low = "x.news.void.test";
+        let raw = two_versions("void.test", NEWS, (low, "mail.void.test"));
+        let (fields, checks) = read_versions(&raw);
+        let checks = checks.unwrap();
+        let mut questions = asked(raw.as_bytes(), &fields);
+        questions.ask_policies(policy_names(&checks));
+        let strict = Answer::Records(vec![Record::Txt(vec![b"v=DKIM1; f=strict".to_vec()])]);
+        let (none, absent) = (Answer::NoRecords, Answer::NameNotFound);
+        let lookups = [
+            Lookup::Answer(&none),
+            Lookup::Answer(&none),
+            Lookup::Answer(&absent),
+            Lookup::Answer(&strict),
+        ];
+        let (from, policies) = checked(checks.clone(), &questions.answers(&lookups)).unwrap();
+        let first = FromCheck {
+            relevant: Relevant {
+                version: 1,
+                at: fields.signature_order[0],
+            },
+            result: Ok(subdomain("News.void.test")),
+        };
+        let failure = PolicyFailure::Strict;
+        let domain = String::from("void.test");
+        let second = FromCheck {
+            relevant: Relevant {
+                version: 2,
+                at: fields.signature_order[1],
+            },
+            result: Err(Unauthentic::Policy {
+                removed: 1,
+                domain,
+                failure,
+            }),
+        };
+        assert_eq!(from.first, first);
+        assert_eq!(from.rest, [second]);
+        let news = Some((String::from("_domainkey.News.void.test"), 2));
+        let void = Some((String::from("_domainkey.void.test"), 3));
+        assert_eq!(shown(&policies, &lookups), [(1, news), (2, void)]);
+        // SAF-002: the check passes a question that it refused as a lookup that reached the limit.
+        let refused = [
+            Lookup::Answer(&none),
+            Lookup::Answer(&none),
+            Lookup::Answer(&absent),
+            Lookup::Limited(Limit::DnsQuestionCount),
+        ];
+        let (from, _) = checked(checks.clone(), &questions.answers(&refused)).unwrap();
+        let domain = String::from("void.test");
+        let failure = PolicyFailure::Refused;
+        let why = Unauthentic::Policy {
+            removed: 1,
+            domain,
+            failure,
+        };
+        assert_eq!(why.state(), State::Permanent);
+        assert_eq!(from.rest[0].result, Err(why));
+        let unanswered = questions.answers(&lookups[..3]);
+        assert!(checked(checks, &unanswered).is_none());
+        let raw = two_versions(&long(), NEWS, (low, &format!("x.{}", long())));
+        let (fields, checks) = read_versions(&raw);
+        let checks = checks.unwrap();
+        let mut questions = asked(raw.as_bytes(), &fields);
+        questions.ask_policies(policy_names(&checks));
+        let (from, policies) = checked(checks, &questions.answers(&lookups[1..])).unwrap();
+        assert_eq!(from.rest[0].result, Ok(subdomain(&long())));
+        // The key name of `i=2` has no lookup form, so the policy name is the second question.
+        let news = Some((String::from("_domainkey.News.void.test"), 1));
+        assert_eq!(shown(&policies, &lookups[1..]), [(1, news), (2, None)]);
     }
 }
