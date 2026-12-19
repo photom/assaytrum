@@ -7,10 +7,10 @@
 
 use core::ops::Range;
 
-use super::fields::set::{Invalid, SIGNATURE};
+use super::fields::set::{Invalid, pick};
 use super::fields::{number, size};
 use crate::address::dkim::dkim2_domain;
-use crate::header::section::{HeaderSection, LineKind};
+use crate::header::section::HeaderSection;
 use crate::tags::number::{Digits, Number, decimal};
 use crate::tags::{Grammar, TagList};
 use crate::{Data, Limits, Parties};
@@ -92,26 +92,15 @@ pub(crate) fn header_i(
     Some(sender(named.field.get(named.sequence?)?))
 }
 
-/// The DKIM2-Signature fields of `section`, which splits `raw`, as `fields::set::read` picks
-/// them, each read as far as its tag list. None past `dkim2_signature_count` (SAF-002).
+/// The DKIM2-Signature fields of `section`, which splits `raw`, each read as far as its tag
+/// list. None past `dkim2_signature_count` (SAF-002).
 fn named<'a>(raw: &'a [u8], section: &HeaderSection, limits: &Limits) -> Vec<Named<'a>> {
-    let mut fields = Vec::new();
-    for line in &section.lines {
-        let LineKind::Field { value, .. } = &line.kind else {
-            continue;
-        };
-        if !line.has_name(raw, SIGNATURE) {
-            continue;
-        }
-        if let Some(field) = raw.get(value.clone()) {
-            fields.push(field);
-        }
-    }
+    let fields = pick(raw, section).signatures;
     let mut named = Vec::new();
     if fields.len() > size(limits.dkim2_signature_count) {
         return named;
     }
-    for field in fields {
+    for (_, field) in fields {
         // ADR 0099: a field whose tag list doesn't parse gives no value.
         let Ok(list) = TagList::parse(field, Grammar::Dkim2) else {
             continue;
