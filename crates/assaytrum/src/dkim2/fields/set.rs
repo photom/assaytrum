@@ -121,15 +121,21 @@ impl CountLimit {
     }
 }
 
-/// Reads the DKIM2 fields of `section`, which splits `raw`, with the limits of `limits`.
-/// `None` when the message has no DKIM2 field (NONE).
-pub(crate) fn read(
-    raw: &[u8],
-    section: &HeaderSection,
-    limits: &Limits,
-) -> Result<Option<Fields>, Invalid> {
-    let mut instance_values = Vec::new();
-    let mut signature_values = Vec::new();
+/// The DKIM2 fields of a header section, each kind from the top, each with its value's range in
+/// the header section.
+pub(crate) struct Picked<'a> {
+    /// The Message-Instance fields.
+    pub(crate) instances: Vec<(Range<usize>, &'a [u8])>,
+    /// The DKIM2-Signature fields.
+    pub(crate) signatures: Vec<(Range<usize>, &'a [u8])>,
+}
+
+/// Picks the DKIM2 fields of `section`, which splits `raw`, by their names.
+pub(crate) fn pick<'a>(raw: &'a [u8], section: &HeaderSection) -> Picked<'a> {
+    let mut picked = Picked {
+        instances: Vec::new(),
+        signatures: Vec::new(),
+    };
     for line in &section.lines {
         let LineKind::Field { value, .. } = &line.kind else {
             continue;
@@ -139,11 +145,23 @@ pub(crate) fn read(
         };
         // draft-09 §9, §10: the ABNF quotes the field names, which ignore case (RFC 5234 §2.3).
         if line.has_name(raw, INSTANCE) {
-            instance_values.push((value.clone(), bytes));
+            picked.instances.push((value.clone(), bytes));
         } else if line.has_name(raw, SIGNATURE) {
-            signature_values.push((value.clone(), bytes));
+            picked.signatures.push((value.clone(), bytes));
         }
     }
+    picked
+}
+
+/// Reads the DKIM2 fields of `section`, which splits `raw`, with the limits of `limits`.
+/// `None` when the message has no DKIM2 field (NONE).
+pub(crate) fn read(
+    raw: &[u8],
+    section: &HeaderSection,
+    limits: &Limits,
+) -> Result<Option<Fields>, Invalid> {
+    let picked = pick(raw, section);
+    let (instance_values, signature_values) = (picked.instances, picked.signatures);
     if instance_values.is_empty() && signature_values.is_empty() {
         return Ok(None);
     }
