@@ -81,6 +81,32 @@ pub(crate) fn record_policy(
     recorder.record(&step);
 }
 
+/// The step that decided the From check of the version at `version` with `failure`, which the
+/// answer in `asked` gave: the `dkim2.policy_record` of the one record that applies and breaks a
+/// rule, or else the version's `dkim2.policy`, since a `dns.txt` outcome isn't a DKIM2 state.
+pub(crate) fn failed_step(
+    version: &[u64],
+    (asked, failure): (Asked<'_>, &PolicyFailure),
+) -> Vec<u64> {
+    let policy = [version, &[FIRST]].concat();
+    let (PolicyFailure::Malformed(..), Some((_, Lookup::Answer(Answer::Records(records))))) =
+        (failure, asked)
+    else {
+        return policy;
+    };
+    // The records in the order of `record_answer`, which gives each a child after `dns.txt`.
+    let mut texts = record_texts(records);
+    texts.sort_unstable();
+    let mut child = FIRST;
+    for text in &texts {
+        child = child.saturating_add(1);
+        if applies(text) {
+            return [policy.as_slice(), &[child]].concat();
+        }
+    }
+    policy
+}
+
 /// Adds `policy` for `answered`, or `limit` for a question that the check refused, and gives
 /// the outcome.
 fn push_case(params: &mut Params, answered: &Answered) -> &'static str {

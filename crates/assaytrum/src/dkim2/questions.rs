@@ -52,6 +52,11 @@ impl<'a> Answers<'a> {
         let question = self.questions.asked.get(place)?;
         Some((question.name.as_str(), self.lookups.get(place)?))
     }
+
+    /// Whether every question has its answer among the lookups.
+    pub(crate) fn complete(&self) -> bool {
+        self.lookups.len() >= self.questions.asked.len()
+    }
 }
 
 /// The key questions of the signatures of `fields`, read from the header section `raw`, by

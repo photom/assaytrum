@@ -12,7 +12,7 @@ use super::authentic::{FromCheck, FromFailed, Matched, NotAuthentic, Unauthentic
 use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
 use super::custody::digits;
 use super::fields::set::Fields;
-use super::policy_steps::{Asked, record_policy};
+use super::policy_steps::{Asked, failed_step as policy_step, record_policy};
 use super::signature_steps::state_outcome;
 use crate::address::header::{AddressError, Rule};
 use crate::tags::groups::OneOrMore;
@@ -128,6 +128,21 @@ pub(crate) fn record_from(
     let (code, cites) = (&Dkim2Code::From, FROM_CITES.as_slice());
     let step = step(&position, code, Some(outcome), &params, cites, decided);
     recorder.record(&step);
+}
+
+/// The step that decided the From check that `failed` gives, with `policies`, the policy
+/// question of each version whose `d=` matched the From domain as its subdomain: the version's
+/// `dkim2.from_version` for From fields that don't match, or the step of its policy that
+/// [`policy_step`] names.
+pub(crate) fn failed_step(failed: &FromFailed, policies: &BTreeMap<usize, Asked<'_>>) -> Vec<u64> {
+    let version = [SLOT, FROM, wide(failed.relevant.version)];
+    match &failed.why {
+        Unauthentic::Fields(_) => version.to_vec(),
+        Unauthentic::Policy { failure, .. } => {
+            let asked = policies.get(&failed.relevant.version).copied().flatten();
+            policy_step(&version, (asked, failure))
+        }
+    }
 }
 
 /// Records the `dkim2.from_version` at `position` of a version that the check did `what` with.
