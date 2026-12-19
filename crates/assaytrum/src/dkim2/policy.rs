@@ -181,7 +181,7 @@ impl PolicyFailure {
         Some(format!("{state}: DKIM2-Signature i={digits} {text}"))
     }
 
-    /// The text for the signature at `at` of `fields` and the From domain `domain` (ADR 0093):
+    /// The text for the signature at `at` of `fields` and the From domain `domain` (ADR 0103):
     /// the draft string, or a string of assaytrum's own for a malformed record, and for a
     /// question refused past `dns_question_count`, with the value that `limits` sets.
     pub(crate) fn text(

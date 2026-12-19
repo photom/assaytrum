@@ -39,7 +39,7 @@ use crate::tags::number::Number;
 use crate::trace::recorder::Recorder;
 use crate::{Data, HeaderLimit, Limits, Position, VerificationTime};
 
-/// The string of draft-09 §14.2 for a message with no DKIM2 field, which ADR 0093 gives as both
+/// The string of draft-09 §14.2 for a message with no DKIM2 field, which ADR 0103 gives as both
 /// the draft string and the text.
 const NONE_TEXT: &str = "NONE: No DKIM2 header fields found";
 
@@ -53,7 +53,7 @@ pub(crate) struct Decision {
     pub(crate) reason: Dkim2Reason,
     /// The string of draft-09 §14, where the draft has one.
     pub(crate) draft_text: Option<String>,
-    /// The text of ADR 0093.
+    /// The text of ADR 0103.
     pub(crate) text: Option<String>,
     /// The `header.i` property (ADR 0099).
     pub(crate) header_i: Option<Data>,
@@ -1003,7 +1003,7 @@ mod tests {
         vec![instance("2"), instance("1"), signature("1", "1"), broken]
     }
 
-    /// DV2-058, DK2-013, AR-004, ADR 0093, ADR 0098, ADR 0099, draft-09 §14.1, §14.2: the result
+    /// DV2-058, DK2-013, AR-004, ADR 0103, ADR 0098, ADR 0099, draft-09 §14.1, §14.2: the result
     /// that the DKIM2 fields decide.
     #[test]
     fn dv2_058_the_result_of_the_fields() {
@@ -1166,7 +1166,7 @@ mod tests {
         has(&events, &[4, 7], ("dkim2.result", "pass"), "{}");
     }
 
-    /// DV2-060, DK2-013, ADR 0085, ADR 0086, ADR 0093, authres-02 §3.2.2, draft-09 §12.3, §14.1,
+    /// DV2-060, DK2-013, ADR 0085, ADR 0086, ADR 0103, authres-02 §3.2.2, draft-09 §12.3, §14.1,
     /// §14.4: a broken chain of custody decides the result once the evaluation starts, and an
     /// `nd=` that awaits the caller's signature decides it only after later checks that pass.
     #[test]
@@ -1372,7 +1372,7 @@ mod tests {
         assert_eq!(short.asked(), Some(names.to_vec()));
     }
 
-    /// DV2-063, DK2-009, DK2-010, DK2-013, ADR 0090, ADR 0093, ADR 0095, ADR 0098, draft-09
+    /// DV2-063, DK2-009, DK2-010, DK2-013, ADR 0090, ADR 0103, ADR 0095, ADR 0098, draft-09
     /// §14.1, §14.5, §14.6: a failed signature decides once the check hands over the answers.
     #[test]
     fn dv2_063_the_signatures_decide() {

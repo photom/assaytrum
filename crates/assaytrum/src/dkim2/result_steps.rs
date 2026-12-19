@@ -1,5 +1,5 @@
 //! The trace steps of the whole message: `dkim2.verify`, the top step of DKIM2, and
-//! `dkim2.result`, its last child, with the output state of draft-09 §14.1 (DK2-013, ADR 0093).
+//! `dkim2.result`, its last child, with the output state of draft-09 §14.1 (DK2-013, ADR 0103).
 
 use super::State;
 use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
@@ -76,7 +76,7 @@ const CITE: &str = "draft-ietf-dkim-dkim2-spec-09 §14.1";
 const NONE_CITES: [&str; 2] = [CITE, "draft-ietf-dkim-dkim2-spec-09 §14.2"];
 
 /// Records `dkim2.result` for `output`, on the decided path. The step leaves out the text of
-/// ADR 0093, since the steps below already say which check failed. NONE gets no string: its
+/// ADR 0103, since the steps below already say which check failed. NONE gets no string: its
 /// string is fixed, and no party controls it (TRC-013).
 pub(crate) fn record_result(recorder: &mut Recorder, output: &Output) {
     if !recorder.records() {
@@ -181,7 +181,7 @@ mod tests {
         holds(&events, &[4, 7], &[cite], &[]);
     }
 
-    /// DK2-013, SAF-002, TRC-013, ADR 0093, draft-09 §14.1: a state other than PASS records its
+    /// DK2-013, SAF-002, TRC-013, ADR 0103, draft-09 §14.1: a state other than PASS records its
     /// draft string and its limit, and never the text (STEP-247).
     #[test]
     fn step_247_the_strings() {

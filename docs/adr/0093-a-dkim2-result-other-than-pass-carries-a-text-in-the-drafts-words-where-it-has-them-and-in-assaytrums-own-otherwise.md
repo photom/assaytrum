@@ -1,6 +1,6 @@
 # ADR 0093: A DKIM2 result other than PASS carries a text, in the draft's words where it has them and in assaytrum's own otherwise
 
-- Status: Accepted
+- Status: Superseded by ADR 0103
 - Date: 2026-12-15
 - Affects: the DKIM2 result
 

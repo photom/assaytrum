@@ -375,7 +375,7 @@ impl Failed {
         }
     }
 
-    /// The text for the signature at `at` of `fields` (ADR 0093): the draft string, or a string
+    /// The text for the signature at `at` of `fields` (ADR 0103): the draft string, or a string
     /// of assaytrum's own with the value that `limits` sets, for a key over `rsa_key_bits` or a
     /// key question refused past `dns_question_count`.
     pub(crate) fn text(
@@ -756,7 +756,7 @@ pub(crate) mod tests {
         (draft, failed.text(raw, &fields, 0, limits))
     }
 
-    /// DV2-051, SAF-002, ADR 0093, draft-09 §3.2, §14.5, §14.6: a key over `rsa_key_bits` and a
+    /// DV2-051, SAF-002, ADR 0103, draft-09 §3.2, §14.5, §14.6: a key over `rsa_key_bits` and a
     /// refused key question give the limit that the caller set, and a set with a draft string
     /// takes it as its text.
     #[test]

@@ -14,17 +14,17 @@ use crate::address::{Domain, without_root};
 /// is a place in [`Fields::signatures`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Broken {
-    /// MAIL FROM, whose octets `sent` holds, doesn't match `mf=` of the highest signature
-    /// (§12.2). `quoting` is the hint of ADS-024.
+    /// MAIL FROM doesn't match `mf=` of the highest signature (§12.2). `sent` holds the octets
+    /// of MAIL FROM that the string shows (ADR 0102), and `quoting` is the hint of ADS-024.
     MailFrom {
         at: usize,
         quoting: bool,
         sent: Vec<u8>,
     },
-    /// The RCPT TO at `index` of the envelope, whose octets `sent` holds, matches no path of
-    /// `rt=` of the highest signature (§12.2). `quoting` is the place in `rt=` of the first
-    /// path that differs from it only in the quoting of the local part, for the hint of
-    /// ADS-024.
+    /// The RCPT TO at `index` of the envelope matches no path of `rt=` of the highest signature
+    /// (§12.2). `sent` holds the octets of that RCPT TO that the string shows (ADR 0102), and
+    /// `quoting` is the place in `rt=` of the first path that differs from it only in the
+    /// quoting of the local part, for the hint of ADS-024.
     RcptTo {
         at: usize,
         index: usize,
@@ -48,7 +48,7 @@ pub(crate) enum Broken {
 
 /// A path of the envelope: the octets that the verifying caller gave, and the path they hold,
 /// or why they don't parse as one (ADS-020, ADS-021). A value that doesn't parse matches no
-/// path (ADR 0100).
+/// path (ADR 0102).
 pub(crate) type SentPath<T> = Recorded<Result<T, PathError>>;
 
 /// The SMTP envelope, each path with the octets that the verifying caller gave (ADS-020,
@@ -76,7 +76,7 @@ impl Envelope {
     /// The envelope of MAIL FROM `mail_from` and RCPT TO, the first path and the rest, with the
     /// octets that the verifying caller gave. Each path is parsed under `address_size`, and one
     /// that doesn't parse keeps the rule it broke and matches no path (ADS-020, ADS-021,
-    /// ADR 0100).
+    /// ADR 0102).
     pub(crate) fn new(
         mail_from: &[u8],
         (first, rest): (&[u8], &[Vec<u8>]),
@@ -221,11 +221,11 @@ fn envelope(
             let from = sent.mail_from;
             let found = match &from.path {
                 Ok(path) => envelope_match::mail_from(&from.octets, path, mail_from),
-                // ADR 0100: a MAIL FROM that doesn't parse matches no path.
+                // ADR 0102: a MAIL FROM that doesn't parse matches no path.
                 Err(_) => PathMatch::NoMatch { quoting: false },
             };
             if let PathMatch::NoMatch { quoting } = found {
-                let sent = from.octets.clone();
+                let sent = shown(from);
                 return Err(Broken::MailFrom { at, quoting, sent });
             }
             recipients
@@ -235,7 +235,7 @@ fn envelope(
     let (first, rest) = sent.rcpt_to;
     for (index, sent) in core::iter::once(first).chain(rest).enumerate() {
         if let Err(quoting) = recipient(sent, recipients) {
-            let sent = sent.octets.clone();
+            let sent = shown(sent);
             return Err(Broken::RcptTo {
                 at,
                 index,
@@ -247,13 +247,28 @@ fn envelope(
     Ok(Chain::Holds)
 }
 
+/// The octets of the path `sent` that the string of draft-09 §14.4 shows: the first
+/// `address_size` of a value over that limit, and otherwise all of them (ADR 0102).
+fn shown<T>(sent: &SentPath<T>) -> Vec<u8> {
+    let octets = sent.octets.as_slice();
+    let cut = match &sent.path {
+        Err(PathError::TooLong(limit)) => octets.get(..*limit),
+        // Any other value is within address_size.
+        Ok(_) | Err(PathError::Syntax(..)) => None,
+    };
+    match cut {
+        Some(cut) => cut.to_vec(),
+        None => octets.to_vec(),
+    }
+}
+
 /// Compares the RCPT TO `sent` with each path of `rt=`, `recipients`: a match, or the place in
 /// `rt=` of the first path that differs from it only in quoting, for the hint of ADS-024.
 fn recipient(
     sent: &SentPath<ForwardPath>,
     recipients: &[Recorded<ForwardPath>],
 ) -> Result<(), Option<usize>> {
-    // ADR 0100: a RCPT TO that doesn't parse matches no path.
+    // ADR 0102: a RCPT TO that doesn't parse matches no path.
     let Ok(path) = &sent.path else {
         return Err(None);
     };
@@ -425,18 +440,19 @@ impl Broken {
     }
 
     /// The string of draft-09 §14.4, with the `i=` digits as written in the header section
-    /// `raw` (ADR 0080), and a path of the envelope as the verifying caller gave it.
+    /// `raw` (ADR 0080), and the octets of a path of the envelope that `sent` holds, cleaned
+    /// (ADR 0102).
     pub(crate) fn draft_text(&self, raw: &[u8], fields: &Fields) -> Option<String> {
         let text = match self {
             Broken::MailFrom { at, sent, .. } => format!(
                 "i={} MAIL FROM {} did not match",
                 digits(raw, fields, *at)?,
-                String::from_utf8_lossy(sent)
+                cleaned(sent)
             ),
             Broken::RcptTo { at, sent, .. } => format!(
                 "i={} RCPT TO {} did not match",
                 digits(raw, fields, *at)?,
-                String::from_utf8_lossy(sent)
+                cleaned(sent)
             ),
             Broken::UnexpectedNext { at } => {
                 format!("i={} unexpected nd= tag", digits(raw, fields, *at)?)
@@ -462,13 +478,27 @@ impl Broken {
     }
 }
 
+/// The octets `sent`, of a MAIL FROM or RCPT TO, as the string of draft-09 §14.4 shows them:
+/// invalid UTF-8 and each octet below U+0020 as U+FFFD (ADR 0102).
+fn cleaned(sent: &[u8]) -> String {
+    let mut text = String::new();
+    for character in String::from_utf8_lossy(sent).chars() {
+        if character < ' ' {
+            text.push(char::REPLACEMENT_CHARACTER);
+        } else {
+            text.push(character);
+        }
+    }
+    text
+}
+
 /// The `i=` digits of the signature at `at` of `fields`, as the header section `raw` writes them.
 pub(super) fn digits<'a>(raw: &'a [u8], fields: &Fields, at: usize) -> Option<&'a str> {
     let placed = fields.signatures.get(at)?;
     placed.field.sequence.digits(raw.get(placed.value.clone())?)
 }
 
-/// The text of a message that awaits the verifying caller's signature (ADR 0086, ADR 0093):
+/// The text of a message that awaits the verifying caller's signature (ADR 0086, ADR 0103):
 /// the highest signature, at `at` of `fields`, with its `i=` digits and its `nd=` as the header
 /// section `raw` writes them. The draft has no string for it. `None` when the signature has no
 /// `nd=`, or when `raw` doesn't hold them.
@@ -488,7 +518,8 @@ pub(crate) fn awaiting_text(raw: &[u8], fields: &Fields, at: usize) -> Option<St
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{
-        Broken, Chain, Link, Passed, Sent, SentPath, Walk, across, ascending, awaiting_text, check,
+        Broken, Chain, Envelope, Link, Passed, Sent, SentPath, Walk, across, ascending,
+        awaiting_text, check,
     };
     use crate::address::Domain;
     use crate::address::envelope::{ForwardPath, ReversePath, forward_path, reverse_path};
@@ -774,7 +805,7 @@ pub(crate) mod tests {
         assert_eq!(found, Err((line, broken)));
     }
 
-    /// draft-09 §12.2, §14.4, ADS-020, ADS-021, ADR 0100: a MAIL FROM or RCPT TO that doesn't
+    /// draft-09 §12.2, §14.4, ADS-020, ADS-021, ADR 0102: a MAIL FROM or RCPT TO that doesn't
     /// parse matches no path.
     #[test]
     fn dv2_071_a_value_that_isnt_a_path() {
@@ -799,14 +830,54 @@ pub(crate) mod tests {
         let two = ["<b@void.test>", "<c@void.test"];
         let found = custody(&fields, "<a@void.test>", &two, &[]);
         assert_eq!(found, Err((String::from(line), broken)));
-        // One octet more than the default address_size.
+        // One octet more than the default address_size: the string shows the first SIZE, all
+        // but the `>`.
         let long = format!("<{}@void.test>", "a".repeat(SIZE - 11));
-        let line = format!("FAIL: DKIM2-Signature i=1 MAIL FROM {long} did not match");
+        let shown = format!("<{}@void.test", "a".repeat(SIZE - 11));
+        let line = format!("FAIL: DKIM2-Signature i=1 MAIL FROM {shown} did not match");
         assert_eq!(text(custody(&fields, &long, &to, &[])), Err(line));
+        let long = format!("<{}@void.test>", "c".repeat(SIZE - 11));
+        let shown = format!("<{}@void.test", "c".repeat(SIZE - 11));
+        let line = format!("FAIL: DKIM2-Signature i=1 RCPT TO {shown} did not match");
+        let found = custody(&fields, "<a@void.test>", &[&long], &[]);
+        assert_eq!(text(found), Err(line));
         let next = String::from("nd=next.void.test");
         let fields = [("2", "void.test", next), ("1", "void.test", null())];
         let awaiting = custody(&fields, "a@void.test", &to, &["next.void.test"]);
         assert_eq!(text(awaiting), Ok(Chain::Awaiting { at: 0 }));
+    }
+
+    /// draft-09 §12.2, §14.4, ADR 0102: the string shows each octet below U+0020 of a MAIL FROM
+    /// that doesn't parse as U+FFFD, as it shows invalid UTF-8, and keeps DEL.
+    #[test]
+    fn dv2_072_the_string_holds_no_control_octet() {
+        let mail = envelope("<a@void.test>", &["<b@void.test>"]);
+        let raw = header(&[("1", "void.test", mail)]);
+        let fields = fields(&raw);
+        let cases: [(&[u8], &str); 5] = [
+            (b"<a\tb@void.test>", "<a\u{FFFD}b@void.test>"),
+            (b"<a@void.test>\r\nX", "<a@void.test>\u{FFFD}\u{FFFD}X"),
+            (b"<a\x7f@void.test>", "<a\u{7f}@void.test>"),
+            (b"<a@void.test>\xff", "<a@void.test>\u{FFFD}"),
+            (b"<a b@void.test>", "<a b@void.test>"),
+        ];
+        for (mail_from, shown) in cases {
+            let sent = Envelope::new(mail_from, (b"<b@void.test>", &[]), SIZE);
+            let Err(broken) = check(&fields, &sent.sent(), &[]).chain else {
+                panic!("{mail_from:?} matched");
+            };
+            let line = format!("FAIL: DKIM2-Signature i=1 MAIL FROM {shown} did not match");
+            assert_eq!(broken.draft_text(raw.as_bytes(), &fields), Some(line));
+        }
+        let sent = Envelope::new(b"<a@void.test>", (b"<b@void.test>\r\nX", &[]), SIZE);
+        let Err(broken) = check(&fields, &sent.sent(), &[]).chain else {
+            panic!("the RCPT TO matched");
+        };
+        let line = "FAIL: DKIM2-Signature i=1 RCPT TO <b@void.test>\u{FFFD}\u{FFFD}X did not match";
+        assert_eq!(
+            broken.draft_text(raw.as_bytes(), &fields),
+            Some(String::from(line))
+        );
     }
 
     /// draft-09 §12.3, §14.4, ADR 0085: an `nd=` in the highest signature, for a caller that
@@ -891,7 +962,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// DV2-052, ADR 0086, ADR 0093, draft-09 §12.3, §14.4: the text of a message that awaits the
+    /// DV2-052, ADR 0086, ADR 0103, draft-09 §12.3, §14.4: the text of a message that awaits the
     /// caller's signature names `nd=` as the field writes it.
     #[test]
     fn dv2_052_the_text_of_an_awaited_signature() {

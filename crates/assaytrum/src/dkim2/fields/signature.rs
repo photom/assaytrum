@@ -173,7 +173,7 @@ impl SignatureLimit {
     }
 
     /// The problem that the text names for the tag `tag` over the limit, with the value that
-    /// `limits` sets (ADR 0093).
+    /// `limits` sets (ADR 0103).
     fn problem(self, tag: &str, limits: &Limits) -> String {
         match self {
             SignatureLimit::RtEntryCount => {
@@ -544,7 +544,7 @@ impl Invalid {
         permerror(field, LABEL, self.number.clone(), &problem)
     }
 
-    /// The text for the field `field` (ADR 0093): its draft string, or the problem with the
+    /// The text for the field `field` (ADR 0103): its draft string, or the problem with the
     /// value that `limits` sets for a limit, and with the field named by `place`, its place
     /// among the DKIM2-Signature fields from the top of the header section, when it has no
     /// `i=` digits.
@@ -889,7 +889,7 @@ mod tests {
         assert_eq!(invalid.fault, Fault::Limit { tag: "rt", limit });
     }
 
-    /// DK2-013, SAF-002, ADR 0093, draft-09 §10, §10.6, §14.2: a field with no `i=` digits is
+    /// DK2-013, SAF-002, ADR 0103, draft-09 §10, §10.6, §14.2: a field with no `i=` digits is
     /// named by its place in its text, a limit gives the value the caller set, and a field with
     /// a draft string takes it as its text.
     #[test]
