@@ -77,15 +77,6 @@ enum Key {
     Found(KeyLookup),
 }
 
-/// The header section, which the header hash and its steps read once a signature has its key
-/// and the body has ended (RFC 6376 §3.7).
-struct Header {
-    /// The raw header section.
-    input: Vec<u8>,
-    /// Its lines, from splitting it.
-    lines: Vec<HeaderLine>,
-}
-
 /// One key question (DNS-007).
 struct Question {
     /// The key name, in lookup form.
@@ -154,16 +145,17 @@ impl Dkim {
         }
     }
 
-    /// Takes `lookup`, the answer to the key question `name`.
+    /// Takes `lookup`, the answer to the key question `name`, as [`Evaluation::answer`] does,
+    /// with the header section that the check lends.
     pub(crate) fn answer(
         &mut self,
         name: &str,
         lookup: &Lookup<'_>,
-        limits: &Limits,
+        (header, limits): ((&[u8], &HeaderSection), &Limits),
         recorder: &mut Recorder,
     ) {
         if let Dkim::Running(evaluation) = self {
-            evaluation.answer(name, lookup, limits, recorder);
+            evaluation.answer(name, lookup, (header, limits), recorder);
         }
     }
 
@@ -174,10 +166,11 @@ impl Dkim {
         }
     }
 
-    /// Ends the body.
-    pub(crate) fn end_body(&mut self, recorder: &mut Recorder) {
+    /// Ends the body, as [`Evaluation::end_body`] does, with the header section that the check
+    /// lends.
+    pub(crate) fn end_body(&mut self, header: (&[u8], &HeaderSection), recorder: &mut Recorder) {
         if let Dkim::Running(evaluation) = self {
-            evaluation.end_body(recorder);
+            evaluation.end_body(header, recorder);
         }
     }
 
@@ -200,9 +193,6 @@ pub(crate) struct Evaluation {
     stopped: Option<HeaderLimit>,
     /// The body.
     body: Body,
-    /// The header section, while a signature waits: the header steps write the selected fields
-    /// again once the key and the body are in.
-    header: Option<Header>,
 }
 
 impl Evaluation {
@@ -243,11 +233,9 @@ impl Evaluation {
                 questions,
                 stopped: header_limit,
                 body: reading(&forms, place_count),
-                header: None,
             };
         }
         let mut fields = 0;
-        let mut waiting = false;
         for (index, line) in section.lines.iter().enumerate() {
             let Some(value) = signature_value(input, line) else {
                 continue;
@@ -263,9 +251,6 @@ impl Evaluation {
                 let open = (&mut questions, &mut forms, &mut *recorder);
                 Evaluation::read((value, index), position, time, open)
             };
-            if let Signature::Waiting(_) = &signature {
-                waiting = true;
-            }
             signatures.push(signature);
         }
         let params = [("signatures", count(signatures.len()))];
@@ -283,13 +268,6 @@ impl Evaluation {
             questions,
             stopped: None,
             body: reading(&forms, place_count),
-            header: match waiting {
-                true => Some(Header {
-                    input: input.to_vec(),
-                    lines: section.lines.clone(),
-                }),
-                false => None,
-            },
         }
     }
 
@@ -308,12 +286,14 @@ impl Evaluation {
     /// Takes `lookup`, the answer to the key question `name`, under `limits` (DNS-007). Each
     /// signature that asks about it gets its key lookup and the steps of `dkim.key`. One with
     /// no key gets its result and no hash step (RFC 6376 §6.1.2); one with a key waits for the
-    /// body. An answer to a name that wasn't asked, or that has its answer, changes nothing.
+    /// body, or gets checked against `header`, the header section that the evaluation started
+    /// with, once the body has ended. An answer to a name that wasn't asked, or that has its
+    /// answer, changes nothing.
     pub(crate) fn answer(
         &mut self,
         name: &str,
         lookup: &Lookup<'_>,
-        limits: &Limits,
+        (header, limits): ((&[u8], &HeaderSection), &Limits),
         recorder: &mut Recorder,
     ) {
         let Some(place) = self.open_question(name) else {
@@ -341,7 +321,7 @@ impl Evaluation {
                 None => pending.key = Key::Found(found),
             }
         }
-        self.check_ready(recorder);
+        self.check_ready(header, recorder);
     }
 
     /// Takes the next chunk of the body.
@@ -356,8 +336,9 @@ impl Evaluation {
     }
 
     /// Ends the body: each form's hash takes what the pipeline held back, and finishes. Each
-    /// signature that has its key then gets checked.
-    pub(crate) fn end_body(&mut self, recorder: &mut Recorder) {
+    /// signature that has its key then gets checked against `header`, the header section that
+    /// the evaluation started with.
+    pub(crate) fn end_body(&mut self, header: (&[u8], &HeaderSection), recorder: &mut Recorder) {
         self.body = match core::mem::replace(&mut self.body, Body::Moving) {
             Body::Reading {
                 pipeline,
@@ -375,22 +356,21 @@ impl Evaluation {
             }
             other => other,
         };
-        self.check_ready(recorder);
+        self.check_ready(header, recorder);
     }
 
-    /// Checks each signature that has its key, once the body has ended, and records its result
-    /// (RFC 6376 §6.1.3).
-    fn check_ready(&mut self, recorder: &mut Recorder) {
-        let (Body::Ended { end, digests }, Some(header)) = (&self.body, &self.header) else {
+    /// Checks each signature that has its key against `header`, the header section that the
+    /// check lends (ADR 0101), once the body has ended, and records its result (RFC 6376
+    /// §6.1.3).
+    fn check_ready(&mut self, header: (&[u8], &HeaderSection), recorder: &mut Recorder) {
+        let Body::Ended { end, digests } = &self.body else {
             return;
         };
-        let mut waiting = false;
         for signature in &mut self.signatures {
             let Signature::Waiting(pending) = signature else {
                 continue;
             };
             let Key::Found(found) = &pending.key else {
-                waiting = true;
                 continue;
             };
             let result = match check(pending, found, (header, end, digests), recorder) {
@@ -401,9 +381,6 @@ impl Evaluation {
             };
             record_signature(recorder, &result);
             *signature = Signature::Done(Box::new(result));
-        }
-        if !waiting {
-            self.header = None;
         }
     }
 
@@ -544,7 +521,7 @@ fn hash(hashes: &mut [HashState], output: &Output<'_>) {
 fn check(
     pending: &Pending,
     found: &KeyLookup,
-    (header, end, digests): (&Header, &PipelineEnd, &[Digest]),
+    ((input, section), end, digests): ((&[u8], &HeaderSection), &PipelineEnd, &[Digest]),
     recorder: &mut Recorder,
 ) -> Option<DkimResult> {
     let (field, text, position) = (&pending.field, &pending.text, &pending.position);
@@ -559,7 +536,7 @@ fn check(
         header: field.canonicalization.header,
     };
     let mut hashed = Vec::new();
-    let picks = hash_input(&header.input, &header.lines, &signed, &mut hashed)?;
+    let picks = hash_input(input, &section.lines, &signed, &mut hashed)?;
     // The field check lets only `rsa-sha256` and `ed25519-sha256` through (DKV-002), so both
     // hashes are SHA-256.
     let mut state = HashState::new(HashAlgorithm::Sha256);
@@ -576,7 +553,7 @@ fn check(
         false => BodyHash::Mismatched,
     };
     let checked = verify_signature(found, body, &digest, &field.signature)?;
-    let lines = (header.input.as_slice(), header.lines.as_slice());
+    let lines = (input, section.lines.as_slice());
     let header_hash = (position.as_slice(), HEADER_HASH);
     record_header_hash(
         recorder,
@@ -927,14 +904,24 @@ mod tests {
         }
     }
 
-    /// Answers the key question `name` of `evaluation` with `answer`, under the default limits.
+    /// Answers the key question `name` of `evaluation`, whose header section is `text`, with
+    /// `answer`, under the default limits.
     fn answer(
         evaluation: &mut Evaluation,
+        text: &str,
         (name, answer): (&str, &Answer),
         recorder: &mut Recorder,
     ) {
         let lookup = Lookup::Answer(answer);
-        evaluation.answer(name, &lookup, &Limits::default(), recorder);
+        let section = split(text.as_bytes());
+        let header = (text.as_bytes(), &section);
+        evaluation.answer(name, &lookup, (header, &Limits::default()), recorder);
+    }
+
+    /// Ends the body of `evaluation`, whose header section is `text`.
+    fn end_the_body(evaluation: &mut Evaluation, text: &str, recorder: &mut Recorder) {
+        let section = split(text.as_bytes());
+        evaluation.end_body((text.as_bytes(), &section), recorder);
     }
 
     /// TRC-008, RFC 6376 §6.1.2: a signature whose key lookup gives no key gets `dkim.key` and
@@ -954,6 +941,7 @@ mod tests {
                 begin(&text, (Level::Full, &Limits::default()), None);
             answer(
                 &mut evaluation,
+                &text,
                 ("sel._domainkey.void.test", given),
                 &mut recorder,
             );
@@ -984,8 +972,9 @@ mod tests {
         // DNS names compare without regard to case, so an answer under any case reaches the
         // question.
         let name = "SEL._domainkey.Void.TEST";
-        answer(&mut evaluation, (name, &key), &mut recorder);
-        answer(&mut evaluation, ("never.asked.test", &key), &mut recorder);
+        answer(&mut evaluation, &text, (name, &key), &mut recorder);
+        let never = ("never.asked.test", &key);
+        answer(&mut evaluation, &text, never, &mut recorder);
         let events = events(recorder);
         for signature in [1_u64, 2] {
             let found = r#""code":"dkim.key","outcome":"found""#;
@@ -1014,16 +1003,14 @@ mod tests {
         let relaxed = format!("{RSA}; c=relaxed/relaxed");
         let simple = format!("{RSA}; c=simple/simple");
         let again = relaxed.replace("h=from", "h=from:to");
-        let (mut evaluation, _) = start(
-            &header(&[&relaxed, &again, &simple]),
-            (Level::Full, &Limits::default()),
-            None,
-        );
+        let text = header(&[&relaxed, &again, &simple]);
+        let (mut evaluation, _) = start(&text, (Level::Full, &Limits::default()), None);
         let body = b" C \r\nD \t E\r\n\r\n\r\n";
         for chunk in body.chunks(1) {
             evaluation.body(chunk);
         }
-        evaluation.end_body(&mut Recorder::new(Level::Full, None, 1 << 20));
+        let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
+        end_the_body(&mut evaluation, &text, &mut recorder);
         let Body::Ended { end, digests } = &evaluation.body else {
             panic!("the body hasn't ended");
         };
@@ -1064,26 +1051,27 @@ mod tests {
         let text = format!("{header}\r\n");
         let (mut evaluation, mut recorder) = begin(&text, (level, &Limits::default()), None);
         if answers_first {
-            rfc_8463_keys(&mut evaluation, &mut recorder);
+            rfc_8463_keys(&mut evaluation, &text, &mut recorder);
         }
         for chunk in body.as_bytes().chunks(7) {
             evaluation.body(chunk);
         }
-        evaluation.end_body(&mut recorder);
+        end_the_body(&mut evaluation, &text, &mut recorder);
         if !answers_first {
-            rfc_8463_keys(&mut evaluation, &mut recorder);
+            rfc_8463_keys(&mut evaluation, &text, &mut recorder);
         }
         (evaluation, events(recorder))
     }
 
-    /// Answers the two key questions of RFC 8463 Appendix A.3 with the records of A.2.
-    fn rfc_8463_keys(evaluation: &mut Evaluation, recorder: &mut Recorder) {
+    /// Answers the two key questions of RFC 8463 Appendix A.3, whose header section is `text`,
+    /// with the records of A.2.
+    fn rfc_8463_keys(evaluation: &mut Evaluation, text: &str, recorder: &mut Recorder) {
         let ed25519 = "v=DKIM1; k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=";
         let rsa = format!("v=DKIM1; k=rsa; p={}", rsa::tests::RFC_8463);
         let brisbane = "brisbane._domainkey.football.example.com";
-        answer(evaluation, (brisbane, &records(&[ed25519])), recorder);
+        answer(evaluation, text, (brisbane, &records(&[ed25519])), recorder);
         let test = "test._domainkey.football.example.com";
-        answer(evaluation, (test, &records(&[&rsa])), recorder);
+        answer(evaluation, text, (test, &records(&[&rsa])), recorder);
     }
 
     /// DKV-001, DKV-010, RFC 8463 Appendix A: both signatures of the published message pass,
@@ -1182,6 +1170,7 @@ mod tests {
         let key = records(&[&rsa_record(0xc0)]);
         answer(
             &mut evaluation,
+            &text,
             ("sel._domainkey.void.test", &key),
             &mut recorder,
         );
@@ -1278,10 +1267,11 @@ mod tests {
         let name = "sel._domainkey.void.test";
         answer(
             &mut evaluation,
+            &text,
             (name, &Answer::NameNotFound),
             &mut recorder,
         );
-        evaluation.end_body(&mut recorder);
+        end_the_body(&mut evaluation, &text, &mut recorder);
         let summary = events(recorder);
         let kept = [vec![], vec![3], vec![3, 1], vec![3, 1, 5], vec![3, 1, 5, 1]];
         assert_eq!(positions(&summary), kept, "{summary:?}");

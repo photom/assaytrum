@@ -529,7 +529,8 @@ impl Check {
     /// Ends the body for the evaluations, passes them the answers the table
     /// already holds, and moves the check to Ended (CHK-001).
     fn end_message(&mut self) {
-        self.evaluations.end_body(&mut self.recorder);
+        let header = self.inputs.header();
+        self.evaluations.end_body(header, &mut self.recorder);
         self.ask();
         self.state = State::Ended;
         self.settle();
@@ -577,8 +578,8 @@ impl Check {
             && let Some(lookup) = self.requests.answered(record_type, name)
         {
             let evaluations = &mut self.evaluations;
-            let limits = &self.options.limits;
-            evaluations.answer((record_type, name), &lookup, limits, &mut self.recorder);
+            let lent = (self.inputs.header(), &self.options.limits);
+            evaluations.answer((record_type, name), &lookup, lent, &mut self.recorder);
         }
         self.ask();
         self.settle();
@@ -661,8 +662,8 @@ impl Check {
         for (record_type, name) in questions {
             if let Some(lookup) = self.requests.answered(*record_type, name) {
                 let evaluations = &mut self.evaluations;
-                let limits = &self.options.limits;
-                evaluations.answer((*record_type, name), &lookup, limits, &mut self.recorder);
+                let lent = (self.inputs.header(), &self.options.limits);
+                evaluations.answer((*record_type, name), &lookup, lent, &mut self.recorder);
                 return true;
             }
         }
@@ -678,8 +679,8 @@ impl Check {
             if !self.requests.need(*record_type, name, count) {
                 let refused = Lookup::Limited(Limit::DnsQuestionCount);
                 let evaluations = &mut self.evaluations;
-                let limits = &self.options.limits;
-                evaluations.answer((*record_type, name), &refused, limits, &mut self.recorder);
+                let lent = (self.inputs.header(), &self.options.limits);
+                evaluations.answer((*record_type, name), &refused, lent, &mut self.recorder);
                 return true;
             }
         }
