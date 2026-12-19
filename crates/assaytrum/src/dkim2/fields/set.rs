@@ -53,11 +53,13 @@ pub(crate) struct Fields {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Invalid {
     /// More fields of a kind than its limit (SAF-002).
-    Limit(Limit),
+    Limit(CountLimit),
     /// A Message-Instance field failed its own checks.
     Instance {
         /// Where the field's value stands in the header section.
         value: Range<usize>,
+        /// The field's place among the Message-Instance fields, from 1 at the top.
+        place: usize,
         /// What failed.
         invalid: instance::Invalid,
     },
@@ -65,6 +67,8 @@ pub(crate) enum Invalid {
     Signature {
         /// Where the field's value stands in the header section.
         value: Range<usize>,
+        /// The field's place among the DKIM2-Signature fields, from 1 at the top.
+        place: usize,
         /// What failed.
         invalid: signature::Invalid,
     },
@@ -81,6 +85,35 @@ pub(crate) enum Invalid {
     /// This Message-Instance, numbered 2 or above, has a null body recipe, so the body hash of
     /// an instance below it can't be checked (draft-09 §13, ADR 0082).
     NullRecipe(u64),
+}
+
+/// A limit on the count of DKIM2 fields of a kind (SAF-002). Each variant is the [`Limit`] of
+/// the same name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CountLimit {
+    /// `message_instance_count`: Message-Instance fields.
+    MessageInstanceCount,
+    /// `dkim2_signature_count`: DKIM2-Signature fields.
+    Dkim2SignatureCount,
+}
+
+impl CountLimit {
+    /// The name that [Limits](https://github.com/photom/assaytrum/blob/main/docs/reference/design/limits.md) writes, such as `message_instance_count`.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            CountLimit::MessageInstanceCount => Limit::MessageInstanceCount.name(),
+            CountLimit::Dkim2SignatureCount => Limit::Dkim2SignatureCount.name(),
+        }
+    }
+
+    /// The text for more fields than the limit, with the value that `limits` sets (ADR 0093).
+    fn text(self, limits: &Limits) -> String {
+        let (count, kind) = match self {
+            CountLimit::MessageInstanceCount => (limits.message_instance_count, "Message-Instance"),
+            CountLimit::Dkim2SignatureCount => (limits.dkim2_signature_count, "DKIM2-Signature"),
+        };
+        format!("PERMERROR: more than {count} {kind} fields")
+    }
 }
 
 /// Reads the DKIM2 fields of `section`, which splits `raw`, with the limits of `limits`.
@@ -111,23 +144,37 @@ pub(crate) fn read(
     }
     // SAF-002: the counts are checked before any field is read.
     if instance_values.len() > size(limits.message_instance_count) {
-        return Err(Invalid::Limit(Limit::MessageInstanceCount));
+        return Err(Invalid::Limit(CountLimit::MessageInstanceCount));
     }
     if signature_values.len() > size(limits.dkim2_signature_count) {
-        return Err(Invalid::Limit(Limit::Dkim2SignatureCount));
+        return Err(Invalid::Limit(CountLimit::Dkim2SignatureCount));
     }
     let mut instances = Vec::new();
     for (value, bytes) in instance_values {
         match instance::read(bytes, limits) {
             Ok(field) => instances.push(Placed { value, field }),
-            Err(invalid) => return Err(Invalid::Instance { value, invalid }),
+            Err(invalid) => {
+                let place = instances.len() + 1;
+                return Err(Invalid::Instance {
+                    value,
+                    place,
+                    invalid,
+                });
+            }
         }
     }
     let mut signatures = Vec::new();
     for (value, bytes) in signature_values {
         match signature::read(bytes, limits) {
             Ok(field) => signatures.push(Placed { value, field }),
-            Err(invalid) => return Err(Invalid::Signature { value, invalid }),
+            Err(invalid) => {
+                let place = signatures.len() + 1;
+                return Err(Invalid::Signature {
+                    value,
+                    place,
+                    invalid,
+                });
+            }
         }
     }
     numbering(instances, signatures)
@@ -273,10 +320,10 @@ impl Invalid {
         let text = match self {
             // draft-09 §14.2 has no string for a limit (DK2-013).
             Invalid::Limit(_) => return None,
-            Invalid::Instance { value, invalid } => {
+            Invalid::Instance { value, invalid, .. } => {
                 return invalid.draft_text(raw.get(value.clone())?);
             }
-            Invalid::Signature { value, invalid } => {
+            Invalid::Signature { value, invalid, .. } => {
                 return invalid.draft_text(raw.get(value.clone())?);
             }
             Invalid::InstanceMissing(number) => format!("Message-Instance m={number} missing"),
@@ -292,13 +339,38 @@ impl Invalid {
         };
         Some(format!("PERMERROR: {text}"))
     }
+
+    /// The text for the fault in the header section `raw` (ADR 0093): its draft string, or a
+    /// string of assaytrum's own with the value that `limits` sets for a limit, and with a
+    /// field with no digits named by its place.
+    pub(crate) fn text(&self, raw: &[u8], limits: &Limits) -> Option<String> {
+        match self {
+            Invalid::Limit(limit) => Some(limit.text(limits)),
+            Invalid::Instance {
+                value,
+                place,
+                invalid,
+            } => invalid.text(raw.get(value.clone())?, *place),
+            Invalid::Signature {
+                value,
+                place,
+                invalid,
+            } => invalid.text(raw.get(value.clone())?, *place, limits),
+            Invalid::InstanceMissing(_)
+            | Invalid::InstanceDuplicated(_)
+            | Invalid::SignatureMissing(_)
+            | Invalid::SignatureDuplicated(_)
+            | Invalid::NotSigned(_)
+            | Invalid::NullRecipe(_) => self.draft_text(raw),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Fields, Invalid, read};
+    use super::{CountLimit, Fields, Invalid, read};
+    use crate::Limits;
     use crate::header::section::split;
-    use crate::{Limit, Limits};
 
     /// A Message-Instance field with `m=<number>`, valid otherwise.
     fn instance(number: &str) -> String {
@@ -336,16 +408,32 @@ mod tests {
         fields: &[String],
         limits: &Limits,
     ) -> (Result<Option<Fields>, Invalid>, Option<String>) {
-        let mut raw = String::from("From: a@void.test\r\n");
-        for field in fields {
-            raw.push_str(field);
-        }
+        let raw = section(fields);
         let read = read(raw.as_bytes(), &split(raw.as_bytes()), limits);
         let text = match &read {
             Err(invalid) => invalid.draft_text(raw.as_bytes()),
             Ok(_) => None,
         };
         (read, text)
+    }
+
+    /// A header section with a From field and `fields`.
+    fn section(fields: &[String]) -> String {
+        let mut raw = String::from("From: a@void.test\r\n");
+        for field in fields {
+            raw.push_str(field);
+        }
+        raw
+    }
+
+    /// The text for `fields`, read with `limits`, after `PERMERROR: `, and their draft string.
+    /// The fields must be invalid.
+    fn texts(fields: &[String], limits: &Limits) -> (String, Option<String>) {
+        let raw = section(fields);
+        let invalid = read(raw.as_bytes(), &split(raw.as_bytes()), limits).unwrap_err();
+        let text = invalid.text(raw.as_bytes(), limits).unwrap();
+        let text = text.strip_prefix("PERMERROR: ").unwrap().to_owned();
+        (text, invalid.draft_text(raw.as_bytes()))
     }
 
     /// The DKIM2 fields of `fields`, which must be valid.
@@ -447,10 +535,10 @@ mod tests {
             ..Limits::default()
         };
         let instances = header(&["3", "2", "1"], &[("1", "3")]);
-        let limit = Err(Invalid::Limit(Limit::MessageInstanceCount));
+        let limit = Err(Invalid::Limit(CountLimit::MessageInstanceCount));
         assert_eq!(outcome(&instances, &two), (limit, None));
         let signatures = header(&["1"], &[("3", "1"), ("2", "1"), ("1", "1")]);
-        let limit = Err(Invalid::Limit(Limit::Dkim2SignatureCount));
+        let limit = Err(Invalid::Limit(CountLimit::Dkim2SignatureCount));
         assert_eq!(outcome(&signatures, &two), (limit, None));
     }
 
@@ -479,5 +567,35 @@ mod tests {
             signature("1", "3"),
         ];
         assert_eq!(text(&both), "Message-Instance m=2 has a null recipe");
+    }
+
+    /// SAF-002, DK2-013, ADR 0093, draft-09 §14.2: a count limit gives the value the caller set,
+    /// a field with no digits is named by its place among the fields of its kind, and a fault
+    /// with a draft string takes it as its text.
+    #[test]
+    fn dv2_050_the_text() {
+        let two = Limits {
+            message_instance_count: 2,
+            dkim2_signature_count: 2,
+            ..Limits::default()
+        };
+        let instances = header(&["3", "2", "1"], &[("1", "3")]);
+        let text = String::from("more than 2 Message-Instance fields");
+        assert_eq!(texts(&instances, &two), (text, None));
+        let signatures = header(&["1"], &[("3", "1"), ("2", "1"), ("1", "1")]);
+        let text = String::from("more than 2 DKIM2-Signature fields");
+        assert_eq!(texts(&signatures, &two), (text, None));
+        let mut fields = header(&["1"], &[("1", "1")]);
+        fields.insert(1, instance("1").replace("m=1; ", ""));
+        let text = String::from("Message-Instance field 2 from the top tag=m missing");
+        assert_eq!(texts(&fields, &Limits::default()), (text, None));
+        let mut fields = header(&["1"], &[("1", "1")]);
+        fields.push(signature("1", "1").replace("i=1; ", ""));
+        let text = String::from("DKIM2-Signature field 2 from the top tag=i missing");
+        assert_eq!(texts(&fields, &Limits::default()), (text, None));
+        let gap = header(&["1", "3", "5"], &[("1", "1")]);
+        let (text, draft) = texts(&gap, &Limits::default());
+        assert_eq!(text, "Message-Instance m=2 missing");
+        assert_eq!(draft, Some(format!("PERMERROR: {text}")));
     }
 }
