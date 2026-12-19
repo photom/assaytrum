@@ -50,7 +50,7 @@ flowchart TD
     from -->|"yes"| pass["PASS"]
 ```
 
-The key questions go out when the header section ends, and the body hashes and rebuilds run while the body arrives (DNS-005, DK2-006). The check reports the first state that decides the outcome, as draft-09 §14.1 lets a verifier stop once the outcome is known, and the trace keeps every step it ran.
+The key questions and the policy questions go out when the header section ends, and the body hashes and rebuilds run while the body arrives (DNS-005, DK2-006). The check reports the first state that decides the outcome, as draft-09 §14.1 lets a verifier stop once the outcome is known, and the trace keeps every step it ran.
 
 ## Steps
 
@@ -432,6 +432,8 @@ Each version's From fields are checked against the `d=` of its signature in this
 | A From domain that matches `d=` in neither direction | FAIL `matching From is not authentic` | draft-09 §7.1 item 3 |
 
 The check reads each From field as written: the current fields from the header section, and those of an earlier version from the `d` and `u` steps that give them. The comparison of versions reads the form of §6.2 instead.
+
+The evaluation reads the From fields of every version and checks them against `d=` when the header section ends, since the header recipes need no body. The policy question of each version whose `d=` matches the From domain as its subdomain then goes out with the key questions, after them and by ascending version, and a name already asked goes out once (DNS-005, DNS-007). A policy name with no lookup form asks nothing ([ADR 0094](../../adr/0094-a-dkim2-policy-name-with-no-lookup-form-asks-no-question-and-its-domain-has-no-domain-policy-record.md)). When a header recipe has a `c` step past the end, the versions below it aren't built, so the From check asks nothing and doesn't run, and the hashes don't pass either.
 
 The checks of the versions combine as `sig-all` in draft-09 §14.6 step 6 ([ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md)). The check of the lowest version whose result is the combined one gives the result its draft string, or no draft string when the draft has none for that check. A policy answer over `answer_size` is TEMPERROR and a policy question that the check refused is PERMERROR, as [Domain Policy Records](#domain-policy-records) gives, so they rank apart in the combination, and a check that fails decides before either.
 

@@ -1,0 +1,235 @@
+//! The From check of draft-09 §11 and §14.8 as the evaluation runs it: the From fields of each
+//! version, read and checked against `d=` when the header section ends, and the policy names of
+//! the versions whose `d=` matches the From domain as its subdomain (ADR 0092, ADR 0094).
+
+#![cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the DKIM2 evaluation comes later")
+)]
+
+use super::authentic::{Matched, NotAuthentic, Relevant, check, relevant};
+use super::fields::set::Fields;
+use super::header_sets::HeaderSet;
+use super::policy::{PolicyQuestion, policy_question};
+use super::recipe::Recipes;
+use crate::Limits;
+use crate::address::header::ListLimits;
+use crate::header::section::HeaderLine;
+use crate::limits::as_size;
+use crate::tags::groups::OneOrMore;
+
+/// The name of the From field.
+const FROM: &[u8] = b"From";
+
+/// The header section as received and its lines.
+type Section<'a> = (&'a [u8], &'a [HeaderLine]);
+
+/// The From fields of each version, version `k` at place `k-1`, each from the bottom up: in the
+/// form of draft-09 §6.2, which tells whether a version changed them, and as written, which the
+/// check reads.
+type FromFields<'v> = (Vec<Vec<Vec<u8>>>, Vec<Vec<&'v [u8]>>);
+
+/// The check of one version's From fields against the `d=` of its signature, before the answer
+/// to its policy question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VersionCheck {
+    /// The version, and the signature it's checked against.
+    pub(crate) relevant: Relevant,
+    /// The match of the From domain with `d=`, or why the From fields don't match.
+    pub(crate) matched: Result<Matched, NotAuthentic>,
+}
+
+/// The checks of the versions of `fields` that the From check reads, in ascending order, from
+/// the header section `raw`, split into `lines`, with the address lists read under `limits`
+/// (draft-09 §11, §14.8, ADR 0092). `None` when a header recipe has a `c` step past the end, so
+/// the versions below it aren't built and the From check doesn't run, or when `fields` don't
+/// come from `raw`.
+pub(crate) fn versions(
+    section: Section<'_>,
+    fields: &Fields,
+    limits: &Limits,
+) -> Option<OneOrMore<VersionCheck>> {
+    let (relaxed, values) = from_fields(section, fields)?;
+    let relevant = relevant(fields, &relaxed)?;
+    let limits = ListLimits {
+        comment_depth: as_size(limits.comment_depth),
+        mailbox_count: as_size(limits.mailbox_count),
+        address_size: as_size(limits.address_size),
+    };
+    let first = version_check(relevant.first, fields, &values, &limits)?;
+    let mut rest = Vec::with_capacity(relevant.rest.len());
+    for found in relevant.rest {
+        rest.push(version_check(found, fields, &values, &limits)?);
+    }
+    Some(OneOrMore { first, rest })
+}
+
+/// The From fields of each version of `fields`, from the header section `raw`, split into
+/// `lines`. `None` when a header recipe has a `c` step past the end, or when a field lies outside
+/// `raw`.
+fn from_fields<'v>((raw, lines): Section<'v>, fields: &'v Fields) -> Option<FromFields<'v>> {
+    let mut set = HeaderSet::current(raw, lines)?;
+    let count = fields.instance_order.len();
+    let (mut relaxed, mut values) = (Vec::with_capacity(count), Vec::with_capacity(count));
+    // The versions from the highest down: the header recipes of `m=k` rebuild version `k-1`
+    // (§5.1), and no version comes before `m=1` (§9.2).
+    for (place, at) in fields.instance_order.iter().enumerate().rev() {
+        relaxed.push(set.relaxed(FROM, raw, lines)?);
+        values.push(set.values(FROM, raw, lines)?);
+        if place == 0 {
+            break;
+        }
+        set = match &fields.instances.get(*at)?.field.recipes {
+            Some(Recipes {
+                header: Some(recipes),
+                ..
+            }) => set.earlier(recipes).ok()?,
+            // §5.1: no `h` means no change to the header fields.
+            Some(Recipes { header: None, .. }) | None => set,
+        };
+    }
+    relaxed.reverse();
+    values.reverse();
+    Some((relaxed, values))
+}
+
+/// The check of the From fields of `found`, among `values` by version, against the `d=` of its
+/// signature in `fields`, with the address list read under `limits`.
+fn version_check(
+    found: Relevant,
+    fields: &Fields,
+    values: &[Vec<&[u8]>],
+    limits: &ListLimits,
+) -> Option<VersionCheck> {
+    let written = values.get(found.version.checked_sub(1)?)?;
+    let signing = &fields.signatures.get(found.at)?.field.domain;
+    Some(VersionCheck {
+        relevant: found,
+        matched: check(written, signing, limits),
+    })
+}
+
+/// The policy names of `checks`, in lookup form, by ascending version: one for each version whose
+/// `d=` matches the From domain as its subdomain, unless the name has no lookup form (dns-03 §5,
+/// ADR 0094). Two versions with the same From domain give the name twice.
+pub(crate) fn policy_names(checks: &OneOrMore<VersionCheck>) -> Vec<String> {
+    let mut names = Vec::new();
+    for version in checks {
+        if let Ok(Matched::Subdomain { domain, .. }) = &version.matched
+            && let PolicyQuestion::Ask(name) = policy_question(domain)
+        {
+            names.push(name);
+        }
+    }
+    names
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::{VersionCheck, policy_names, versions};
+    use crate::Limits;
+    use crate::base64;
+    use crate::dkim2::authentic::{Matched, Relevant};
+    use crate::dkim2::custody::tests::{envelope, null};
+    use crate::dkim2::fields::set::{Fields, read};
+    use crate::header::section::split;
+    use crate::tags::groups::OneOrMore;
+
+    /// The header recipe of DV2-067 that gives version 1 its own From field.
+    pub(crate) const NEWS: &str = r#"{"h":{"from":[{"d":[" b@News.void.test"]}]}}"#;
+
+    /// A header recipe whose `c` step names a From field past the one there is.
+    pub(crate) const PAST: &str = r#"{"h":{"from":[{"c":[2,2]}]}}"#;
+
+    /// A header section with the From field `a@<from>`, the Message-Instance fields `m=2`, with
+    /// the recipes `recipes` as JSON, and `m=1`, and the DKIM2-Signatures `i=2` with `m=2`,
+    /// `d=<high>` and `two`, and `i=1` with `m=1`, `d=<low>` and `one`, each for `ed25519-sha256`
+    /// with `t=1700000000`. The chain of custody holds for MAIL FROM `<>` and RCPT TO
+    /// `<b@void.test>` when `rt=<b@mail.void.test>` of `i=1` matches `d=<high>`.
+    pub(crate) fn two_versions(from: &str, recipes: &str, (low, high): (&str, &str)) -> String {
+        let mut encoded = Vec::new();
+        base64::encode(recipes.as_bytes(), &mut encoded);
+        let recipes = String::from_utf8(encoded).unwrap();
+        let (top, below) = (null(), envelope("<>", &["<b@mail.void.test>"]));
+        let tags = "t=1700000000; s=";
+        format!(
+            "From: a@{from}\r\n\
+             Message-Instance: m=2; h=sha256:AAAA:BBBB; r={recipes}\r\n\
+             Message-Instance: m=1; h=sha256:AAAA:BBBB\r\n\
+             DKIM2-Signature: i=2; m=2; {tags}two:ed25519-sha256:AAAA; d={high}; {top}\r\n\
+             DKIM2-Signature: i=1; m=1; {tags}one:ed25519-sha256:AAAA; d={low}; {below}\r\n"
+        )
+    }
+
+    /// The DKIM2 fields of `raw` and the checks of its versions.
+    fn read_versions(raw: &str) -> (Fields, Option<OneOrMore<VersionCheck>>) {
+        let (bytes, limits) = (raw.as_bytes(), Limits::default());
+        let section = split(bytes);
+        let fields = read(bytes, &section, &limits).unwrap().unwrap();
+        let checks = versions((bytes, &section.lines), &fields, &limits);
+        (fields, checks)
+    }
+
+    /// The check of `version` against the signature `i=<sequence>` of `fields`, which match.
+    fn version(
+        fields: &Fields,
+        (version, sequence): (usize, usize),
+        matched: Matched,
+    ) -> VersionCheck {
+        let at = fields.signature_order[sequence - 1];
+        let relevant = Relevant { version, at };
+        let matched = Ok(matched);
+        VersionCheck { relevant, matched }
+    }
+
+    /// A match of `d=` with the From domain `domain` once one label is gone.
+    fn subdomain(domain: &str) -> Matched {
+        let domain = domain.to_owned();
+        Matched::Subdomain { removed: 1, domain }
+    }
+
+    /// A From domain of 243 octets, whose policy name goes over 253 octets.
+    fn long() -> String {
+        let labels = [
+            "a".repeat(60),
+            "b".repeat(60),
+            "c".repeat(60),
+            "d".repeat(60),
+        ];
+        labels.join(".")
+    }
+
+    /// DV2-067, DK2-012, DNS-008, ADR 0092, ADR 0094, dns-03 §5, draft-09 §11, §14.8: the
+    /// versions that the From check reads when the header section ends, and their policy
+    /// names by ascending version.
+    #[test]
+    fn dv2_067_the_versions_and_their_policy_names() {
+        let low = "x.news.void.test";
+        let raw = two_versions("void.test", NEWS, (low, "mail.void.test"));
+        let (fields, checks) = read_versions(&raw);
+        let checks = checks.unwrap();
+        let first = version(&fields, (1, 1), subdomain("News.void.test"));
+        let second = version(&fields, (2, 2), subdomain("void.test"));
+        let expected = OneOrMore {
+            first,
+            rest: vec![second],
+        };
+        assert_eq!(checks, expected);
+        let names = ["_domainkey.News.void.test", "_domainkey.void.test"];
+        assert_eq!(policy_names(&checks), names);
+        let raw = two_versions("void.test", NEWS, (low, "void.test"));
+        let (fields, checks) = read_versions(&raw);
+        let checks = checks.unwrap();
+        let domain = String::from("void.test");
+        let authentic = Matched::Authentic { removed: 0, domain };
+        assert_eq!(checks.rest, [version(&fields, (2, 2), authentic)]);
+        assert_eq!(policy_names(&checks), ["_domainkey.News.void.test"]);
+        let raw = two_versions(&long(), NEWS, (low, &format!("x.{}", long())));
+        let (fields, checks) = read_versions(&raw);
+        let checks = checks.unwrap();
+        assert_eq!(checks.rest, [version(&fields, (2, 2), subdomain(&long()))]);
+        assert_eq!(policy_names(&checks), ["_domainkey.News.void.test"]);
+        let raw = two_versions("void.test", PAST, (low, "mail.void.test"));
+        assert_eq!(read_versions(&raw).1, None);
+    }
+}

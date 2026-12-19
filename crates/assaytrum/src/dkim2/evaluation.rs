@@ -13,6 +13,7 @@ use super::custody_steps::{ENVELOPE, broken_step, record_custody};
 use super::digests::instance_hashes;
 use super::field_steps::{decided_step, record_fields};
 use super::fields::set::{Fields, pick, read};
+use super::from_check::{VersionCheck, policy_names, versions};
 use super::hash_steps::{failed_step, record_hashes};
 use super::hashes::combine_instances;
 use super::properties::{header_d, header_i, sender};
@@ -28,6 +29,7 @@ use crate::address::Domain;
 use crate::dkim2::codes::SLOT;
 use crate::dns::codes::Lookup;
 use crate::header::section::{HeaderSection, split};
+use crate::tags::groups::OneOrMore;
 use crate::tags::number::Number;
 use crate::trace::recorder::Recorder;
 use crate::{Data, HeaderLimit, Limits, Position, VerificationTime};
@@ -72,11 +74,18 @@ pub(crate) struct Checking {
     stage: Stage,
     /// The body of each version.
     body: Body,
+    /// The check of each version's From fields that the From check reads, before the answers to
+    /// its policy names. `None` when a header recipe goes past the end, where the hashes don't
+    /// pass and the From check doesn't run, or when the fields don't come from the header
+    /// section, which a `Checking` evaluation never has. The From check doesn't pass without
+    /// them.
+    from: Option<OneOrMore<VersionCheck>>,
 }
 
 /// Where the signatures and the hashes of an evaluation stand.
 enum Stage {
-    /// The key questions wait for the check to hand over their answers.
+    /// The key questions and the policy questions wait for the check to hand over their
+    /// answers.
     Asking(Questions),
     /// The signatures passed, and the hashes wait for the end of the body.
     Signed,
@@ -138,16 +147,11 @@ impl Evaluation {
             },
         );
         let header_d = header_d(raw, section, limits);
-        // TRC-010: the facts of the body keep places only for a trace that records.
-        let place_count = match recorder.records() {
-            true => usize::try_from(limits.trace_place_count).ok(),
-            false => None,
-        };
         let invalid = match read {
             Ok(Some(fields)) => {
                 let time = (time, time_checks);
                 let read = (raw, fields, header_d);
-                return Checking::start(read, time, party, place_count, recorder);
+                return Checking::start(read, time, party, limits, recorder);
             }
             Ok(None) => {
                 let none = Some(NONE_TEXT.to_owned());
@@ -210,8 +214,8 @@ impl Evaluation {
         }
     }
 
-    /// The key names, in lookup form, that the evaluation asks about and that have no answer yet,
-    /// each once, in the order of the trace (DNS-005, DNS-007). A decided evaluation asks
+    /// The key names and policy names, in lookup form, that the evaluation asks about and that
+    /// have no answer yet, each once, in the order of the trace (DNS-005, DNS-007). A decided evaluation asks
     /// nothing.
     pub(crate) fn questions(&self) -> Vec<&str> {
         match self {
@@ -223,7 +227,7 @@ impl Evaluation {
         }
     }
 
-    /// Notes that the check has the answer to the key question `name`, which the check keeps
+    /// Notes that the check has the answer to the question `name`, which the check keeps
     /// (DNS-007). A name that the evaluation didn't ask changes nothing.
     pub(crate) fn answered(&mut self, name: &str) {
         if let Evaluation::Checking(checking) = self
@@ -233,9 +237,9 @@ impl Evaluation {
         }
     }
 
-    /// Every key name that the evaluation asked, in lookup form and in the order it asked them,
-    /// for the check to hand over their answers in that order. A decided evaluation, or one that
-    /// checked its signatures, asks nothing.
+    /// Every key name and policy name that the evaluation asked, in lookup form and in the order
+    /// it asked them, for the check to hand over their answers in that order. A decided
+    /// evaluation, or one that checked its signatures, asks nothing.
     pub(crate) fn asked(&self) -> Vec<&str> {
         match self {
             Evaluation::Checking(checking) => match &checking.stage {
@@ -276,19 +280,19 @@ impl Checking {
     /// Runs the timestamp checks of draft-09 §14.3 on `fields`, read from the header section
     /// `raw`, at the time of `time`, with time checks on or off, and records their steps. A
     /// failure decides the result, since no check of §14 runs after it. Otherwise the chain of
-    /// custody runs, for the envelope and domains of `party`.
+    /// custody runs, for the envelope and domains of `party`, under `limits`.
     fn start(
         (raw, fields, header_d): (&[u8], Fields, Option<Data>),
         time: (VerificationTime, bool),
         party: (Envelope, &[Domain]),
-        place_count: Option<usize>,
+        limits: &Limits,
         recorder: &mut Recorder,
     ) -> Evaluation {
         let (time, on) = time;
         let timestamps = timestamps::check(&fields, time, on);
         record_timestamps(recorder, raw, &fields, &timestamps);
         let Some((failure, path)) = failed_stamp(&timestamps) else {
-            return Checking::custody((raw, fields, header_d), party, place_count, recorder);
+            return Checking::custody((raw, fields, header_d), party, limits, recorder);
         };
         let text = failure.draft_text(raw, &fields);
         let decision = Decision {
@@ -306,20 +310,33 @@ impl Checking {
     /// Runs the chain of custody of draft-09 §14.4 on `fields`, read from the header section
     /// `raw`, against the envelope for a caller that signs as `signs_as`. A broken rule decides
     /// the result, since no check of §14 runs after it, and its steps are recorded at once. A
-    /// chain that holds or awaits the caller's signature is kept for `finish`.
+    /// chain that holds or awaits the caller's signature is kept for `finish`, with the key
+    /// questions and the policy questions of the From check, which reads its versions under
+    /// `limits` (DNS-005).
     fn custody(
         (raw, fields, header_d): (&[u8], Fields, Option<Data>),
         (envelope, signs_as): (Envelope, &[Domain]),
-        place_count: Option<usize>,
+        limits: &Limits,
         recorder: &mut Recorder,
     ) -> Evaluation {
         let walk = custody::check(&fields, &envelope.sent(), signs_as);
         let broken = match &walk.chain {
             Ok(chain) => {
+                // TRC-010: the facts of the body keep places only for a trace that records.
+                let place_count = match recorder.records() {
+                    true => usize::try_from(limits.trace_place_count).ok(),
+                    false => None,
+                };
                 let reading = Reading::new(&fields, place_count);
+                let from = versions((raw, &split(raw).lines), &fields, limits);
+                let mut questions = asked(raw, &fields);
+                if let Some(from) = &from {
+                    questions.ask_policies(policy_names(from));
+                }
                 return Evaluation::Checking(Box::new(Checking {
-                    stage: Stage::Asking(asked(raw, &fields)),
+                    stage: Stage::Asking(questions),
                     body: Body::Reading(Box::new(reading)),
+                    from,
                     chain: *chain,
                     passed: walk.passed,
                     fields,
@@ -615,6 +632,7 @@ mod tests {
     use crate::dkim2::custody::tests::{header as custodied, null, paths};
     use crate::dkim2::field_steps::tests::{Events, at, events, has, holds};
     use crate::dkim2::fields::set::tests::{header, instance, limited, section, signature};
+    use crate::dkim2::from_check::tests::{NEWS, PAST, two_versions};
     use crate::dkim2::hashes::tests::hash;
     use crate::dkim2::header_hash::hash_input;
     use crate::dkim2::timestamps::tests::header as timestamped;
@@ -1112,6 +1130,33 @@ mod tests {
         }
         let (decided, _) = started(&broken(), (&Limits::default(), None), Level::Off);
         assert!(decided.questions().is_empty());
+    }
+
+    /// DV2-067, DNS-005, DNS-007, DNS-008, ADR 0094, dns-03 §5, draft-09 §11, §14.8: the policy
+    /// names after the key names, by ascending version, and none when the From check can't read
+    /// the versions.
+    #[test]
+    fn dv2_067_the_policy_questions() {
+        let signing = ("x.news.void.test", "mail.void.test");
+        let raw = two_versions("void.test", NEWS, signing);
+        let (evaluation, _) = begun(&raw, (true, MATCHED), Level::Off);
+        let keys = [
+            "one._domainkey.x.news.void.test",
+            "two._domainkey.mail.void.test",
+        ];
+        let policies = ["_domainkey.News.void.test", "_domainkey.void.test"];
+        assert_eq!(evaluation.questions(), [keys, policies].concat());
+        let Evaluation::Checking(checking) = &evaluation else {
+            panic!("the chain of custody holds");
+        };
+        assert_eq!(checking.from.as_ref().unwrap().rest.len(), 1);
+        let raw = two_versions("void.test", PAST, signing);
+        let (evaluation, _) = begun(&raw, (true, MATCHED), Level::Off);
+        assert_eq!(evaluation.questions(), keys);
+        let Evaluation::Checking(checking) = &evaluation else {
+            panic!("the chain of custody holds");
+        };
+        assert!(checking.from.is_none());
     }
 
     /// The Message-Instance of the signed scenarios.
