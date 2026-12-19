@@ -394,6 +394,16 @@ The Message-Instances together carry the string of the instance with the highest
 
 assaytrum implements both hashes of draft-09 §3.1 and regards neither as insecure, so the string `algorithm <value> insecure` doesn't arise.
 
+The evaluation compares the hashes once the signatures have passed and the body has ended, whichever comes last. A result other than PASS decides at once, since every check of §14 before the hashes passed (§14.1). Its reason is `Hashes`, at the deepest step on the decided path:
+
+| Failure | Step |
+|---|---|
+| A FAIL or PERMERROR whose string names a hash-set | That `dkim2.hash_set` |
+| FAIL with more than one group | The `dkim2.instance`, which holds the string and names no set |
+| A recipe whose `c` step goes past the end | That `dkim2.recipe_step` |
+
+`header.i` is the `i=` of the one DKIM2-Signature whose `m=` names the instance that decides, and none when two or none name it (authres-02 §3.2.2, [ADR 0099](../../adr/0099-the-dkim2-header-d-and-header-i-of-a-field-failure-come-from-the-tags-that-keep-their-rules.md)). When the signatures fail after the body ended, the hash steps are recorded off the decided path.
+
 ## The From check
 
 The From check reads the From fields of the version that `i=1` signed, and of each later version that changed them, and checks each version's From fields against one signature (draft-09 §11, §14.8, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md)). Version `k` is the message that Message-Instance `m=k` describes, and the header recipes of `m=k` rebuild version `k-1` from it, as [Header recipes](#header-recipes) says.

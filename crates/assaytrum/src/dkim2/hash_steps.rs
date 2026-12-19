@@ -14,17 +14,18 @@ use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
 use super::fields::instance::MessageInstance;
 use super::fields::set::Fields;
 use super::hashes::{
-    Computed, Failed, InstanceHashes, SetHashes, Version, combine_instances, compare, named,
-    set_hashes,
+    Computed, Failed, InstanceFailed, InstanceHashes, SetHashes, Version, combine_instances,
+    compare, named, set_hashes,
 };
 use super::header_steps::record_header_hash;
 use super::rebuild::Note;
-use super::recipe::BrokenStep;
+use super::recipe::{BrokenStep, Recipe};
 use super::recipe_steps::record_recipes;
 use crate::Value;
 use crate::canonical::places::BodyFacts;
 use crate::header::section::HeaderLine;
 use crate::tags::groups::HashValues;
+use crate::tags::number::Number;
 use crate::trace::recorder::Recorder;
 use crate::trace::wide;
 
@@ -190,18 +191,75 @@ fn record_holder_recipes(
     let Some(recipes) = &instance.recipes else {
         return;
     };
+    record_recipes(
+        recorder,
+        (position, decided),
+        (set_count(instance), recipes),
+        (broken, notes),
+    );
+}
+
+/// The position of the step that decides the hashes with `failed`, the failure of the instance
+/// that decides them (ADR 0096), among the Message-Instance fields of `fields`: the deepest step
+/// on the decided path whose outcome gives the state.
+pub(crate) fn failed_step(fields: &Fields, failed: &InstanceFailed) -> Vec<u64> {
+    let mut position = vec![SLOT, HASHES];
+    // Valid fields hold the instance with a finite `m=` (draft-09 §14.2), so this returns only
+    // past `dkim2.hashes`, which is on the decided path too.
+    let Some(placed) = fields.instances.get(failed.at) else {
+        return position;
+    };
+    let Number::Finite(number) = placed.field.number.value else {
+        return position;
+    };
+    position.push(number);
+    let instance = &placed.field;
+    match &failed.failed {
+        Failed::Recipe { step } => {
+            if let Some(child) = recipe_child(instance, step.recipe) {
+                position.push(child);
+                position.push(wide(step.step).saturating_add(1));
+            }
+        }
+        Failed::HeaderMismatch { .. }
+        | Failed::BodyMismatch { .. }
+        | Failed::NoGroupPassed
+        | Failed::Unknown { .. } => {
+            // A FAIL with more than one group names no set, and the instance holds its string.
+            if let Some(child) = named_set(instance, &failed.failed) {
+                position.push(child);
+            }
+        }
+    }
+    position
+}
+
+/// The child number of `recipe` of `instance`, after its hash-sets: the header recipes in the
+/// order of `h`, then the body recipe, as `record_recipes` numbers them.
+fn recipe_child(instance: &MessageInstance, recipe: Recipe) -> Option<u64> {
+    let recipes = instance.recipes.as_ref()?;
+    let headers = match &recipes.header {
+        Some(header) => wide(header.len()),
+        None => 0,
+    };
+    let after = match recipe {
+        Recipe::Header(index) => wide(index).checked_add(1)?,
+        Recipe::Body => headers.checked_add(1)?,
+    };
+    BEFORE_SETS
+        .checked_add(set_count(instance))?
+        .checked_add(after)
+}
+
+/// The count of hash-sets in the `h=` of `instance`.
+fn set_count(instance: &MessageInstance) -> u64 {
     let mut sets = 0;
     for group in &instance.hashes {
         for _ in group {
             sets += 1;
         }
     }
-    record_recipes(
-        recorder,
-        (position, decided),
-        (sets, recipes),
-        (broken, notes),
-    );
+    sets
 }
 
 /// The child number of the hash-set of `instance` that `failed` names, or `None` for a result
@@ -334,7 +392,7 @@ fn matched(same: bool) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{record_hash_sets, record_hashes};
+    use super::{failed_step, record_hash_sets, record_hashes};
     use crate::canonical::body::{BodyCanonicalizer, BodyMode};
     use crate::canonical::places::BodyFacts;
     use crate::crypto::HashAlgorithm;
@@ -343,7 +401,7 @@ mod tests {
     use crate::dkim2::fields::instance::read;
     use crate::dkim2::fields::set::{self, Fields};
     use crate::dkim2::hashes::tests::{bad_body, bad_header, both, good};
-    use crate::dkim2::hashes::{InstanceHashes, Version};
+    use crate::dkim2::hashes::{Failed, InstanceFailed, InstanceHashes, Version};
     use crate::dkim2::header_sets::HeaderSet;
     use crate::dkim2::rebuild::Note;
     use crate::dkim2::recipe::{BrokenStep, Recipe};
@@ -793,5 +851,39 @@ mod tests {
         let added = ("dkim2.added_line_ending", None);
         has_step(&events, &note, added, r#"{"line":2}"#);
         assert!(at(&events, &[INSTANCE.as_slice(), &[4]].concat()).is_none());
+    }
+
+    /// STEP-253, TRC-004, ADR 0088, ADR 0096, draft-09 §14.7: the step that decides the hashes.
+    #[test]
+    fn step_253_the_step_that_decides() {
+        let recipes = concat!(
+            r#"{"h":{"subject":[{"c":[1,1]},{"c":[2,2]}]},"#,
+            r#""b":[{"c":[1,1]},{"c":[5,5]}]}"#
+        );
+        let highest = with_recipes("sha256:AAAA:BBBB,sha512:CCCC:DDDD", recipes);
+        let (_, fields) = two("sha256:AAAA:BBBB", &highest);
+        let at = fields.instance_order[1];
+        let second = fields.instances[at].field.hashes.first.rest[0]
+            .algorithm
+            .clone();
+        let cases = [
+            (
+                Failed::HeaderMismatch { algorithm: second },
+                vec![4, 5, 2, 4],
+            ),
+            (Failed::NoGroupPassed, vec![4, 5, 2]),
+            (recipe(Recipe::Header(0)), vec![4, 5, 2, 5, 2]),
+            (recipe(Recipe::Body), vec![4, 5, 2, 6, 2]),
+        ];
+        for (failed, expected) in cases {
+            let failed = InstanceFailed { at, failed };
+            assert_eq!(failed_step(&fields, &failed), expected, "{failed:?}");
+        }
+    }
+
+    /// A failure of the recipe step 1 of `recipe`.
+    fn recipe(recipe: Recipe) -> Failed {
+        let step = BrokenStep { recipe, step: 1 };
+        Failed::Recipe { step }
     }
 }
