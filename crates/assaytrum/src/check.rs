@@ -634,10 +634,15 @@ impl Check {
     /// Hands the DKIM2 evaluation the answers to every name that it asked, once each has its
     /// answer in the table or the table refused it. A name that the table doesn't answer is
     /// one that it refused, past `dns_question_count`, since the evaluation lists each name
-    /// until the table answers or refuses it (SAF-002).
+    /// until the table answers or refuses it (SAF-002). The check lends the header section with
+    /// them (ADR 0101).
     #[cfg(feature = "unstable-dkim2")]
     fn hand_over_dkim2(&mut self) {
-        let Some(names) = self.evaluations.dkim2_hand_over() else {
+        // DKIM2 waits for a hand-over only once it runs, after the header section, which the
+        // check keeps from then on.
+        let (Some(names), Some(header)) =
+            (self.evaluations.dkim2_hand_over(), self.inputs.header())
+        else {
             return;
         };
         let mut lookups = Vec::new();
@@ -649,7 +654,7 @@ impl Check {
         }
         let limits = &self.options.limits;
         let evaluations = &mut self.evaluations;
-        evaluations.dkim2_answers(&lookups, limits, &mut self.recorder);
+        evaluations.dkim2_answers((header, &lookups), limits, &mut self.recorder);
     }
 
     /// Without DKIM2, no evaluation takes its answers together.

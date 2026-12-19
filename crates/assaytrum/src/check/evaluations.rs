@@ -177,16 +177,17 @@ impl Evaluations {
         }
     }
 
-    /// Ends the body for the evaluations that hash it, and lends DKIM
-    /// `header`, the header section that the check keeps (ADR 0101).
+    /// Ends the body for the evaluations that hash it, and lends DKIM and
+    /// DKIM2 `header`, the header section that the check keeps (ADR 0101).
     pub(super) fn end_body(&mut self, header: Option<&HeaderInput>, recorder: &mut Recorder) {
         // DKIM starts when the header section ends, and the check keeps it from then on.
         if let (Some(dkim), Some(header)) = (&mut self.dkim, header) {
             dkim.end_body((header.raw(), header.section()), recorder);
         }
+        // DKIM2 starts when the header section ends, as DKIM does.
         #[cfg(feature = "unstable-dkim2")]
-        if let Some(dkim2) = &mut self.dkim2 {
-            dkim2.end_body(recorder);
+        if let (Some(dkim2), Some(header)) = (&mut self.dkim2, header) {
+            dkim2.end_body((header.raw(), header.section()), recorder);
         }
     }
 
@@ -270,16 +271,18 @@ impl Evaluations {
     }
 
     /// Hands `lookups`, the answers to the names of [`Evaluations::dkim2_hand_over`] in that
-    /// order, to the DKIM2 evaluation.
+    /// order, to the DKIM2 evaluation, and lends it `header`, the header section that the check
+    /// keeps (ADR 0101).
     #[cfg(feature = "unstable-dkim2")]
     pub(super) fn dkim2_answers(
         &mut self,
-        lookups: &[Lookup<'_>],
+        (header, lookups): (&HeaderInput, &[Lookup<'_>]),
         limits: &Limits,
         recorder: &mut Recorder,
     ) {
         if let Some(dkim2) = &mut self.dkim2 {
-            dkim2.answers(lookups, limits, recorder);
+            let header = (header.raw(), header.section());
+            dkim2.answers(header, lookups, limits, recorder);
         }
     }
 
