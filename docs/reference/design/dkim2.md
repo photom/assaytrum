@@ -253,6 +253,7 @@ The chain of custody compares MAIL FROM with the decoded `mf=`, and each RCPT TO
 | The local part | As written, quotes and backslashes included, so the case of letters counts | ADR 0016, draft-09 §12.2 |
 | A domain | The lookup forms, without regard to ASCII case. A domain with no lookup form matches no domain, not even itself | ADS-002, ADS-003, draft-09 §14.4 |
 | An address literal | As written, brackets included, without regard to ASCII case. A literal never matches a domain | ADR 0084 |
+| A value that isn't a path | A MAIL FROM or RCPT TO that doesn't parse, or that is longer than `Limits.address_size`, matches no path, and the trace names the rule or the limit | ADR 0100, ADS-020, ADS-021 |
 
 When the hosts match and the local parts differ only in their quoting, the comparison fails with a flag for the hint of ADS-024, since RFC 5321 §4.1.2 treats the two local parts as one mailbox. A RCPT TO that fails names the first path of `rt=` that differs from it only in quoting, so the hint can show both local parts. The chain-of-custody check composes the strings of draft-09 §14.4.
 
