@@ -103,6 +103,8 @@ pub(crate) enum Matched {
     Authentic {
         /// The labels removed from the From domain.
         removed: usize,
+        /// The From domain in lookup form, as [`Matched::Subdomain`] gives it.
+        domain: String,
     },
     /// Only `d=`, as Parameter1, matches the From domain, once its `removed` leftmost labels are
     /// gone: `d=` is a subdomain of `domain`, whose Domain Policy Record decides (§3.8, §11.1).
@@ -117,7 +119,7 @@ pub(crate) enum Matched {
 
 /// Why the From fields of a version aren't Authentic (draft-09 §11, §14.8, ADR 0092), in the
 /// order in which the faults decide.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum NotAuthentic {
     /// The version has `count` From fields, more than one.
     SeveralFields {
@@ -140,9 +142,15 @@ pub(crate) enum NotAuthentic {
     /// The From domain has no lookup form (ADS-003).
     NoLookupForm,
     /// `d=` has no lookup form (ADS-003), so no From domain matches it.
-    SigningNoLookupForm,
+    SigningNoLookupForm {
+        /// The From domain in lookup form, as [`Matched::Subdomain`] gives it.
+        domain: String,
+    },
     /// The From domain and `d=` match in neither direction (§7.1 item 3).
-    NoMatch,
+    NoMatch {
+        /// The From domain in lookup form, as [`Matched::Subdomain`] gives it.
+        domain: String,
+    },
 }
 
 /// Checks `values`, the From fields of one version as written, against `signing`, the `d=` of
@@ -180,19 +188,22 @@ pub(crate) fn check(
         return Err(NotAuthentic::NoLookupForm);
     };
     let Some(signed) = signing.lookup() else {
-        return Err(NotAuthentic::SigningNoLookupForm);
+        return Err(NotAuthentic::SigningNoLookupForm { domain: from });
     };
     // §7.1 item 3: the From domain is Parameter1, and with no match, `d=` is. Both forms are
     // given, so neither match finds a domain with no lookup form.
     if let Relaxed::Match { removed } = relaxed_forms(Some(&from), Some(&signed)) {
-        return Ok(Matched::Authentic { removed });
+        return Ok(Matched::Authentic {
+            removed,
+            domain: from,
+        });
     }
     match relaxed_forms(Some(&signed), Some(&from)) {
         Relaxed::Match { removed } => Ok(Matched::Subdomain {
             removed,
             domain: from,
         }),
-        Relaxed::NoMatch | Relaxed::NoLookupForm => Err(NotAuthentic::NoMatch),
+        Relaxed::NoMatch | Relaxed::NoLookupForm => Err(NotAuthentic::NoMatch { domain: from }),
     }
 }
 
@@ -211,8 +222,8 @@ impl NotAuthentic {
             | NotAuthentic::Unparsable(_)
             | NotAuthentic::NoAddress
             | NotAuthentic::NoLookupForm
-            | NotAuthentic::SigningNoLookupForm
-            | NotAuthentic::NoMatch => "matching From is not authentic",
+            | NotAuthentic::SigningNoLookupForm { .. }
+            | NotAuthentic::NoMatch { .. } => "matching From is not authentic",
         };
         Some(format!("FAIL: DKIM2-Signature i={digits} {text}"))
     }
@@ -227,6 +238,8 @@ pub(crate) enum Unauthentic {
     /// Only `d=` matches the From domain, and the answer for the Domain Policy Record of
     /// `domain` doesn't authorize it (§3.8, §11.1).
     Policy {
+        /// The labels removed from `d=`, as [`Matched::Subdomain`] gives them.
+        removed: usize,
         /// The From domain, as [`Matched::Subdomain`] gives it.
         domain: String,
         /// Why the answer doesn't authorize the subdomain.
@@ -234,21 +247,21 @@ pub(crate) enum Unauthentic {
     },
 }
 
-/// The From check of one version, for the combination.
+/// The From check of one version, for the combination and the trace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FromCheck {
     /// The version, and the signature it's checked against.
     pub(crate) relevant: Relevant,
-    /// `Ok` when the version's From fields are Authentic.
-    pub(crate) result: Result<(), Unauthentic>,
+    /// The match that makes the version's From fields Authentic, a [`Matched::Subdomain`] once
+    /// the Domain Policy Record authorized it, or why they aren't Authentic.
+    pub(crate) result: Result<Matched, Unauthentic>,
 }
 
 /// Why the From fields of the versions aren't all Authentic: the check that decides (ADR 0092).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FromFailed {
-    /// The signature that the deciding version is checked against, a place in
-    /// [`Fields::signatures`].
-    pub(crate) at: usize,
+    /// The deciding version, and the signature it's checked against.
+    pub(crate) relevant: Relevant,
     /// Why that version's From fields aren't Authentic.
     pub(crate) why: Unauthentic,
 }
@@ -259,7 +272,9 @@ pub(crate) struct FromFailed {
 /// combined one decides, in whatever order `checks` holds them, also when the draft has no
 /// string for it.
 pub(crate) fn combine(checks: &OneOrMore<FromCheck>) -> Result<(), FromFailed> {
-    let (mut failed, mut temporary, mut permanent) = (None, None, None);
+    // The lowest version of each state, with why its From fields aren't Authentic.
+    let mut failed: Option<(Relevant, &Unauthentic)> = None;
+    let (mut temporary, mut permanent) = (None, None);
     for check in checks {
         let Err(why) = &check.result else {
             continue;
@@ -269,22 +284,22 @@ pub(crate) fn combine(checks: &OneOrMore<FromCheck>) -> Result<(), FromFailed> {
             State::Temporary => &mut temporary,
             State::Permanent => &mut permanent,
         };
-        let version = check.relevant.version;
-        if !matches!(lowest, Some((kept, _, _)) if *kept <= version) {
-            *lowest = Some((version, check.relevant.at, why));
+        let relevant = check.relevant;
+        if !matches!(lowest, Some((kept, _)) if kept.version <= relevant.version) {
+            *lowest = Some((relevant, why));
         }
     }
-    let Some((_, at, why)) = failed.or(permanent).or(temporary) else {
+    let Some((relevant, why)) = failed.or(permanent).or(temporary) else {
         return Ok(());
     };
     let why = why.clone();
-    Err(FromFailed { at, why })
+    Err(FromFailed { relevant, why })
 }
 
 impl Unauthentic {
     /// The state that the failure gives the version's check (draft-09 §14.8). `Strict` is the
     /// one policy failure that is FAIL.
-    fn state(&self) -> State {
+    pub(crate) fn state(&self) -> State {
         match self {
             Unauthentic::Fields(_)
             | Unauthentic::Policy {
@@ -293,6 +308,18 @@ impl Unauthentic {
             } => State::Fail,
             Unauthentic::Policy { failure, .. } if failure.temporary() => State::Temporary,
             Unauthentic::Policy { .. } => State::Permanent,
+        }
+    }
+
+    /// The string of draft-09 §14.8 for the version checked against the signature at `at` of
+    /// `fields`, with its `i=` digits as the header section `raw` writes them (ADR 0080). `None`
+    /// where the draft has no string, or when `raw` doesn't hold the digits.
+    pub(crate) fn draft_text(&self, raw: &[u8], fields: &Fields, at: usize) -> Option<String> {
+        match self {
+            Unauthentic::Fields(reason) => reason.draft_text(raw, fields, at),
+            Unauthentic::Policy {
+                domain, failure, ..
+            } => failure.draft_text(raw, fields, at, domain),
         }
     }
 }
@@ -307,12 +334,7 @@ impl FromFailed {
     /// signature as the header section `raw` writes them (ADR 0080). `None` where the draft has
     /// no string, or when `raw` doesn't hold the digits.
     pub(crate) fn draft_text(&self, raw: &[u8], fields: &Fields) -> Option<String> {
-        match &self.why {
-            Unauthentic::Fields(reason) => reason.draft_text(raw, fields, self.at),
-            Unauthentic::Policy { domain, failure } => {
-                failure.draft_text(raw, fields, self.at, domain)
-            }
-        }
+        self.why.draft_text(raw, fields, self.relevant.at)
     }
 }
 
@@ -517,7 +539,7 @@ mod tests {
     }
 
     /// The string of draft-09 §14.8 that `failed` gives for the signature `i=1`.
-    fn text(failed: NotAuthentic) -> String {
+    fn text(failed: &NotAuthentic) -> String {
         let (raw, fields) = signed();
         failed.draft_text(raw.as_bytes(), &fields, 0).unwrap()
     }
@@ -526,9 +548,15 @@ mod tests {
     #[test]
     fn dv2_036_the_match_with_d() {
         let from = &[" a@news.void.test"];
-        let exact = Matched::Authentic { removed: 0 };
+        let exact = Matched::Authentic {
+            removed: 0,
+            domain: String::from("news.void.test"),
+        };
         assert_eq!(checked(from, "news.void.test"), Ok(exact.clone()));
-        let parent = Matched::Authentic { removed: 1 };
+        let parent = Matched::Authentic {
+            removed: 1,
+            domain: String::from("news.void.test"),
+        };
         assert_eq!(checked(from, "void.test"), Ok(parent));
         let subdomain = Matched::Subdomain {
             removed: 1,
@@ -536,11 +564,17 @@ mod tests {
         };
         assert_eq!(checked(from, "mail.news.void.test"), Ok(subdomain));
         let other = checked(from, "other.void.test").unwrap_err();
-        assert_eq!(other, NotAuthentic::NoMatch);
+        let unmatched = String::from("news.void.test");
+        assert_eq!(other, NotAuthentic::NoMatch { domain: unmatched });
         let expected = "FAIL: DKIM2-Signature i=1 matching From is not authentic";
-        assert_eq!(text(other), expected);
+        assert_eq!(text(&other), expected);
         let named = &[" Alice <A@NEWS.Void.Test> (author)"];
-        assert_eq!(checked(named, "news.void.test"), Ok(exact.clone()));
+        // The From domain keeps the ASCII case that the field writes.
+        let as_written = Matched::Authentic {
+            removed: 0,
+            domain: String::from("NEWS.Void.Test"),
+        };
+        assert_eq!(checked(named, "news.void.test"), Ok(as_written));
         // The From field of version 1, which a `d` step of `m=2` gives, and the current one.
         let raw = header(&[" list@lists.void.test"], 2, TWO);
         let bytes = raw.as_bytes();
@@ -578,13 +612,15 @@ mod tests {
             ),
             (
                 checked(&[" a@news.void.test"], &long),
-                NotAuthentic::SigningNoLookupForm,
+                NotAuthentic::SigningNoLookupForm {
+                    domain: String::from("news.void.test"),
+                },
             ),
         ];
         let expected = "FAIL: DKIM2-Signature i=1 matching From is not authentic";
         for (result, reason) in cases {
+            assert_eq!(text(&reason), expected);
             assert_eq!(result, Err(reason));
-            assert_eq!(text(reason), expected);
         }
         // A display name in Latin-1, whose octet E9 isn't UTF-8 (RFC 6532 §3.2).
         let latin: &[&[u8]] = &[b" \xE9ric <a@news.void.test>"];
@@ -592,7 +628,7 @@ mod tests {
         let octet = check(latin, &signing, &limits()).unwrap_err();
         let utf8 = AddressError::Syntax(Rule::Utf8, 1);
         assert_eq!(octet, NotAuthentic::Unparsable(utf8));
-        assert_eq!(text(octet), expected);
+        assert_eq!(text(&octet), expected);
         let one = ListLimits {
             mailbox_count: 1,
             ..limits()
@@ -603,7 +639,7 @@ mod tests {
             over,
             NotAuthentic::Unparsable(AddressError::MailboxCount(_))
         ));
-        assert_eq!(text(over), expected);
+        assert_eq!(text(&over), expected);
     }
 
     /// DV2-038, draft-09 §11, §14.8, RFC 6854 §2.1, ADR 0092: more than one address.
@@ -638,10 +674,13 @@ mod tests {
         ];
         let expected = "FAIL: DKIM2-Signature i=1 From has more than one address";
         for (result, reason) in cases {
+            assert_eq!(text(&reason), expected);
             assert_eq!(result, Err(reason));
-            assert_eq!(text(reason), expected);
         }
-        let exact = Ok(Matched::Authentic { removed: 0 });
+        let exact = Ok(Matched::Authentic {
+            removed: 0,
+            domain: String::from("news.void.test"),
+        });
         let group = checked(&[" team: a@news.void.test;"], "news.void.test");
         assert_eq!(group, exact);
         let empty = checked(&[" a@news.void.test, team:;"], "news.void.test");
@@ -655,13 +694,13 @@ mod tests {
         for from in [" a@[192.0.2.1]", " a@[IPv6:2001:db8::1]"] {
             let failed = checked(&[from], "news.void.test").unwrap_err();
             assert_eq!(failed, NotAuthentic::DomainLiteral);
-            assert_eq!(text(failed), literal);
+            assert_eq!(text(&failed), literal);
         }
         let mixed = checked(&[" a@[192.0.2.1], b@news.void.test"], "news.void.test");
         let failed = mixed.unwrap_err();
         assert_eq!(failed, NotAuthentic::SeveralAddresses { count: 2 });
         let several = "FAIL: DKIM2-Signature i=1 From has more than one address";
-        assert_eq!(text(failed), several);
+        assert_eq!(text(&failed), several);
     }
 
     /// The From domain of `from`, which matches `d=<signing>` only because `d=` is a subdomain
@@ -824,14 +863,14 @@ mod tests {
                 version: 1,
                 at: one,
             },
-            result: first,
+            result: matched(first),
         };
         let two = FromCheck {
             relevant: Relevant {
                 version: 2,
                 at: two,
             },
-            result: second,
+            result: matched(second),
         };
         let (head, tail) = if reversed { (two, one) } else { (one, two) };
         let checks = OneOrMore {
@@ -843,6 +882,17 @@ mod tests {
         };
         let text = failed.draft_text(bytes, &fields);
         Err((failed, text))
+    }
+
+    /// `result`, with the exact match of `void.test` for `Ok`.
+    fn matched(result: Result<(), Unauthentic>) -> Result<Matched, Unauthentic> {
+        match result {
+            Ok(()) => Ok(Matched::Authentic {
+                removed: 0,
+                domain: String::from("void.test"),
+            }),
+            Err(why) => Err(why),
+        }
     }
 
     /// [`combined_in`] with the check of version 1 first.
@@ -866,14 +916,19 @@ mod tests {
     /// The failure `failure` of the Domain Policy Record of `void.test`.
     fn record(failure: PolicyFailure) -> Result<(), Unauthentic> {
         let domain = String::from("void.test");
-        Err(Unauthentic::Policy { domain, failure })
+        Err(Unauthentic::Policy {
+            removed: 1,
+            domain,
+            failure,
+        })
     }
 
     /// DV2-040, DK2-012, draft-09 §11, §14.6, §14.8, ADR 0092: a check that fails decides.
     #[test]
     fn dv2_040_a_check_that_fails() {
         assert_eq!(combined(Ok(()), Ok(())), Ok(()));
-        let no_match = field_fault(NotAuthentic::NoMatch);
+        let domain = String::from("void.test");
+        let no_match = field_fault(NotAuthentic::NoMatch { domain });
         let expected = "FAIL: DKIM2-Signature i=2 matching From is not authentic";
         assert_eq!(
             decided(combined(Ok(()), no_match.clone())).as_deref(),
@@ -890,6 +945,7 @@ mod tests {
             (failed.state(), text.as_deref()),
             (State::Fail, Some(first))
         );
+        assert_eq!(failed.relevant.version, 1);
         let failed = record(PolicyFailure::Failed(None));
         let strict = record(PolicyFailure::Strict);
         let forbids = "FAIL: DKIM2-Signature i=2 From void.test forbids subdomain signing";
