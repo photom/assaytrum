@@ -68,6 +68,10 @@ pub(crate) enum Dkim2Code {
     RawLine,
     /// `dkim2.added_line_ending`: a `c` step copied a last line with no CRLF (ADR 0087).
     AddedLineEnding,
+    /// `dkim2.from`: the From check of draft-09 §14.8.
+    From,
+    /// `dkim2.from_version`: the From fields of one version.
+    FromVersion,
     /// `dkim2.hint.quoted_local_part`: two local parts that differ only in quoting.
     QuotedLocalPart,
     /// `dkim2.caution.not_a_field`: a line of the header section that isn't a header field.
@@ -102,6 +106,8 @@ impl Code for Dkim2Code {
             Dkim2Code::RecipeStep => "dkim2.recipe_step",
             Dkim2Code::RawLine => "dkim2.raw_line",
             Dkim2Code::AddedLineEnding => "dkim2.added_line_ending",
+            Dkim2Code::From => "dkim2.from",
+            Dkim2Code::FromVersion => "dkim2.from_version",
             Dkim2Code::QuotedLocalPart => "dkim2.hint.quoted_local_part",
             Dkim2Code::NotAField => "dkim2.caution.not_a_field",
         }
