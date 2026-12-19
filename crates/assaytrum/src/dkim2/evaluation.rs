@@ -1,57 +1,85 @@
 //! The DKIM2 evaluation of one message (DK2-013). It reads the DKIM2 fields of the header
-//! section and decides the result of draft-09 §14.2; a message whose fields pass waits for the
-//! later checks. The steps go under the `dkim2` slot.
+//! section and decides the result of draft-09 §14.2. A message whose fields pass goes on to the
+//! timestamps of §14.3 and the later checks, and the first check of §14 that decides gives the
+//! result. The steps go under the `dkim2` slot.
 #![cfg_attr(
     not(test),
     expect(dead_code, reason = "the DKIM2 evaluation comes later")
 )]
 
+use super::custody::digits;
 use super::field_steps::{decided_step, record_fields};
 use super::fields::set::{Fields, pick, read};
-use super::properties::{header_d, header_i};
+use super::properties::{header_d, header_i, sender};
 use super::result_steps::{Output, RESULT, Verify, record_result, record_verify};
+use super::timestamp_steps::{failed_stamp, record_timestamps};
+use super::timestamps;
 use super::{Dkim2Reason, Dkim2Result, Dkim2State, State, section_text};
 use crate::dkim2::codes::SLOT;
 use crate::header::section::HeaderSection;
 use crate::trace::recorder::Recorder;
-use crate::{HeaderLimit, Limits, Position};
+use crate::{Data, HeaderLimit, Limits, Position, VerificationTime};
 
 /// The string of draft-09 §14.2 for a message with no DKIM2 field, which ADR 0093 gives as both
 /// the draft string and the text.
 const NONE_TEXT: &str = "NONE: No DKIM2 header fields found";
 
+/// What a check of draft-09 §14 decided: a result without `header.d`, which the whole message
+/// gives (ADR 0099), and without its position, which is always `dkim2.result`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Decision {
+    /// The state.
+    pub(crate) state: Dkim2State,
+    /// The step that decided it.
+    pub(crate) reason: Dkim2Reason,
+    /// The string of draft-09 §14, where the draft has one.
+    pub(crate) draft_text: Option<String>,
+    /// The text of ADR 0093.
+    pub(crate) text: Option<String>,
+    /// The `header.i` property (ADR 0099).
+    pub(crate) header_i: Option<Data>,
+}
+
+/// An evaluation whose fields passed draft-09 §14.2, while the later checks run.
+pub(crate) struct Checking {
+    /// The fields.
+    pub(crate) fields: Fields,
+    /// The `header.d` property, which every result carries (ADR 0099).
+    header_d: Option<Data>,
+    /// The first check of draft-09 §14 that decided, in the order of §14.
+    first: Option<Decision>,
+}
+
 /// The DKIM2 evaluation of one message.
 pub(crate) enum Evaluation {
     /// The result is decided.
     Decided(Box<Dkim2Result>),
-    /// The fields passed draft-09 §14.2, and the later checks decide.
-    Checking(Box<Fields>),
+    /// The fields passed draft-09 §14.2, and the later checks run.
+    Checking(Box<Checking>),
 }
 
 impl Evaluation {
     /// Starts the evaluation of `raw`, the header section that `section` splits, with
     /// `header_limit`, the header limit that stopped the splitter, if one did (SAF-002), under
-    /// `limits`. It records `dkim2.verify`, the steps of draft-09 §14.2, and `dkim2.result` when
-    /// they decide.
+    /// `limits`, at `time`, with time checks on or off. It records `dkim2.verify`, the steps of
+    /// draft-09 §14.2, and `dkim2.result` when they decide, or else the steps of §14.3.
     pub(crate) fn start(
         (raw, section): (&[u8], &HeaderSection),
         header_limit: Option<HeaderLimit>,
-        limits: &Limits,
+        (limits, time, time_checks): (&Limits, VerificationTime, bool),
         recorder: &mut Recorder,
     ) -> Evaluation {
         if let Some(limit) = header_limit {
             record_verify(recorder, Verify::Stopped(limit));
             // A header limit stops DKIM2 before any field, so no property can be read.
-            let result = Dkim2Result {
+            let decision = Decision {
                 state: Dkim2State::Permerror,
                 reason: Dkim2Reason::Limit(limit.limit()),
                 draft_text: None,
                 text: Some(section_text(limit, limits)),
-                header_d: None,
                 header_i: None,
-                position: result_position(),
             };
-            return decide(recorder, result);
+            return decide(recorder, decision, None);
         }
         let read = read(raw, section, limits);
         record_fields(recorder, (raw, section), limits, &read);
@@ -65,19 +93,23 @@ impl Evaluation {
                 signatures,
             },
         );
+        let header_d = header_d(raw, section, limits);
         let invalid = match read {
-            Ok(Some(fields)) => return Evaluation::Checking(Box::new(fields)),
+            Ok(Some(fields)) => {
+                let checking =
+                    Checking::start(raw, fields, header_d, (time, time_checks), recorder);
+                return Evaluation::Checking(Box::new(checking));
+            }
             Ok(None) => {
-                let result = Dkim2Result {
+                let none = Some(NONE_TEXT.to_owned());
+                let decision = Decision {
                     state: Dkim2State::None,
                     reason: Dkim2Reason::NoFields,
-                    draft_text: Some(NONE_TEXT.to_owned()),
-                    text: Some(NONE_TEXT.to_owned()),
-                    header_d: None,
+                    draft_text: none.clone(),
+                    text: none,
                     header_i: None,
-                    position: result_position(),
                 };
-                return decide(recorder, result);
+                return decide(recorder, decision, header_d);
             }
             Err(invalid) => invalid,
         };
@@ -89,16 +121,24 @@ impl Evaluation {
                 },
             },
         };
-        let result = Dkim2Result {
+        let decision = Decision {
             state: Dkim2State::Permerror,
             reason,
             draft_text: invalid.draft_text(raw),
             text: invalid.text(raw, limits),
-            header_d: header_d(raw, section, limits),
             header_i: header_i(raw, section, limits, &invalid),
-            position: result_position(),
         };
-        decide(recorder, result)
+        decide(recorder, decision, header_d)
+    }
+
+    /// Finishes an evaluation that is still checking, once the later checks of draft-09 §14 ran,
+    /// with `later`, the first of them that decided, if one did. A decided evaluation stays as
+    /// it is.
+    pub(crate) fn finish(self, recorder: &mut Recorder, later: Option<Decision>) -> Evaluation {
+        match self {
+            Evaluation::Checking(checking) => checking.finish(recorder, later),
+            decided @ Evaluation::Decided(_) => decided,
+        }
     }
 
     /// The result, once decided.
@@ -110,23 +150,74 @@ impl Evaluation {
     }
 }
 
-/// The position of `dkim2.result`.
-fn result_position() -> Position {
-    Position {
-        path: vec![SLOT, RESULT],
+impl Checking {
+    /// Runs the timestamp checks of draft-09 §14.3 on `fields`, read from the header section
+    /// `raw`, at the time of `time`, with time checks on or off, and records their steps.
+    fn start(
+        raw: &[u8],
+        fields: Fields,
+        header_d: Option<Data>,
+        time: (VerificationTime, bool),
+        recorder: &mut Recorder,
+    ) -> Checking {
+        let (time, on) = time;
+        let timestamps = timestamps::check(&fields, time, on);
+        record_timestamps(recorder, raw, &fields, &timestamps);
+        let first = match failed_stamp(&timestamps) {
+            Some((failure, path)) => {
+                let text = failure.draft_text(raw, &fields);
+                let header_i = match digits(raw, &fields, failure.at) {
+                    Some(digits) => Some(sender(digits.as_bytes())),
+                    None => None,
+                };
+                Some(Decision {
+                    state: Dkim2State::Fail,
+                    reason: Dkim2Reason::Timestamps {
+                        step: Position { path },
+                    },
+                    draft_text: text.clone(),
+                    text,
+                    header_i,
+                })
+            }
+            None => None,
+        };
+        Checking {
+            fields,
+            header_d,
+            first,
+        }
+    }
+
+    /// Records `dkim2.result` for the first check of draft-09 §14 that decided: a check of this
+    /// evaluation, or else `later`, the first of the later checks that decided, if one did.
+    fn finish(self, recorder: &mut Recorder, later: Option<Decision>) -> Evaluation {
+        let decision = match self.first.or(later) {
+            Some(decision) => decision,
+            // draft-09 §13, §14.1: a message that passes every check is a Fully Verified DKIM2
+            // Message, which is PASS.
+            None => Decision {
+                state: Dkim2State::Pass,
+                reason: Dkim2Reason::Verified,
+                draft_text: None,
+                text: None,
+                header_i: None,
+            },
+        };
+        decide(recorder, decision, self.header_d)
     }
 }
 
-/// Records `dkim2.result` for `result`, and gives the evaluation that it decides. The step has
-/// `limit` exactly when the reason is `Limit` (ADR 0098).
-fn decide(recorder: &mut Recorder, result: Dkim2Result) -> Evaluation {
-    let state = match result.state {
+/// Records `dkim2.result` for `decision`, with `header_d`, and gives the evaluation that it
+/// decides. The step has `limit` exactly when the reason is `Limit` (ADR 0098).
+fn decide(recorder: &mut Recorder, decision: Decision, header_d: Option<Data>) -> Evaluation {
+    let state = match decision.state {
         Dkim2State::None | Dkim2State::Pass => None,
         Dkim2State::Fail => Some(State::Fail),
         Dkim2State::Temperror => Some(State::Temporary),
         Dkim2State::Permerror => Some(State::Permanent),
     };
-    let limit = match &result.reason {
+    let limit = match &decision.reason {
         Dkim2Reason::Limit(limit) => Some(*limit),
         Dkim2Reason::NoFields
         | Dkim2Reason::Verified
@@ -139,54 +230,100 @@ fn decide(recorder: &mut Recorder, result: Dkim2Result) -> Evaluation {
         | Dkim2Reason::Hashes { .. }
         | Dkim2Reason::AuthenticFrom { .. } => None,
     };
-    let output = match (result.state, state) {
+    let output = match (decision.state, state) {
         (_, Some(state)) => Output::NotPass {
             state,
-            draft_text: result.draft_text.clone(),
+            draft_text: decision.draft_text.clone(),
             limit,
         },
         (Dkim2State::Pass, None) => Output::Pass,
         (_, None) => Output::None,
     };
     record_result(recorder, &output);
-    Evaluation::Decided(Box::new(result))
+    Evaluation::Decided(Box::new(Dkim2Result {
+        state: decision.state,
+        reason: decision.reason,
+        draft_text: decision.draft_text,
+        text: decision.text,
+        header_d,
+        header_i: decision.header_i,
+        position: Position {
+            path: vec![SLOT, RESULT],
+        },
+    }))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Evaluation, NONE_TEXT};
+    use super::{Decision, Evaluation, NONE_TEXT};
     use crate::dkim2::field_steps::tests::{Events, at, events, has, holds};
     use crate::dkim2::fields::set::tests::{header, instance, limited, section, signature};
+    use crate::dkim2::timestamps::tests::header as timestamped;
     use crate::header::section::split;
     use crate::trace::recorder::Recorder;
-    use crate::{Data, Dkim2Reason, Dkim2State, HeaderLimit, Level, Limit, Limits, Position};
+    use crate::{Data, Dkim2Reason, Dkim2Result, Dkim2State, HeaderLimit, Level, Limit, Limits};
+    use crate::{Position, VerificationTime};
+
+    /// The verification time of the scenarios.
+    const NOW: u64 = 1_700_000_000;
 
     /// The state and the reason of a result, then its draft string, text, `header.d` and
     /// `header.i`.
     type Parts = (Dkim2State, Dkim2Reason, [Option<String>; 4]);
 
     /// The evaluation of a header section with `fields`, started under `limits` with the header
-    /// limit `stopped`, and its steps at `level`.
+    /// limit `stopped` at `NOW` with time checks on, and its steps at `level`.
     fn started(
         fields: &[String],
         (limits, stopped): (&Limits, Option<HeaderLimit>),
         level: Level,
     ) -> (Evaluation, Events) {
-        let raw = section(fields);
         let mut recorder = Recorder::new(level, None, 1 << 20);
-        let header = (raw.as_bytes(), &split(raw.as_bytes()));
-        let evaluation = Evaluation::start(header, stopped, limits, &mut recorder);
+        let evaluation = begin(&section(fields), (limits, stopped), true, &mut recorder);
         (evaluation, events(&mut recorder))
+    }
+
+    /// Starts the evaluation of the header section `raw` under `limits` with the header limit
+    /// `stopped` at `NOW`, with time checks on or off, into `recorder`.
+    fn begin(
+        raw: &str,
+        (limits, stopped): (&Limits, Option<HeaderLimit>),
+        time_checks: bool,
+        recorder: &mut Recorder,
+    ) -> Evaluation {
+        let header = (raw.as_bytes(), &split(raw.as_bytes()));
+        let time = VerificationTime::from_unix_seconds(NOW).unwrap();
+        Evaluation::start(header, stopped, (limits, time, time_checks), recorder)
     }
 
     /// The parts of the decided result of `fields`, started with no trace, which is at `[4,7]`.
     fn decided(fields: &[String], context: (&Limits, Option<HeaderLimit>)) -> Parts {
         let (evaluation, _) = started(fields, context, Level::Off);
-        let result = evaluation.result().unwrap().clone();
+        parts(evaluation.result().unwrap())
+    }
+
+    /// The parts of `result`, which is at `[4,7]`.
+    fn parts(result: &Dkim2Result) -> Parts {
+        let result = result.clone();
         assert_eq!(result.position, Position { path: vec![4, 7] });
         let (header_d, header_i) = (owned(&result.header_d), owned(&result.header_i));
         let strings = [result.draft_text, result.text, header_d, header_i];
         (result.state, result.reason, strings)
+    }
+
+    /// The evaluation of the header section `raw`, started at `NOW` with time checks on or off
+    /// and finished after later checks of which `later` decided, and its steps at `level`.
+    fn finished(
+        raw: &str,
+        time_checks: bool,
+        later: Option<Decision>,
+        level: Level,
+    ) -> (Evaluation, Events) {
+        let mut recorder = Recorder::new(level, None, 1 << 20);
+        let limits = Limits::default();
+        let evaluation = begin(raw, (&limits, None), time_checks, &mut recorder);
+        let evaluation = evaluation.finish(&mut recorder, later);
+        (evaluation, events(&mut recorder))
     }
 
     /// The text of `data`, which the sender controls.
@@ -271,9 +408,10 @@ mod tests {
         }
         let valid = header(&["2", "1"], &[("2", "2"), ("1", "1")]);
         let (evaluation, _) = started(&valid, (&limits, None), Level::Off);
-        let Evaluation::Checking(fields) = evaluation else {
+        let Evaluation::Checking(checking) = evaluation else {
             panic!("the fields decided");
         };
+        let fields = &checking.fields;
         assert_eq!((fields.instances.len(), fields.signatures.len()), (2, 2));
     }
 
@@ -322,5 +460,96 @@ mod tests {
             assert_eq!(fields.is_none(), level == Level::Summary, "{events:?}");
             assert!(at(&events, &[4, 7]).is_none(), "{events:?}");
         }
+    }
+
+    /// DV2-059, DK2-013, TIM-002, ADR 0099, authres-02 §3.2.2, draft-09 §14.1, §14.3: the first
+    /// check of draft-09 §14 to decide gives the result, and timestamps come before the later
+    /// checks.
+    #[test]
+    fn dv2_059_the_timestamps_decide_first() {
+        let expired = timestamped(&[("2", "1699827200"), ("1", "1698704000")]);
+        let in_bounds = timestamped(&[("2", "1700000000"), ("1", "1700000000")]);
+        // draft-09 §14.5: a key of the signature i=1 that the DNS doesn't hold.
+        let step = Position {
+            path: vec![4, 4, 1, 1, 1],
+        };
+        let draft = some("PERMERROR: DKIM2-Signature i=1 public key one does not exist");
+        let later = Decision {
+            state: Dkim2State::Permerror,
+            reason: Dkim2Reason::Keys { step },
+            draft_text: draft.clone(),
+            text: draft.clone(),
+            header_i: None,
+        };
+        let domain = some("void.test");
+        let reason = Dkim2Reason::Timestamps {
+            step: Position {
+                path: vec![4, 2, 1],
+            },
+        };
+        let text = some("FAIL: DKIM2-Signature i=1 signature expired");
+        let stale = (
+            Dkim2State::Fail,
+            reason,
+            [text.clone(), text, domain.clone(), some("1")],
+        );
+        let pass = (
+            Dkim2State::Pass,
+            Dkim2Reason::Verified,
+            [None, None, domain.clone(), None],
+        );
+        let failed = (
+            later.state,
+            later.reason.clone(),
+            [draft.clone(), draft, domain, None],
+        );
+        for (raw, on, outcomes) in [
+            (&expired, true, (&stale, &stale)),
+            (&expired, false, (&pass, &failed)),
+            (&in_bounds, true, (&pass, &failed)),
+        ] {
+            let (evaluation, _) = finished(raw, on, None, Level::Off);
+            assert_eq!(&parts(evaluation.result().unwrap()), outcomes.0, "{raw}");
+            let (evaluation, _) = finished(raw, on, Some(later.clone()), Level::Off);
+            assert_eq!(&parts(evaluation.result().unwrap()), outcomes.1, "{raw}");
+        }
+    }
+
+    /// STEP-250, TRC-002, TIM-004, draft-09 §14.1, §14.3: the timestamp steps once the evaluation
+    /// starts, and `dkim2.result` once it finishes.
+    #[test]
+    fn step_250_the_steps_of_the_timestamps() {
+        let expired = timestamped(&[("2", "1699827200"), ("1", "1698704000")]);
+        let (limits, mut recorder) = (Limits::default(), Recorder::new(Level::Full, None, 1 << 20));
+        begin(&expired, (&limits, None), true, &mut recorder);
+        let events = events(&mut recorder);
+        let fail = r#""outcome":"fail""#;
+        holds(
+            &events,
+            &[4, 2],
+            &[r#""code":"dkim2.timestamps""#, fail],
+            &[],
+        );
+        holds(
+            &events,
+            &[4, 2, 1],
+            &[r#""code":"dkim2.timestamp""#, fail],
+            &[],
+        );
+        assert!(at(&events, &[4, 7]).is_none(), "{events:?}");
+        let (_, events) = finished(&expired, true, None, Level::Summary);
+        for position in [&[4, 2][..], &[4, 2, 1][..]] {
+            holds(&events, position, &[fail], &[]);
+        }
+        has(
+            &events,
+            &[4, 7],
+            ("dkim2.result", "fail"),
+            r#"{"draft_text":{"text":"FAIL: DKIM2-Signature i=1 signature expired","from":["sender"]}}"#,
+        );
+        let in_bounds = timestamped(&[("2", "1700000000"), ("1", "1700000000")]);
+        let (_, events) = finished(&in_bounds, true, None, Level::Summary);
+        assert!(at(&events, &[4, 2]).is_none(), "{events:?}");
+        has(&events, &[4, 7], ("dkim2.result", "pass"), "{}");
     }
 }

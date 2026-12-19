@@ -151,7 +151,7 @@ A failure of draft-09 §14.2 names a signature as follows. Each DKIM2-Signature 
 | A Message-Instance field fails its own checks with an `m=` that keeps its rule, is missing, is duplicated, or has a null body recipe | The one DKIM2-Signature field whose `m=` has that value, if its `i=` keeps its rule. None when two fields or none have it, or when the `m=` is too large to hold |
 | More fields of a kind than its count limit, a missing `i=`, or a Message-Instance field that no signature covers | None |
 
-The checks of draft-09 §14.3 to §14.8 name their signature with their steps.
+A timestamp failure of draft-09 §14.3 names the signature that its draft string names, the lowest `i=` whose `t=` fails. The checks of draft-09 §14.4 to §14.8 name their signature with their steps.
 
 ## Values
 

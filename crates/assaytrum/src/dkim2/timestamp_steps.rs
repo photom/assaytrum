@@ -19,6 +19,24 @@ pub(crate) const TIMESTAMPS: u64 = 2;
 /// The cite of both steps.
 const CITE: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-09 §14.3"];
 
+/// The failure of `timestamps`, the lowest `i=` whose check failed, with the position of its
+/// `dkim2.timestamp`, numbered as `record_timestamps` numbers it. With time checks off, no check
+/// fails (TIM-002).
+pub(crate) fn failed_stamp(timestamps: &Timestamps) -> Option<(Failure, Vec<u64>)> {
+    let mut child = 0;
+    for stamp in &timestamps.stamps {
+        child += 1;
+        if let Outcome::Failed(stale) = stamp.outcome {
+            let failure = Failure {
+                at: stamp.at,
+                stale,
+            };
+            return Some((failure, vec![SLOT, TIMESTAMPS, child]));
+        }
+    }
+    None
+}
+
 /// Records `dkim2.timestamps` for `timestamps`, the checks of the signatures of `fields`, which
 /// the header section `raw` holds, and a `dkim2.timestamp` for each signature, whichever one
 /// decides. The children go by `i=`, as the checks ran.
