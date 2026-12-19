@@ -109,7 +109,7 @@ pub(crate) fn record_recipes(
             child += 1;
             let ran = ran(broken, Recipe::Body, &mut past);
             let position = [instance, &[child]].concat();
-            let recipe = (Kind::Body, steps.as_slice());
+            let recipe = (Kind::Body, &**steps);
             let notes = by_step(notes, steps.len());
             record_recipe(recorder, (&position, decided), recipe, (ran, &notes));
         }
@@ -301,7 +301,7 @@ mod tests {
     fn recipes() -> Recipes {
         let subject = (String::from("subject"), vec![copy(1, 1), data(&["Old"])]);
         let to = (String::from("to"), Vec::new());
-        let body = Body::Steps(vec![copy(1, 3), encoded(&["A"])]);
+        let body = Body::Steps(vec![copy(1, 3), encoded(&["A"])].into());
         Recipes {
             header: Some(vec![subject, to]),
             body: Some(body),
@@ -338,7 +338,7 @@ mod tests {
     fn noted(steps_of: Vec<Step>, notes: &[Note]) -> Events {
         let recipes = Recipes {
             header: None,
-            body: Some(Body::Steps(steps_of)),
+            body: Some(Body::Steps(steps_of.into())),
         };
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
         let at = (INSTANCE.as_slice(), false);
@@ -462,7 +462,7 @@ mod tests {
         let steps_of = vec![copy(1, 3), Step::Copy { start, end }, data(&["X"])];
         let recipes = Recipes {
             header: None,
-            body: Some(Body::Steps(steps_of)),
+            body: Some(Body::Steps(steps_of.into())),
         };
         let broken = Some(BrokenStep {
             recipe: Recipe::Body,
