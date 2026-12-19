@@ -33,7 +33,7 @@ impl Decimal {
 }
 
 /// `value`, a limit, as a count of octets or fields, which a 16-bit platform may not hold whole.
-pub(super) fn size(value: u32) -> usize {
+pub(crate) fn size(value: u32) -> usize {
     match usize::try_from(value) {
         Ok(size) => size,
         Err(_) => usize::MAX,
@@ -90,7 +90,7 @@ fn own_text(
 
 /// The digits of the tag `name` in `list`, as their range in `field`, when its value is
 /// `1*DIGIT`: the number that a string of draft-09 §14.2 names the field by (ADR 0080).
-fn number(field: &[u8], list: &TagList, name: &[u8]) -> Option<Range<usize>> {
+pub(crate) fn number(field: &[u8], list: &TagList, name: &[u8]) -> Option<Range<usize>> {
     for tag in list.tags() {
         if field.get(tag.name.clone()) != Some(name) {
             continue;

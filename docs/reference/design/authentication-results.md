@@ -135,6 +135,24 @@ assaytrum never writes `policy.dmarc`: RFC 9989 §9.1 defines it as the policy a
 
 The `dkim2` result follows AR-004: one result, the values of authres-02 §3.1, and `header.d` and `header.i` as authres-02 §3.2 says. Its comment, which authres-02 §3.3 describes, is decided with the DKIM2 verifier.
 
+| Property | Value | Written when | Requirements |
+|---|---|---|---|
+| `header.d` | `d=` as written | One DKIM2-Signature field within `dkim2_signature_count` has a tag list that parses, an `i=` whose value is 1, and a `d=` that keeps its rule, even if another of its tags breaks | authres-02 §3.2.1, AR-004, [ADR 0099](../../adr/0099-the-dkim2-header-d-and-header-i-of-a-field-failure-come-from-the-tags-that-keep-their-rules.md) |
+| `header.i` | The `i=` of the signature that the failure is attributed to, as the draft string names it (ADR 0080): its digits as written, or the value for a duplicated `i=` | The result isn't `pass` or `none`, and the failure names one signature | authres-02 §3.2.2, AR-004, [ADR 0099](../../adr/0099-the-dkim2-header-d-and-header-i-of-a-field-failure-come-from-the-tags-that-keep-their-rules.md) |
+
+`header.d` appears with every result, as for DKIM1. Only with `pass` is it an authenticated identity (authres-02 §3.2.1).
+
+A failure of draft-09 §14.2 names a signature as follows. Each DKIM2-Signature field within `dkim2_signature_count` is read as far as its tag list, and its `i=` and `m=` count only where they keep their rule.
+
+| Failure | Signature named |
+|---|---|
+| A DKIM2-Signature field fails its own checks | That field, if its `i=` keeps its rule |
+| Two DKIM2-Signature fields have the same `i=` | That `i=` |
+| A Message-Instance field fails its own checks with an `m=` that keeps its rule, is missing, is duplicated, or has a null body recipe | The one DKIM2-Signature field whose `m=` has that value, if its `i=` keeps its rule. None when two fields or none have it, or when the `m=` is too large to hold |
+| More fields of a kind than its count limit, a missing `i=`, or a Message-Instance field that no signature covers | None |
+
+The checks of draft-09 §14.3 to §14.8 name their signature with their steps.
+
 ## Values
 
 | Item | Form | Requirements |
