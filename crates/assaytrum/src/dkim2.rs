@@ -68,6 +68,24 @@ pub struct Dkim2Result {
     /// in, for a state other than PASS. `None` where the draft has no string
     /// (DK2-013).
     pub draft_text: Option<String>,
+    /// The text for a state other than PASS (ADR 0093): the string of
+    /// `draft_text` when the draft has one, otherwise a string of
+    /// assaytrum's own in the same form, as
+    /// [DKIM2](https://github.com/photom/assaytrum/blob/main/docs/reference/design/dkim2.md#the-text-of-a-result)
+    /// lists. `None` only for PASS. Each placeholder is filled as that design
+    /// gives it, unescaped and whole, so a value can be as long as the limit
+    /// on its input, such as `recipe_size` for a recipe step. No value holds
+    /// CR, LF or another control character below U+0020, but a value can
+    /// hold DEL or UTF-8 beyond ASCII. A caller that puts the text into an
+    /// SMTP reply or a delivery status notification must fit it to the
+    /// limits of that place, such as the 512 octets of an SMTP reply line
+    /// and the HT and printable ASCII of its text (RFC 5321 §4.2,
+    /// §4.5.3.1.5).
+    /// When assaytrum's Authentication-Results writer puts the text in a
+    /// comment, it builds the comment from the values apart, escapes "(",
+    /// ")" and "\\" as quoted-pair, and limits the length of each value
+    /// (authres-02 §3.3.2).
+    pub text: Option<String>,
     /// The `header.d` property of authres-02 §3.2 (AR-004).
     pub header_d: Option<Data>,
     /// The `header.i` property of authres-02 §3.2 (AR-004).
