@@ -177,10 +177,12 @@ impl Evaluations {
         }
     }
 
-    /// Ends the body for the evaluations that hash it.
-    pub(super) fn end_body(&mut self, recorder: &mut Recorder) {
-        if let Some(dkim) = &mut self.dkim {
-            dkim.end_body(recorder);
+    /// Ends the body for the evaluations that hash it, and lends DKIM
+    /// `header`, the header section that the check keeps (ADR 0101).
+    pub(super) fn end_body(&mut self, header: Option<&HeaderInput>, recorder: &mut Recorder) {
+        // DKIM starts when the header section ends, and the check keeps it from then on.
+        if let (Some(dkim), Some(header)) = (&mut self.dkim, header) {
+            dkim.end_body((header.raw(), header.section()), recorder);
         }
         #[cfg(feature = "unstable-dkim2")]
         if let Some(dkim2) = &mut self.dkim2 {
@@ -229,12 +231,13 @@ impl Evaluations {
     }
 
     /// Passes what the check took for the question of `record_type` at `name`
-    /// to every evaluation. Only one that waits for it moves on.
+    /// to every evaluation. Only one that waits for it moves on. DKIM is lent
+    /// `header`, the header section that the check keeps (ADR 0101).
     pub(super) fn answer(
         &mut self,
         (record_type, name): (QuestionType, &str),
         lookup: &Lookup<'_>,
-        limits: &Limits,
+        (header, limits): (Option<&HeaderInput>, &Limits),
         recorder: &mut Recorder,
     ) {
         for spf in [&mut self.spf_helo, &mut self.spf_mail_from]
@@ -243,8 +246,11 @@ impl Evaluations {
         {
             spf.answer(record_type, name, lookup, recorder);
         }
-        if let (Some(dkim), QuestionType::Txt) = (&mut self.dkim, record_type) {
-            dkim.answer(name, lookup, limits, recorder);
+        // DKIM asks nothing before the header section ends, and the check keeps it from then on.
+        if let (Some(dkim), QuestionType::Txt, Some(header)) = (&mut self.dkim, record_type, header)
+        {
+            let header = (header.raw(), header.section());
+            dkim.answer(name, lookup, (header, limits), recorder);
         }
         // DKIM2 takes its answers together, from the table, in `Check::ask`.
         #[cfg(feature = "unstable-dkim2")]
