@@ -136,7 +136,7 @@ fn named_set(sets: &Groups<Checked>, failed: &Failed) -> Option<u64> {
 }
 
 /// The outcome of a step for `state`.
-fn state_outcome(state: State) -> &'static str {
+pub(super) fn state_outcome(state: State) -> &'static str {
     match state {
         State::Fail => "fail",
         State::Temporary => "temperror",

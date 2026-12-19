@@ -64,6 +64,7 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
   - [`dkim2.hash_set`](#dkim2hash_set)
   - [`dkim2.recipe` and `dkim2.recipe_step`](#dkim2recipe-and-dkim2recipe_step)
   - [`dkim2.raw_line` and `dkim2.added_line_ending`](#dkim2raw_line-and-dkim2added_line_ending)
+  - [`dkim2.from` and `dkim2.from_version`](#dkim2from-and-dkim2from_version)
   - [DKIM2 cautions](#dkim2-cautions)
 - [DMARC](#dmarc)
   - [The DMARC tree](#the-dmarc-tree)
@@ -688,6 +689,7 @@ flowchart TD
     recipe --> recipestep["j: dkim2.recipe_step for the j-th step"]
     recipestep --> note["n: dkim2.raw_line or dkim2.added_line_ending for the n-th note of a c step"]
     verify --> from["6: dkim2.from"]
+    from --> fromversion["k: dkim2.from_version for version k"]
     verify --> result["7: dkim2.result"]
 ```
 
@@ -723,6 +725,7 @@ flowchart TD
 | `dkim2.body_hash` | 1 to 6 | The steps of [Body](#body), under the instance with the highest `m=` only |
 | `dkim2.recipe` | j | `dkim2.recipe_step` for the j-th step, in the order of the recipe |
 | `dkim2.recipe_step` | n | `dkim2.raw_line` or `dkim2.added_line_ending` for the n-th note of a `c` step of the body recipe, in the order of the lines they name |
+| `dkim2.from` | k | `dkim2.from_version` for version k, the message that the Message-Instance field with `m=k` describes |
 
 `dkim2.result` holds the state of the message, and the step that decided it carries its own outcome and `draft_text`.
 
@@ -1027,6 +1030,20 @@ Once a `c` step goes past the end, version k-1 can't be built ([ADR 0096](../adr
 | Requirement | DK2-008, [ADR 0008](../adr/0008-dkim2-recipe-line-numbers-count-the-raw-body.md) | DK2-008, [ADR 0087](../adr/0087-a-dkim2-copy-step-emits-each-line-with-crlf-also-a-last-line-that-has-none.md) |
 
 Each records a reading that assaytrum takes where draft-09 leaves the question open, every time a `c` step relies on it. The chain gives both notes when the body ends, and they sit under the step that copied the line (TRC-012). Neither changes the result, so neither is a caution, and the summary drops them with the other steps off the decided path. Only a step that ran to its end has either, as a step past the end or skipped copied no line.
+
+### `dkim2.from` and `dkim2.from_version`
+
+| Field | `dkim2.from` | `dkim2.from_version` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | Child 6 of `dkim2.verify`, when the check ran the From check | Child k of `dkim2.from`, for version k, the message that the Message-Instance field with `m=k` describes |
+| Parameters | `version`: count, when the outcome isn't `passed`, the child number of the `dkim2.from_version` that decided: the lowest version whose result is the combined one ([ADR 0092](../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md)) | When the check read the version: `number`: number, `i=` as written of the signature that the version is checked against; `signing_domain`: data, from the sender, `d=` of that signature as written; `domain`: data, from the sender, the From domain in lookup form, whose ASCII letters keep the case that the From field writes, when the domains match; `match`: keyword, with `domain`, `from_domain` when the From domain matches `d=` once its `removed` leftmost labels are gone, or `subdomain` when `d=` matches the From domain once its `removed` leftmost labels are gone; `removed`: count, with `match`; `draft_text`: data, from the sender, the string of draft-09 §14.8, when the outcome isn't `authentic` and the draft has one |
+| Outcomes | `passed`, `fail`, `temperror`, `permerror` | `authentic`, `fail`, `temperror`, `permerror`; `unchanged`, for a version whose From fields are those of version k-1, which the check doesn't read; `unsigned`, for a version below the one that the `m=` of `i=1` names, which no signature covers |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §11`, `draft-ietf-dkim-dkim2-spec-09 §14.8` | `draft-ietf-dkim-dkim2-spec-09 §7.1`, `draft-ietf-dkim-dkim2-spec-09 §11`, `draft-ietf-dkim-dkim2-spec-09 §14.8`, and `draft-ietf-dkim-dkim2-spec-09 §11.1` with `subdomain` |
+| English | "The From check: {outcome}.", with " Child {version} decided." when the step has `version` | "The From fields against d={signing_domain} of the DKIM2-Signature field {number}: {outcome}." When unchanged: "The version has the From fields of the version before, so the check doesn't read it." When unsigned: "No DKIM2-Signature field covers the version, so the check doesn't read it." |
+| Requirement | DK2-012, [ADR 0092](../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) | DK2-012, [ADR 0092](../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
+
+Every version gets its `dkim2.from_version`, whichever one decides. The check reads the version that the `m=` of `i=1` names and each later version whose From fields differ from those of the version before, in the form that the header hash of §6.2 takes, as [The From check](design/dkim2.md#the-from-check) gives. With `subdomain`, `d=` is a subdomain of the From domain, and the Domain Policy Record of the From domain gives the outcome (§3.8, §11.1). The versions combine as `sig-all`: FAIL when one fails, TEMPERROR when each that isn't `authentic` is TEMPERROR, and PERMERROR otherwise. A result of the From check that isn't PASS is on the decided path once every check before it passed, with the version that decided.
 
 ### DKIM2 cautions
 
