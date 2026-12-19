@@ -52,7 +52,7 @@ pub struct CheckOptions {
     /// awaiting the caller's signature, which isn't a failure of the chain
     /// of custody (draft-09 §12.3, ADR 0086). Default empty. Available with
     /// the `unstable-dkim2` feature.
-    #[cfg(all(doc, feature = "unstable-dkim2"))]
+    #[cfg(feature = "unstable-dkim2")]
     pub dkim2_next_domains: Vec<String>,
 }
 
@@ -82,7 +82,7 @@ impl CheckOptions {
             dmarc_mode: DmarcMode::Rfc9989,
             dmarc_spf: SpfSource::SameCheck,
             dmarc_dkim: DkimSource::SameCheck,
-            #[cfg(all(doc, feature = "unstable-dkim2"))]
+            #[cfg(feature = "unstable-dkim2")]
             dkim2_next_domains: Vec::new(),
         }
     }
@@ -195,7 +195,7 @@ pub enum CheckOptionsError {
     /// `check_options.dkim2_next_domain_invalid`: a domain of
     /// `dkim2_next_domains` with no lookup form. Available with the
     /// `unstable-dkim2` feature.
-    #[cfg(all(doc, feature = "unstable-dkim2"))]
+    #[cfg(feature = "unstable-dkim2")]
     Dkim2NextDomainInvalid {
         /// The place in `dkim2_next_domains`, from 0, of the first such
         /// domain.
@@ -213,7 +213,7 @@ impl CheckOptionsError {
             CheckOptionsError::EarlierResultInvalid => "check_options.earlier_result_invalid",
             CheckOptionsError::MessageIdInvalid => "check_options.message_id_invalid",
             CheckOptionsError::ReceivingHostInvalid => "check_options.receiving_host_invalid",
-            #[cfg(all(doc, feature = "unstable-dkim2"))]
+            #[cfg(feature = "unstable-dkim2")]
             CheckOptionsError::Dkim2NextDomainInvalid { .. } => {
                 "check_options.dkim2_next_domain_invalid"
             }
@@ -243,7 +243,7 @@ impl core::fmt::Display for CheckOptionsError {
             CheckOptionsError::ReceivingHostInvalid => {
                 write!(f, "{code}: a receiving host with no lookup form")
             }
-            #[cfg(all(doc, feature = "unstable-dkim2"))]
+            #[cfg(feature = "unstable-dkim2")]
             CheckOptionsError::Dkim2NextDomainInvalid { index } => {
                 write!(f, "{code}: dkim2_next_domains[{index}] has no lookup form")
             }

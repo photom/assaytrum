@@ -10,6 +10,8 @@ use crate::trace::recorder::Recorder;
 use crate::{
     Answer, Limit, Question, QuestionId, QuestionType, SpfIdentity, SuffixAnswer, SuffixQuestion,
 };
+#[cfg(feature = "unstable-dkim2")]
+use crate::{Domain, Parties};
 use evaluations::Evaluations;
 use inputs::{HeaderInput, Inputs};
 use requests::Requests;
@@ -54,6 +56,29 @@ fn empty_line(message: &[u8]) -> Option<usize> {
 
 /// The most octets of [`CheckOptions::message_id`] (VAL-214).
 const MESSAGE_ID_SIZE: usize = 256;
+
+/// The parties of a domain that the check options name (TRC-013).
+#[cfg(feature = "unstable-dkim2")]
+const FROM_CALLER: Parties = Parties {
+    caller: true,
+    dns: false,
+    sender: false,
+};
+
+/// The domains of [`CheckOptions::dkim2_next_domains`], `names`, each with
+/// its lookup form, or the error with the place of the first that has none
+/// (VAL-216).
+#[cfg(feature = "unstable-dkim2")]
+fn next_domains(names: &[String]) -> Result<Vec<Domain>, CheckOptionsError> {
+    let mut domains = Vec::new();
+    for (index, name) in names.iter().enumerate() {
+        let Ok(domain) = Domain::new(name.as_bytes(), name, FROM_CALLER) else {
+            return Err(CheckOptionsError::Dkim2NextDomainInvalid { index });
+        };
+        domains.push(domain);
+    }
+    Ok(domains)
+}
 
 /// One run of any set of checks on one message: the type that a verifying
 /// caller creates and feeds
@@ -195,7 +220,14 @@ impl Check {
             };
             receiver = Some(lookup.into_bytes());
         }
-        let evaluations = Evaluations::new(&options.kinds, receiver);
+        #[cfg(feature = "unstable-dkim2")]
+        let signs_as = next_domains(&options.dkim2_next_domains)?;
+        let evaluations = Evaluations::new(
+            &options.kinds,
+            receiver,
+            #[cfg(feature = "unstable-dkim2")]
+            signs_as,
+        );
         let recorder = Recorder::new(
             options.trace_level,
             options.message_id.as_deref(),
@@ -1153,6 +1185,23 @@ mod tests {
         spf.receiving_host = Some("mx.void.test".to_owned());
         let check = Check::new(spf.clone()).unwrap();
         assert_eq!(check.options(), &spf);
+    }
+
+    /// ADS-002, ADR 0086: each DKIM2 next domain has a lookup form, and the
+    /// error gives the place of the first that has none (VAL-216).
+    #[cfg(feature = "unstable-dkim2")]
+    #[test]
+    fn api_218_each_dkim2_next_domain_has_a_lookup_form() {
+        let mut dkim2 = options(vec![Kind::Dkim2]);
+        let names = vec!["next.void.test".to_owned(), "next..void.test".to_owned()];
+        dkim2.dkim2_next_domains = names;
+        let error = refused(dkim2.clone());
+        let second = CheckOptionsError::Dkim2NextDomainInvalid { index: 1 };
+        assert_eq!(error, second);
+        assert_eq!(error.code(), "check_options.dkim2_next_domain_invalid");
+        dkim2.dkim2_next_domains = vec!["next.void.test".to_owned()];
+        let check = Check::new(dkim2.clone()).unwrap();
+        assert_eq!(check.options(), &dkim2);
     }
 
     /// A check of `kind` that has handed out one question, `record_type` at

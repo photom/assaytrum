@@ -165,9 +165,10 @@ pub enum Dkim2Reason {
         step: Position,
     },
     /// The chain of custody found that the highest DKIM2-Signature has
-    /// `nd=` naming a domain of `CheckOptions::dkim2_next_domains`, and
-    /// every other check passed: the message isn't yet Fully Verified and
-    /// awaits the verifying caller's signature, for `Fail` with no draft
+    /// `nd=` naming a domain of
+    /// [`CheckOptions::dkim2_next_domains`](crate::CheckOptions::dkim2_next_domains),
+    /// and every other check passed: the message isn't yet Fully Verified
+    /// and awaits the verifying caller's signature, for `Fail` with no draft
     /// text (draft-09 §12.3, §14.1, §14.4, ADR 0086).
     AwaitingSignature {
         /// The trace step that found the `nd=`.
