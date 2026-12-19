@@ -588,9 +588,11 @@ pub(crate) mod tests {
     }
 
     /// The default limits with `limit` set to `value`.
-    fn limited(limit: Limit, value: u32) -> Limits {
+    pub(crate) fn limited(limit: Limit, value: u32) -> Limits {
         let mut limits = Limits::default();
         match limit {
+            Limit::HeaderFieldCount => limits.header_field_count = value,
+            Limit::MessageInstanceCount => limits.message_instance_count = value,
             Limit::RecipeSize => limits.recipe_size = value,
             Limit::RecipeDepth => limits.recipe_depth = value,
             Limit::RecipeStepCount => limits.recipe_step_count = value,

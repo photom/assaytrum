@@ -140,6 +140,40 @@ pub(crate) fn record_fields(
     recorder.record(&fields);
 }
 
+/// The deepest step on the decided path of `invalid`, the failure of the DKIM2 fields of
+/// `section`, which splits `raw`: the `dkim2.field` of a field that failed its own checks,
+/// counted as `record_fields` counts it, or else `dkim2.fields`.
+pub(crate) fn decided_step(raw: &[u8], section: &HeaderSection, invalid: &Invalid) -> Vec<u64> {
+    let failed = match invalid {
+        Invalid::Instance { value, .. } | Invalid::Signature { value, .. } => value,
+        Invalid::Limit(_)
+        | Invalid::InstanceMissing(_)
+        | Invalid::InstanceDuplicated(_)
+        | Invalid::SignatureMissing(_)
+        | Invalid::SignatureDuplicated(_)
+        | Invalid::NotSigned(_)
+        | Invalid::NullRecipe(_) => return vec![SLOT, FIELDS],
+    };
+    let mut child = 0;
+    for line in &section.lines {
+        let LineKind::Field { value, .. } = &line.kind else {
+            continue;
+        };
+        if raw.get(value.clone()).is_none()
+            || !(line.has_name(raw, INSTANCE) || line.has_name(raw, SIGNATURE))
+        {
+            continue;
+        }
+        child += 1;
+        if value == failed {
+            return vec![SLOT, FIELDS, child];
+        }
+    }
+    // The failed field is one of these, as `fields::set::read` picked it from `section`; were
+    // it not, `dkim2.fields` still stands on the decided path.
+    vec![SLOT, FIELDS]
+}
+
 /// The keyword and the number of a rule that fields which passed their own checks break
 /// together, as `dkim2.fields` names them.
 fn together(invalid: &Invalid) -> Option<(&'static str, u64)> {

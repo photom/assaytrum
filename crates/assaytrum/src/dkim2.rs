@@ -9,6 +9,7 @@ pub(crate) mod custody;
 pub(crate) mod custody_steps;
 pub(crate) mod domain_match;
 pub(crate) mod envelope_match;
+pub(crate) mod evaluation;
 pub(crate) mod field_steps;
 pub(crate) mod fields;
 pub(crate) mod from_steps;
@@ -73,16 +74,15 @@ pub(crate) fn section_text(limit: HeaderLimit, limits: &Limits) -> String {
     format!("PERMERROR: header section has {problem}")
 }
 
-// The public items wait for verification and stay in the docs until then.
 #[cfg(doc)]
-use crate::{CheckResults, Data, Limit, Position};
+use crate::CheckResults;
+use crate::{Data, Limit, Position};
 
 /// The result of DKIM2 verification (DK2-013). Available with the
 /// `unstable-dkim2` feature.
 ///
 /// [`CheckResults::dkim2`] holds it. assaytrum builds it, and the verifying
 /// caller reads its fields.
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Dkim2Result {
@@ -122,7 +122,6 @@ pub struct Dkim2Result {
 
 /// The output state of DKIM2, draft-09 §14.1 (DK2-013). Available with the
 /// `unstable-dkim2` feature.
-#[cfg(doc)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Dkim2State {
     /// NONE.
@@ -143,7 +142,6 @@ pub enum Dkim2State {
 /// Each step variant names one step of
 /// [DKIM2](https://github.com/photom/assaytrum/blob/main/docs/reference/design/dkim2.md#steps)
 /// and carries `step`, the trace step that decided the state.
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Dkim2Reason {
