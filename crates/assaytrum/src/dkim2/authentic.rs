@@ -12,12 +12,12 @@ use super::custody::digits;
 use super::domain_match::{Relaxed, relaxed_forms};
 use super::fields::set::Fields;
 use super::policy::PolicyFailure;
-use crate::Limits;
 use crate::address::header::{AddressError, ListLimits, address_list};
 use crate::address::parts::{DomainName, Host};
 use crate::tags::groups::OneOrMore;
 use crate::tags::number::Number;
 use crate::trace::wide;
+use crate::{Limit, Limits};
 
 /// A version whose From fields the From check reads, with the signature it's checked against
 /// (draft-09 §11).
@@ -298,6 +298,15 @@ pub(crate) fn combine(checks: &OneOrMore<FromCheck>) -> Result<(), FromFailed> {
 }
 
 impl Unauthentic {
+    /// The limit that decided the PERMERROR of the policy question (ADR 0098). A From field
+    /// over a limit doesn't parse, which is a FAIL that keeps the reason of its step.
+    pub(crate) fn limit(&self) -> Option<Limit> {
+        match self {
+            Unauthentic::Policy { failure, .. } => failure.limit(),
+            Unauthentic::Fields(_) => None,
+        }
+    }
+
     /// The state that the failure gives the version's check (draft-09 §14.8). `Strict` is the
     /// one policy failure that is FAIL.
     pub(crate) fn state(&self) -> State {

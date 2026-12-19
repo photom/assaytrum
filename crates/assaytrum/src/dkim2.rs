@@ -203,14 +203,61 @@ pub enum Dkim2Reason {
         /// The trace step that decided the state.
         step: Position,
     },
-    /// The message reached a limit, for `Permerror` (SAF-002).
+    /// The message reached a limit, for `Permerror` (SAF-002, ADR 0098):
+    /// every PERMERROR that a limit of [`Limits`] decided, also one whose
+    /// case has a draft string, such as `recipe_size`, which stays in
+    /// `draft_text`. A FAIL or TEMPERROR that a limit caused, such as an
+    /// answer over `answer_size`, keeps the reason of its step.
     Limit(Limit),
 }
 
 #[cfg(test)]
 mod tests {
+    use super::authentic::{NotAuthentic, Unauthentic};
+    use super::keys::KeyFailure;
+    use super::policy::PolicyFailure;
     use super::section_text;
-    use crate::{HeaderLimit, Limits};
+    use super::signatures::{Failed, SetError};
+    use crate::{HeaderLimit, Limit, Limits};
+
+    /// DV2-055, SAF-002, GEN-005, ADR 0098, draft-09 §14.5, §14.8: a later failure gives the
+    /// limit that decided its PERMERROR, and none for a TEMPERROR or a FAIL.
+    #[test]
+    fn dv2_055_the_limit_of_a_later_failure() {
+        let questions = Some(Limit::DnsQuestionCount);
+        assert_eq!(KeyFailure::Refused.limit(), questions);
+        assert_eq!(KeyFailure::Limited(Limit::AnswerSize).limit(), None);
+        let over = SetError::OverLimit { bits: 8192 };
+        assert_eq!(over.limit(), Some(Limit::RsaKeyBits));
+        assert_eq!(SetError::TooShort { bits: 512 }.limit(), None);
+        assert_eq!(SetError::Key(KeyFailure::Refused).limit(), questions);
+        let selector = 0..3;
+        let error = SetError::OverLimit { bits: 8192 };
+        assert_eq!(
+            Failed::Error { selector, error }.limit(),
+            Some(Limit::RsaKeyBits)
+        );
+        assert_eq!(Failed::NoGroupPassed.limit(), None);
+        assert_eq!(PolicyFailure::Refused.limit(), questions);
+        assert_eq!(PolicyFailure::Limited(Limit::AnswerSize).limit(), None);
+        let (removed, domain) = (1, "void.test".to_owned());
+        let failure = PolicyFailure::Refused;
+        let policy = Unauthentic::Policy {
+            removed,
+            domain,
+            failure,
+        };
+        assert_eq!(policy.limit(), questions);
+        assert_eq!(Unauthentic::Fields(NotAuthentic::NoField).limit(), None);
+        let section = [
+            (HeaderLimit::HeaderFieldCount, Limit::HeaderFieldCount),
+            (HeaderLimit::HeaderFieldSize, Limit::HeaderFieldSize),
+            (HeaderLimit::HeaderSectionSize, Limit::HeaderSectionSize),
+        ];
+        for (header, limit) in section {
+            assert_eq!(header.limit(), limit);
+        }
+    }
 
     /// DV2-053, SAF-002, ADR 0093: the text of each header section limit gives the value that
     /// the caller set.

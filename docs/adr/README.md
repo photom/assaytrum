@@ -101,6 +101,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0095](0095-dkim2-signatures-combine-as-sig-all-and-the-lowest-i-with-the-combined-state-gives-the-string.md) | DKIM2 signatures combine as sig-all, and the lowest i= with the combined state gives the string | Accepted |
 | [0096](0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) | DKIM2 Message-Instances combine as hash-all, the highest m= gives the string, and a recipe past the end is its holder's PERMERROR | Accepted |
 | [0097](0097-a-dkim2-body-recipes-steps-are-shared-through-arc-so-a-check-holds-its-fields-and-the-body-chain-together.md) | A DKIM2 body recipe's steps are shared through Arc, so a check holds its fields and the body chain together | Accepted |
+| [0098](0098-a-dkim2-permerror-that-a-limit-decides-has-the-reason-limit-also-where-the-draft-gives-it-a-string.md) | A DKIM2 PERMERROR that a limit decides has the reason Limit, also where the draft gives it a string | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

@@ -15,10 +15,10 @@ use super::custody::digits;
 use super::fields::set::Fields;
 use super::key::{Algorithm, Key, KeyFault};
 use super::keys::{KeyFailure, public_key_text};
-use crate::Limits;
 use crate::crypto::rsa::{KeyData, PublicKey};
 use crate::crypto::sha256;
 use crate::tags::groups::{Groups, OneOrMore, SignatureValue};
+use crate::{Limit, Limits};
 
 /// The fewest bits of an RSA modulus that draft-09 §3.2 lets a signer use. DKIM has its own
 /// floor from RFC 8301 §3.2, which a later revision of either text can move apart.
@@ -299,6 +299,15 @@ fn group(sets: &OneOrMore<Checked>) -> Option<Decided<'_>> {
 }
 
 impl SetError {
+    /// The limit that decided the PERMERROR (ADR 0098).
+    pub(crate) fn limit(&self) -> Option<Limit> {
+        match self {
+            SetError::OverLimit { .. } => Some(Limit::RsaKeyBits),
+            SetError::Key(failure) => failure.limit(),
+            SetError::Unknown | SetError::TooShort { .. } | SetError::KeyIssue(_) => None,
+        }
+    }
+
     /// Whether the error is TEMPERROR, which only a key question that failed gives (§14.5).
     pub(crate) fn temporary(&self) -> bool {
         match self {
@@ -312,6 +321,14 @@ impl SetError {
 }
 
 impl Failed {
+    /// The limit that decided the PERMERROR of the set that decides (ADR 0098).
+    pub(crate) fn limit(&self) -> Option<Limit> {
+        match self {
+            Failed::Error { error, .. } => error.limit(),
+            Failed::Incorrect { .. } | Failed::NoGroupPassed => None,
+        }
+    }
+
     /// The state of the signature (draft-09 §14.6).
     pub(crate) fn state(&self) -> State {
         match self {

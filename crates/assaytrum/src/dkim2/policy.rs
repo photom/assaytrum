@@ -137,6 +137,19 @@ pub(crate) fn authorized(lookup: &Lookup<'_>) -> Result<Authorized, PolicyFailur
 }
 
 impl PolicyFailure {
+    /// The limit that decided the PERMERROR (ADR 0098). An answer over a limit is a TEMPERROR,
+    /// which keeps the reason of its step.
+    pub(crate) fn limit(&self) -> Option<Limit> {
+        match self {
+            PolicyFailure::Refused => Some(Limit::DnsQuestionCount),
+            PolicyFailure::Strict
+            | PolicyFailure::Failed(_)
+            | PolicyFailure::Limited(_)
+            | PolicyFailure::Multiple
+            | PolicyFailure::Malformed(..) => None,
+        }
+    }
+
     /// Whether the failure is TEMPERROR (draft-09 §14.8, GEN-005). Of the others, `Strict` is
     /// FAIL and the rest are PERMERROR.
     pub(crate) fn temporary(&self) -> bool {
