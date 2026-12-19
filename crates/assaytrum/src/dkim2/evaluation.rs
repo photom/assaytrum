@@ -7,10 +7,14 @@
     expect(dead_code, reason = "the DKIM2 evaluation comes later")
 )]
 
+use super::bodies::{Bodies, Reading};
 use super::custody::{self, Chain, Envelope, Passed, Walk, awaiting_text, digits};
 use super::custody_steps::{ENVELOPE, broken_step, record_custody};
+use super::digests::instance_hashes;
 use super::field_steps::{decided_step, record_fields};
 use super::fields::set::{Fields, pick, read};
+use super::hash_steps::{failed_step, record_hashes};
+use super::hashes::combine_instances;
 use super::properties::{header_d, header_i, sender};
 use super::questions::{Questions, asked};
 use super::result_steps::{Output, RESULT, Verify, record_result, record_verify};
@@ -23,7 +27,8 @@ use super::{Dkim2Reason, Dkim2Result, Dkim2State, State, section_text};
 use crate::address::Domain;
 use crate::dkim2::codes::SLOT;
 use crate::dns::codes::Lookup;
-use crate::header::section::HeaderSection;
+use crate::header::section::{HeaderSection, split};
+use crate::tags::number::Number;
 use crate::trace::recorder::Recorder;
 use crate::{Data, HeaderLimit, Limits, Position, VerificationTime};
 
@@ -63,16 +68,28 @@ pub(crate) struct Checking {
     passed: Vec<Passed>,
     /// The chain that they give.
     chain: Chain,
-    /// Where the signatures stand.
+    /// Where the signatures and the hashes stand.
     stage: Stage,
+    /// The body of each version.
+    body: Body,
 }
 
-/// Where the signatures of an evaluation stand.
+/// Where the signatures and the hashes of an evaluation stand.
 enum Stage {
     /// The key questions wait for the check to hand over their answers.
     Asking(Questions),
-    /// The signatures passed.
+    /// The signatures passed, and the hashes wait for the end of the body.
     Signed,
+    /// The signatures and the hashes passed.
+    Hashed,
+}
+
+/// The body of each version of an evaluation.
+enum Body {
+    /// The body arrives.
+    Reading(Box<Reading>),
+    /// The body ended.
+    Ended(Box<Bodies>),
 }
 
 /// The DKIM2 evaluation of one message.
@@ -121,10 +138,16 @@ impl Evaluation {
             },
         );
         let header_d = header_d(raw, section, limits);
+        // TRC-010: the facts of the body keep places only for a trace that records.
+        let place_count = match recorder.records() {
+            true => usize::try_from(limits.trace_place_count).ok(),
+            false => None,
+        };
         let invalid = match read {
             Ok(Some(fields)) => {
                 let time = (time, time_checks);
-                return Checking::start(raw, fields, header_d, time, party, recorder);
+                let read = (raw, fields, header_d);
+                return Checking::start(read, time, party, place_count, recorder);
             }
             Ok(None) => {
                 let none = Some(NONE_TEXT.to_owned());
@@ -157,6 +180,25 @@ impl Evaluation {
         decide(recorder, decision, header_d)
     }
 
+    /// Takes the next chunk of the body, which an evaluation that is still checking reads into
+    /// the body of each version (DK2-006).
+    pub(crate) fn body(&mut self, chunk: &[u8]) {
+        if let Evaluation::Checking(checking) = self
+            && let Body::Reading(reading) = &mut checking.body
+        {
+            reading.body(chunk);
+        }
+    }
+
+    /// Ends the body. An evaluation whose signatures passed compares the hashes now (draft-09
+    /// §14.7), and one whose signatures are still unchecked compares them once they pass.
+    pub(crate) fn end_body(self, recorder: &mut Recorder) -> Evaluation {
+        match self {
+            Evaluation::Checking(checking) => checking.end_body(recorder),
+            Evaluation::Decided(_) => self,
+        }
+    }
+
     /// Finishes an evaluation that is still checking, once the later checks of draft-09 §14 ran,
     /// with `later`, the first of them that decided, if one did. A decided evaluation stays as
     /// it is, and so does one that hasn't checked its signatures, since they come before every
@@ -175,7 +217,7 @@ impl Evaluation {
         match self {
             Evaluation::Checking(checking) => match &checking.stage {
                 Stage::Asking(questions) => questions.open(),
-                Stage::Signed => Vec::new(),
+                Stage::Signed | Stage::Hashed => Vec::new(),
             },
             Evaluation::Decided(_) => Vec::new(),
         }
@@ -198,7 +240,7 @@ impl Evaluation {
         match self {
             Evaluation::Checking(checking) => match &checking.stage {
                 Stage::Asking(questions) => questions.names(),
-                Stage::Signed => Vec::new(),
+                Stage::Signed | Stage::Hashed => Vec::new(),
             },
             Evaluation::Decided(_) => Vec::new(),
         }
@@ -236,18 +278,17 @@ impl Checking {
     /// failure decides the result, since no check of §14 runs after it. Otherwise the chain of
     /// custody runs, for the envelope and domains of `party`.
     fn start(
-        raw: &[u8],
-        fields: Fields,
-        header_d: Option<Data>,
+        (raw, fields, header_d): (&[u8], Fields, Option<Data>),
         time: (VerificationTime, bool),
         party: (Envelope, &[Domain]),
+        place_count: Option<usize>,
         recorder: &mut Recorder,
     ) -> Evaluation {
         let (time, on) = time;
         let timestamps = timestamps::check(&fields, time, on);
         record_timestamps(recorder, raw, &fields, &timestamps);
         let Some((failure, path)) = failed_stamp(&timestamps) else {
-            return Checking::custody(raw, fields, header_d, party, recorder);
+            return Checking::custody((raw, fields, header_d), party, place_count, recorder);
         };
         let text = failure.draft_text(raw, &fields);
         let decision = Decision {
@@ -267,17 +308,18 @@ impl Checking {
     /// the result, since no check of §14 runs after it, and its steps are recorded at once. A
     /// chain that holds or awaits the caller's signature is kept for `finish`.
     fn custody(
-        raw: &[u8],
-        fields: Fields,
-        header_d: Option<Data>,
+        (raw, fields, header_d): (&[u8], Fields, Option<Data>),
         (envelope, signs_as): (Envelope, &[Domain]),
+        place_count: Option<usize>,
         recorder: &mut Recorder,
     ) -> Evaluation {
         let walk = custody::check(&fields, &envelope.sent(), signs_as);
         let broken = match &walk.chain {
             Ok(chain) => {
+                let reading = Reading::new(&fields, place_count);
                 return Evaluation::Checking(Box::new(Checking {
                     stage: Stage::Asking(asked(raw, &fields)),
+                    body: Body::Reading(Box::new(reading)),
                     chain: *chain,
                     passed: walk.passed,
                     fields,
@@ -313,7 +355,7 @@ impl Checking {
         recorder: &mut Recorder,
     ) -> Evaluation {
         let checked = match &self.stage {
-            Stage::Signed => None,
+            Stage::Signed | Stage::Hashed => None,
             Stage::Asking(questions) => {
                 let answers = questions.answers(lookups);
                 let (raw, fields) = (self.raw.as_slice(), &self.fields);
@@ -330,7 +372,7 @@ impl Checking {
             None => Evaluation::Checking(self),
             Some(None) => {
                 self.stage = Stage::Signed;
-                Evaluation::Checking(self)
+                self.hashes(recorder)
             }
             Some(Some(decision)) => self.end(recorder, Some(decision)),
         }
@@ -339,8 +381,38 @@ impl Checking {
     /// Finishes the evaluation with `later`, as [`Evaluation::finish`] says.
     fn finish(self: Box<Self>, recorder: &mut Recorder, later: Option<Decision>) -> Evaluation {
         match self.stage {
-            Stage::Asking(_) => Evaluation::Checking(self),
-            Stage::Signed => self.end(recorder, later),
+            Stage::Asking(_) | Stage::Signed => Evaluation::Checking(self),
+            Stage::Hashed => self.end(recorder, later),
+        }
+    }
+
+    /// Ends the body of each version, then compares the hashes if the signatures passed.
+    fn end_body(mut self: Box<Self>, recorder: &mut Recorder) -> Evaluation {
+        let body = self.body;
+        self.body = match body {
+            Body::Reading(reading) => Body::Ended(Box::new(reading.finish())),
+            ended @ Body::Ended(_) => ended,
+        };
+        self.hashes(recorder)
+    }
+
+    /// Compares the hashes once the signatures passed and the body ended, whichever came last,
+    /// with their steps on the decided path. A result other than PASS decides at once, since
+    /// every check before the hashes passed (draft-09 §14.1).
+    fn hashes(mut self: Box<Self>, recorder: &mut Recorder) -> Evaluation {
+        let (Stage::Signed, Body::Ended(bodies)) = (&self.stage, &self.body) else {
+            return Evaluation::Checking(self);
+        };
+        let section = (self.raw.as_slice(), &self.fields);
+        match hash_decision(recorder, true, section, bodies) {
+            Some(Ok(())) => {
+                self.stage = Stage::Hashed;
+                Evaluation::Checking(self)
+            }
+            Some(Err(decision)) => self.end(recorder, Some(decision)),
+            // The fields come from the header section, so this keeps an evaluation that can't
+            // compare its hashes from PASS.
+            None => Evaluation::Checking(self),
         }
     }
 
@@ -349,6 +421,11 @@ impl Checking {
     /// caller's signature, or else for PASS (ADR 0086).
     fn end(self, recorder: &mut Recorder, later: Option<Decision>) -> Evaluation {
         let raw = self.raw.as_slice();
+        // The signatures decided after the body ended: the hashes were compared, and their steps
+        // stay off the decided path.
+        if let (Stage::Asking(_), Body::Ended(bodies)) = (&self.stage, &self.body) {
+            let _ = hash_decision(recorder, false, (raw, &self.fields), bodies);
+        }
         let walk = Walk {
             passed: self.passed,
             chain: Ok(self.chain),
@@ -414,6 +491,67 @@ fn signature_decision(
     })
 }
 
+/// Compares the hashes of `fields`, read from the header section `raw`, with the body of each
+/// version that `bodies` holds, and records their steps, on the decided path when `deciding`:
+/// PASS, or the decision of the instance that decides (ADR 0096), with the deepest decided step.
+/// `None` when `fields` don't come from `raw`.
+fn hash_decision(
+    recorder: &mut Recorder,
+    deciding: bool,
+    (raw, fields): (&[u8], &Fields),
+    bodies: &Bodies,
+) -> Option<Result<(), Decision>> {
+    let lines = split(raw).lines;
+    let instances = instance_hashes((raw, &lines), fields, bodies)?;
+    if let Some(facts) = bodies.facts() {
+        let compared = (instances.as_slice(), facts, bodies.notes.as_slice());
+        record_hashes(recorder, deciding, (raw, &lines, fields), compared);
+    }
+    let mut checks = Vec::with_capacity(instances.len());
+    for hashes in &instances {
+        let placed = fields.instances.get(hashes.at)?;
+        checks.push(hashes.check(raw.get(placed.value.clone())?, &placed.field));
+    }
+    let Err(failed) = combine_instances(&checks) else {
+        return Some(Ok(()));
+    };
+    let placed = fields.instances.get(failed.at)?;
+    let text = failed
+        .failed
+        .draft_text(raw.get(placed.value.clone())?, &placed.field);
+    let state = match failed.failed.fails() {
+        true => Dkim2State::Fail,
+        false => Dkim2State::Permerror,
+    };
+    let path = failed_step(fields, &failed);
+    Some(Err(Decision {
+        state,
+        reason: Dkim2Reason::Hashes {
+            step: Position { path },
+        },
+        draft_text: text.clone(),
+        text,
+        header_i: instance_named(raw, fields, placed.field.number.value),
+    }))
+}
+
+/// The `header.i` property for a failure of the Message-Instance numbered `number` of `fields`:
+/// the `i=` of the one DKIM2-Signature whose `m=` has that value, and none when two or none have
+/// it (authres-02 §3.2.2, ADR 0099).
+fn instance_named(raw: &[u8], fields: &Fields, number: Number) -> Option<Data> {
+    let mut naming = None;
+    for (at, placed) in fields.signatures.iter().enumerate() {
+        if placed.field.instance.value != number {
+            continue;
+        }
+        if naming.is_some() {
+            return None;
+        }
+        naming = Some(at);
+    }
+    named(raw, fields, naming?)
+}
+
 /// The `header.i` property for the signature at `at` of `fields`: its `i=` digits as the header
 /// section `raw` writes them (ADR 0080).
 fn named(raw: &[u8], fields: &Fields, at: usize) -> Option<Data> {
@@ -472,10 +610,13 @@ fn decide(recorder: &mut Recorder, decision: Decision, header_d: Option<Data>) -
 mod tests {
     use super::{Decision, Evaluation, NONE_TEXT, Stage};
     use crate::address::Domain;
+    use crate::crypto::HashAlgorithm;
     use crate::dkim2::custody::Envelope;
     use crate::dkim2::custody::tests::{header as custodied, null, paths};
     use crate::dkim2::field_steps::tests::{Events, at, events, has, holds};
     use crate::dkim2::fields::set::tests::{header, instance, limited, section, signature};
+    use crate::dkim2::hashes::tests::hash;
+    use crate::dkim2::header_hash::hash_input;
     use crate::dkim2::timestamps::tests::header as timestamped;
     use crate::dkim2::verification::tests::{ONE, TWO, answers, field, message, record, signed};
     use crate::dns::codes::Lookup;
@@ -483,7 +624,7 @@ mod tests {
     use crate::header::section::split;
     use crate::trace::recorder::Recorder;
     use crate::{Data, Dkim2Reason, Dkim2Result, Dkim2State, HeaderLimit, Level, Limit, Limits};
-    use crate::{Parties, Position, VerificationTime};
+    use crate::{Parties, Position, VerificationTime, base64};
 
     /// The verification time of the scenarios.
     const NOW: u64 = 1_700_000_000;
@@ -584,9 +725,9 @@ mod tests {
         let mut recorder = Recorder::new(level, None, 1 << 20);
         let limits = Limits::default();
         let mut evaluation = begin(raw, (&limits, None), context, &mut recorder);
-        // A stand-in for signatures that pass, which DV2-063 checks.
+        // A stand-in for signatures and hashes that pass, which DV2-063 and DV2-066 check.
         if let Evaluation::Checking(checking) = &mut evaluation {
-            checking.stage = Stage::Signed;
+            checking.stage = Stage::Hashed;
         }
         let evaluation = evaluation.finish(&mut recorder, later);
         (evaluation, events(&mut recorder))
@@ -1032,7 +1173,7 @@ mod tests {
         assert!(checking.result().is_none());
         assert!(checking.questions().is_empty() && checking.asked().is_empty());
         let passed = checking.finish(&mut recorder, None);
-        assert_eq!(passed.result().unwrap().state, Dkim2State::Pass);
+        assert!(passed.result().is_none());
         let short = handed(&both, &[record(ONE)], &mut recorder);
         assert!(short.result().is_none());
         assert_eq!(short.asked(), names);
@@ -1116,5 +1257,95 @@ mod tests {
             [None, some(text), some("void.test"), some("1")],
         );
         assert_eq!(parts(decided.result().unwrap()), limit);
+    }
+
+    /// The header section of DV2-066: a From field, the Message-Instance `m=1` with the `sha256`
+    /// hashes of the header section and of the body `Hi\r\n`, and the DKIM2-Signature `i=1` with
+    /// `one`, signed over its input or over other data.
+    fn hashed(over_input: bool) -> String {
+        let head = "From: a@void.test\r\n";
+        let unsigned = format!("{head}{}", field("1", "one:ed25519-sha256:S1S1"));
+        let bytes = unsigned.as_bytes();
+        let mut input = Vec::new();
+        hash_input(bytes, &split(bytes).lines, &mut input).unwrap();
+        let mut hashes = b"Message-Instance: m=1; h=sha256:".to_vec();
+        base64::encode(hash(HashAlgorithm::Sha256, &input).as_bytes(), &mut hashes);
+        hashes.push(b':');
+        base64::encode(
+            hash(HashAlgorithm::Sha256, b"Hi\r\n").as_bytes(),
+            &mut hashes,
+        );
+        let instance = String::from_utf8(hashes).unwrap();
+        let raw = format!(
+            "{head}{instance}\r\n{}",
+            field("1", "one:ed25519-sha256:S1S1")
+        );
+        signed(&raw, &[("S1S1", 0, ONE, over_input)])
+    }
+
+    /// The evaluation of the header section `raw`, started with `MATCHED`, handed `answers` and
+    /// the body `body`, the body first or not, and its steps at `level`.
+    fn checked(
+        raw: &str,
+        answers: &[Answer],
+        (body, first): (&str, bool),
+        level: Level,
+    ) -> (Evaluation, Events) {
+        let mut recorder = Recorder::new(level, None, 1 << 20);
+        let limits = Limits::default();
+        let mut evaluation = begin(raw, (&limits, None), (true, MATCHED), &mut recorder);
+        let mut lookups = Vec::new();
+        for answer in answers {
+            lookups.push(Lookup::Answer(answer));
+        }
+        if first {
+            evaluation.body(body.as_bytes());
+            evaluation = evaluation.end_body(&mut recorder);
+        }
+        evaluation = evaluation.signatures(&lookups, &limits, &mut recorder);
+        if !first {
+            evaluation.body(body.as_bytes());
+            evaluation = evaluation.end_body(&mut recorder);
+        }
+        (evaluation, events(&mut recorder))
+    }
+
+    /// DV2-066, DK2-006, DK2-010, DK2-013, ADR 0088, ADR 0096, ADR 0099, draft-09 §14.1, §14.7:
+    /// the hashes decide once the signatures passed and the body ended.
+    #[test]
+    fn dv2_066_the_hashes_decide() {
+        let (raw, answers) = (hashed(true), [record(ONE)]);
+        for first in [false, true] {
+            let (evaluation, _) = checked(&raw, &answers, ("Hi\r\n", first), Level::Off);
+            assert!(evaluation.result().is_none());
+            let mut recorder = Recorder::new(Level::Off, None, 1 << 20);
+            let finished = evaluation.finish(&mut recorder, None);
+            assert_eq!(finished.result().unwrap().state, Dkim2State::Pass);
+        }
+        let (bye, decided) = checked(&raw, &answers, ("Bye\r\n", false), Level::Summary);
+        for path in [&[4, 5][..], &[4, 5, 1], &[4, 5, 1, 3]] {
+            assert!(at(&decided, path).is_some(), "{path:?}");
+        }
+        let hashes = Dkim2Reason::Hashes {
+            step: step(&[4, 5, 1, 3]),
+        };
+        let mismatch = "FAIL: Message-Instance m=1 body hash sha256 mismatch";
+        let expected = failure((Dkim2State::Fail, hashes), mismatch, "1");
+        assert_eq!(parts(bye.result().unwrap()), expected);
+        let other = hashed(false);
+        let (failed, events) = checked(&other, &answers, ("Hi\r\n", true), Level::Full);
+        let reason = Dkim2Reason::Signatures {
+            step: step(&[4, 4, 1, 1]),
+        };
+        assert_eq!(failed.result().unwrap().reason, reason);
+        assert!(at(&events, &[4, 5]).is_some());
+        let (_, decided) = checked(&other, &answers, ("Hi\r\n", true), Level::Summary);
+        assert!(at(&decided, &[4, 5]).is_none());
+        let mut recorder = Recorder::new(Level::Off, None, 1 << 20);
+        let limits = Limits::default();
+        let started = begin(&raw, (&limits, None), (true, MATCHED), &mut recorder);
+        let lookups = [Lookup::Answer(&answers[0])];
+        let signed = started.signatures(&lookups, &limits, &mut recorder);
+        assert!(signed.finish(&mut recorder, None).result().is_none());
     }
 }
