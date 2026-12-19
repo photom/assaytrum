@@ -52,7 +52,7 @@ flowchart LR
 | Message | Header section, header field, malformed line, field form, body chunk, canonical form | `header`, `canonical`, `canonicalizer` | Supplier to DKIM, DKIM2 and DMARC |
 | Tag lists | Tag, tag value, tag list | `tags` | Supplier to DKIM and DKIM2 |
 | Addresses and domain names | Mailbox, path, local part, domain, lookup form, address literal | `address`, `idna`, `ip` | Supplier to SPF, DKIM, DKIM2 and DMARC |
-| Exchange | Question, answer, record, suffix question, suffix answer, signer statement, signing request, signature | `dns`, `suffix`, `signing` | Shared by the core and the caller. The request tables of Check and Signing translate between it and the protocols ([ADR 0063](../../adr/0063-checks-and-signings-fix-their-evaluations-when-created-and-each-input-once-it-arrives.md)) |
+| Exchange | Question, answer, record, suffix question, suffix answer, signer statement, signing request, signature | `dns`, `suffix`, `signing` | Shared by the core and the caller. The request tables of Check and Signing translate between it and the protocols ([ADR 0101](../../adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md)) |
 | Cryptography | Hash, signature verification, key data | `crypto` | Supplier to DKIM, DKIM2 and the memory signer |
 | SPF | Identity, record, term, mechanism, modifier, macro | `spf` | Customer of Addresses |
 | DKIM | Signature, selector, key record, body hash, header hash | `dkim` | Customer of Message |
@@ -103,14 +103,7 @@ classDiagram
     }
     class Inputs {
         -envelope
-        -parsed_envelope
         -header_section
-    }
-    class ParsedEnvelope {
-        +Option~IpAddr~ client_ip
-        +Option~Host~ helo
-        +Option~Path~ mail_from
-        +List~Path~ rcpt_to
     }
     class Evaluations {
         -spf_helo
@@ -129,7 +122,6 @@ classDiagram
     Check "1" *-- "1" Inputs
     Check "1" *-- "1" Evaluations
     Inputs "1" *-- "0..1" Envelope
-    Inputs "1" *-- "0..1" ParsedEnvelope
     Inputs "1" *-- "0..1" HeaderSection
     Check "1" *-- "1" BodyPipeline
     Check "1" *-- "1" QuestionTable
@@ -142,9 +134,8 @@ classDiagram
 | Part | Holds | Requirements |
 |---|---|---|
 | `CheckOptions` | Everything the verifying caller fixes when it creates the check. Nothing changes them later | GEN-001, TIM-002, TRC-004, TRC-014 |
-| `Inputs` | A write-once slot for each input that the check keeps: the envelope, the parsed envelope and the header section. The check sets each slot when its input is complete, the header section at the end of the header fields, and nothing changes it after that | CHK-004, INV-017 |
-| `Envelope` | The SMTP envelope as the verifying caller passed it, before parsing | GEN-002 |
-| `ParsedEnvelope` | The client IP address, the HELO name as a host, MAIL FROM as a path and each RCPT TO as a path | ADS-020 to ADS-022 |
+| `Inputs` | A write-once slot for each input that the check keeps: the envelope and the header section. The check sets each slot when its input is complete, the header section at the end of the header fields, and nothing changes it after that. Each call lends the evaluations the inputs that it reads, and an evaluation keeps only the values it builds from them | CHK-004, INV-017 |
+| `Envelope` | The SMTP envelope as the verifying caller passed it, before parsing. SPF and DKIM2 each parse the parts that they read (ADS-020 to ADS-022) | GEN-002 |
 | `HeaderSection` | The raw header section and the lines found in it | HDR-001, STR-008 |
 | `Evaluations` | One field for each kind of check that verifies. `new` decides which fields hold an evaluation, and an empty field means the verifying caller didn't ask for that kind | GEN-001, INV-016 |
 | `BodyPipeline` | One canonicalizer for each distinct body form that the signatures need, and one rebuild for each DKIM2 recipe. The protocols hash what it gives them | STR-001, DK2-006 |
@@ -479,7 +470,6 @@ This table gives each term's type, role and context. [Glossary](../glossary.md) 
 | Signing results | `SigningResults` | Value | Signing | DKS-005 |
 | Signing outcome | `SigningOutcome` | Value: the header fields written, or the error that stopped signing | Signing | DKS-005, SGN-004 |
 | Inputs | `Inputs`, `SigningInputs` | Write-once slots inside a check or a signing | Check, Signing | CHK-004 |
-| Parsed envelope | `ParsedEnvelope` | Value | Check | ADS-020 to ADS-022 |
 | Evaluations | `Evaluations` | The evaluations a check runs, fixed when it is created | Check | GEN-001 |
 | Signings | `Signings` | The signings a signing runs, fixed when it is created | Signing | DKS-001, DK2-014 |
 | Write-once slot | `WriteOnce` | Holds one value or none, and keeps the first value it gets | Kernel | CHK-004 |
@@ -528,5 +518,5 @@ This table gives each term's type, role and context. [Glossary](../glossary.md) 
 | INV-013 | The result and the sorted trace don't depend on when answers arrive, how the caller groups them, or where body chunks are cut | INV-001, INV-008 and the canonicalizer | CHK-003 |
 | INV-014 | Signing writes a header field only after the signature has the size its algorithm gives and, if `verify` is on, verifies | The signing states ([lifecycle.md](lifecycle.md#signing)) | SGN-004, SGN-006 |
 | INV-015 | Options don't change after the check or the signing is created | `Check` and `Signing` take them by value and expose no setter | SGN-006 |
-| INV-016 | The kinds that a check or a signing runs don't change after it is created | `Evaluations::new` and `Signings::new` alone fill their fields, and no method gives `&mut Option<T>` ([ADR 0063](../../adr/0063-checks-and-signings-fix-their-evaluations-when-created-and-each-input-once-it-arrives.md)) | GEN-001, CHK-006 |
-| INV-017 | An input doesn't change once the check or the signing holds it | The write-once slots of `Inputs` and `SigningInputs`, input values that assaytrum builds with only `&self` methods, and evaluations that read inputs by shared reference ([ADR 0063](../../adr/0063-checks-and-signings-fix-their-evaluations-when-created-and-each-input-once-it-arrives.md)) | CHK-003, CHK-004 |
+| INV-016 | The kinds that a check or a signing runs don't change after it is created | `Evaluations::new` and `Signings::new` alone fill their fields, and no method gives `&mut Option<T>` ([ADR 0101](../../adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md)) | GEN-001, CHK-006 |
+| INV-017 | An input doesn't change once the check or the signing holds it | The write-once slots of `Inputs` and `SigningInputs`, input values that assaytrum builds with only `&self` methods, and evaluations that read inputs by shared reference ([ADR 0101](../../adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md)) | CHK-003, CHK-004 |

@@ -1,6 +1,6 @@
 # ADR 0063: Checks and signings fix their evaluations when created, and each input once it arrives
 
-- Status: Accepted
+- Status: Superseded by ADR 0101
 - Date: 2026-11-22
 - Supersedes: ADR 0060
 - Affects: the `check` and `sign` modules, the kernel module `write_once`, INV-003, INV-016 and INV-017, the [domain model](../reference/design/domain-model.md#the-check), [Lifecycle](../reference/design/lifecycle.md) and [Modules](../reference/design/modules.md)

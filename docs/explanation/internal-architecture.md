@@ -40,7 +40,7 @@ In the terms of Clean Architecture, the three lower layers together form the dom
 
 ## What a check fixes
 
-A check fixes most of what it holds. The options decide, when the verifying caller creates the check, which evaluations it runs, and that set never changes. Each input that the check keeps, such as the envelope or the header section, goes into a slot that takes one value and never gives it up. Only the evaluations' own states move. To follow a check, you read one state machine at a time: the check's own for the order of the input, and each protocol's for its steps. A signing fixes its signings and its header section in the same way ([ADR 0063](../adr/0063-checks-and-signings-fix-their-evaluations-when-created-and-each-input-once-it-arrives.md)).
+A check fixes most of what it holds. The options decide, when the verifying caller creates the check, which evaluations it runs, and that set never changes. Each input that the check keeps, such as the envelope or the header section, goes into a slot that takes one value and never gives it up. Only the evaluations' own states move. To follow a check, you read one state machine at a time: the check's own for the order of the input, and each protocol's for its steps. A signing fixes its signings and its header section in the same way ([ADR 0101](../adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md)).
 
 ## How the protocols meet
 
