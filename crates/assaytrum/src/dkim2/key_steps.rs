@@ -95,6 +95,37 @@ pub(crate) fn record_key(
     ));
 }
 
+/// The step that decided the TEMPERROR or PERMERROR of the key of the sig-set at `set`, which
+/// `asked`, the key name and the answer to its question, if any, gave as `failure`: the
+/// `dkim2.key_record` of the one record left that failed its checks, or else the `dkim2.key`,
+/// since a `dns.txt` outcome isn't a DKIM2 state.
+pub(crate) fn failed_step(
+    set: &[u64],
+    (asked, failure): (Option<(&str, &Lookup<'_>)>, &KeyFailure),
+) -> Vec<u64> {
+    let key = [set, &[FIRST]].concat();
+    let one_record = match failure {
+        KeyFailure::Records(Problem::Syntax(..) | Problem::Revoked) | KeyFailure::Key(_) => true,
+        KeyFailure::Records(Problem::Missing | Problem::Multiple) => false,
+        KeyFailure::NoLookupForm | KeyFailure::Refused => false,
+        KeyFailure::Failed(_) | KeyFailure::Limited(_) => false,
+    };
+    let (true, Some((_, Lookup::Answer(Answer::Records(records))))) = (one_record, asked) else {
+        return key;
+    };
+    // The records in the order of `record_answer`, which gives each a child after `dns.txt`.
+    let mut texts = record_texts(records);
+    texts.sort_unstable();
+    let mut child = FIRST;
+    for text in &texts {
+        child = child.saturating_add(1);
+        if !discarded(text) {
+            return [key.as_slice(), &[child]].concat();
+        }
+    }
+    key
+}
+
 /// Adds `problem`, or `limit` for a question that the check refused.
 fn push_failure(params: &mut Params, failure: &KeyFailure) {
     let problem = match failure {

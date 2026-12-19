@@ -195,6 +195,17 @@ The sets combine by `sig-all` and `sig-any` (draft-09 §14.6, DK2-010), and the 
 
 A key answer over `answer_size` is TEMPERROR and a key question that the check refused is PERMERROR, as [DKIM2 key records](#dkim2-key-records) gives, so they rank apart in the combination. assaytrum implements the three algorithms of draft-09 §3 and regards none as insecure, so the string `selector <s1> algorithm insecure` doesn't arise.
 
+A combined result other than PASS decides at once, since every check of §14 before the signatures passed and the result is the first state that decides (§14.1). Its reason names a step of the signature that gives it:
+
+| Failure | Reason | Step |
+|---|---|---|
+| A key that couldn't be had | `Keys` | The set's `dkim2.key`, or the `dkim2.key_record` of the one record that fails its checks |
+| A PERMERROR that a limit decides | `Limit` with the limit | None ([ADR 0098](../../adr/0098-a-dkim2-permerror-that-a-limit-decides-has-the-reason-limit-also-where-the-draft-gives-it-a-string.md)) |
+| FAIL with more than one group | `Signatures` | The `dkim2.signature`, which holds the string and names no set |
+| Any other failure | `Signatures` | The `dkim2.sig_set` of the set that the result names |
+
+`header.i` is that signature's `i=`. Signatures that pass leave the result to the later checks, and the chain of custody records its steps once a check decides or every check has run. An evaluation that hasn't checked its signatures has no result when it finishes, since they come before every later check.
+
 ## Domain Policy Records
 
 The From check of a signature whose domain matches the From domain only as its subdomain asks for the TXT records at `_domainkey.<From domain>`, in lookup form (dns-03 §5, DK2-012, DNS-008). `<value>` in the strings is the From domain in lookup form, whose ASCII letters keep the case that the From field wrote, and the From check composes the whole string of draft-09 §14.8. The question and its answer give these outcomes before any record is read.

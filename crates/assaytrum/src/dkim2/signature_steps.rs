@@ -8,17 +8,19 @@
 
 use core::ops::Range;
 
-use super::State;
 use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
 use super::custody::digits;
 use super::fields::set::Fields;
-use super::key_steps::{fault_keyword, record_key};
-use super::signatures::{Checked, Failed, SetError, SetResult, combine, combine_signatures, named};
+use super::key_steps::{failed_step, fault_keyword, record_key};
+use super::signatures::{
+    Checked, Failed, SetError, SetResult, SignatureFailed, combine, combine_signatures, named,
+};
 use super::verification::{SetKey, Verified};
+use super::{Dkim2Reason, State};
 use crate::tags::groups::Groups;
 use crate::trace::recorder::Recorder;
 use crate::trace::wide;
-use crate::{Limit, Value};
+use crate::{Limit, Position, Value};
 
 /// The child of `dkim2.verify` that `dkim2.signatures` is.
 const SIGNATURES: u64 = 4;
@@ -115,6 +117,59 @@ fn record_signature(
     let code = &Dkim2Code::Signature;
     let step = step(&position, code, Some(outcome), &params, &SET_CITES, decided);
     recorder.record(&step);
+}
+
+/// The reason that `failed`, the failure that decides `signatures` (ADR 0095), gives, with the
+/// deepest step on the decided path whose outcome gives the state: the `dkim2.key` or
+/// `dkim2.key_record` of a key that couldn't be had, or the `dkim2.sig_set` of the set that the
+/// result names, or the `dkim2.signature` of a FAIL with more than one group, which names no set
+/// and holds the string (the DKIM2 design). A PERMERROR that a limit decides has the reason
+/// `Limit` (ADR 0098).
+pub(crate) fn reason(signatures: &[Verified<'_>], failed: &SignatureFailed) -> Dkim2Reason {
+    let fault = &failed.failed;
+    if let Some(limit) = fault.limit()
+        && fault.state() == State::Permanent
+    {
+        return Dkim2Reason::Limit(limit);
+    }
+    let mut position = vec![SLOT, SIGNATURES];
+    for signature in signatures {
+        if signature.sets.at == failed.at {
+            position.push(wide(signature.sets.number));
+            return set_reason(signature, fault, position);
+        }
+    }
+    // Unreached: the failure names one of `signatures`. `dkim2.signatures` is decided too.
+    let step = Position { path: position };
+    Dkim2Reason::Signatures { step }
+}
+
+/// The reason that `failed` gives within `signature`, whose `dkim2.signature` is at `position`.
+fn set_reason(signature: &Verified<'_>, failed: &Failed, mut position: Vec<u64>) -> Dkim2Reason {
+    let Some(child) = named_set(&signature.sets.sets, failed) else {
+        let step = Position { path: position };
+        return Dkim2Reason::Signatures { step };
+    };
+    position.push(child);
+    let Failed::Error {
+        error: SetError::Key(failure),
+        ..
+    } = failed
+    else {
+        let step = Position { path: position };
+        return Dkim2Reason::Signatures { step };
+    };
+    let asked = match usize::try_from(child.saturating_sub(1)) {
+        Ok(index) => match signature.keys.get(index) {
+            Some(Some(key)) => key.asked,
+            Some(None) | None => None,
+        },
+        Err(_) => None,
+    };
+    let path = failed_step(&position, (asked, failure));
+    Dkim2Reason::Keys {
+        step: Position { path },
+    }
 }
 
 /// The child number of the set of `sets` that `failed` names, or `None` for a FAIL with several

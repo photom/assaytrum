@@ -109,6 +109,15 @@ impl Questions {
         }
     }
 
+    /// Every key name, in lookup form, in the order the evaluation asked them.
+    pub(crate) fn names(&self) -> Vec<&str> {
+        let mut names = Vec::new();
+        for question in &self.asked {
+            names.push(question.name.as_str());
+        }
+        names
+    }
+
     /// The key names, in lookup form, that have no answer yet.
     pub(crate) fn open(&self) -> Vec<&str> {
         let mut open = Vec::new();
