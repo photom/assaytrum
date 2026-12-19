@@ -62,6 +62,27 @@ pub(crate) struct Sent<'a> {
     pub(crate) rcpt_to: (&'a Recorded<ForwardPath>, &'a [Recorded<ForwardPath>]),
 }
 
+/// The SMTP envelope that the verifying caller gave, which the evaluation keeps until the trace
+/// of the chain of custody is written (ADS-020, ADS-021).
+pub(crate) struct Envelope {
+    /// MAIL FROM.
+    pub(crate) mail_from: Recorded<ReversePath>,
+    /// The first RCPT TO and the rest, in the caller's order: SMTP has one at least, and
+    /// VAL-105 checks it.
+    pub(crate) rcpt_to: (Recorded<ForwardPath>, Vec<Recorded<ForwardPath>>),
+}
+
+impl Envelope {
+    /// The envelope as the chain of custody reads it.
+    pub(crate) fn sent(&self) -> Sent<'_> {
+        let (first, rest) = &self.rcpt_to;
+        Sent {
+            mail_from: &self.mail_from,
+            rcpt_to: (first, rest),
+        }
+    }
+}
+
 /// A chain of custody that no rule breaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Chain {
@@ -337,6 +358,22 @@ fn same_form(first: Option<&str>, second: Option<&str>) -> bool {
 }
 
 impl Broken {
+    /// The signature that the string of draft-09 §14.4 names after `DKIM2-Signature`, a place in
+    /// [`Fields::signatures`], to which the failure is attributed (authres-02 §3.2.2).
+    pub(crate) fn signature(&self) -> usize {
+        match *self {
+            Broken::MailFrom { at, .. }
+            | Broken::RcptTo { at, .. }
+            | Broken::UnexpectedNext { at }
+            | Broken::MailFromDomain { at }
+            | Broken::MailFromLink { at, .. }
+            | Broken::DomainLink { at, .. } => at,
+            // The string of an nd= that the signature above doesn't match names the signature
+            // with nd=.
+            Broken::Next { below, .. } => below,
+        }
+    }
+
     /// The string of draft-09 §14.4, with the `i=` digits as written in the header section
     /// `raw` (ADR 0080), and a path of the envelope as the verifying caller gave it.
     pub(crate) fn draft_text(&self, raw: &[u8], fields: &Fields) -> Option<String> {

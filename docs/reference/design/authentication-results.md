@@ -151,7 +151,7 @@ A failure of draft-09 §14.2 names a signature as follows. Each DKIM2-Signature 
 | A Message-Instance field fails its own checks with an `m=` that keeps its rule, is missing, is duplicated, or has a null body recipe | The one DKIM2-Signature field whose `m=` has that value, if its `i=` keeps its rule. None when two fields or none have it, or when the `m=` is too large to hold |
 | More fields of a kind than its count limit, a missing `i=`, or a Message-Instance field that no signature covers | None |
 
-A timestamp failure of draft-09 §14.3 names the signature that its draft string names, the lowest `i=` whose `t=` fails. The checks of draft-09 §14.4 to §14.8 name their signature with their steps.
+A timestamp failure of draft-09 §14.3 names the signature that its draft string names, the lowest `i=` whose `t=` fails. A failure of the chain of custody of draft-09 §14.4 names the signature that follows `DKIM2-Signature` in its draft string: the highest signature for the envelope, the signature whose `d=` doesn't match its `mf=`, the signature with `nd=` for an `nd=` that the signature above doesn't match, and the upper signature of the other links. A message that awaits the verifying caller's signature names the highest signature. The checks of draft-09 §14.5 to §14.8 name their signature with their steps.
 
 ## Values
 
