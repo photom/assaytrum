@@ -2,11 +2,6 @@
 //! `dkim2.body_hash`, with the `body.*` steps of the body as received under the highest
 //! Message-Instance.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use super::codes::{Dkim2Code, step};
 use super::hashes::Computed;
 use crate::Value;

@@ -1,8 +1,8 @@
 //! Decimal tag values, read with overflow checks (HDR-013).
 
 #![cfg_attr(
-    not(any(test, feature = "fuzzing")),
-    expect(dead_code, reason = "DKIM and DKIM2 come later")
+    not(any(test, feature = "fuzzing", feature = "unstable-dkim2")),
+    expect(dead_code, reason = "only DKIM2 reads some of these numbers")
 )]
 
 /// The most digits of a DKIM `t=` or `x=` that assaytrum reads as a value

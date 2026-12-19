@@ -1,11 +1,6 @@
 //! The trace steps of draft-09 §14.3: `dkim2.timestamps`, and a `dkim2.timestamp` for each
 //! DKIM2-Signature field from the lowest `i=` up (TRC-002, TIM-004).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use super::codes::{Dkim2Code, SLOT, keyword, sender_data, step};
 use super::fields::set::Fields;
 use super::timestamps::{Failure, Outcome, Stale, Stamp, Timestamps};

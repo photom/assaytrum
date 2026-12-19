@@ -3,11 +3,6 @@
 //! parts as written (ADR 0016), domains in their lookup form without regard to case (ADS-003),
 //! and address literals as written without regard to case (ADR 0084).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use super::fields::signature::Recorded;
 use crate::address::envelope::{ForwardPath, Mailbox, ReversePath};
 use crate::address::parts::Host;

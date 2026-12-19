@@ -4,11 +4,6 @@
 //! canonical octets go to a `sha256` and a `sha512` hash, the two of draft-09 §3.1, as they come,
 //! so no version is held whole (DK2-006).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use std::collections::BTreeMap;
 
 use super::fields::set::Fields;

@@ -254,8 +254,13 @@ impl Check {
             let field = EnvelopeField::Helo;
             return Err(CheckError::EnvelopeIncomplete { field });
         }
-        if mail_from && envelope.mail_from.is_none() {
+        let dkim2 = runs_dkim2(kinds);
+        if (mail_from || dkim2) && envelope.mail_from.is_none() {
             let field = EnvelopeField::MailFrom;
+            return Err(CheckError::EnvelopeIncomplete { field });
+        }
+        if dkim2 && envelope.rcpt_to.is_empty() {
+            let field = EnvelopeField::RcptTo;
             return Err(CheckError::EnvelopeIncomplete { field });
         }
         let limit = self.options.limits.rcpt_to_count;
@@ -388,7 +393,8 @@ impl Check {
             .set_header(HeaderInput::new(raw, section, limit))?;
         if let Some(header) = self.inputs.header() {
             let kinds = &self.options.kinds;
-            if kinds.contains(&Kind::Dkim) || kinds.contains(&Kind::Dmarc) {
+            let dkim = kinds.contains(&Kind::Dkim);
+            if dkim || kinds.contains(&Kind::Dmarc) || runs_dkim2(kinds) {
                 let place_count = as_size(self.options.limits.trace_place_count);
                 let split = (header.raw(), header.section());
                 steps::record(
@@ -748,6 +754,8 @@ impl Check {
             spf_helo: evaluations.spf_result(SpfIdentity::Helo).cloned(),
             spf_mail_from: evaluations.spf_result(SpfIdentity::MailFrom).cloned(),
             dkim: evaluations.dkim_results(),
+            #[cfg(feature = "unstable-dkim2")]
+            dkim2: evaluations.dkim2_result().cloned(),
             dmarc: evaluations.dmarc_result().cloned(),
             time_checks: self.options.time_checks,
         })
@@ -961,6 +969,19 @@ impl core::fmt::Display for CheckError {
 }
 
 impl std::error::Error for CheckError {}
+
+/// Whether `kinds` hold DKIM2, whose chain of custody reads MAIL FROM and
+/// RCPT TO (draft-09 §14.4).
+#[cfg(feature = "unstable-dkim2")]
+fn runs_dkim2(kinds: &[Kind]) -> bool {
+    kinds.contains(&Kind::Dkim2)
+}
+
+/// Whether `kinds` hold DKIM2, which needs the `unstable-dkim2` feature.
+#[cfg(not(feature = "unstable-dkim2"))]
+fn runs_dkim2(_kinds: &[Kind]) -> bool {
+    false
+}
 
 /// The part of the envelope that [`CheckError::EnvelopeIncomplete`] names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1323,8 +1344,7 @@ mod tests {
         assert_eq!(helo.envelope(no_name).unwrap_err(), error);
     }
 
-    /// GEN-002, RFC 7208 §2.4: the SPF part of API-104. The DKIM2 part comes
-    /// with DKIM2.
+    /// GEN-002, RFC 7208 §2.4: the SPF part of API-104.
     #[test]
     fn api_104_spf_mail_from_needs_mail_from() {
         let mut check = Check::new(options(vec![Kind::SpfMailFrom])).unwrap();
@@ -1334,6 +1354,37 @@ mod tests {
         let error = check.envelope(missing).unwrap_err();
         let field = EnvelopeField::MailFrom;
         assert_eq!(error, CheckError::EnvelopeIncomplete { field });
+    }
+
+    /// GEN-002, draft-09 §14.4: the DKIM2 part of API-104. The chain of
+    /// custody compares MAIL FROM.
+    #[cfg(feature = "unstable-dkim2")]
+    #[test]
+    fn api_104_dkim2_needs_mail_from() {
+        let mut check = Check::new(options(vec![Kind::Dkim2])).unwrap();
+        let mut missing = envelope("<a@void.test>");
+        missing.mail_from = None;
+        missing.rcpt_to = vec![b"<b@void.test>".to_vec()];
+        let error = check.envelope(missing).unwrap_err();
+        let field = EnvelopeField::MailFrom;
+        assert_eq!(error, CheckError::EnvelopeIncomplete { field });
+        assert_eq!(check.state, State::Created);
+    }
+
+    /// GEN-002, draft-09 §14.4: DKIM2 needs one RCPT TO path at least, which
+    /// the chain of custody compares (VAL-105).
+    #[cfg(feature = "unstable-dkim2")]
+    #[test]
+    fn api_105_dkim2_needs_rcpt_to() {
+        let mut check = Check::new(options(vec![Kind::Dkim2])).unwrap();
+        let error = check.envelope(envelope("<a@void.test>")).unwrap_err();
+        let field = EnvelopeField::RcptTo;
+        assert_eq!(error, CheckError::EnvelopeIncomplete { field });
+        assert!(error.to_string().contains("rcpt_to"));
+        assert!(check.inputs.envelope().is_none());
+        let mut one = envelope("<a@void.test>");
+        one.rcpt_to = vec![b"<b@void.test>".to_vec()];
+        assert_eq!(check.envelope(one), Ok(()));
     }
 
     /// SAF-004: RCPT TO holds at most `rcpt_to_count` paths (VAL-106).

@@ -2,11 +2,6 @@
 //! of the version it describes (draft-09 §14.7), and the string of §14.7 for a result other than
 //! PASS.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use core::ops::Range;
 
 use super::fields::instance::MessageInstance;

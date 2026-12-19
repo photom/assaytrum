@@ -3,11 +3,6 @@
 //! by the header recipes of the instance above it (§5.1), and each body hash comes from the body
 //! as it arrived (DK2-006).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use super::bodies::{Bodies, BodyHashes};
 use super::fields::instance::MessageInstance;
 use super::fields::set::Fields;

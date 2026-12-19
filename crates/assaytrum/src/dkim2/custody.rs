@@ -2,16 +2,11 @@
 //! §14.4, the lowest `i=` first within each check (ADR 0085): the envelope against the highest
 //! DKIM2-Signature, then `d=` against `mf=` for each signature, then the walk from `i=2` up.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use super::domain_match::{Relaxed, relaxed_forms};
 use super::envelope_match::{self, PathMatch};
 use super::fields::set::Fields;
 use super::fields::signature::{Custody, Recorded, Signature};
-use crate::address::envelope::{ForwardPath, PathError, ReversePath};
+use crate::address::envelope::{ForwardPath, PathError, ReversePath, forward_path, reverse_path};
 use crate::address::parts::{DomainName, Host};
 use crate::address::{Domain, without_root};
 
@@ -78,6 +73,29 @@ pub(crate) struct Envelope {
 }
 
 impl Envelope {
+    /// The envelope of MAIL FROM `mail_from` and RCPT TO, the first path and the rest, with the
+    /// octets that the verifying caller gave. Each path is parsed under `address_size`, and one
+    /// that doesn't parse keeps the rule it broke and matches no path (ADS-020, ADS-021,
+    /// ADR 0100).
+    pub(crate) fn new(
+        mail_from: &[u8],
+        (first, rest): (&[u8], &[Vec<u8>]),
+        address_size: usize,
+    ) -> Envelope {
+        let mut others = Vec::new();
+        for path in rest {
+            others.push(sent_forward(path, address_size));
+        }
+        let mail_from = Recorded {
+            octets: mail_from.to_vec(),
+            path: reverse_path(mail_from, address_size),
+        };
+        Envelope {
+            mail_from,
+            rcpt_to: (sent_forward(first, address_size), others),
+        }
+    }
+
     /// The envelope as the chain of custody reads it.
     pub(crate) fn sent(&self) -> Sent<'_> {
         let (first, rest) = &self.rcpt_to;
@@ -85,6 +103,14 @@ impl Envelope {
             mail_from: &self.mail_from,
             rcpt_to: (first, rest),
         }
+    }
+}
+
+/// The RCPT TO path `octets`, parsed under `address_size`.
+fn sent_forward(octets: &[u8], address_size: usize) -> SentPath<ForwardPath> {
+    Recorded {
+        octets: octets.to_vec(),
+        path: forward_path(octets, address_size),
     }
 }
 

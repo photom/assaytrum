@@ -3,11 +3,6 @@
 //! versions whose `d=` matches the From domain as its subdomain, and the check of each version
 //! once those names have their answers (ADR 0092, ADR 0094).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use std::collections::BTreeMap;
 
 use super::authentic::{FromCheck, Matched, NotAuthentic, Relevant, Unauthentic, check, relevant};

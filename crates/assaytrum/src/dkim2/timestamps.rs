@@ -2,11 +2,6 @@
 //! `t=` against the verification time, the time the message was accepted over SMTP, from the
 //! lowest `i=` up. With time checks off, each check still works out what it found.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use super::custody::digits;
 use super::fields::set::Fields;
 use crate::VerificationTime;

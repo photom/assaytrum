@@ -1,9 +1,5 @@
 //! The `header.d` and `header.i` properties of a DKIM2 result (authres-02 §3.2, AR-004,
 //! ADR 0099).
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
 
 use core::ops::Range;
 

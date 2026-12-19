@@ -1,11 +1,6 @@
 //! The trace steps of the whole message: `dkim2.verify`, the top step of DKIM2, and
 //! `dkim2.result`, its last child, with the output state of draft-09 §14.1 (DK2-013, ADR 0093).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use super::State;
 use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
 use super::signature_steps::state_outcome;

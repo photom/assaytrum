@@ -1,11 +1,6 @@
 //! The trace steps of the From check of draft-09 §11 and §14.8: `dkim2.from`, and a
 //! `dkim2.from_version` for each version (ADR 0092).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use std::collections::BTreeMap;
 
 use super::authentic::{FromCheck, FromFailed, Matched, NotAuthentic, Unauthentic};

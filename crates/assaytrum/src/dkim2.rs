@@ -43,10 +43,6 @@ pub(crate) mod versions;
 use crate::{HeaderLimit, Limits};
 
 /// The state of a DKIM2 check that doesn't pass (draft-09 §14.1).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum State {
     /// FAIL.
@@ -59,10 +55,6 @@ pub(crate) enum State {
 
 /// The text for a header section that the splitter stopped at `limit`, with the value that
 /// `limits` sets (ADR 0093). The draft has no string for it.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
 pub(crate) fn section_text(limit: HeaderLimit, limits: &Limits) -> String {
     let problem = match limit {
         HeaderLimit::HeaderFieldCount => {

@@ -2,11 +2,6 @@
 //! `dkim2.policy` at child 1 of `dkim2.from_version`, the `dns.txt` question under it, and a
 //! `dkim2.policy_record` for each TXT record of the answer (REC-054).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use super::codes::{Dkim2Code, count, keyword, step};
 use super::key_steps::FROM_SENDER;
 use super::keys::record_texts;

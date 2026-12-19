@@ -3,11 +3,6 @@
 //! of the `c` steps of each recipe and `recipe_step_count`. The rebuilds find the lines and fields
 //! that a step names.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use core::fmt::Write;
 use std::sync::Arc;
 
