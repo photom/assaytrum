@@ -100,7 +100,7 @@ fn named<'a>(raw: &'a [u8], section: &HeaderSection, limits: &Limits) -> Vec<Nam
     if fields.len() > size(limits.dkim2_signature_count) {
         return named;
     }
-    for (_, field) in fields {
+    for (_, _, field) in fields {
         // ADR 0099: a field whose tag list doesn't parse gives no value.
         let Ok(list) = TagList::parse(field, Grammar::Dkim2) else {
             continue;
