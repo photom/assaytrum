@@ -271,5 +271,5 @@ pub use sign::{
     BodyRevision, Dkim2Flags, Dkim2Signer, Dkim2Signing, EarlierLines, FieldRevision, Revision,
 };
 
-#[cfg(all(doc, feature = "unstable-dkim2"))]
+#[cfg(feature = "unstable-dkim2")]
 pub use dkim2::{Dkim2Reason, Dkim2Result, Dkim2State};

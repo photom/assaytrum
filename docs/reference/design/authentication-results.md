@@ -140,7 +140,7 @@ The `dkim2` result follows AR-004: one result, the values of authres-02 §3.1, a
 | `header.d` | `d=` as written | One DKIM2-Signature field within `dkim2_signature_count` has a tag list that parses, an `i=` whose value is 1, and a `d=` that keeps its rule, even if another of its tags breaks | authres-02 §3.2.1, AR-004, [ADR 0099](../../adr/0099-the-dkim2-header-d-and-header-i-of-a-field-failure-come-from-the-tags-that-keep-their-rules.md) |
 | `header.i` | The `i=` of the signature that the failure is attributed to, as the draft string names it (ADR 0080): its digits as written, or the value for a duplicated `i=` | The result isn't `pass` or `none`, and the failure names one signature | authres-02 §3.2.2, AR-004, [ADR 0099](../../adr/0099-the-dkim2-header-d-and-header-i-of-a-field-failure-come-from-the-tags-that-keep-their-rules.md) |
 
-`header.d` appears with every result, as for DKIM1. Only with `pass` is it an authenticated identity (authres-02 §3.2.1).
+`header.d` appears with every result, as for DKIM1. Only with `pass` is it an authenticated identity (authres-02 §3.2.1). A header section that a header limit stopped gives neither property, since DKIM2 reads no field of it.
 
 A failure of draft-09 §14.2 names a signature as follows. Each DKIM2-Signature field within `dkim2_signature_count` is read as far as its tag list, and its `i=` and `m=` count only where they keep their rule.
 
