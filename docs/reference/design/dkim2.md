@@ -337,6 +337,17 @@ flowchart LR
 
 Each level holds one buffer of rebuilt octets, which the level below and the canonicalizer both read before the level writes more, so the chain holds one buffer and one stage for each level, never a whole version. The caller takes canonical octets of each version as the body pipeline hands out its forms.
 
+The evaluation reads the body as it arrives, while the key questions are still open (DNS-005, DK2-006). The current version goes through a `simple` form of the body pipeline, which also gives the facts of the body as received for the trace (TRC-010), and the earlier versions go through the chain. Each version's canonical octets go to a `sha256` and a `sha512` hash as they come, so no version is held whole:
+
+| Version | Body hashes when the body ends | Requirements |
+|---|---|---|
+| The current version, the highest `m=` | Its own, from the body pipeline | draft-09 §6.1 |
+| A version that a level rebuilds | Its own, from the level's canonicalizer | DK2-006, draft-09 §6.1, §9.2 |
+| A version that no body recipe changes | Those of the version whose body it is | draft-09 §5.2 |
+| A version below a body recipe whose `c` step goes past the end | None: the version isn't built, and the evaluation keeps the recipe and its step | [ADR 0096](../../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
+
+Each version's body hashes come with the count of canonical octets they took, and the chain's notes come with the body.
+
 ### Header recipes
 
 The header recipes of Message-Instance `m=k` rebuild the header fields of version `k-1` from those of version `k` (draft-09 §5.1, §9.2). The header section is held whole, so each version's set of fields is built in memory, and the header hash of draft-09 §6.2 reads it.

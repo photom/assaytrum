@@ -351,7 +351,7 @@ pub(crate) mod tests {
     use crate::dkim2::recipe::{BrokenStep, Recipe};
 
     /// The digest of `input`.
-    fn hash(algorithm: HashAlgorithm, input: &[u8]) -> Digest {
+    pub(crate) fn hash(algorithm: HashAlgorithm, input: &[u8]) -> Digest {
         let mut state = HashState::new(algorithm);
         state.update(input);
         state.finish()

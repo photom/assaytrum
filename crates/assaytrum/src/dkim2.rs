@@ -3,6 +3,7 @@
 //! module exists only with the `unstable-dkim2` feature.
 
 pub(crate) mod authentic;
+pub(crate) mod bodies;
 pub(crate) mod body_steps;
 pub(crate) mod codes;
 pub(crate) mod custody;

@@ -150,6 +150,15 @@ impl Chain {
         Chain { levels, same, room }
     }
 
+    /// The versions that the levels rebuild, from the highest down.
+    pub(crate) fn rebuilt(&self) -> Vec<u64> {
+        let mut versions = Vec::with_capacity(self.levels.len());
+        for level in &self.levels {
+            versions.push(level.instance - 1);
+        }
+        versions
+    }
+
     /// The versions that no body recipe changes, each with the version whose body it is.
     pub(crate) fn same(&self) -> &[(u64, u64)] {
         &self.same
@@ -404,7 +413,7 @@ fn descending(fields: &Fields) -> Vec<(u64, &MessageInstance)> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{Chain, Rejected};
     use crate::Limits;
     use crate::base64;
@@ -414,7 +423,7 @@ mod tests {
 
     /// The DKIM2 fields of a message whose Message-Instance `m=k` has the recipes of entry
     /// `k-1` of `recipes`, JSON or no `r=`, with one signature.
-    fn fields(recipes: &[Option<&str>]) -> Fields {
+    pub(crate) fn fields(recipes: &[Option<&str>]) -> Fields {
         let mut raw = String::from("From: a@void.test\r\n");
         for (at, recipe) in recipes.iter().enumerate() {
             let number = (at + 1).to_string();
@@ -479,7 +488,7 @@ mod tests {
     }
 
     /// The recipes of CAN-347.
-    const CAN_347: [Option<&str>; 3] = [
+    pub(crate) const CAN_347: [Option<&str>; 3] = [
         None,
         Some(r#"{"b":[{"c":[2,2]}]}"#),
         Some(r#"{"b":[{"c":[1,1]},{"d":["X",""]}]}"#),
