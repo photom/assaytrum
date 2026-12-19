@@ -3,7 +3,7 @@
 
 use core::ops::Range;
 
-use super::{Decimal, number, permerror, uppercase_name};
+use super::{Decimal, number, own_text, permerror, uppercase_name};
 use crate::Limits;
 use crate::dkim2::recipe::{self, Recipes};
 use crate::tags::groups::{Groups, GroupsError, HashValues, hashes};
@@ -69,6 +69,12 @@ pub(crate) enum Fault {
     /// A tag that draft-09 §9 requires, `m` or `h`, is missing.
     Missing(&'static str),
 }
+
+/// The kind of field, as a text names it.
+const KIND: &str = "Message-Instance";
+
+/// The kind and the tag that a string of draft-09 §14.2 names the field by.
+const LABEL: &str = "Message-Instance m";
 
 /// Reads `field`, the value of a Message-Instance field after its colon, folds included, with
 /// the recipe limits of `limits`.
@@ -171,6 +177,19 @@ impl Invalid {
     /// The string of draft-09 §14.2 for the field `field`, or `None` when the field has no
     /// `m=` digits to name it by (ADR 0080).
     pub(crate) fn draft_text(&self, field: &[u8]) -> Option<String> {
+        permerror(field, LABEL, self.number.clone(), &self.problem())
+    }
+
+    /// The text for the field `field` (ADR 0093): its draft string, or for a field with no
+    /// `m=` digits, the same problem with the field named by `place`, its place among the
+    /// Message-Instance fields from the top of the header section.
+    pub(crate) fn text(&self, field: &[u8], place: usize) -> Option<String> {
+        let name = (LABEL, self.number.clone());
+        own_text(field, name, (KIND, place), &self.problem())
+    }
+
+    /// The problem that the string of draft-09 §14.2 names for the fault.
+    fn problem(&self) -> String {
         let owned;
         let problem = match &self.fault {
             Fault::Missing(tag) => {
@@ -219,7 +238,7 @@ impl Invalid {
                 RecipeError::Size(_) | RecipeError::Depth(_) => "JSON is unacceptably complex",
             },
         };
-        permerror(field, "Message-Instance m", self.number.clone(), problem)
+        problem.to_owned()
     }
 }
 
@@ -304,6 +323,29 @@ mod tests {
         assert_eq!(no_number.draft_text(b"h=sha256:AAAA:BBBB"), None);
         let neither = read(b"r=eyJiIjpudWxsfQ==", &Limits::default()).unwrap_err();
         assert_eq!(neither.fault, Fault::Missing("m"));
+    }
+
+    /// DK2-013, ADR 0093, draft-09 §9, §14.2: a field with no `m=` digits is named by its place
+    /// in its text, and a field with them takes its draft string as its text.
+    #[test]
+    fn tag_081_the_text() {
+        let place = "PERMERROR: Message-Instance field 2 from the top";
+        let cases = [
+            ("h=sha256:AAAA:BBBB", "tag=m missing"),
+            ("m=x; h=sha256:AAAA:BBBB", "syntax error"),
+            ("M=1; h=sha256:AAAA:BBBB", "syntax error"),
+        ];
+        for (field, problem) in cases {
+            let invalid = read(field.as_bytes(), &Limits::default()).unwrap_err();
+            assert_eq!(invalid.draft_text(field.as_bytes()), None);
+            let text = Some(format!("{place} {problem}"));
+            assert_eq!(invalid.text(field.as_bytes(), 2), text);
+        }
+        let field = b"m=1; h=sha256:AAAA";
+        let invalid = read(field, &Limits::default()).unwrap_err();
+        let draft = permerror("1", "syntax error");
+        assert_eq!(invalid.draft_text(field), draft);
+        assert_eq!(invalid.text(field, 2), draft);
     }
 
     /// HDR-006, ADR 0079, ADR 0080, draft-09 §8, §9: tag names are lowercase.

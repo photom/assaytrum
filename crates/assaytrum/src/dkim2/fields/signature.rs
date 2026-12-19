@@ -4,7 +4,7 @@
 
 use core::ops::Range;
 
-use super::{Decimal, number, permerror, size, uppercase_name};
+use super::{Decimal, number, own_text, permerror, size, uppercase_name};
 use crate::address::dkim::dkim2_domain;
 use crate::address::envelope::{
     ForwardPath, PathError, ReversePath, Rule, forward_path, reverse_path,
@@ -134,7 +134,7 @@ pub(crate) enum Fault {
         /// The tag's name.
         tag: &'static str,
         /// The limit.
-        limit: Limit,
+        limit: SignatureLimit,
     },
     /// A tag that draft-09 §10 requires is missing: `i`, `m`, `t`, `d` or `s`, or `mf` or `rt`
     /// in a field without `nd=`.
@@ -144,6 +144,40 @@ pub(crate) enum Fault {
     Unexpected(&'static str),
     /// `i=` is 1, and `f=` holds the `exploded` flag (draft-09 §12.5).
     Exploded,
+}
+
+/// A limit that a DKIM2-Signature field can reach (SAF-002). Each variant is the [`Limit`] of
+/// the same name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SignatureLimit {
+    /// `rt_entry_count`: paths in `rt=`.
+    RtEntryCount,
+    /// `address_size`: octets of one path of `mf=` or `rt=`.
+    AddressSize,
+}
+
+impl SignatureLimit {
+    /// The name that [Limits](https://github.com/photom/assaytrum/blob/main/docs/reference/design/limits.md) writes, such as `rt_entry_count`.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            SignatureLimit::RtEntryCount => Limit::RtEntryCount.name(),
+            SignatureLimit::AddressSize => Limit::AddressSize.name(),
+        }
+    }
+
+    /// The problem that the text names for the tag `tag` over the limit, with the value that
+    /// `limits` sets (ADR 0093).
+    fn problem(self, tag: &str, limits: &Limits) -> String {
+        match self {
+            SignatureLimit::RtEntryCount => {
+                format!("{tag}= has more than {} addresses", limits.rt_entry_count)
+            }
+            SignatureLimit::AddressSize => {
+                let size = limits.address_size;
+                format!("{tag}= has an address of more than {size} octets")
+            }
+        }
+    }
 }
 
 /// A tag whose value is `1*DIGIT` (draft-09 §10.1, §10.2, §10.4).
@@ -183,6 +217,15 @@ pub(crate) enum PathFault {
         path: Vec<u8>,
     },
 }
+
+/// The kind of field, as a text names it.
+const KIND: &str = "DKIM2-Signature";
+
+/// The kind and the tag that a string of draft-09 §14.2 names the field by.
+const LABEL: &str = "DKIM2-Signature i";
+
+/// The string of draft-09 §14.2 for a first signature with the `exploded` flag.
+const EXPLODED: &str = "PERMERROR: DKIM2-Signature i=1 has an exploded flag";
 
 /// The most octets of a nonce (draft-09 §10.3).
 const NONCE_SIZE: usize = 64;
@@ -397,7 +440,7 @@ fn read_recipients(
         if paths.len() == size(limits.rt_entry_count) {
             return Err(Fault::Limit {
                 tag: "rt",
-                limit: Limit::RtEntryCount,
+                limit: SignatureLimit::RtEntryCount,
             });
         }
         let (written, after) = split_comma(rest);
@@ -452,7 +495,7 @@ fn path_fault((tag, start): (&'static str, usize), path: Vec<u8>, error: PathErr
         },
         PathError::TooLong(_) => Fault::Limit {
             tag,
-            limit: Limit::AddressSize,
+            limit: SignatureLimit::AddressSize,
         },
     }
 }
@@ -463,9 +506,37 @@ fn shifted(range: &Range<usize>, start: usize) -> Range<usize> {
 }
 
 impl Invalid {
-    /// The string of draft-09 §14.2 for the field `field`, or `None` when the field has no
-    /// `i=` digits to name it by (ADR 0080).
+    /// The string of draft-09 §14.2 for the field `field`, or `None` for a limit, or when the
+    /// field has no `i=` digits to name it by (ADR 0080).
     pub(crate) fn draft_text(&self, field: &[u8]) -> Option<String> {
+        // draft-09 §14.2 writes this string with `i=1` and no placeholder, so it stays the
+        // same however the field writes its digits.
+        if self.fault == Fault::Exploded {
+            return Some(EXPLODED.to_owned());
+        }
+        let problem = self.problem().ok()?;
+        permerror(field, LABEL, self.number.clone(), &problem)
+    }
+
+    /// The text for the field `field` (ADR 0093): its draft string, or the problem with the
+    /// value that `limits` sets for a limit, and with the field named by `place`, its place
+    /// among the DKIM2-Signature fields from the top of the header section, when it has no
+    /// `i=` digits.
+    pub(crate) fn text(&self, field: &[u8], place: usize, limits: &Limits) -> Option<String> {
+        if let Some(text) = self.draft_text(field) {
+            return Some(text);
+        }
+        let problem = match self.problem() {
+            Ok(problem) => problem,
+            Err((tag, limit)) => limit.problem(tag, limits),
+        };
+        let name = (LABEL, self.number.clone());
+        own_text(field, name, (KIND, place), &problem)
+    }
+
+    /// The problem that the string of draft-09 §14.2 names for the fault, or the tag and the
+    /// limit it went over, for which the draft has no string (DK2-013).
+    fn problem(&self) -> Result<String, (&'static str, SignatureLimit)> {
         let tag_text;
         let problem = match &self.fault {
             Fault::Missing(tag) => {
@@ -476,18 +547,12 @@ impl Invalid {
                 tag_text = format!("tag={tag} was unexpected");
                 tag_text.as_str()
             }
-            // draft-09 §14.2 has no string for a limit (DK2-013).
-            Fault::Limit { .. } => return None,
+            Fault::Limit { tag, limit } => return Err((tag, *limit)),
             Fault::Signatures {
                 error: GroupsError::Repeat(_),
                 ..
             } => "has a duplicate selector",
-            // draft-09 §14.2 writes this string with `i=1` and no placeholder, so it stays the
-            // same however the field writes its digits.
-            Fault::Exploded => {
-                let text = "PERMERROR: DKIM2-Signature i=1 has an exploded flag";
-                return Some(text.to_owned());
-            }
+            Fault::Exploded => "has an exploded flag",
             // A fault that leaves no i= digits, such as a list that doesn't parse, gets no
             // string from `permerror` (ADR 0080).
             Fault::List(_)
@@ -499,17 +564,17 @@ impl Invalid {
             | Fault::Flags { .. }
             | Fault::Path { .. } => "syntax error",
         };
-        permerror(field, "DKIM2-Signature i", self.number.clone(), problem)
+        Ok(problem.to_owned())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Custody, Fault, Invalid, Signature, read};
+    use super::{Custody, Fault, Invalid, Signature, SignatureLimit, read};
+    use crate::Limits;
     use crate::address::envelope::{ForwardPath, ReversePath};
     use crate::address::parts::Host;
     use crate::tags::number::Number;
-    use crate::{Limit, Limits};
 
     /// A field with every tag that draft-09 §10 requires: `mf=` holds the null path `<>`, and
     /// `rt=` the path `<b@void.test>`.
@@ -569,6 +634,15 @@ mod tests {
     /// The string `PERMERROR: DKIM2-Signature i=1 <problem>`.
     fn permerror(problem: &str) -> Option<String> {
         Some(format!("PERMERROR: DKIM2-Signature i=1 {problem}"))
+    }
+
+    /// The text of the DKIM2-Signature `field`, the first from the top, read with `limits`. The
+    /// field must be invalid, with no draft string.
+    fn own(field: &str, limits: &Limits) -> String {
+        let bytes = field.as_bytes();
+        let invalid = read(bytes, limits).unwrap_err();
+        assert_eq!(invalid.draft_text(bytes), None);
+        invalid.text(bytes, 1, limits).unwrap()
     }
 
     /// HDR-006, DK2-013, ADR 0080, draft-09 §8: a value outside ASCII breaks the tag list, so
@@ -772,7 +846,7 @@ mod tests {
             ..Limits::default()
         };
         let invalid = read(two.as_bytes(), &one_path).unwrap_err();
-        let limit = Limit::RtEntryCount;
+        let limit = SignatureLimit::RtEntryCount;
         assert_eq!(invalid.fault, Fault::Limit { tag: "rt", limit });
         assert_eq!(invalid.draft_text(two.as_bytes()), None);
         let long = FIELD.replace("mf=PD4=", &format!("mf={A_PATH}"));
@@ -781,11 +855,50 @@ mod tests {
             ..Limits::default()
         };
         let invalid = read(long.as_bytes(), &short).unwrap_err();
-        let limit = Limit::AddressSize;
+        let limit = SignatureLimit::AddressSize;
         assert_eq!(invalid.fault, Fault::Limit { tag: "mf", limit });
         assert_eq!(invalid.draft_text(long.as_bytes()), None);
         let long = FIELD.replace(&format!("rt={B_PATH}"), &format!("rt={A_PATH}"));
         let invalid = read(long.as_bytes(), &short).unwrap_err();
         assert_eq!(invalid.fault, Fault::Limit { tag: "rt", limit });
+    }
+
+    /// DK2-013, SAF-002, ADR 0093, draft-09 §10, §10.6, §14.2: a field with no `i=` digits is
+    /// named by its place in its text, a limit gives the value the caller set, and a field with
+    /// a draft string takes it as its text.
+    #[test]
+    fn tag_082_the_text() {
+        let place = "PERMERROR: DKIM2-Signature field 1 from the top";
+        let numbered = "PERMERROR: DKIM2-Signature i=1";
+        let no_i = "m=1; t=1700000000; d=void.test; s=one:rsa-sha256:AAAA";
+        assert_eq!(
+            own(no_i, &Limits::default()),
+            format!("{place} tag=i missing")
+        );
+        let two = FIELD.replace(&format!("rt={B_PATH}"), &format!("rt={B_PATH},{C_PATH}"));
+        let one_path = Limits {
+            rt_entry_count: 1,
+            ..Limits::default()
+        };
+        let problem = "rt= has more than 1 addresses";
+        assert_eq!(own(&two, &one_path), format!("{numbered} {problem}"));
+        let unnumbered = two.replace("i=1; ", "");
+        assert_eq!(own(&unnumbered, &one_path), format!("{place} {problem}"));
+        let short = Limits {
+            address_size: 12,
+            ..Limits::default()
+        };
+        let long = FIELD.replace("mf=PD4=", &format!("mf={A_PATH}"));
+        let problem = "mf= has an address of more than 12 octets";
+        assert_eq!(own(&long, &short), format!("{numbered} {problem}"));
+        let long = FIELD.replace(&format!("rt={B_PATH}"), &format!("rt={A_PATH}"));
+        let problem = "rt= has an address of more than 12 octets";
+        assert_eq!(own(&long, &short), format!("{numbered} {problem}"));
+        let exploded = format!("{FIELD}; f=exploded");
+        let invalid = parse(exploded.as_bytes()).unwrap_err();
+        let draft = permerror("has an exploded flag");
+        assert_eq!(invalid.draft_text(exploded.as_bytes()), draft);
+        let text = invalid.text(exploded.as_bytes(), 1, &Limits::default());
+        assert_eq!(text, draft);
     }
 }

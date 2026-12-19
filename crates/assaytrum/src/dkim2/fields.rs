@@ -70,6 +70,24 @@ fn permerror(
     Some(format!("PERMERROR: {label}={digits} {problem}"))
 }
 
+/// The text of a field that failed its checks, `PERMERROR: <field> <problem>` (ADR 0093): the
+/// string of `permerror` for a field with digits, or, for a field with none, the field named
+/// by `place`, its kind and its place among the fields of that kind from the top of the header
+/// section.
+fn own_text(
+    field: &[u8],
+    (label, number): (&str, Option<Range<usize>>),
+    (kind, place): (&str, usize),
+    problem: &str,
+) -> Option<String> {
+    match number {
+        Some(_) => permerror(field, label, number, problem),
+        None => Some(format!(
+            "PERMERROR: {kind} field {place} from the top {problem}"
+        )),
+    }
+}
+
 /// The digits of the tag `name` in `list`, as their range in `field`, when its value is
 /// `1*DIGIT`: the number that a string of draft-09 §14.2 names the field by (ADR 0080).
 fn number(field: &[u8], list: &TagList, name: &[u8]) -> Option<Range<usize>> {
