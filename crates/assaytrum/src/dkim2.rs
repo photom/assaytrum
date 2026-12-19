@@ -32,6 +32,8 @@ pub(crate) mod timestamp_steps;
 pub(crate) mod timestamps;
 pub(crate) mod versions;
 
+use crate::{HeaderLimit, Limits};
+
 /// The state of a DKIM2 check that doesn't pass (draft-09 §14.1).
 #[cfg_attr(
     not(test),
@@ -45,6 +47,28 @@ pub(crate) enum State {
     Temporary,
     /// PERMERROR.
     Permanent,
+}
+
+/// The text for a header section that the splitter stopped at `limit`, with the value that
+/// `limits` sets (ADR 0093). The draft has no string for it.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the DKIM2 evaluation comes later")
+)]
+pub(crate) fn section_text(limit: HeaderLimit, limits: &Limits) -> String {
+    let problem = match limit {
+        HeaderLimit::HeaderFieldCount => {
+            let count = limits.header_field_count;
+            format!("more than {count} fields and malformed lines")
+        }
+        HeaderLimit::HeaderFieldSize => {
+            format!("a field of more than {} octets", limits.header_field_size)
+        }
+        HeaderLimit::HeaderSectionSize => {
+            format!("more than {} octets", limits.header_section_size)
+        }
+    };
+    format!("PERMERROR: header section has {problem}")
 }
 
 // The public items wait for verification and stay in the docs until then.
@@ -180,4 +204,37 @@ pub enum Dkim2Reason {
     },
     /// The message reached a limit, for `Permerror` (SAF-002).
     Limit(Limit),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::section_text;
+    use crate::{HeaderLimit, Limits};
+
+    /// DV2-053, SAF-002, ADR 0093: the text of each header section limit gives the value that
+    /// the caller set.
+    #[test]
+    fn dv2_053_the_text_of_a_header_section_limit() {
+        let limits = Limits {
+            header_field_count: 2,
+            header_field_size: 100,
+            header_section_size: 200,
+            ..Limits::default()
+        };
+        let cases = [
+            (
+                HeaderLimit::HeaderFieldCount,
+                "more than 2 fields and malformed lines",
+            ),
+            (
+                HeaderLimit::HeaderFieldSize,
+                "a field of more than 100 octets",
+            ),
+            (HeaderLimit::HeaderSectionSize, "more than 200 octets"),
+        ];
+        for (limit, problem) in cases {
+            let text = format!("PERMERROR: header section has {problem}");
+            assert_eq!(section_text(limit, &limits), text);
+        }
+    }
 }
