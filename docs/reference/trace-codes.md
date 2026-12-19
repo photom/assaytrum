@@ -65,6 +65,8 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
   - [`dkim2.recipe` and `dkim2.recipe_step`](#dkim2recipe-and-dkim2recipe_step)
   - [`dkim2.raw_line` and `dkim2.added_line_ending`](#dkim2raw_line-and-dkim2added_line_ending)
   - [`dkim2.from` and `dkim2.from_version`](#dkim2from-and-dkim2from_version)
+    - [DKIM2 From problems](#dkim2-from-problems)
+    - [DKIM2 From field rules](#dkim2-from-field-rules)
   - [DKIM2 cautions](#dkim2-cautions)
 - [DMARC](#dmarc)
   - [The DMARC tree](#the-dmarc-tree)
@@ -1037,13 +1039,47 @@ Each records a reading that assaytrum takes where draft-09 leaves the question o
 |---|---|---|
 | Kind | `fact` | `fact` |
 | Position | Child 6 of `dkim2.verify`, when the check ran the From check | Child k of `dkim2.from`, for version k, the message that the Message-Instance field with `m=k` describes |
-| Parameters | `version`: count, when the outcome isn't `passed`, the child number of the `dkim2.from_version` that decided: the lowest version whose result is the combined one ([ADR 0092](../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md)) | When the check read the version: `number`: number, `i=` as written of the signature that the version is checked against; `signing_domain`: data, from the sender, `d=` of that signature as written; `domain`: data, from the sender, the From domain in lookup form, whose ASCII letters keep the case that the From field writes, when the domains match; `match`: keyword, with `domain`, `from_domain` when the From domain matches `d=` once its `removed` leftmost labels are gone, or `subdomain` when `d=` matches the From domain once its `removed` leftmost labels are gone; `removed`: count, with `match`; `draft_text`: data, from the sender, the string of draft-09 §14.8, when the outcome isn't `authentic` and the draft has one |
+| Parameters | `version`: count, when the outcome isn't `passed`, the child number of the `dkim2.from_version` that decided: the lowest version whose result is the combined one ([ADR 0092](../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md)) | When the check read the version: `number`: number, `i=` as written of the signature that the version is checked against; `signing_domain`: data, from the sender, `d=` of that signature as written; `domain`: data, from the sender, the From domain in lookup form, whose ASCII letters keep the case that the From field writes, when the From field gives one: when the domains match, or with `no_match` or `signing_no_lookup_form`; `match`: keyword, when the domains match, `from_domain` when the From domain matches `d=` once its `removed` leftmost labels are gone, or `subdomain` when `d=` matches the From domain once its `removed` leftmost labels are gone; `removed`: count, with `match`; `problem`: keyword, when the From fields fail, as [DKIM2 From problems](#dkim2-from-problems) names it; `count`: count, with `several_fields` the From fields, or with `several_addresses` the addresses; with `unparsable`, `rule`: keyword, as [DKIM2 From field rules](#dkim2-from-field-rules) names it, or `limit`: keyword, the limit of SAF-002 that the From field went over: `comment_depth`, `mailbox_count` or `address_size`; `offset`: count, with `rule` or `limit`, the byte of the From field value, after the colon, where the rule failed, or the `(` that nests deeper than `comment_depth`, the first mailbox past `mailbox_count`, or the start of the addr-spec longer than `address_size`; `draft_text`: data, from the sender, the string of draft-09 §14.8, when the outcome isn't `authentic` and the draft has one |
 | Outcomes | `passed`, `fail`, `temperror`, `permerror` | `authentic`, `fail`, `temperror`, `permerror`; `unchanged`, for a version whose From fields are those of version k-1, which the check doesn't read; `unsigned`, for a version below the one that the `m=` of `i=1` names, which no signature covers |
-| Cites | `draft-ietf-dkim-dkim2-spec-09 §11`, `draft-ietf-dkim-dkim2-spec-09 §14.8` | `draft-ietf-dkim-dkim2-spec-09 §7.1`, `draft-ietf-dkim-dkim2-spec-09 §11`, `draft-ietf-dkim-dkim2-spec-09 §14.8`, and `draft-ietf-dkim-dkim2-spec-09 §11.1` with `subdomain` |
-| English | "The From check: {outcome}.", with " Child {version} decided." when the step has `version` | "The From fields against d={signing_domain} of the DKIM2-Signature field {number}: {outcome}." When unchanged: "The version has the From fields of the version before, so the check doesn't read it." When unsigned: "No DKIM2-Signature field covers the version, so the check doesn't read it." |
-| Requirement | DK2-012, [ADR 0092](../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) | DK2-012, [ADR 0092](../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §11`, `draft-ietf-dkim-dkim2-spec-09 §14.8` | `draft-ietf-dkim-dkim2-spec-09 §7.1`, `draft-ietf-dkim-dkim2-spec-09 §11`, `draft-ietf-dkim-dkim2-spec-09 §14.8`, and `draft-ietf-dkim-dkim2-spec-09 §11.1` with `subdomain`, or `RFC 5322 §3.6.2` with `unparsable` |
+| English | "The From check: {outcome}.", with " Child {version} decided." when the step has `version` | "The From fields against d={signing_domain} of the DKIM2-Signature field {number}: {outcome}.", with " The problem is {problem}." when the step has `problem`, and " The From field breaks {rule} at byte {offset}." or " The From field goes over {limit} at byte {offset}." when it has `rule` or `limit`. When unchanged: "The version has the From fields of the version before, so the check doesn't read it." When unsigned: "No DKIM2-Signature field covers the version, so the check doesn't read it." |
+| Requirement | DK2-012, [ADR 0092](../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) | DK2-012, PAR-001, SAF-002, [ADR 0092](../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
 
 Every version gets its `dkim2.from_version`, whichever one decides. The check reads the version that the `m=` of `i=1` names and each later version whose From fields differ from those of the version before, in the form that the header hash of §6.2 takes, as [The From check](design/dkim2.md#the-from-check) gives. With `subdomain`, `d=` is a subdomain of the From domain, and the Domain Policy Record of the From domain gives the outcome (§3.8, §11.1). The versions combine as `sig-all`: FAIL when one fails, TEMPERROR when each that isn't `authentic` is TEMPERROR, and PERMERROR otherwise. A result of the From check that isn't PASS is on the decided path once every check before it passed, with the version that decided.
+
+#### DKIM2 From problems
+
+Each keyword names the row of [The From check](design/dkim2.md#the-from-check) that decided, in the order of that table, with the end of its string of draft-09 §14.8.
+
+| Keyword | The From fields | String |
+|---|---|---|
+| `several_fields` | More than one From field, with `count` | `From has more than one address` |
+| `no_field` | No From field | `matching From is not authentic` |
+| `unparsable` | A From field that doesn't parse as an address list, with `rule` and `offset`, or goes over a limit, with `limit` and `offset` (SAF-002) | `matching From is not authentic` |
+| `no_address` | A From field with only empty groups (RFC 6854 §2.1) | `matching From is not authentic` |
+| `several_addresses` | A From field with more than one address, with `count` | `From has more than one address` |
+| `domain_literal` | An address with a domain literal (draft-09 §7.2 step 2) | `From uses a domain literal` |
+| `no_lookup_form` | A From domain with no lookup form (ADS-003) | `matching From is not authentic` |
+| `signing_no_lookup_form` | A `d=` with no lookup form (ADS-003), with `domain` | `matching From is not authentic` |
+| `no_match` | A From domain and `d=` that match in neither direction (draft-09 §7.1 item 3), with `domain` | `matching From is not authentic` |
+
+#### DKIM2 From field rules
+
+The address list of the From field reads from the start of its value, and the first rule that fails gives the keyword: the name of the ABNF rule in RFC 5322, or in RFC 6532 for UTF-8. A From field of an earlier version is the value that the `d` or `u` step of a recipe gives.
+
+| Keyword | Where it fails |
+|---|---|
+| `UTF8-non-ascii` | The first octet that doesn't start valid UTF-8 (RFC 6532 §3.1) |
+| `comment` | An octet that a comment can't hold, or a comment without its `)` (RFC 5322 §3.2.2) |
+| `quoted-string` | An octet that a quoted string can't hold, or one without its closing quote (RFC 5322 §3.2.4) |
+| `local-part` | A word missing before, between or after the dots of a local part (RFC 5322 §3.4.1) |
+| `addr-spec` | The `@` of an address, or the end of the address (RFC 5322 §3.4.1) |
+| `domain` | An atom missing before, between or after the dots of a domain (RFC 5322 §3.4.1) |
+| `domain-literal` | An octet that a domain literal can't hold, or one without its `]` (RFC 5322 §3.4.1) |
+| `address-list` | No address, or a comma or `;` missing or out of place (RFC 5322 §3.4, RFC 6854 §2.1) |
+| `group` | A group without its `;`, or a group inside another (RFC 5322 §3.4) |
+| `mailbox` | A member that is neither a mailbox nor the start of a group (RFC 5322 §3.4) |
+| `angle-addr` | An angle-addr without its `>`, or an `obs-route` out of order (RFC 5322 §3.4, §4.4) |
 
 ### DKIM2 cautions
 
