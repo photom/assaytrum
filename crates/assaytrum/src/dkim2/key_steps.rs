@@ -35,8 +35,9 @@ const RECORD_CITES: [&str; 3] = [
     "draft-ietf-dkim-dkim2-spec-09 §14.5",
 ];
 
-/// The parties of a key name, which `s=` and `d=` of the sender build (DNS-008).
-const FROM_SENDER: Parties = Parties {
+/// The parties of a key name, which `s=` and `d=` of the sender build, or of a policy name,
+/// which the From domain builds (DNS-008).
+pub(super) const FROM_SENDER: Parties = Parties {
     caller: false,
     dns: false,
     sender: true,

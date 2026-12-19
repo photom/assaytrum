@@ -72,6 +72,10 @@ pub(crate) enum Dkim2Code {
     From,
     /// `dkim2.from_version`: the From fields of one version.
     FromVersion,
+    /// `dkim2.policy`: the Domain Policy Record of a From domain.
+    Policy,
+    /// `dkim2.policy_record`: one TXT record of the policy question.
+    PolicyRecord,
     /// `dkim2.hint.quoted_local_part`: two local parts that differ only in quoting.
     QuotedLocalPart,
     /// `dkim2.caution.not_a_field`: a line of the header section that isn't a header field.
@@ -108,6 +112,8 @@ impl Code for Dkim2Code {
             Dkim2Code::AddedLineEnding => "dkim2.added_line_ending",
             Dkim2Code::From => "dkim2.from",
             Dkim2Code::FromVersion => "dkim2.from_version",
+            Dkim2Code::Policy => "dkim2.policy",
+            Dkim2Code::PolicyRecord => "dkim2.policy_record",
             Dkim2Code::QuotedLocalPart => "dkim2.hint.quoted_local_part",
             Dkim2Code::NotAField => "dkim2.caution.not_a_field",
         }
