@@ -14,6 +14,7 @@ pub(crate) mod envelope_match;
 pub(crate) mod evaluation;
 pub(crate) mod field_steps;
 pub(crate) mod fields;
+pub(crate) mod from_check;
 pub(crate) mod from_steps;
 pub(crate) mod hash_steps;
 pub(crate) mod hashes;

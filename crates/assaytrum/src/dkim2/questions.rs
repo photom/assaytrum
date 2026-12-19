@@ -1,7 +1,7 @@
-//! The key questions of a DKIM2 evaluation (draft-09 §14.5, dns-03 §3): the key name of each
-//! selector, by ascending `i=` and in `s=` order within a signature, each once (DNS-007). The
-//! evaluation keeps no answer: the check keeps them, and hands them over once every question has
-//! one.
+//! The DNS questions of a DKIM2 evaluation: the key name of each selector (draft-09 §14.5,
+//! dns-03 §3), by ascending `i=` and in `s=` order within a signature, then the policy names of
+//! the From check by ascending version (dns-03 §5), each name once (DNS-007). The evaluation
+//! keeps no answer: the check keeps them, and hands them over once every question has one.
 
 #![cfg_attr(
     not(test),
@@ -17,23 +17,24 @@ use super::signatures::algorithm;
 use crate::dns::codes::Lookup;
 use crate::tags::groups::SignatureValue;
 
-/// One key question.
+/// One question.
 struct Question {
-    /// The key name in lookup form, as the first signature that asks it writes it.
+    /// The key name or policy name in lookup form, as the first signature or From field that
+    /// asks it writes it.
     name: String,
     /// Whether the check has the answer.
     answered: bool,
 }
 
-/// The key questions of an evaluation, in the order it asks them.
+/// The questions of an evaluation, in the order it asks them.
 pub(crate) struct Questions {
     /// The questions, in the order of the trace.
     asked: Vec<Question>,
-    /// The place in `asked` of each key name, in ASCII lowercase (DNS-007, ADS-003).
+    /// The place in `asked` of each name, in ASCII lowercase (DNS-007, ADS-003).
     places: BTreeMap<String, usize>,
 }
 
-/// The answers to the key questions of an evaluation, which the check hands over from its
+/// The answers to the questions of an evaluation, which the check hands over from its
 /// question table once each question has one (DNS-007).
 pub(crate) struct Answers<'a> {
     /// The questions.
@@ -43,8 +44,8 @@ pub(crate) struct Answers<'a> {
 }
 
 impl<'a> Answers<'a> {
-    /// The key name as the evaluation asked it and the answer to its question, for the key name
-    /// `name`, without regard to ASCII case (ADS-003). `None` for a name that the evaluation
+    /// The name as the evaluation asked it and the answer to its question, for the key name or
+    /// policy name `name`, without regard to ASCII case (ADS-003). `None` for a name that the evaluation
     /// didn't ask, or that has no answer among the lookups.
     pub(crate) fn lookup(&self, name: &str) -> Option<(&'a str, &'a Lookup<'a>)> {
         let place = *self.questions.places.get(&name.to_ascii_lowercase())?;
@@ -91,6 +92,20 @@ impl Questions {
         let Some(name) = key_name(selector, domain) else {
             return;
         };
+        self.add(name);
+    }
+
+    /// Asks the policy questions `names`, after the key questions and in their order, each name
+    /// once (DNS-005, DNS-007).
+    pub(crate) fn ask_policies(&mut self, names: Vec<String>) {
+        for name in names {
+            self.add(name);
+        }
+    }
+
+    /// Asks about `name`, in lookup form, unless an earlier question asked the same name without
+    /// regard to ASCII case (DNS-007, ADS-003).
+    fn add(&mut self, name: String) {
         match self.places.entry(name.to_ascii_lowercase()) {
             Entry::Vacant(place) => {
                 place.insert(self.asked.len());
@@ -109,7 +124,7 @@ impl Questions {
         }
     }
 
-    /// Every key name, in lookup form, in the order the evaluation asked them.
+    /// Every key name and policy name, in lookup form, in the order the evaluation asked them.
     pub(crate) fn names(&self) -> Vec<&str> {
         let mut names = Vec::new();
         for question in &self.asked {
@@ -118,7 +133,7 @@ impl Questions {
         names
     }
 
-    /// The key names, in lookup form, that have no answer yet.
+    /// The names, in lookup form, that have no answer yet.
     pub(crate) fn open(&self) -> Vec<&str> {
         let mut open = Vec::new();
         for question in &self.asked {
@@ -129,7 +144,7 @@ impl Questions {
         open
     }
 
-    /// Notes that the check has the answer to the key question `name`. A name that wasn't asked
+    /// Notes that the check has the answer to the question `name`. A name that wasn't asked
     /// changes nothing.
     pub(crate) fn answered(&mut self, name: &str) {
         let Some(place) = self.places.get(&name.to_ascii_lowercase()) else {
