@@ -2,11 +2,6 @@
 //! child 1 of `dkim2.sig_set`, the `dns.txt` question under it, and a `dkim2.key_record` for
 //! each TXT record of the answer (TRC-002, REC-053).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use core::ops::Range;
 
 use super::codes::{Dkim2Code, count, keyword, sender_data, step};

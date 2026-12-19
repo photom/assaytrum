@@ -3,11 +3,6 @@
 //! of a field in the DKIM2 signing input (draft-09 §12.8). The protocols pick the fields and
 //! build the hash inputs.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the checks and signings come later")
-)]
-
 use crate::header::section::{HeaderLine, LineKind};
 
 /// A header field form.
@@ -18,6 +13,10 @@ pub(crate) enum HeaderMode {
     /// `relaxed`, for DKIM and the DKIM2 header hash (HCN-002, HCN-005).
     Relaxed,
     /// The form of the DKIM2 signing input: no WSP at all (HCN-007).
+    #[cfg_attr(
+        not(any(test, feature = "unstable-dkim2")),
+        expect(dead_code, reason = "only DKIM2 reads its signing input")
+    )]
     Dkim2Signing,
 }
 

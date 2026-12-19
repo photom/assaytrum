@@ -3,11 +3,6 @@
 //! result, and the sets combined by `sig-all` and `sig-any`, with the string of the set that
 //! decides (ADR 0090).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use core::ops::Range;
 
 use super::State;

@@ -2,11 +2,6 @@
 //! key name that the question asks for, and the key that the answer gives for the signature's
 //! algorithm, or why it gives none, with the string of §14.5.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use core::ops::Range;
 
 use super::custody::digits;

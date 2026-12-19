@@ -2,11 +2,6 @@
 //! `i=`, checked over its signing input with the keys that the answers to the key questions give
 //! (§14.5).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use super::fields::set::Fields;
 use super::key::Key;
 use super::keys::{KeyFailure, key, key_name};

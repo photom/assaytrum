@@ -1,11 +1,6 @@
 //! The trace steps of draft-09 §14.6: `dkim2.signatures`, a `dkim2.signature` for each
 //! DKIM2-Signature, and a `dkim2.sig_set` for each of its sig-sets (TRC-002, DK2-010).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use core::ops::Range;
 
 use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};

@@ -172,6 +172,20 @@ sequenceDiagram
     Check->>Table: add a request for each need the table doesn't hold
 ```
 
+DKIM2 checks its signatures with every answer at once ([DKIM2](dkim2.md#the-signatures)). Its evaluation notes each key name and policy name that the table answers or refuses, past `dns_question_count`, and lists the others. Once it lists none, the check hands over an answer for every name that it asked, in the order it asked them. A name that the table doesn't answer is one that the table refused, and goes over as a lookup that reached that limit. When the hashes pass at the end of the body, the evaluation asks for the same answers again, for the From check.
+
+```mermaid
+sequenceDiagram
+    participant Check
+    participant Table as Question table
+    participant DKIM2 as DKIM2 evaluation
+    Check->>DKIM2: each name that the table answered or refused
+    DKIM2-->>Check: the names it asked, once none is open
+    Check->>Table: the answer to each name
+    Table-->>Check: a reference to each answer, and none for a refused name
+    Check->>DKIM2: the answers in that order, a refused name as a lookup that reached dns_question_count
+```
+
 ## Inside the signing
 
 `Signing` is the aggregate root of the Signing context. It keeps the input order, and it holds the values below, each in a crate-private submodule, under the same rules as the check ([ADR 0062](../../adr/0062-verification-and-signing-have-separate-entry-types.md), [ADR 0101](../../adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md)).
