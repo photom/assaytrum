@@ -18,7 +18,7 @@ assaytrum starts no threads. A check or a signing is a state machine that its ca
 | assaytrum never | So | Requirements |
 |---|---|---|
 | Starts a thread or a task | The caller decides where each check or signing runs | DNS-003 |
-| Takes a lock, or uses atomics or interior mutability | A check or a signing has no shared state to protect | |
+| Takes a lock, or uses interior mutability in its own types | A check or a signing serves one SMTP session, and one caller drives it one call at a time, so it has no state to protect. An `Arc` may share data that never changes, such as the DKIM2 recipe steps ([ADR 0097](../../adr/0097-a-dkim2-body-recipes-steps-are-shared-through-arc-so-a-check-holds-its-fields-and-the-body-chain-together.md)) | |
 | Keeps mutable global state | Two checks or signings never affect each other. The IDNA tables and the English texts are immutable statics | CHK-003 |
 | Blocks, sleeps or reads a clock | A call returns as soon as its work is done. Time limits belong to the caller | IO-001, DNS-009 |
 | Calls the caller back from inside a check or a signing | Only a driver calls the caller's traits, and only between calls to the check or the signing | ADR 0017 |
