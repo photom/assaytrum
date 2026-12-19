@@ -12,6 +12,7 @@ use super::authentic::{FromCheck, FromFailed, Matched, NotAuthentic, Unauthentic
 use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
 use super::custody::digits;
 use super::fields::set::Fields;
+use super::policy_steps::{Asked, record_policy};
 use super::signature_steps::state_outcome;
 use crate::address::header::{AddressError, Rule};
 use crate::tags::groups::OneOrMore;
@@ -77,13 +78,15 @@ enum Read<'c> {
 
 /// Records `dkim2.from` for `checks`, the From checks of the versions that the check read, in
 /// any order, which combine to `combined`, with a `dkim2.from_version` for each version of
-/// `fields`, read from the header section `raw`. `deciding` says whether every check before the
-/// From check passed.
+/// `fields`, read from the header section `raw`. `policies` holds the policy question of each
+/// version whose `d=` matched the From domain as its subdomain, by version. `deciding` says
+/// whether every check before the From check passed.
 pub(crate) fn record_from(
     recorder: &mut Recorder,
     deciding: bool,
     (raw, fields): Source<'_>,
     (checks, combined): (&OneOrMore<FromCheck>, &Result<(), FromFailed>),
+    policies: &BTreeMap<usize, Asked<'_>>,
 ) {
     if !recorder.records() {
         return;
@@ -107,6 +110,9 @@ pub(crate) fn record_from(
             None => Read::Unchanged,
         };
         let on_path = deciding && decided == Some(version);
+        if let Some(asked) = policies.get(&version) {
+            record_policy(recorder, (&position, on_path), *asked);
+        }
         record_version(recorder, (&position, on_path), (raw, fields), what);
     }
     let mut params = Vec::new();
@@ -270,10 +276,14 @@ mod tests {
     use crate::dkim2::field_steps::tests::{Events, events, has, holds};
     use crate::dkim2::fields::set::read;
     use crate::dkim2::policy::PolicyFailure;
+    use crate::dkim2::policy_steps::Asked;
+    use crate::dns::codes::Lookup;
+    use crate::dns::{Answer, Record};
     use crate::header::section::split;
     use crate::tags::groups::OneOrMore;
     use crate::trace::recorder::Recorder;
     use crate::{Level, Limits};
+    use std::collections::BTreeMap;
 
     /// One version that the check read: the version, the `i=` of its signature, and its result.
     type Read = (usize, usize, Result<Matched, Unauthentic>);
@@ -297,7 +307,17 @@ mod tests {
 
     /// The steps of the From check of `versions` in the header section `raw`, at `level`, with
     /// `deciding`. At the summary level, a stand-in top step at `[4]` keeps the path.
-    fn from(raw: &str, versions: Vec<Read>, (level, deciding): (Level, bool)) -> Events {
+    fn from(raw: &str, versions: Vec<Read>, mode: (Level, bool)) -> Events {
+        policed(raw, versions, &BTreeMap::new(), mode)
+    }
+
+    /// The steps of [`from`] with `policies`, the policy question of each version that has one.
+    fn policed(
+        raw: &str,
+        versions: Vec<Read>,
+        policies: &BTreeMap<usize, Asked<'_>>,
+        (level, deciding): (Level, bool),
+    ) -> Events {
         let bytes = raw.as_bytes();
         let fields = read(bytes, &split(bytes), &Limits::default());
         let fields = fields.unwrap().unwrap();
@@ -314,7 +334,7 @@ mod tests {
         let combined = combine(&checks);
         let mut recorder = Recorder::new(level, None, 1 << 20);
         let (source, result) = ((bytes, &fields), (&checks, &combined));
-        record_from(&mut recorder, deciding, source, result);
+        record_from(&mut recorder, deciding, source, result, policies);
         if level == Level::Summary {
             recorder.record(&step(&[4], &Dkim2Code::Key, None, &[], &[], false));
         }
@@ -562,5 +582,62 @@ mod tests {
             has(&events, &[4, 6, 1], (code, "fail"), &expected);
             holds(&events, &[4, 6, 1], &[cites], &[]);
         }
+    }
+
+    /// A version whose `d=` matched the From domain `void.test` as its subdomain, which its
+    /// policy doesn't authorize.
+    fn forbidden() -> Result<Matched, Unauthentic> {
+        let domain = String::from("void.test");
+        let failure = PolicyFailure::Strict;
+        Err(Unauthentic::Policy {
+            removed: 1,
+            domain,
+            failure,
+        })
+    }
+
+    /// Versions 1 and 3, checked against `i=1` and `i=2`, which their policy doesn't authorize.
+    fn forbidding() -> Vec<Read> {
+        vec![(1, 1, forbidden()), (3, 2, forbidden())]
+    }
+
+    /// TRC-004, DK2-012, draft-09 §11.1, ADR 0092: the policy question of each version, and the
+    /// path through the version that decides (STEP-245).
+    #[test]
+    fn step_245_the_policy_of_each_version() {
+        let signatures = &[(1, 1, "mail.void.test"), (2, 3, "mail.void.test")];
+        let raw = header(3, signatures);
+        let record = b"v=DKIM1; f=strict".to_vec();
+        let answer = Answer::Records(vec![Record::Txt(vec![record])]);
+        let lookup = Lookup::Answer(&answer);
+        let asked = Some(("_domainkey.void.test", &lookup));
+        let policies = BTreeMap::from([(1, asked), (3, asked)]);
+        let events = policed(&raw, forbidding(), &policies, (Level::Full, true));
+        let strict = r#"{"policy":"strict"}"#;
+        for version in [1, 3] {
+            has(
+                &events,
+                &[4, 6, version, 1],
+                ("dkim2.policy", "fail"),
+                strict,
+            );
+            holds(&events, &[4, 6, version, 1, 1], &["dns.txt"], &[]);
+            holds(&events, &[4, 6, version, 1, 2], &[r#""passed""#], &[]);
+        }
+        let summary = (Level::Summary, true);
+        let mut positions = Vec::new();
+        for (position, _) in policed(&raw, forbidding(), &policies, summary) {
+            if position.len() > 1 {
+                positions.push(position);
+            }
+        }
+        positions.sort();
+        let path = [
+            vec![4, 6],
+            vec![4, 6, 1],
+            vec![4, 6, 1, 1],
+            vec![4, 6, 1, 1, 2],
+        ];
+        assert_eq!(positions, path);
     }
 }
