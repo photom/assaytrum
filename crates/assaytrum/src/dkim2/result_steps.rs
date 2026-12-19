@@ -1,0 +1,150 @@
+//! The trace step of the output state of draft-09 §14.1: `dkim2.result`, the last child of
+//! `dkim2.verify` (DK2-013, ADR 0093).
+
+#![cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the DKIM2 evaluation comes later")
+)]
+
+use super::State;
+use super::codes::{Dkim2Code, SLOT, keyword, sender_data, step};
+use super::signature_steps::state_outcome;
+use crate::Limit;
+use crate::trace::recorder::Recorder;
+
+/// `dkim2.result`, child 7 of `dkim2.verify`
+/// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim2-tree)).
+pub(crate) const RESULT: u64 = 7;
+
+/// The output of DKIM2 verification (draft-09 §14.1), with what `dkim2.result` records of a
+/// state other than PASS (DK2-013).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Output {
+    /// NONE: the message has no DKIM2 field (§14.2).
+    None,
+    /// PASS: a Fully Verified DKIM2 Message.
+    Pass,
+    /// FAIL, TEMPERROR or PERMERROR.
+    NotPass {
+        /// The state.
+        state: State,
+        /// The string of draft-09 §14 with its placeholders filled in, where the draft has one.
+        draft_text: Option<String>,
+        /// The limit that decided (SAF-002).
+        limit: Option<Limit>,
+    },
+}
+
+/// The cite of every outcome.
+const CITE: &str = "draft-ietf-dkim-dkim2-spec-09 §14.1";
+
+/// The cites of `none`, whose string draft-09 §14.2 gives.
+const NONE_CITES: [&str; 2] = [CITE, "draft-ietf-dkim-dkim2-spec-09 §14.2"];
+
+/// Records `dkim2.result` for `output`, on the decided path. The step leaves out the text of
+/// ADR 0093, since the steps below already say which check failed. NONE gets no string: its
+/// string is fixed, and no party controls it (TRC-013).
+pub(crate) fn record_result(recorder: &mut Recorder, output: &Output) {
+    if !recorder.records() {
+        return;
+    }
+    let mut params = Vec::new();
+    let (outcome, cites): (&str, &[&str]) = match output {
+        Output::None => ("none", &NONE_CITES),
+        Output::Pass => ("pass", &[CITE]),
+        Output::NotPass {
+            state,
+            draft_text,
+            limit,
+        } => {
+            if let Some(draft) = draft_text {
+                params.push(("draft_text", sender_data(draft.as_bytes())));
+            }
+            if let Some(limit) = limit {
+                params.push(("limit", keyword(limit.name())));
+            }
+            (state_outcome(*state), &[CITE])
+        }
+    };
+    let position = [SLOT, RESULT];
+    let code = &Dkim2Code::Result;
+    recorder.record(&step(&position, code, Some(outcome), &params, cites, true));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Output, record_result};
+    use crate::dkim2::State;
+    use crate::dkim2::codes::{Dkim2Code, step};
+    use crate::dkim2::field_steps::tests::{Events, events, has, holds};
+    use crate::trace::recorder::Recorder;
+    use crate::{Level, Limit};
+
+    /// The steps that recording `output` at the summary level gives, which holds the decided
+    /// path alone. A stand-in top step at `[4]` keeps the path.
+    fn steps(output: &Output) -> Events {
+        let mut recorder = Recorder::new(Level::Summary, None, 1 << 20);
+        record_result(&mut recorder, output);
+        recorder.record(&step(&[4], &Dkim2Code::Key, None, &[], &[], false));
+        events(&mut recorder)
+    }
+
+    /// The code `dkim2.result` with `outcome`.
+    fn result(outcome: &str) -> (&str, &str) {
+        ("dkim2.result", outcome)
+    }
+
+    /// DK2-013, TRC-013, draft-09 §14.1, §14.2: NONE and PASS carry no strings, and the step is
+    /// on the decided path (STEP-246).
+    #[test]
+    fn step_246_none_and_pass() {
+        let events = steps(&Output::None);
+        has(&events, &[4, 7], result("none"), "{}");
+        let cites = concat!(
+            r#""cite":["draft-ietf-dkim-dkim2-spec-09 §14.1","#,
+            r#""draft-ietf-dkim-dkim2-spec-09 §14.2"]"#
+        );
+        holds(&events, &[4, 7], &[cites], &[]);
+        let events = steps(&Output::Pass);
+        has(&events, &[4, 7], result("pass"), "{}");
+        let cite = r#""cite":["draft-ietf-dkim-dkim2-spec-09 §14.1"]"#;
+        holds(&events, &[4, 7], &[cite], &[]);
+    }
+
+    /// DK2-013, SAF-002, TRC-013, ADR 0093, draft-09 §14.1: a state other than PASS records its
+    /// draft string and its limit, and never the text (STEP-247).
+    #[test]
+    fn step_247_the_strings() {
+        let complex = "PERMERROR: Message-Instance m=1 JSON is unacceptably complex";
+        let output = Output::NotPass {
+            state: State::Permanent,
+            draft_text: Some(complex.to_owned()),
+            limit: Some(Limit::RecipeSize),
+        };
+        let draft = format!(r#"{{"text":"{complex}","from":["sender"]}}"#);
+        let params = format!(r#"{{"draft_text":{draft},"limit":"recipe_size"}}"#);
+        has(&steps(&output), &[4, 7], result("permerror"), &params);
+        let output = Output::NotPass {
+            state: State::Permanent,
+            draft_text: None,
+            limit: Some(Limit::MessageInstanceCount),
+        };
+        let params = r#"{"limit":"message_instance_count"}"#;
+        has(&steps(&output), &[4, 7], result("permerror"), params);
+        let output = Output::NotPass {
+            state: State::Fail,
+            draft_text: None,
+            limit: None,
+        };
+        has(&steps(&output), &[4, 7], result("fail"), "{}");
+        let fetched = "TEMPERROR: DKIM2-Signature i=1 public key sel could not be fetched";
+        let output = Output::NotPass {
+            state: State::Temporary,
+            draft_text: Some(fetched.to_owned()),
+            limit: None,
+        };
+        let draft = format!(r#"{{"text":"{fetched}","from":["sender"]}}"#);
+        let params = format!(r#"{{"draft_text":{draft}}}"#);
+        has(&steps(&output), &[4, 7], result("temperror"), &params);
+    }
+}

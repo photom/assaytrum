@@ -25,6 +25,7 @@ pub(crate) mod policy_steps;
 pub(crate) mod rebuild;
 pub(crate) mod recipe;
 pub(crate) mod recipe_steps;
+pub(crate) mod result_steps;
 pub(crate) mod signature_steps;
 pub(crate) mod signatures;
 pub(crate) mod signing_input;

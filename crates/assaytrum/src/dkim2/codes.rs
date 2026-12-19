@@ -76,6 +76,8 @@ pub(crate) enum Dkim2Code {
     Policy,
     /// `dkim2.policy_record`: one TXT record of the policy question.
     PolicyRecord,
+    /// `dkim2.result`: the output state of draft-09 §14.1.
+    Result,
     /// `dkim2.hint.quoted_local_part`: two local parts that differ only in quoting.
     QuotedLocalPart,
     /// `dkim2.caution.not_a_field`: a line of the header section that isn't a header field.
@@ -114,6 +116,7 @@ impl Code for Dkim2Code {
             Dkim2Code::FromVersion => "dkim2.from_version",
             Dkim2Code::Policy => "dkim2.policy",
             Dkim2Code::PolicyRecord => "dkim2.policy_record",
+            Dkim2Code::Result => "dkim2.result",
             Dkim2Code::QuotedLocalPart => "dkim2.hint.quoted_local_part",
             Dkim2Code::NotAField => "dkim2.caution.not_a_field",
         }

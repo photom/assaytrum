@@ -69,6 +69,7 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
     - [DKIM2 From field rules](#dkim2-from-field-rules)
   - [`dkim2.policy` and `dkim2.policy_record`](#dkim2policy-and-dkim2policy_record)
     - [DKIM2 policy cases](#dkim2-policy-cases)
+  - [`dkim2.result`](#dkim2result)
   - [DKIM2 cautions](#dkim2-cautions)
 - [DMARC](#dmarc)
   - [The DMARC tree](#the-dmarc-tree)
@@ -661,7 +662,7 @@ The steps of DKIM2 verification (draft-09 §14), as [DKIM2](design/dkim2.md) des
 
 ### The DKIM2 tree
 
-`dkim2.verify` holds one step for each verifier action of draft-09 §14.2 to §14.8, in the order of the sections, with the key questions of §14.5 under the signatures of §14.6, then `dkim2.result` for the output state of §14.1. Each has a fixed number, and a step that didn't happen leaves its number unused. The entries for `dkim2.verify` and for children 4 to 7 come with their scenarios.
+`dkim2.verify` holds one step for each verifier action of draft-09 §14.2 to §14.8, in the order of the sections, with the key questions of §14.5 under the signatures of §14.6, then `dkim2.result` for the output state of §14.1. Each has a fixed number, and a step that didn't happen leaves its number unused. The entry for `dkim2.verify` comes with its scenarios.
 
 ```mermaid
 flowchart TD
@@ -1115,6 +1116,20 @@ Each keyword names the row of [Domain Policy Records](design/dkim2.md#domain-pol
 | `strict` | `fail` | The one record that applies holds `strict` (dns-03 §5.2) |
 | `multiple` | `permerror` | More than one record applies (dns-03 §5) |
 | `syntax` | `permerror` | The one record that applies breaks a rule, which its `dkim2.policy_record` names ([ADR 0027](../adr/0027-a-malformed-dkim2-domain-policy-record-gives-permerror.md)) |
+
+### `dkim2.result`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 7 of `dkim2.verify` |
+| Parameters | For `fail`, `permerror` and `temperror`: `draft_text`: data, from the sender, the string of draft-09 §14 with its placeholders filled in, absent where the draft has none (DK2-013); `limit`: keyword, the limit that decided, such as `dns_question_count` ([Limits](design/limits.md)) |
+| Outcomes | `none`, `pass`, `fail`, `permerror`, `temperror` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §14.1`, and `draft-ietf-dkim-dkim2-spec-09 §14.2` for `none` |
+| English | "The DKIM2 result is {outcome}.", with " The draft gives {draft_text}." when the step has `draft_text` |
+| Requirement | DK2-013, GEN-004, SAF-002, [ADR 0093](../adr/0093-a-dkim2-result-other-than-pass-carries-a-text-in-the-drafts-words-where-it-has-them-and-in-assaytrums-own-otherwise.md) |
+
+The step is on the decided path. The step of the check that decided keeps its own outcome and `draft_text`, and `dkim2.result` gives the string again. The step doesn't record the text of the result, since the steps below it already say which check failed ([ADR 0093](../adr/0093-a-dkim2-result-other-than-pass-carries-a-text-in-the-drafts-words-where-it-has-them-and-in-assaytrums-own-otherwise.md)). For `none` the step has no parameters: the string `NONE: No DKIM2 header fields found` of draft-09 §14.2 is fixed, and no party controls it (TRC-013), so the outcome and its cite stand for it.
 
 ### DKIM2 cautions
 
