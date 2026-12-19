@@ -204,7 +204,7 @@ A combined result other than PASS decides at once, since every check of §14 bef
 | FAIL with more than one group | `Signatures` | The `dkim2.signature`, which holds the string and names no set |
 | Any other failure | `Signatures` | The `dkim2.sig_set` of the set that the result names |
 
-`header.i` is that signature's `i=`. Signatures that pass leave the result to the later checks, and the chain of custody records its steps once a check decides or every check has run. An evaluation that hasn't checked its signatures has no result when it finishes, since they come before every later check.
+`header.i` is that signature's `i=`. Signatures that pass leave the result to the later checks, and the chain of custody records its steps once a check decides or every check has run.
 
 ## Domain Policy Records
 
@@ -453,7 +453,7 @@ The evaluation runs the From check once the hashes pass, with the answers that t
 | A policy question that the check refused, past `dns_question_count` | `Limit` with the limit | None ([ADR 0098](../../adr/0098-a-dkim2-permerror-that-a-limit-decides-has-the-reason-limit-also-where-the-draft-gives-it-a-string.md)) |
 | Any other policy failure | `AuthenticFrom` | The version's `dkim2.policy`, since a `dns.txt` outcome isn't a DKIM2 state |
 
-`header.i` is the `i=` of the signature that the version is checked against, which the string names. An evaluation finishes as PASS only once its From check passed, and one that hasn't run the From check has no result when it finishes. When the version checks are missing although the hashes passed, the From check doesn't run and the evaluation stays without a result.
+`header.i` is the `i=` of the signature that the version is checked against, which the string names. A From check that passes decides the result at once, since it is the last check of §14: PASS, or FAIL with the reason `AwaitingSignature` when the chain of custody awaits the verifying caller's signature ([ADR 0086](../../adr/0086-a-dkim2-message-that-awaits-the-callers-signature-is-fail-with-a-reason-of-its-own-and-the-check-options-name-the-domains-the-caller-signs-as.md)). Until the From check runs, the evaluation has no result. When the version checks are missing although the hashes passed, the From check doesn't run and the evaluation stays without a result.
 
 ## Output states
 
