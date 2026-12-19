@@ -12,6 +12,7 @@ use super::custody_steps::{ENVELOPE, broken_step, record_custody};
 use super::field_steps::{decided_step, record_fields};
 use super::fields::set::{Fields, pick, read};
 use super::properties::{header_d, header_i, sender};
+use super::questions::{Questions, asked};
 use super::result_steps::{Output, RESULT, Verify, record_result, record_verify};
 use super::timestamp_steps::{failed_stamp, record_timestamps};
 use super::timestamps;
@@ -58,6 +59,8 @@ pub(crate) struct Checking {
     passed: Vec<Passed>,
     /// The chain that they give.
     chain: Chain,
+    /// The key questions, which the check answers.
+    questions: Questions,
 }
 
 /// The DKIM2 evaluation of one message.
@@ -152,6 +155,24 @@ impl Evaluation {
         }
     }
 
+    /// The key names, in lookup form, that the evaluation asks about and that have no answer yet,
+    /// each once, in the order of the trace (DNS-005, DNS-007). A decided evaluation asks
+    /// nothing.
+    pub(crate) fn questions(&self) -> Vec<&str> {
+        match self {
+            Evaluation::Checking(checking) => checking.questions.open(),
+            Evaluation::Decided(_) => Vec::new(),
+        }
+    }
+
+    /// Notes that the check has the answer to the key question `name`, which the check keeps
+    /// (DNS-007). A name that the evaluation didn't ask changes nothing.
+    pub(crate) fn answered(&mut self, name: &str) {
+        if let Evaluation::Checking(checking) = self {
+            checking.questions.answered(name);
+        }
+    }
+
     /// The result, once decided.
     pub(crate) fn result(&self) -> Option<&Dkim2Result> {
         match self {
@@ -208,6 +229,7 @@ impl Checking {
         let broken = match &walk.chain {
             Ok(chain) => {
                 return Evaluation::Checking(Box::new(Checking {
+                    questions: asked(raw, &fields),
                     chain: *chain,
                     passed: walk.passed,
                     fields,
@@ -788,5 +810,45 @@ mod tests {
             }
         }
         has(&passed, &[4, 7], ("dkim2.result", "pass"), "{}");
+    }
+
+    /// A header section with DKIM2-Signatures of `void.test` with the `i=` and `s=` of
+    /// `signatures`, from the top, whose chain of custody holds for `MATCHED`.
+    fn selectors(signatures: &[(&str, &str)]) -> String {
+        let mut raw = String::from("From: a@void.test\r\n");
+        raw.push_str("Message-Instance: m=1; h=sha256:AAAA:BBBB\r\n");
+        for (sequence, sets) in signatures {
+            let custody = null();
+            let tags = format!("i={sequence}; m=1; t={NOW}; s={sets}; d=void.test; {custody}");
+            raw.push_str(&format!("DKIM2-Signature: {tags}\r\n"));
+        }
+        raw
+    }
+
+    /// DV2-061, DNS-005, DNS-007, DNS-008, ADS-003, ADR 0089, dns-03 §3, draft-09 §14.5: the key
+    /// questions by ascending `i=` and in `s=` order, each key name once, until the check has
+    /// their answers.
+    #[test]
+    fn dv2_061_the_key_questions() {
+        let long = format!("{}:rsa-sha256:AAAA", "a".repeat(64));
+        let top =
+            format!("four:ed25519-sha256:AAAA,ONE:rsa-sha256:AAAA,three:x-unknown:AAAA,{long}");
+        let below = "one:rsa-sha256:AAAA,two:ed25519-sha256:AAAA";
+        let raw = selectors(&[("2", &top), ("1", below)]);
+        let (mut evaluation, _) = begun(&raw, (true, MATCHED), Level::Off);
+        let one = "one._domainkey.void.test";
+        let (two, four) = ("two._domainkey.void.test", "four._domainkey.void.test");
+        assert_eq!(evaluation.questions(), [one, two, four]);
+        for (name, open) in [
+            (one, &[two, four][..]),
+            ("other._domainkey.void.test", &[two, four][..]),
+            (two, &[four][..]),
+            (four, &[][..]),
+        ] {
+            evaluation.answered(name);
+            assert_eq!(evaluation.questions(), open, "{name}");
+        }
+        let (decided, _) = started(&broken(), (&Limits::default(), None), Level::Off);
+        assert!(decided.questions().is_empty());
     }
 }

@@ -139,7 +139,11 @@ Each DKIM2-Signature's `t=` is compared with the verification time, the time the
 
 ## DKIM2 key records
 
-Each selector of each signature has its key at `<s1>._domainkey.<d>`, asked in lookup form (dns-03 §3, DNS-008), where `<s1>` is the selector and `<d>` the signature's `d=`. The question and its answer give these outcomes before any record is read. Each string follows `DKIM2-Signature i=<x> public key <s1>`, with the `i=` digits and the selector as the field writes them ([ADR 0080](../../adr/0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md)).
+Each selector of each signature has its key at `<s1>._domainkey.<d>`, asked in lookup form (dns-03 §3, DNS-008), where `<s1>` is the selector and `<d>` the signature's `d=`.
+
+The evaluation asks its key questions once the chain of custody holds or awaits the verifying caller's signature: by ascending `i=`, and in `s=` order within a signature, each key name once without regard to ASCII case (DNS-007, ADS-003). A sig-set whose sig-name names no algorithm of draft-09 §3 needs no key, so it asks nothing. The evaluation keeps no answer. Once every key question has its answer, the check hands the answers over from its question table, and the signatures are checked then.
+
+The question and its answer give these outcomes before any record is read. Each string follows `DKIM2-Signature i=<x> public key <s1>`, with the `i=` digits and the selector as the field writes them ([ADR 0080](../../adr/0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md)).
 
 | Case | Outcome | String | Requirements |
 |---|---|---|---|
