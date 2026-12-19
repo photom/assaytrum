@@ -204,6 +204,13 @@ impl Evaluations {
                 questions.push((QuestionType::Txt, name.to_owned()));
             }
         }
+        // draft-09 §14.5, §14.8: DKIM2 keys and Domain Policy Records are TXT records.
+        #[cfg(feature = "unstable-dkim2")]
+        if let Some(dkim2) = &self.dkim2 {
+            for name in dkim2.questions() {
+                questions.push((QuestionType::Txt, name.to_owned()));
+            }
+        }
         if let Some(dmarc) = &self.dmarc {
             questions.extend(dmarc.questions());
         }
@@ -228,8 +235,34 @@ impl Evaluations {
         if let (Some(dkim), QuestionType::Txt) = (&mut self.dkim, record_type) {
             dkim.answer(name, lookup, limits, recorder);
         }
+        // DKIM2 takes its answers together, from the table, in `Check::ask`.
+        #[cfg(feature = "unstable-dkim2")]
+        if let (Some(dkim2), QuestionType::Txt) = (&mut self.dkim2, record_type) {
+            dkim2.answered(name);
+        }
         if let Some(dmarc) = &mut self.dmarc {
             dmarc.answer((record_type, name), lookup, recorder);
+        }
+    }
+
+    /// The names whose answers the DKIM2 evaluation waits for together, in the order it asked
+    /// them, once each has its answer in the table or the table refused it.
+    #[cfg(feature = "unstable-dkim2")]
+    pub(super) fn dkim2_hand_over(&self) -> Option<Vec<&str>> {
+        self.dkim2.as_ref()?.hand_over()
+    }
+
+    /// Hands `lookups`, the answers to the names of [`Evaluations::dkim2_hand_over`] in that
+    /// order, to the DKIM2 evaluation.
+    #[cfg(feature = "unstable-dkim2")]
+    pub(super) fn dkim2_answers(
+        &mut self,
+        lookups: &[Lookup<'_>],
+        limits: &Limits,
+        recorder: &mut Recorder,
+    ) {
+        if let Some(dkim2) = &mut self.dkim2 {
+            dkim2.answers(lookups, limits, recorder);
         }
     }
 
@@ -411,6 +444,10 @@ mod tests {
         Request, SpfSource, Waiting,
     };
     use crate::crypto::{HashAlgorithm, HashState};
+    #[cfg(feature = "unstable-dkim2")]
+    use crate::dkim2::evaluation::tests::{hashed, two_signatures};
+    #[cfg(feature = "unstable-dkim2")]
+    use crate::dkim2::verification::tests::{ONE, record};
     use crate::dmarc::discovery::rfc7489::SuffixLookup;
     use crate::{
         Answer, Canonicalizer, CanonicalizerMode, DmarcOutcome, DmarcReason, Domain, Level, Limit,
@@ -1771,9 +1808,20 @@ mod tests {
     /// section `header` and the end of the message.
     #[cfg(feature = "unstable-dkim2")]
     fn dkim2_ended(rcpt_to: &str, header: &str) -> Check {
+        let count = Limits::default().dns_question_count;
+        let mut check = dkim2_header(rcpt_to, header, count);
+        check.end_of_message().unwrap();
+        check
+    }
+
+    /// A DKIM2 check as `dkim2_ended` makes it, with the limit
+    /// `dns_question_count` set to `count`, whose header section has ended.
+    #[cfg(feature = "unstable-dkim2")]
+    fn dkim2_header(rcpt_to: &str, header: &str, count: u32) -> Check {
         let time = VerificationTime::from_unix_seconds(1_700_000_000).unwrap();
         let mut options = CheckOptions::new(vec![Kind::Dkim2], time);
         options.trace_level = Level::Full;
+        options.limits.dns_question_count = count;
         let mut check = Check::new(options).unwrap();
         let envelope = Envelope {
             mail_from: Some(b"<>".to_vec()),
@@ -1782,8 +1830,20 @@ mod tests {
         };
         check.envelope(envelope).unwrap();
         check.header_section(header.as_bytes()).unwrap();
-        check.end_of_message().unwrap();
         check
+    }
+
+    /// The one request that `check` has, which must be the TXT question at
+    /// `name`.
+    #[cfg(feature = "unstable-dkim2")]
+    fn only_question(check: &mut Check, name: &str) -> Question {
+        let requests = check.take_requests();
+        let [Request::Question(question)] = requests.as_slice() else {
+            panic!("one question: {requests:?}");
+        };
+        assert_eq!(question.record_type, QuestionType::Txt);
+        assert_eq!(question.name, name.as_bytes());
+        question.clone()
     }
 
     /// RUN-022, CHK-002, DK2-013, draft-09 §14.2: a DKIM2 check of a header
@@ -1819,6 +1879,7 @@ mod tests {
         ];
         let header = custody::header(&fields);
         let mut held = dkim2_ended("<b@void.test>", &header);
+        only_question(&mut held, "one._domainkey.void.test");
         let waiting = held.take_results();
         assert!(matches!(waiting, Err(CheckError::NotFinished(_))));
         let mut check = dkim2_ended("<c@void.test>", &header);
@@ -1831,5 +1892,59 @@ mod tests {
         assert_eq!(dkim2.reason, Dkim2Reason::ChainOfCustody { step });
         let text = "FAIL: DKIM2-Signature i=2 RCPT TO <c@void.test> did not match";
         assert_eq!(dkim2.draft_text.as_deref(), Some(text));
+    }
+
+    /// RUN-024, CHK-001, CHK-002, DNS-007, DK2-013, draft-09 §14.1: a DKIM2
+    /// check of a whole message passes whether the key answer comes before
+    /// the end of the body or after it.
+    #[cfg(feature = "unstable-dkim2")]
+    #[test]
+    fn run_024_a_dkim2_check_that_passes() {
+        let raw = hashed(true);
+        let count = Limits::default().dns_question_count;
+        for answer_first in [true, false] {
+            let mut check = dkim2_header("<b@void.test>", &raw, count);
+            let question = only_question(&mut check, "one._domainkey.void.test");
+            if answer_first {
+                check.answer(question.id, record(ONE)).unwrap();
+            }
+            check.body_chunk(b"Hi\r\n").unwrap();
+            check.end_of_message().unwrap();
+            if !answer_first {
+                check.answer(question.id, record(ONE)).unwrap();
+            }
+            assert!(check.take_requests().is_empty());
+            let dkim2 = check.take_results().unwrap().dkim2.unwrap();
+            assert_eq!(dkim2.state, Dkim2State::Pass, "{answer_first}");
+            assert_eq!(dkim2.reason, Dkim2Reason::Verified);
+            let trace = read_all(&mut check);
+            let mut passed = false;
+            for line in trace.lines() {
+                let result = line.contains(r#""code":"dkim2.result","outcome":"pass""#);
+                passed |= result && line.contains(r#""pos":[4,7],"#);
+            }
+            assert!(passed, "{trace}");
+        }
+    }
+
+    /// RUN-025, CHK-002, DNS-007, SAF-002, ADR 0098, draft-09 §14.5: the
+    /// check hands DKIM2 a key question that it refused, past
+    /// `dns_question_count`, as a lookup that reached that limit.
+    #[cfg(feature = "unstable-dkim2")]
+    #[test]
+    fn run_025_a_refused_dkim2_key_question() {
+        let mut check = dkim2_header("<b@void.test>", &two_signatures(), 1);
+        let question = only_question(&mut check, "one._domainkey.void.test");
+        check.answer(question.id, record(ONE)).unwrap();
+        check.end_of_message().unwrap();
+        let dkim2 = check.take_results().unwrap().dkim2.unwrap();
+        assert_eq!(dkim2.state, Dkim2State::Permerror);
+        assert_eq!(dkim2.reason, Dkim2Reason::Limit(Limit::DnsQuestionCount));
+        assert_eq!(dkim2.draft_text, None);
+        let text = concat!(
+            "PERMERROR: DKIM2-Signature i=2 public key two not fetched, past the verifier's ",
+            "limit of 1 distinct DNS queries for the message"
+        );
+        assert_eq!(dkim2.text.as_deref(), Some(text));
     }
 }

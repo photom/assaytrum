@@ -573,7 +573,8 @@ impl Check {
     /// a time, since each can change what they wait for. Once no question they
     /// wait for has an answer, each becomes a request: the DNS questions, then
     /// the public suffix questions. An evaluation moves on for every question
-    /// it lists, so the loop ends.
+    /// it lists, so the loop ends. DKIM2 takes its answers together, once none
+    /// of its names is open.
     fn ask(&mut self) {
         loop {
             let sources = (&self.options.dmarc_spf, &self.options.dmarc_dkim);
@@ -589,12 +590,38 @@ impl Check {
             if self.need_all(&questions) {
                 continue;
             }
+            self.hand_over_dkim2();
             for domain in &domains {
                 self.requests.need_suffix(domain);
             }
             return;
         }
     }
+
+    /// Hands the DKIM2 evaluation the answers to every name that it asked, once each has its
+    /// answer in the table or the table refused it. A name that the table doesn't answer is
+    /// one that it refused, past `dns_question_count`, since the evaluation lists each name
+    /// until the table answers or refuses it (SAF-002).
+    #[cfg(feature = "unstable-dkim2")]
+    fn hand_over_dkim2(&mut self) {
+        let Some(names) = self.evaluations.dkim2_hand_over() else {
+            return;
+        };
+        let mut lookups = Vec::new();
+        for name in names {
+            match self.requests.answered(QuestionType::Txt, name) {
+                Some(lookup) => lookups.push(lookup),
+                None => lookups.push(Lookup::Limited(Limit::DnsQuestionCount)),
+            }
+        }
+        let limits = &self.options.limits;
+        let evaluations = &mut self.evaluations;
+        evaluations.dkim2_answers(&lookups, limits, &mut self.recorder);
+    }
+
+    /// Without DKIM2, no evaluation takes its answers together.
+    #[cfg(not(feature = "unstable-dkim2"))]
+    fn hand_over_dkim2(&mut self) {}
 
     /// Passes the answer of the first question in `questions` that the table
     /// answered to the evaluations, and says whether there was one.

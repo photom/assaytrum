@@ -2,10 +2,6 @@
 //! section and decides the result of draft-09 §14.2. A message whose fields pass goes on to the
 //! timestamps of §14.3 and the chain of custody of §14.4, which decide the result when they
 //! fail, and then to the later checks. The steps go under the `dkim2` slot.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
 
 use std::collections::BTreeMap;
 
@@ -342,6 +338,52 @@ impl Dkim2 {
             return;
         };
         *self = Dkim2::Running(evaluation.end_body(recorder));
+    }
+
+    /// The names that the evaluation asks about and that have no answer yet, as
+    /// [`Evaluation::questions`] gives them.
+    pub(crate) fn questions(&self) -> Vec<&str> {
+        match self {
+            Dkim2::Running(evaluation) => evaluation.questions(),
+            Dkim2::Envelope | Dkim2::Header(_) | Dkim2::Moving => Vec::new(),
+        }
+    }
+
+    /// Notes that the check answered or refused the question `name`, as
+    /// [`Evaluation::answered`] does.
+    pub(crate) fn answered(&mut self, name: &str) {
+        if let Dkim2::Running(evaluation) = self {
+            evaluation.answered(name);
+        }
+    }
+
+    /// The names for a hand-over once none of them is open, as [`Evaluation::asked`] gives
+    /// them, and `None` while one is open or when the evaluation waits for no hand-over.
+    pub(crate) fn hand_over(&self) -> Option<Vec<&str>> {
+        let Dkim2::Running(evaluation) = self else {
+            return None;
+        };
+        if !evaluation.questions().is_empty() {
+            return None;
+        }
+        evaluation.asked()
+    }
+
+    /// Takes `lookups`, the answers to the names of [`Dkim2::hand_over`] in that order, as
+    /// [`Evaluation::answers`] does.
+    pub(crate) fn answers(
+        &mut self,
+        lookups: &[Lookup<'_>],
+        limits: &Limits,
+        recorder: &mut Recorder,
+    ) {
+        if !matches!(self, Dkim2::Running(_)) {
+            return;
+        }
+        let Dkim2::Running(evaluation) = core::mem::replace(self, Dkim2::Moving) else {
+            return;
+        };
+        *self = Dkim2::Running(evaluation.answers(lookups, limits, recorder));
     }
 
     /// The result, once decided.
@@ -777,7 +819,7 @@ fn decide(recorder: &mut Recorder, decision: Decision, header_d: Option<Data>) -
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{Evaluation, NONE_TEXT};
     use crate::address::Domain;
     use crate::crypto::HashAlgorithm;
@@ -1349,16 +1391,22 @@ mod tests {
         }
     }
 
-    /// DV2-063, DK2-009, DK2-010, ADR 0095, draft-09 §14.1, §14.6: signatures that pass leave the
-    /// result to the later checks, and a missing answer leaves the evaluation checking.
-    #[test]
-    fn dv2_063_the_signatures_pass() {
+    /// The header section of DV2-063: the DKIM2-Signatures `i=1` with `one` and `i=2` with
+    /// `two`, each signed over its input with its own key.
+    pub(crate) fn two_signatures() -> String {
         let both = format!(
             "{INSTANCE}{}{}",
             field("2", "two:ed25519-sha256:S2S2"),
             field("1", "one:ed25519-sha256:S1S1")
         );
-        let both = signed(&both, &[("S1S1", 1, ONE, true), ("S2S2", 0, TWO, true)]);
+        signed(&both, &[("S1S1", 1, ONE, true), ("S2S2", 0, TWO, true)])
+    }
+
+    /// DV2-063, DK2-009, DK2-010, ADR 0095, draft-09 §14.1, §14.6: signatures that pass leave the
+    /// result to the later checks, and a missing answer leaves the evaluation checking.
+    #[test]
+    fn dv2_063_the_signatures_pass() {
+        let both = two_signatures();
         let mut recorder = Recorder::new(Level::Off, None, 1 << 20);
         let limits = Limits::default();
         let started = begin(&both, (&limits, None), (true, MATCHED), &mut recorder);
@@ -1452,7 +1500,7 @@ mod tests {
     /// The header section of DV2-066: a From field, the Message-Instance `m=1` with the `sha256`
     /// hashes of the header section and of the body `Hi\r\n`, and the DKIM2-Signature `i=1` with
     /// `one`, signed over its input or over other data.
-    fn hashed(over_input: bool) -> String {
+    pub(crate) fn hashed(over_input: bool) -> String {
         hashed_as("void.test", over_input)
     }
 

@@ -2,11 +2,6 @@
 //! that applies, its tags, and the key check, which decodes the key data of `p=` for the
 //! signature's algorithm. Each problem names the string of draft-09 §14.5 for it.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use crate::base64::{self, Base64Error};
 use crate::crypto::rsa::KeyData;
 use crate::crypto::{ed25519, mldsa};

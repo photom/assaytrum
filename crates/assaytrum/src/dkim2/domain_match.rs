@@ -2,12 +2,7 @@
 //! Each use in §7.1 reads the domain part of an address first and gives a literal no match
 //! itself (§7.2 step 2).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
-use crate::address::{Domain, without_root};
+use crate::address::without_root;
 
 /// What the relaxed domain match of two domains found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,11 +15,6 @@ pub(crate) enum Relaxed {
     /// A domain has no lookup form, so it matches no domain, and the match removes no label from
     /// it (ADS-003, DK2-012).
     NoLookupForm,
-}
-
-/// The relaxed domain match of `first`, Parameter1, with `second`, Parameter2 (draft-09 §7.2).
-pub(crate) fn relaxed(first: &Domain, second: &Domain) -> Relaxed {
-    relaxed_forms(first.lookup.as_deref(), second.lookup.as_deref())
 }
 
 /// The relaxed domain match of the lookup forms `first`, Parameter1, and `second`, Parameter2,
@@ -54,9 +44,14 @@ pub(crate) fn relaxed_forms(first: Option<&str>, second: Option<&str>) -> Relaxe
 
 #[cfg(test)]
 mod tests {
-    use super::{Relaxed, relaxed};
+    use super::{Relaxed, relaxed_forms};
     use crate::Parties;
     use crate::address::Domain;
+
+    /// The relaxed domain match of `first`, Parameter1, with `second`, Parameter2 (draft-09 §7.2).
+    fn relaxed(first: &Domain, second: &Domain) -> Relaxed {
+        relaxed_forms(first.lookup.as_deref(), second.lookup.as_deref())
+    }
 
     /// The sender as the only party.
     const SENDER: Parties = Parties {

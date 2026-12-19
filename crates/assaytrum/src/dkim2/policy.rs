@@ -2,11 +2,6 @@
 //! records at `_domainkey` under a From domain, the one record that applies, whether its `f=`
 //! holds `strict`, and the string of §14.8 when the answer doesn't authorize subdomains.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use super::custody::digits;
 use super::fields::set::Fields;
 use super::key::{fws, hyphenated_word, version};

@@ -3,11 +3,6 @@
 //! the From check by ascending version (dns-03 §5), each name once (DNS-007). The evaluation
 //! keeps no answer: the check keeps them, and hands them over once every question has one.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 

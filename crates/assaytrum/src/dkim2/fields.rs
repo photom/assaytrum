@@ -2,11 +2,6 @@
 //! tags each one defines, and what makes one field invalid, with the string that draft-09
 //! §14.2 gives for it.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM2 evaluation comes later")
-)]
-
 pub(crate) mod instance;
 pub(crate) mod set;
 pub(crate) mod signature;
