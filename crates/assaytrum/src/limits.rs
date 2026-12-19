@@ -246,10 +246,15 @@ pub(crate) fn as_size(limit: u32) -> usize {
 impl HeaderLimit {
     /// The name that [Limits](https://github.com/photom/assaytrum/blob/main/docs/reference/design/limits.md) writes, such as `header_field_count`.
     pub(crate) fn name(self) -> &'static str {
+        self.limit().name()
+    }
+
+    /// The [`Limit`] of the same name.
+    pub(crate) fn limit(self) -> Limit {
         match self {
-            HeaderLimit::HeaderFieldCount => Limit::HeaderFieldCount.name(),
-            HeaderLimit::HeaderFieldSize => Limit::HeaderFieldSize.name(),
-            HeaderLimit::HeaderSectionSize => Limit::HeaderSectionSize.name(),
+            HeaderLimit::HeaderFieldCount => Limit::HeaderFieldCount,
+            HeaderLimit::HeaderFieldSize => Limit::HeaderFieldSize,
+            HeaderLimit::HeaderSectionSize => Limit::HeaderSectionSize,
         }
     }
 }

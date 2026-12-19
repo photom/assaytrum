@@ -159,9 +159,14 @@ pub(crate) enum SignatureLimit {
 impl SignatureLimit {
     /// The name that [Limits](https://github.com/photom/assaytrum/blob/main/docs/reference/design/limits.md) writes, such as `rt_entry_count`.
     pub(crate) fn name(self) -> &'static str {
+        self.limit().name()
+    }
+
+    /// The [`Limit`] of the same name.
+    pub(crate) fn limit(self) -> Limit {
         match self {
-            SignatureLimit::RtEntryCount => Limit::RtEntryCount.name(),
-            SignatureLimit::AddressSize => Limit::AddressSize.name(),
+            SignatureLimit::RtEntryCount => Limit::RtEntryCount,
+            SignatureLimit::AddressSize => Limit::AddressSize,
         }
     }
 
@@ -506,6 +511,24 @@ fn shifted(range: &Range<usize>, start: usize) -> Range<usize> {
 }
 
 impl Invalid {
+    /// The limit that decided the failure (ADR 0098).
+    pub(crate) fn limit(&self) -> Option<Limit> {
+        match &self.fault {
+            Fault::Limit { limit, .. } => Some(limit.limit()),
+            Fault::List(_)
+            | Fault::UppercaseName(_)
+            | Fault::Number { .. }
+            | Fault::Domain { .. }
+            | Fault::Signatures { .. }
+            | Fault::Nonce(_)
+            | Fault::Flags { .. }
+            | Fault::Path { .. }
+            | Fault::Missing(_)
+            | Fault::Unexpected(_)
+            | Fault::Exploded => None,
+        }
+    }
+
     /// The string of draft-09 §14.2 for the field `field`, or `None` for a limit, or when the
     /// field has no `i=` digits to name it by (ADR 0080).
     pub(crate) fn draft_text(&self, field: &[u8]) -> Option<String> {

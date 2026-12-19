@@ -100,9 +100,14 @@ pub(crate) enum CountLimit {
 impl CountLimit {
     /// The name that [Limits](https://github.com/photom/assaytrum/blob/main/docs/reference/design/limits.md) writes, such as `message_instance_count`.
     pub(crate) fn name(self) -> &'static str {
+        self.limit().name()
+    }
+
+    /// The [`Limit`] of the same name.
+    pub(crate) fn limit(self) -> Limit {
         match self {
-            CountLimit::MessageInstanceCount => Limit::MessageInstanceCount.name(),
-            CountLimit::Dkim2SignatureCount => Limit::Dkim2SignatureCount.name(),
+            CountLimit::MessageInstanceCount => Limit::MessageInstanceCount,
+            CountLimit::Dkim2SignatureCount => Limit::Dkim2SignatureCount,
         }
     }
 
@@ -314,6 +319,21 @@ fn descending(numbers: &[Number]) -> bool {
 }
 
 impl Invalid {
+    /// The limit that decided the failure, which is then the reason of the result (ADR 0098).
+    pub(crate) fn limit(&self) -> Option<Limit> {
+        match self {
+            Invalid::Limit(limit) => Some(limit.limit()),
+            Invalid::Instance { invalid, .. } => invalid.limit(),
+            Invalid::Signature { invalid, .. } => invalid.limit(),
+            Invalid::InstanceMissing(_)
+            | Invalid::InstanceDuplicated(_)
+            | Invalid::SignatureMissing(_)
+            | Invalid::SignatureDuplicated(_)
+            | Invalid::NotSigned(_)
+            | Invalid::NullRecipe(_) => None,
+        }
+    }
+
     /// The string of draft-09 §14.2 for the fault in the header section `raw`, or `None` where
     /// the draft has none.
     pub(crate) fn draft_text(&self, raw: &[u8]) -> Option<String> {
@@ -369,8 +389,8 @@ impl Invalid {
 #[cfg(test)]
 mod tests {
     use super::{CountLimit, Fields, Invalid, read};
-    use crate::Limits;
     use crate::header::section::split;
+    use crate::{Limit, Limits};
 
     /// A Message-Instance field with `m=<number>`, valid otherwise.
     fn instance(number: &str) -> String {
@@ -540,6 +560,70 @@ mod tests {
         let signatures = header(&["1"], &[("3", "1"), ("2", "1"), ("1", "1")]);
         let limit = Err(Invalid::Limit(CountLimit::Dkim2SignatureCount));
         assert_eq!(outcome(&signatures, &two), (limit, None));
+    }
+
+    /// The limit of the failure of `fields`, read with `limits`, which must be invalid.
+    fn limit_of(fields: &[String], limits: &Limits) -> Option<Limit> {
+        let raw = section(fields);
+        let invalid = read(raw.as_bytes(), &split(raw.as_bytes()), limits).unwrap_err();
+        invalid.limit()
+    }
+
+    /// The default limits with `limit` set to `value`.
+    fn limited(limit: Limit, value: u32) -> Limits {
+        let mut limits = Limits::default();
+        match limit {
+            Limit::RecipeSize => limits.recipe_size = value,
+            Limit::RecipeDepth => limits.recipe_depth = value,
+            Limit::RecipeStepCount => limits.recipe_step_count = value,
+            Limit::RtEntryCount => limits.rt_entry_count = value,
+            Limit::AddressSize => limits.address_size = value,
+            _ => panic!("no case for {limit:?}"),
+        }
+        limits
+    }
+
+    /// A Message-Instance `m=1` with the recipes `r=<recipes>`, and a signature of it.
+    fn with_recipes(recipes: &str) -> Vec<String> {
+        let field = instance("1").replace("BBBB", &format!("BBBB; r={recipes}"));
+        vec![field, signature("1", "1")]
+    }
+
+    /// DV2-054, SAF-002, DK2-013, ADR 0098, draft-09 §14.2: a field failure that a limit decides
+    /// gives the limit, also where the draft gives the case a string.
+    #[test]
+    fn dv2_054_the_limit_of_a_field_failure() {
+        let two = Limits {
+            message_instance_count: 2,
+            dkim2_signature_count: 2,
+            ..Limits::default()
+        };
+        let instances = header(&["3", "2", "1"], &[("1", "3")]);
+        assert_eq!(
+            limit_of(&instances, &two),
+            Some(Limit::MessageInstanceCount)
+        );
+        let signatures = header(&["1"], &[("3", "1"), ("2", "1"), ("1", "1")]);
+        assert_eq!(
+            limit_of(&signatures, &two),
+            Some(Limit::Dkim2SignatureCount)
+        );
+        let path = "rt=PGJAdm9pZC50ZXN0Pg==";
+        let two_paths = signature("1", "1").replace(path, &format!("{path},PGNAdm9pZC50ZXN0Pg=="));
+        let steps = "eyJiIjpbeyJjIjpbMSwxXX0seyJjIjpbMiwyXX0seyJjIjpbMywzXX1dfQ==";
+        let cases = [
+            (with_recipes("e30="), Limit::RecipeSize, 1),
+            (with_recipes("eyJiIjpbW11dfQ=="), Limit::RecipeDepth, 2),
+            (with_recipes(steps), Limit::RecipeStepCount, 2),
+            (vec![instance("1"), two_paths], Limit::RtEntryCount, 1),
+            (header(&["1"], &[("1", "1")]), Limit::AddressSize, 5),
+        ];
+        for (fields, limit, value) in cases {
+            let limits = limited(limit, value);
+            assert_eq!(limit_of(&fields, &limits), Some(limit), "{limit:?}");
+        }
+        let missing = header(&["1"], &[("1", "2")]);
+        assert_eq!(limit_of(&missing, &Limits::default()), None);
     }
 
     /// DK2-003, draft-09 §9.1, RFC 5322 §3.6: fields out of order pass, and the fields say so.

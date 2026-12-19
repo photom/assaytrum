@@ -4,12 +4,12 @@
 use core::ops::Range;
 
 use super::{Decimal, number, own_text, permerror, uppercase_name};
-use crate::Limits;
 use crate::dkim2::recipe::{self, Recipes};
 use crate::tags::groups::{Groups, GroupsError, HashValues, hashes};
 use crate::tags::number::{Digits, decimal};
 use crate::tags::recipe::{RecipeError, recipes};
 use crate::tags::{Grammar, TagList, TagListError};
+use crate::{Limit, Limits};
 
 /// A Message-Instance field that passed the checks of one field.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,6 +174,45 @@ fn read_hashes(value: &[u8], start: usize) -> Result<Groups<HashValues>, Fault> 
 }
 
 impl Invalid {
+    /// The limit that decided the failure, also where draft-09 §14.2 gives the case the string
+    /// `JSON is unacceptably complex` (ADR 0098).
+    pub(crate) fn limit(&self) -> Option<Limit> {
+        match &self.fault {
+            Fault::Recipes {
+                error: RecipeError::Size(_),
+                ..
+            } => Some(Limit::RecipeSize),
+            Fault::Recipes {
+                error: RecipeError::Depth(_),
+                ..
+            } => Some(Limit::RecipeDepth),
+            Fault::Recipe {
+                fault: recipe::Fault::StepCount,
+                ..
+            } => Some(Limit::RecipeStepCount),
+            Fault::Recipes {
+                error: RecipeError::Value(_) | RecipeError::Json(_) | RecipeError::Object(_),
+                ..
+            }
+            | Fault::Recipe {
+                fault:
+                    recipe::Fault::Empty
+                    | recipe::Fault::Header
+                    | recipe::Fault::Body
+                    | recipe::Fault::UppercaseKey
+                    | recipe::Fault::FieldName
+                    | recipe::Fault::Unsigned
+                    | recipe::Fault::Step(_),
+                ..
+            }
+            | Fault::List(_)
+            | Fault::UppercaseName(_)
+            | Fault::Number(_)
+            | Fault::Hashes { .. }
+            | Fault::Missing(_) => None,
+        }
+    }
+
     /// The string of draft-09 §14.2 for the field `field`, or `None` when the field has no
     /// `m=` digits to name it by (ADR 0080).
     pub(crate) fn draft_text(&self, field: &[u8]) -> Option<String> {

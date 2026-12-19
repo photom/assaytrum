@@ -91,6 +91,19 @@ pub(super) fn record_texts(records: &[Record]) -> Vec<Vec<u8>> {
 }
 
 impl KeyFailure {
+    /// The limit that decided the PERMERROR (ADR 0098). An answer over a limit is a TEMPERROR,
+    /// which keeps the reason of its step.
+    pub(crate) fn limit(&self) -> Option<Limit> {
+        match self {
+            KeyFailure::Refused => Some(Limit::DnsQuestionCount),
+            KeyFailure::NoLookupForm
+            | KeyFailure::Failed(_)
+            | KeyFailure::Limited(_)
+            | KeyFailure::Records(_)
+            | KeyFailure::Key(_) => None,
+        }
+    }
+
     /// Whether the failure is TEMPERROR, which a later question can turn into a key (draft-09
     /// §14.5, §14.6).
     pub(crate) fn temporary(&self) -> bool {
