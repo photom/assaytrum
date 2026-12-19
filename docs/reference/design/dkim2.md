@@ -38,13 +38,15 @@ flowchart TD
     custody -->|"no"| fail2["FAIL"]
     custody -->|"yes"| keys["Key questions for each selector of each signature"]
     keys --> sigs{"Each signature's s= passes by sig-all and sig-any"}
-    sigs -->|"a key question failed"| temp["TEMPERROR"]
+    sigs -->|"every signature that does not pass has a key question that failed"| temp["TEMPERROR"]
     sigs -->|"no"| fail3["FAIL or PERMERROR"]
     sigs -->|"yes"| hashes{"The body and header hashes of each Message-Instance match, with the earlier versions rebuilt"}
     hashes -->|"no"| fail4["FAIL"]
+    hashes -->|"no hash fails, and an algorithm is unknown or a recipe goes past the end"| perm3["PERMERROR"]
     hashes -->|"yes"| from{"Each From field since the first signature is Authentic"}
     from -->|"no"| fail5["FAIL"]
     from -->|"a policy question failed"| temp2["TEMPERROR"]
+    from -->|"a policy record can't be used, or its question was refused"| perm2["PERMERROR"]
     from -->|"yes"| pass["PASS"]
 ```
 
@@ -58,9 +60,9 @@ The key questions go out when the header section ends, and the body hashes and r
 | Timestamps | Each `t=` lies from 14 days before to 1 day after the verification time | FAIL, unless time checks are off | TIM-002, draft-09 §14.3 |
 | Chain of custody | The decoded `mf=` and `rt=` of the highest signature match MAIL FROM and RCPT TO. Domains compare in lookup form without regard to case, and local parts as written. A highest signature whose `nd=` names a domain the verifying caller signs as leaves the message awaiting the caller's signature | FAIL, or FAIL with the reason `AwaitingSignature` when that awaiting is all that keeps the message from PASS | ADS-024, draft-09 §14.4, ADR 0086 |
 | Keys | Each selector's key record follows dns-03 §4 | The text of REC-053: TEMPERROR or PERMERROR | DK2-011, REC-053 |
-| Signatures | Each signature verifies over the signing input. Groups combine by `sig-all` and `sig-any`. An algorithm assaytrum doesn't implement, or a key it treats as too short, gives a PERMERROR intermediate result | FAIL or PERMERROR | DK2-009, DK2-010, HCN-007, draft-09 §14.6 |
-| Hashes | The body and header hashes of each Message-Instance match the message, or the earlier version its recipes rebuild. Hash sets combine by `hash-all` and `hash-any` | FAIL, or PERMERROR for a hash algorithm that assaytrum doesn't implement | DK2-006, DK2-010, HCN-005, draft-09 §14.7 |
-| Authentic From | Each From field present since the first signature, as [The From check](#the-from-check) picks them, matches a signing domain by the relaxed domain match, in both directions, with domains in lookup form. A version with no From field or more than one, a From field that doesn't parse, holds only empty groups or more than one address, a domain literal and a domain with no lookup form never match, as the table in [The From check](#the-from-check) orders them. A subdomain match fetches the Domain Policy Record, and its `strict` flag cancels the match | FAIL, or PERMERROR for a malformed policy record | DK2-012, REC-054, ADS-003, draft-09 §14.8, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
+| Signatures | Each signature verifies over the signing input. Groups combine by `sig-all` and `sig-any`, and the signatures combine as `sig-all`. An algorithm assaytrum doesn't implement, or a key it treats as too short, gives a PERMERROR intermediate result | FAIL, TEMPERROR or PERMERROR | DK2-009, DK2-010, HCN-007, draft-09 §14.6, [ADR 0095](../../adr/0095-dkim2-signatures-combine-as-sig-all-and-the-lowest-i-with-the-combined-state-gives-the-string.md) |
+| Hashes | The body and header hashes of each Message-Instance match the message, or the earlier version its recipes rebuild. Hash sets combine by `hash-all` and `hash-any`, and the Message-Instances combine as `hash-all` | FAIL, or PERMERROR for a hash algorithm that assaytrum doesn't implement or a recipe that goes past the end | DK2-006, DK2-010, HCN-005, draft-09 §14.7, [ADR 0096](../../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
+| Authentic From | Each From field present since the first signature, as [The From check](#the-from-check) picks them, matches a signing domain by the relaxed domain match, in both directions, with domains in lookup form. A version with no From field or more than one, a From field that doesn't parse, holds only empty groups or more than one address, a domain literal and a domain with no lookup form never match, as the table in [The From check](#the-from-check) orders them. A subdomain match fetches the Domain Policy Record, and its `strict` flag cancels the match | FAIL, TEMPERROR for a policy question that failed or whose answer went over `answer_size`, or PERMERROR for more than one policy record, a malformed one, or a policy question refused past `dns_question_count` | DK2-012, REC-054, ADS-003, draft-09 §14.8, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
 
 ## Message-Instance fields
 
@@ -169,6 +171,7 @@ Each sig-set of a DKIM2-Signature's `s=` is checked with the key of its selector
 |---|---|---|---|
 | Another sig-name | PERMERROR | `selector <s1> algorithm unknown` | DK2-010, draft-09 §14.6 |
 | The selector's key couldn't be had | TEMPERROR or PERMERROR, as [DKIM2 key records](#dkim2-key-records) gives | The string of draft-09 §14.5 | draft-09 §14.5, §14.6 |
+| The selector's key was found but can't check the signature: RSA key data that the key check decoded but that gives no RSA key | PERMERROR | `public key <s1> is malformed`, the string of draft-09 §14.5 | draft-09 §14.5, §14.6 step 3 |
 | An RSA key whose modulus has fewer than 1,024 bits, the fewest that §3.2 lets a signer use | PERMERROR | `public key <s1> too short` | DK2-010, draft-09 §3.2, §14.6, [ADR 0090](../../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) |
 | An RSA key whose modulus has more bits than `rsa_key_bits` | PERMERROR with the limit | None | SAF-002, draft-09 §3.2 |
 | `rsa-sha256`: the RSASSA-PKCS1-v1_5 signature of the SHA-256 of the signing input. `ed25519-sha256`: the Ed25519 signature of the SHA-256 of the signing input. `mldsa44`: the pure ML-DSA-44 signature of the signing input, with the context string `DKIM2` | PASS when the signature verifies, otherwise FAIL | `selector <s1> incorrect signature` | DK2-009, draft-09 §3.2 to §3.4 |
@@ -182,12 +185,23 @@ The sets combine by `sig-all` and `sig-any` (draft-09 §14.6, DK2-010), and the 
 | FAIL, with one group | FAIL | `selector <s1> incorrect signature`, for the first set in it that fails | [ADR 0090](../../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) |
 | FAIL, with more than one group | FAIL | `no group of signatures passed` | [ADR 0090](../../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) |
 | TEMPERROR or PERMERROR | TEMPERROR or PERMERROR | The string of the first set with that result, within the first group with that result | [ADR 0090](../../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) |
+| The DKIM2-Signature fields together | PASS when every signature passes. FAIL when any signature fails. TEMPERROR when every signature that doesn't pass is TEMPERROR. Otherwise PERMERROR | The string of the signature with the lowest `i=` whose result is the combined one, or none when it has none | draft-09 §13, [ADR 0095](../../adr/0095-dkim2-signatures-combine-as-sig-all-and-the-lowest-i-with-the-combined-state-gives-the-string.md) |
 
 A key answer over `answer_size` is TEMPERROR and a key question that the check refused is PERMERROR, as [DKIM2 key records](#dkim2-key-records) gives, so they rank apart in the combination. assaytrum implements the three algorithms of draft-09 §3 and regards none as insecure, so the string `selector <s1> algorithm insecure` doesn't arise.
 
 ## Domain Policy Records
 
-The From check of a signature whose domain matches the From domain only as its subdomain asks for the TXT records at `_domainkey.<From domain>` (dns-03 §5, DK2-012). The reader takes them, each with its strings joined. `<value>` in the strings is the From domain, and the From check composes the whole string of draft-09 §14.8.
+The From check of a signature whose domain matches the From domain only as its subdomain asks for the TXT records at `_domainkey.<From domain>`, in lookup form (dns-03 §5, DK2-012, DNS-008). `<value>` in the strings is the From domain in lookup form, whose ASCII letters keep the case that the From field wrote, and the From check composes the whole string of draft-09 §14.8. The question and its answer give these outcomes before any record is read.
+
+| Case | Outcome | Requirements |
+|---|---|---|
+| The policy name has no lookup form within ADS-004 | No question goes out, and the domain has no policy, so the subdomains are authorized | ADS-004, DNS-008, dns-03 §5, [ADR 0094](../../adr/0094-a-dkim2-policy-name-with-no-lookup-form-asks-no-question-and-its-domain-has-no-domain-policy-record.md) |
+| The question failed, or its answer went over `answer_size` | TEMPERROR `policy for <value> unavailable` | REC-054, GEN-005, draft-09 §14.8 |
+| The name doesn't exist, or has no TXT records | No policy, so the subdomains are authorized | REC-054, dns-03 §5 |
+| The check refused the question, past `dns_question_count` | PERMERROR with the limit, and no draft text | SAF-002 |
+| TXT records | The rules below | dns-03 §5 |
+
+The reader takes the TXT records, each with its strings joined.
 
 | Check | Case | Outcome | Requirements |
 |---|---|---|---|
@@ -196,7 +210,7 @@ The From check of a signature whose domain matches the From domain only as its s
 | The record's tags, in the order of the record | A tag list that breaks draft-09 §8, such as a repeated tag, or an `f=` that isn't a list of hyphenated-words joined by `:` | PERMERROR with no draft text | REC-054, ADR 0027, dns-03 §5.2 |
 | `f=` | `strict` among the flags | The subdomains aren't authorized, and the From check gives FAIL `From <value> forbids subdomain signing` | DK2-012, dns-03 §5.2, draft-09 §14.8 |
 
-The reader finds the first tag past FWS, and FWS may stand on each side of `=` (dns-03 §5.1). `f=` may be empty. The reader ignores a flag it doesn't know (dns-03 §5.2) and a tag it doesn't know (draft-09 §8). Tag names and flags are compared as written, so `F=strict` and `f=STRICT` set no flag. A temporary failure of the question gives TEMPERROR `policy for <value> unavailable` (draft-09 §14.8), and the reader doesn't run.
+The reader finds the first tag past FWS, and FWS may stand on each side of `=` (dns-03 §5.1). `f=` may be empty. The reader ignores a flag it doesn't know (dns-03 §5.2) and a tag it doesn't know (draft-09 §8). Tag names and flags are compared as written, so `F=strict` and `f=STRICT` set no flag.
 
 ## The relaxed domain match
 
@@ -223,7 +237,7 @@ The chain of custody compares MAIL FROM with the decoded `mf=`, and each RCPT TO
 | A domain | The lookup forms, without regard to ASCII case. A domain with no lookup form matches no domain, not even itself | ADS-002, ADS-003, draft-09 §14.4 |
 | An address literal | As written, brackets included, without regard to ASCII case. A literal never matches a domain | ADR 0084 |
 
-When the hosts match and the local parts differ only in their quoting, the comparison fails with a flag for the hint of ADS-024, since RFC 5321 §4.1.2 treats the two local parts as one mailbox. The chain-of-custody check composes the strings of draft-09 §14.4.
+When the hosts match and the local parts differ only in their quoting, the comparison fails with a flag for the hint of ADS-024, since RFC 5321 §4.1.2 treats the two local parts as one mailbox. A RCPT TO that fails names the first path of `rt=` that differs from it only in quoting, so the hint can show both local parts. The chain-of-custody check composes the strings of draft-09 §14.4.
 
 ## The chain of custody
 
@@ -241,6 +255,8 @@ The chain of custody runs its checks in the order of draft-09 §14.4 and names t
 | The walk, for each signature from `i=2` up, against the one below | `mf=` is `<>`, or the signature has `nd=`, and no `rt=` address of the one below, Parameter1, matches `d=`, Parameter2 | `i=<x> d= does not match the rt= of i=<y>` | ADR 0085, draft-09 §7.1 item 1, §14.4 |
 
 An address literal never matches in the relaxed domain match (§7.2 step 2), and neither does `<Postmaster>`, which has no domain. A signature above one with `nd=` skips the relaxed matches of the walk, since the one below has no `rt=`.
+
+Besides the first failure, the check returns each check that passed, in the order it ran, for the trace: the envelope, or the `nd=` that awaits the caller's signature; then `d=` against `mf=` for each signature, matched or with nothing to compare; then each step of the walk with what it compared: the domain of `mf=` against the `rt=` below, `d=` against the `rt=` below, or `d=` against the `nd=` below. The checks after the first failure don't run and leave nothing.
 
 ## Recipe rebuilds
 
@@ -276,7 +292,7 @@ A recipe stage rebuilds one earlier body from the body it reads in chunks, as on
 | A line that the running `c` step names | The line and its CRLF, or a CRLF that the stage adds when the line ends the body without one | ADR 0087, draft-09 §5.2 |
 | A line that comes before the running `c` step, or after the last step | Nothing | draft-09 §5.2 |
 | A `d` or `u` step, once the steps before it are done | Each of its lines, then CRLF | draft-09 §5.2 |
-| The end of the body, with a `c` step that names a line past it | PERMERROR, with the string `recipe <value> is invalid` that names the step | DK2-007, draft-09 §14.2 |
+| The end of the body, with a `c` step that names a line past it | PERMERROR, with the string `recipe <value> is invalid` that names the step | DK2-007, draft-09 §14.2, [ADR 0096](../../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
 
 The stage holds the running step, the number of the line it reads, its place in the lines of a `d` or `u` step, and a CR that a chunk ends with. It holds no line of the body (DK2-006). When the body ends, it gives the notes of the trace: each `c` step that copied an empty line at the end of the raw body, with the first such line (ADR 0008), and the `c` step that copied a last line with no CRLF, with that line (ADR 0087).
 
@@ -300,7 +316,7 @@ flowchart LR
 | Message-Instance `m=1` | No level: no version comes before the first instance, and its null body recipe stops no check | ADR 0082 |
 | A level's octets | Go to the level below and to the level's own `simple` canonicalizer, whose octets the hashes of draft-09 §6.1 take | DK2-006, draft-09 §6.1 |
 | The end of the body | Each level ends in turn from the top, once the level above has handed out all of its octets | DK2-006 |
-| A `c` step past the end of its version | PERMERROR for that Message-Instance, with the step | DK2-007, draft-09 §14.2 |
+| A `c` step past the end of its version | PERMERROR for the Message-Instance that holds the recipe, with the step, as [The hash comparison](#the-hash-comparison) gives. The versions below aren't built | DK2-007, draft-09 §14.2, [ADR 0096](../../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
 
 Each level holds one buffer of rebuilt octets, which the level below and the canonicalizer both read before the level writes more, so the chain holds one buffer and one stage for each level, never a whole version. The caller takes canonical octets of each version as the body pipeline hands out its forms.
 
@@ -314,7 +330,7 @@ The header recipes of Message-Instance `m=k` rebuild the header fields of versio
 | A field name with a recipe | The recipe's output replaces all of its fields. An empty recipe removes them | draft-09 §5.1 |
 | A `c` step | Copies the fields of that name numbered from start to end, which count from 1 at the bottom of the header section | draft-09 §5.1 |
 | A `d` or `u` step | Gives a field of that name for each value, which the hash takes in the `relaxed` form | draft-09 §5.1, §6.2, HCN-005 |
-| A `c` step that names a field past the count of that name | PERMERROR for that Message-Instance, with the string `recipe <value> is invalid` that names the step | DK2-007, draft-09 §14.2 |
+| A `c` step that names a field past the count of that name | PERMERROR for the Message-Instance that holds the recipe, with the string `recipe <value> is invalid` that names the step, as [The hash comparison](#the-hash-comparison) gives. The versions below aren't built | DK2-007, draft-09 §14.2, [ADR 0096](../../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
 
 A field that a recipe emits later stands above one it emits earlier (§5.1), so each name's fields of a rebuilt version are in the order of the recipe from the bottom up, the order in which the hash takes fields of one name (§6.2). The fields that the hash leaves out of the current version (HCN-009) take no part in any version.
 
@@ -329,6 +345,9 @@ Each Message-Instance's `h=` is compared with the header and body hashes of the 
 | A hash-set with another hash-name, such as `sha1` or `SHA256` | PERMERROR | DK2-010, draft-09 §2.14, §14.7 |
 | A group of hash-sets joined by `,` | PASS when every set passes, FAIL when any set fails, otherwise PERMERROR | DK2-010, draft-09 §14.7 |
 | The groups joined by `\|` | PASS when any group passes, FAIL when any group fails, otherwise PERMERROR | DK2-010, draft-09 §14.7 |
+| A Message-Instance that holds a recipe with a `c` step past the end of the version it reads | FAIL when its own hashes fail, otherwise PERMERROR | DK2-007, draft-09 §14.2, [ADR 0096](../../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
+| A Message-Instance below such a recipe | No result: its version isn't built, its hashes aren't compared, and it takes no part in the combination | [ADR 0096](../../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
+| The Message-Instance fields together | PASS when every instance compared passes, FAIL when any fails, otherwise PERMERROR | draft-09 §13, [ADR 0096](../../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
 
 A result other than PASS carries one of these strings, each after `Message-Instance m=<x>`, where `<x>` is the `m=` digits as written ([ADR 0080](../../adr/0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md)). `<value>` is a hash-name as written, which draft-09 §14.7 asks the string to name ([ADR 0088](../../adr/0088-a-dkim2-hash-string-names-the-hash-name-and-only-a-single-group-names-its-first-failing-hash-set.md)).
 
@@ -338,6 +357,9 @@ A result other than PASS carries one of these strings, each after `Message-Insta
 | FAIL | `h=` has one group, and the first hash-set in it that fails has a header hash that matches and a body hash that differs | `FAIL: Message-Instance m=<x> body hash <value> mismatch` | draft-09 §14.7 |
 | FAIL | `h=` has more than one group, none passes, and a group fails | `FAIL: Message-Instance m=<x> no group of hashes passed` | draft-09 §14.7 |
 | PERMERROR | No group passes or fails, and `<value>` is the first hash-name in `h=` that isn't `sha256` or `sha512` | `PERMERROR: Message-Instance m=<x> algorithm <value> unknown` | DK2-010, draft-09 §14.7 |
+| PERMERROR | The instance's own hashes pass, and a `c` step of its recipes goes past the end of the version it reads, where `<value>` is the step as compact JSON | `PERMERROR: Message-Instance m=<x> recipe <value> is invalid` | DK2-007, draft-09 §14.2, [ADR 0096](../../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
+
+The Message-Instances together carry the string of the instance with the highest `m=` whose result is the combined one ([ADR 0096](../../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md)). Each version is rebuilt from the one above it, so the highest instance that fails lies just below the latest change that no recipe undoes.
 
 assaytrum implements both hashes of draft-09 §3.1 and regards neither as insecure, so the string `algorithm <value> insecure` doesn't arise.
 
@@ -369,6 +391,15 @@ Each version's From fields are checked against the `d=` of its signature in this
 | A From domain that matches `d=` in neither direction | FAIL `matching From is not authentic` | draft-09 §7.1 item 3 |
 
 The check reads each From field as written: the current fields from the header section, and those of an earlier version from the `d` and `u` steps that give them. The comparison of versions reads the form of §6.2 instead.
+
+The checks of the versions combine as `sig-all` in draft-09 §14.6 step 6 ([ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md)). The check of the lowest version whose result is the combined one gives the result its draft string, or no draft string when the draft has none for that check. A policy answer over `answer_size` is TEMPERROR and a policy question that the check refused is PERMERROR, as [Domain Policy Records](#domain-policy-records) gives, so they rank apart in the combination, and a check that fails decides before either.
+
+| The checks of the versions | Result | Requirements |
+|---|---|---|
+| Each is Authentic | Authentic | DK2-012, draft-09 §14.8 |
+| A check fails, by its From fields or by a `strict` policy | FAIL | DK2-012, draft-09 §14.6, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
+| No check fails, and each that isn't Authentic is TEMPERROR | TEMPERROR | GEN-005, draft-09 §14.6, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
+| No check fails, and at least one is PERMERROR | PERMERROR | DK2-012, draft-09 §14.6, [ADR 0092](../../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
 
 ## Output states
 
@@ -445,3 +476,5 @@ sequenceDiagram
 | Each recipe step | The lines it copied or added | DK2-004 |
 | The header hashes | The fields taken and the fields left out, with their rules | HCN-009 |
 | The result | The output state and the draft's string | DK2-013 |
+
+[Trace codes](../trace-codes.md#the-dkim2-tree) gives the position of each step and the parameters of each code. The tree has one step for each verifier action of draft-09 §14.2 to §14.8, in the order of the sections, with the key questions of §14.5 under the signatures of §14.6, and the result as its last step.

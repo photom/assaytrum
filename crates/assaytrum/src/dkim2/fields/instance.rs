@@ -227,6 +227,7 @@ impl Invalid {
 mod tests {
     use super::{Fault, read};
     use crate::Limits;
+    use crate::dkim2::recipe::tests::{copy, data, encoded};
     use crate::dkim2::recipe::{Body, Recipes, Step};
     use crate::tags::number::Number;
 
@@ -280,8 +281,7 @@ mod tests {
         }
         assert_eq!(names, [b"sha256", b"sha512"]);
         assert_eq!(group.rest[0].body, [0x0c, 0x30, 0xc3]);
-        let (start, end) = (Number::Finite(1), Number::Finite(2));
-        let body = Some(Body::Steps(vec![Step::Copy { start, end }]));
+        let body = Some(Body::Steps(vec![copy(1, 2)]));
         let recipes = Recipes { header: None, body };
         assert_eq!(instance.recipes, Some(recipes));
         let field = "m=1; h=sha256:AAAA:BBBB|sha512:CCCC:DDDD";
@@ -374,18 +374,32 @@ mod tests {
         instance.recipes.unwrap()
     }
 
+    /// DK2-007, ADR 0081, ADR 0096, draft-09 §5.2: a `c` number keeps its digits as written,
+    /// also one of more than 64 bits, and a `d` step and a `u` step stay apart (TAG-080).
+    #[test]
+    fn tag_080_steps_keep_what_was_written() {
+        let json = r#"{"b":[{"c":[2,18446744073709551616]},{"d":["A"]},{"u":["QQ=="]}]}"#;
+        let Some(Body::Steps(steps)) = recipes(json).body else {
+            panic!("a body recipe");
+        };
+        let [Step::Copy { start, end }, utf8, base64] = steps.as_slice() else {
+            panic!("three steps: {steps:?}");
+        };
+        let first = (start.value, start.digits.as_str());
+        assert_eq!(first, (Number::Finite(2), "2"));
+        let digits = "18446744073709551616";
+        assert_eq!((end.value, end.digits.as_str()), (Number::Infinite, digits));
+        assert_eq!(*utf8, data(&["A"]));
+        assert_eq!(*base64, encoded(&["A"]));
+    }
+
     /// HDR-008, draft-09 §5, §5.1, §5.2: recipes that follow the schema.
     #[test]
     fn tag_074_valid_recipes() {
         let full =
             r#"{"h":{"subject":[{"c":[1,1]},{"d":["Old"]}]},"b":[{"c":[1,3]},{"u":["QQ=="]}]}"#;
-        let (start, end) = (Number::Finite(1), Number::Finite(1));
-        let header = vec![
-            Step::Copy { start, end },
-            Step::Lines(vec![b"Old".to_vec()]),
-        ];
-        let end = Number::Finite(3);
-        let body = vec![Step::Copy { start, end }, Step::Lines(vec![b"A".to_vec()])];
+        let header = vec![copy(1, 1), data(&["Old"])];
+        let body = vec![copy(1, 3), encoded(&["A"])];
         let expected = Recipes {
             header: Some(vec![("subject".to_owned(), header)]),
             body: Some(Body::Steps(body)),

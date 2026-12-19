@@ -5,7 +5,7 @@ use super::codes::{DkimCode, sender_data};
 use super::field::Field;
 use super::key::{Dropped, KeyFault, KeyRecord, KeyRule};
 use super::key_check::{KeyFailure, RsaFacts, VerifyingKey};
-use super::steps::{count, keyword, list_rule, step};
+use super::steps::{count, keyword, step};
 use crate::crypto::rsa::KeyForm;
 use crate::dns::codes::dns_data;
 use crate::trace::recorder::Recorder;
@@ -185,7 +185,7 @@ fn check_keyword(check: DkimKeyCheck) -> &'static str {
 /// §3.6.1.
 fn key_rule(rule: KeyRule) -> &'static str {
     match rule {
-        KeyRule::List(rule) => list_rule(rule),
+        KeyRule::List(rule) => rule.keyword(),
         KeyRule::Duplicate => "duplicate",
         KeyRule::VersionPlace => "key-v-tag",
         KeyRule::HashList => "key-h-tag",

@@ -83,6 +83,19 @@ pub(crate) enum Rule {
     Value,
 }
 
+impl Rule {
+    /// The rule's trace keyword: its name in RFC 6376 §3.2, which draft-09 §8
+    /// keeps.
+    pub(crate) fn keyword(self) -> &'static str {
+        match self {
+            Rule::List => "tag-list",
+            Rule::Spec => "tag-spec",
+            Rule::Name => "tag-name",
+            Rule::Value => "tag-value",
+        }
+    }
+}
+
 impl TagList {
     /// Parses `input`, the value of a header field after its colon, folds
     /// included, or the strings of a DNS record joined.

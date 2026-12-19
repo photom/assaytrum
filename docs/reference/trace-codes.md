@@ -42,6 +42,34 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
   - [`dkim.verification`](#dkimverification)
   - [`dkim.header_changed`](#dkimheader_changed)
   - [DKIM cautions](#dkim-cautions)
+- [DKIM2 verification](#dkim2-verification)
+  - [The DKIM2 tree](#the-dkim2-tree)
+  - [`dkim2.fields`](#dkim2fields)
+  - [`dkim2.field` and `dkim2.tag`](#dkim2field-and-dkim2tag)
+    - [DKIM2 field rules](#dkim2-field-rules)
+  - [`dkim2.timestamps` and `dkim2.timestamp`](#dkim2timestamps-and-dkim2timestamp)
+  - [`dkim2.custody`](#dkim2custody)
+  - [`dkim2.envelope`](#dkim2envelope)
+  - [`dkim2.domain_match`](#dkim2domain_match)
+  - [`dkim2.link`](#dkim2link)
+  - [`dkim2.signatures` and `dkim2.signature`](#dkim2signatures-and-dkim2signature)
+  - [`dkim2.sig_set`](#dkim2sig_set)
+  - [`dkim2.key`](#dkim2key)
+    - [DKIM2 key problems](#dkim2-key-problems)
+  - [`dkim2.key_record`](#dkim2key_record)
+  - [`dkim2.hashes` and `dkim2.instance`](#dkim2hashes-and-dkim2instance)
+  - [`dkim2.header_hash`](#dkim2header_hash)
+  - [`dkim2.taken_field` and `dkim2.left_out_line`](#dkim2taken_field-and-dkim2left_out_line)
+  - [`dkim2.body_hash`](#dkim2body_hash)
+  - [`dkim2.hash_set`](#dkim2hash_set)
+  - [`dkim2.recipe` and `dkim2.recipe_step`](#dkim2recipe-and-dkim2recipe_step)
+  - [`dkim2.raw_line` and `dkim2.added_line_ending`](#dkim2raw_line-and-dkim2added_line_ending)
+  - [`dkim2.from` and `dkim2.from_version`](#dkim2from-and-dkim2from_version)
+    - [DKIM2 From problems](#dkim2-from-problems)
+    - [DKIM2 From field rules](#dkim2-from-field-rules)
+  - [`dkim2.policy` and `dkim2.policy_record`](#dkim2policy-and-dkim2policy_record)
+    - [DKIM2 policy cases](#dkim2-policy-cases)
+  - [DKIM2 cautions](#dkim2-cautions)
 - [DMARC](#dmarc)
   - [The DMARC tree](#the-dmarc-tree)
   - [`dmarc`](#dmarc-1)
@@ -133,7 +161,7 @@ Each kind of check and of signing has a fixed slot under the root, which it keep
 | `[7]` | `dkim2.sign` | DKIM2 signing |
 | `[8]` | `header.section` | The header section, when a check or a signing in the call reads it |
 
-The entries for these slots and for the steps below them come with the scenarios of each kind of check and signing. [SPF](#spf) has the first two, [DKIM verification](#dkim-verification) the third, [DMARC](#dmarc) the fifth, [DKIM signing](#dkim-signing) the sixth, and [Header section](#header-section) the eighth.
+The entries for these slots and for the steps below them come with the scenarios of each kind of check and signing. [SPF](#spf) has the first two, [DKIM verification](#dkim-verification) the third, [DKIM2 verification](#dkim2-verification) the fourth, [DMARC](#dmarc) the fifth, [DKIM signing](#dkim-signing) the sixth, and [Header section](#header-section) the eighth.
 
 ## Codes
 
@@ -627,6 +655,475 @@ A caution never changes the result (TRC-003). The first three fire only on a sig
 
 Each caution has the kind `caution` and no outcomes.
 
+## DKIM2 verification
+
+The steps of DKIM2 verification (draft-09 §14), as [DKIM2](design/dkim2.md) describes them. The scenarios in the DKIM2 section of [trace.md](../testing/trace.md), STEP-186 to STEP-196 among them, check them.
+
+### The DKIM2 tree
+
+`dkim2.verify` holds one step for each verifier action of draft-09 §14.2 to §14.8, in the order of the sections, with the key questions of §14.5 under the signatures of §14.6, then `dkim2.result` for the output state of §14.1. Each has a fixed number, and a step that didn't happen leaves its number unused. The entries for `dkim2.verify` and for children 4 to 7 come with their scenarios.
+
+```mermaid
+flowchart TD
+    verify["dkim2.verify"] --> fields["1: dkim2.fields"]
+    fields --> field["k: dkim2.field for the k-th DKIM2 field"]
+    field --> tag["t: dkim2.tag for the t-th tag"]
+    verify --> times["2: dkim2.timestamps"]
+    times --> time["k: dkim2.timestamp for the k-th lowest i="]
+    verify --> custody["3: dkim2.custody"]
+    custody --> envelope["1: dkim2.envelope"]
+    custody --> match["1 + k: dkim2.domain_match"]
+    custody --> step["1 + n + k: dkim2.link"]
+    verify --> sigs["4: dkim2.signatures"]
+    sigs --> sig["k: dkim2.signature for the k-th lowest i="]
+    sig --> sigset["s: dkim2.sig_set for the s-th sig-set of s="]
+    sigset --> key["1: dkim2.key"]
+    key --> txt["1: dns.txt"]
+    key --> keyrec["1 + j: dkim2.key_record for the j-th record"]
+    verify --> hashes["5: dkim2.hashes"]
+    hashes --> instance["k: dkim2.instance for m=k"]
+    instance --> headerhash["1: dkim2.header_hash"]
+    headerhash --> taken["t: dkim2.taken_field for the t-th field taken"]
+    headerhash --> leftout["T + j: dkim2.left_out_line for the j-th line left out"]
+    leftout --> notfield["1: dkim2.caution.not_a_field"]
+    instance --> bodyhash["2: dkim2.body_hash"]
+    bodyhash --> bodysteps["1 to 6: the body.* steps, under the highest m="]
+    instance --> hashset["2 + s: dkim2.hash_set for the s-th hash-set of h="]
+    instance --> recipe["2 + S + r: dkim2.recipe for the r-th recipe, after the S hash-sets"]
+    recipe --> recipestep["j: dkim2.recipe_step for the j-th step"]
+    recipestep --> note["n: dkim2.raw_line or dkim2.added_line_ending for the n-th note of a c step"]
+    verify --> from["6: dkim2.from"]
+    from --> fromversion["k: dkim2.from_version for version k"]
+    fromversion --> policy["1: dkim2.policy, with match subdomain"]
+    policy --> policytxt["1: dns.txt"]
+    policy --> policyrec["1 + j: dkim2.policy_record for the j-th record"]
+    verify --> result["7: dkim2.result"]
+```
+
+| Parent | Child number | Step |
+|---|---|---|
+| `dkim2.verify` | 1 | `dkim2.fields`, the checks of draft-09 §14.2, when the header section has a DKIM2 field |
+| `dkim2.verify` | 2 | `dkim2.timestamps`, the checks of §14.3 |
+| `dkim2.verify` | 3 | `dkim2.custody`, the chain of custody of §14.4 |
+| `dkim2.verify` | 4 | `dkim2.signatures`, the signatures of §14.6, each sig-set with its key question of §14.5 |
+| `dkim2.verify` | 5 | `dkim2.hashes`, the hashes of §14.7, each Message-Instance with its recipes |
+| `dkim2.verify` | 6 | `dkim2.from`, the From check of §14.8, each version with its policy question |
+| `dkim2.verify` | 7 | `dkim2.result`, the output state of §14.1 |
+| `dkim2.fields` | k | `dkim2.field` for the k-th DKIM2 field, Message-Instance or DKIM2-Signature, counted from the top of the header section |
+| `dkim2.field` | t | `dkim2.tag` for the t-th tag, in the order of the field |
+| `dkim2.timestamps` | k | `dkim2.timestamp` for the DKIM2-Signature field with the k-th lowest `i=` |
+| `dkim2.custody` | 1 | `dkim2.envelope`, the envelope against the highest signature |
+| `dkim2.custody` | 1 + k | `dkim2.domain_match` for the signature with the k-th lowest `i=` |
+| `dkim2.custody` | 1 + n + k | `dkim2.link` for the signature with the (k + 1)-th lowest `i=`, where n is the number of signatures |
+| `dkim2.envelope` | 1 | `dkim2.hint.quoted_local_part`, when a path that failed differs from the recorded one only in quoting |
+| `dkim2.signatures` | k | `dkim2.signature` for the DKIM2-Signature field with the k-th lowest `i=` |
+| `dkim2.signature` | s | `dkim2.sig_set` for the s-th sig-set of `s=`, in the order of the field |
+| `dkim2.sig_set` | 1 | `dkim2.key`, the key of the set's selector, when its sig-name names an algorithm |
+| `dkim2.key` | 1 | `dns.txt`, the key question |
+| `dkim2.key` | 1 + j | `dkim2.key_record` for the j-th TXT record, counted in ascending order of the record's octets, so the order of the answer changes no position |
+| `dkim2.hashes` | k | `dkim2.instance` for the Message-Instance field with `m=k`, which §14.2 makes the field with the k-th lowest `m=` |
+| `dkim2.instance` | 1 | `dkim2.header_hash`, the header hash of the instance's version, when the version was built |
+| `dkim2.instance` | 2 | `dkim2.body_hash`, the body hash of the instance's version, when the version was built |
+| `dkim2.instance` | 2 + s | `dkim2.hash_set` for the s-th hash-set of `h=`, in the order of the field, when the instance's version was built |
+| `dkim2.instance` | 2 + S + r | `dkim2.recipe` for the r-th recipe of `r=`, the header recipes in the order of `h` and then the body recipe, where S is the count of hash-sets of `h=`, when the instance's version was built and `m=` is 2 or more |
+| `dkim2.header_hash` | t | `dkim2.taken_field` for the t-th field that the hash took, in the order it took them |
+| `dkim2.header_hash` | T + j | `dkim2.left_out_line` for the j-th line of the header section that the hash left out, counted from the top, where T is the count of fields taken |
+| `dkim2.left_out_line` | 1 | `dkim2.caution.not_a_field`, when the line isn't a header field |
+| `dkim2.body_hash` | 1 to 6 | The steps of [Body](#body), under the instance with the highest `m=` only |
+| `dkim2.recipe` | j | `dkim2.recipe_step` for the j-th step, in the order of the recipe |
+| `dkim2.recipe_step` | n | `dkim2.raw_line` or `dkim2.added_line_ending` for the n-th note of a `c` step of the body recipe, in the order of the lines they name |
+| `dkim2.from` | k | `dkim2.from_version` for version k, the message that the Message-Instance field with `m=k` describes |
+| `dkim2.from_version` | 1 | `dkim2.policy`, the Domain Policy Record of the From domain, when `d=` matches the From domain as its subdomain |
+| `dkim2.policy` | 1 | `dns.txt`, the policy question, when one went out and the check didn't refuse it |
+| `dkim2.policy` | 1 + j | `dkim2.policy_record` for the j-th TXT record, counted in ascending order of the record's octets, so the order of the answer changes no position |
+
+`dkim2.result` holds the state of the message, and the step that decided it carries its own outcome and `draft_text`.
+
+### `dkim2.fields`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 1 of `dkim2.verify`, when the header section has a DKIM2 field |
+| Parameters | When the outcome is `permerror`, one of: `field`: count, the child number of the `dkim2.field` that failed its own checks and decided; `rule`: keyword, for fields that each passed their own checks and break a rule together: `instance_missing`, `instance_duplicated`, `signature_missing`, `signature_duplicated`, `not_signed` or `null_recipe`, then `number`: number, the `m=` or `i=` that the rule names, and `draft_text`: data, from the sender, the string of draft-09 §14.2; `limit`: keyword, `message_instance_count` or `dkim2_signature_count`, for more fields of a kind than the limit allows, which leaves every field unread (SAF-002) |
+| Outcomes | `valid`, `permerror` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §14.2`, and `draft-ietf-dkim-dkim2-spec-09 §9.1`, `draft-ietf-dkim-dkim2-spec-09 §10.1` and `draft-ietf-dkim-dkim2-spec-09 §10.2` for a numbering rule, `draft-ietf-dkim-dkim2-spec-09 §13` for `null_recipe` |
+| English | "The DKIM2 fields are valid." or "DKIM2 field {field} is invalid." or "The DKIM2 fields break {rule} at {number}." or "The header section holds more DKIM2 fields than {limit} allows." |
+| Requirement | DK2-003, DK2-007, DK2-013, SAF-002, [ADR 0082](../adr/0082-a-null-body-recipe-gives-permerror-only-above-the-first-message-instance.md) |
+
+The fields of each kind are counted first. Within the limits, each field is read on its own and gets its own `dkim2.field`, whichever field decides. A Message-Instance field that fails decides before a DKIM2-Signature field, and a field nearer the top of the header section before one below it, as the checks run. The rules that the fields break together come after, in the order of the list above.
+
+### `dkim2.field` and `dkim2.tag`
+
+| Field | `dkim2.field` | `dkim2.tag` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | Child k of `dkim2.fields`, for the k-th DKIM2 field | A child of `dkim2.field`, one for each tag, in the order of the field, when the tag list parses |
+| Parameters | `kind`: keyword, `message_instance` or `signature`; `number`: number, `m=` of a Message-Instance field or `i=` of a DKIM2-Signature field as written, when the tag list parses and the value is `1*DIGIT`. When the outcome is `permerror`: `rule`: keyword, as [DKIM2 field rules](#dkim2-field-rules) names it, or `limit`: keyword, the limit that the field went over: `recipe_size`, `recipe_depth` or `recipe_step_count` for a Message-Instance field, `rt_entry_count` or `address_size` for a DKIM2-Signature field (SAF-002); `tag`: data, from the sender, the name of the tag whose value broke its rule or went over the limit, of a tag named twice, of a tag name with an uppercase letter, or of the tag that `unexpected_tag` or `exploded_first` names; `missing`: keyword, for `missing_tag`, the name of the required tag that the field lacks; `offset`: count, the byte offset in the raw field of the octet that broke the rule, of the name where it occurs again, or of the name with an uppercase letter, when the rule has a place in the field as written. Once `r=`, `mf=` or `rt=` decodes, a fault in what it decodes to has no such place, so the step has no `offset`, and the `dkim2.tag` of the tag gives the range of the value. `unexpected_tag` and `exploded_first` have no `offset` either: they name a tag as a whole, and its `dkim2.tag` gives its place; `json_offset`: count, the byte offset in the JSON that `r=` decodes to, where it breaks RFC 8259, where a value other than an object starts, or where an array or object opens deeper than `recipe_depth`; `step`: data, from the sender, the recipe step that broke its rule, as compact JSON; `path`: data, from the sender, the path that a base64string of `mf=` or `rt=` decodes to, when it breaks a rule of RFC 5321; `path_offset`: count, the byte offset in `path` where it breaks the rule. Then `draft_text`: data, from the sender, the string of draft-09 §14.2, when the field has `number` to name it by ([ADR 0080](../adr/0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md)) | `name`: data, from the sender; `value`: data, from the sender, as written; `start` and `end`: counts, the byte range of the value in the raw field, `end` not included (PAR-002) |
+| Outcomes | `valid`, `permerror` | none |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §8`, `draft-ietf-dkim-dkim2-spec-09 §14.2`, and `draft-ietf-dkim-dkim2-spec-09 §9` for a Message-Instance field or `draft-ietf-dkim-dkim2-spec-09 §10` for a DKIM2-Signature field, and, for a fault in `r=`, `draft-ietf-dkim-dkim2-spec-09 §9.2`, then `draft-ietf-dkim-dkim2-spec-09 §5` when the recipes break their schema or the rules of §5.1 and §5.2, `draft-ietf-dkim-dkim2-spec-09 §12.5` for `exploded_first`, and `RFC 5321 §4.1.2` for a path that breaks a rule of RFC 5321 | none |
+| English | "The {kind} field {number} is valid." or "The {kind} field {number} breaks {rule}.", with " at byte {offset}" when the step has `offset` or " at byte {json_offset} of the JSON in r=" when it has `json_offset`, or " at byte {path_offset} of the path in {tag}=" when it has `path_offset`, or "The {kind} field {number} lacks the tag {missing}." for `missing_tag`, or "The {kind} field {number} goes over {limit}.", or "The {kind} field {number} is invalid." when the step has neither `rule` nor `limit`. Without `number`, the text leaves it out, as in "The {kind} field is invalid." | "{name}={value}" |
+| Requirement | ADS-001, DK2-003, DK2-007, DK2-013, HDR-006, PAR-001, PAR-002, SAF-002 | PAR-002 |
+
+#### DKIM2 field rules
+
+The tag list comes first, then the tag names, then each tag that draft-09 defines decodes in the order of the field, and then the required tags are checked. A DKIM2-Signature field then checks `nd=` against `mf=` and `rt=`, and then the exploded flag. The first rule that fails gives the keyword. A keyword is the name of the ABNF rule in draft-09, in RFC 8259 for the JSON that `r=` decodes to, or in RFC 5321 for a path that `mf=` or `rt=` decodes to, except the keywords in snake case, which name a rule that the draft states in prose.
+
+| Keyword | Where it fails |
+|---|---|
+| `tag-list`, `tag-spec`, `tag-name`, `tag-value` | The tag list (draft-09 §8) |
+| `duplicate` | A tag named twice, with `tag` (draft-09 §8) |
+| `uppercase_name` | A tag name with an uppercase letter, with `tag` ([ADR 0079](../adr/0079-a-tag-name-with-an-uppercase-letter-makes-a-dkim2-header-field-a-syntax-error.md)) |
+| `mi-m-tag` | The digits of `m=` in a Message-Instance field |
+| `hash-name` | An algorithm name in `h=` |
+| `hash-set` | The colon after an algorithm name or a header hash in `h=` |
+| `hash-any` | A hash set in `h=` that neither `,`, `\|` nor the end of the value follows |
+| `base64string` | A hash in `h=`, a signature in `s=`, a path in `mf=` or `rt=`, or the value of `r=`, with its padding ([ADR 0066](../adr/0066-base64-values-decode-only-in-their-canonical-form.md)) |
+| `duplicate_algorithm` | An algorithm in `h=` that an earlier hash set names (draft-09 §9.3) |
+| `JSON-text` | The JSON that `r=` decodes to breaks RFC 8259, with `json_offset` |
+| `object` | That JSON is a value other than an object (draft-09 §9.2), with `json_offset` |
+| `no_recipe` | The object holds neither `h` nor `b` (draft-09 §5) |
+| `header_recipes` | `h` isn't an object with at least one member, each an array of steps (draft-09 §5) |
+| `body_recipe` | `b` is neither an array of steps nor `null` (draft-09 §5) |
+| `uppercase_key` | A key outside a step holds an uppercase letter ([ADR 0079](../adr/0079-a-tag-name-with-an-uppercase-letter-makes-a-dkim2-header-field-a-syntax-error.md)) |
+| `field_name` | A key of `h` isn't a header field name (draft-09 §5.1, RFC 5322 §3.6.8) |
+| `unsigned_field` | `h` names a field that draft-09 §4 or §6.2 leaves unsigned (draft-09 §5.1) |
+| `recipe_step` | A step breaks the schema of draft-09 §5 or the rules of §5.1 and §5.2, with `step` |
+| `sig-i-tag`, `sig-m-tag`, `sig-t-tag` | The digits of `i=`, `m=` or `t=` in a DKIM2-Signature field (draft-09 §10.1, §10.2, §10.4) |
+| `Domain` | `d=` or `nd=` (draft-09 §10.7, §10.8), or the domain of a path that `mf=` or `rt=` decodes to, with `path` and `path_offset` |
+| `sig-name` | A signature algorithm name in `s=` |
+| `selector` | A selector in `s=`, by the Domain rule of RFC 5321 §4.1.2 |
+| `sig-set` | The colon after a selector or a signature algorithm name in `s=` |
+| `sig-any` | A sig-set in `s=` that neither `,`, `\|` nor the end of the value follows |
+| `duplicate_selector` | A selector in `s=` that an earlier sig-set names (draft-09 §10.9) |
+| `nonce-value` | `n=`, with more than 64 octets or an octet outside the rule (draft-09 §10.3) |
+| `sig-f-tag-data` | A place in `f=` where a flag must start |
+| `sig-f-tag` | A flag in `f=` that neither `,` nor the end of the value follows |
+| `Path`, `Mailbox`, `Dot-string`, `Quoted-string`, `address-literal`, `Snum`, `IPv4-address-literal`, `IPv6-hex`, `IPv6-addr` | A path that `mf=` or `rt=` decodes to (RFC 5321 §4.1.2, §4.1.3), with `path` and `path_offset` |
+| `missing_tag` | A tag that the field requires, with `missing`: `m` or `h` for a Message-Instance field (draft-09 §9); `i`, `m`, `t`, `d` or `s`, or `mf` or `rt` in a field without `nd=`, for a DKIM2-Signature field (draft-09 §10) |
+| `unexpected_tag` | `nd=` with `mf=` or `rt=`, which it excludes, with `tag` `mf` if the field has it, else `rt` (draft-09 §10.7) |
+| `exploded_first` | The exploded flag in `f=` of the field with `i=1`, with `tag` `f` (draft-09 §12.5) |
+
+### `dkim2.timestamps` and `dkim2.timestamp`
+
+| Field | `dkim2.timestamps` | `dkim2.timestamp` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | Child 2 of `dkim2.verify`, when the DKIM2 fields are valid | Child k of `dkim2.timestamps`, for the DKIM2-Signature field with the k-th lowest `i=` |
+| Parameters | `time`: count, the verification time in seconds since 1970; `signature`: count, when the outcome is `fail`, the child number of the `dkim2.timestamp` that decided: the lowest `i=` that failed | `number`: number, `i=` as written; `t`: number, `t=` as written; `stale`: keyword, when the check finds `t=` out of bounds: `expired` for more than 14 days before the verification time, `future` for more than one day after it; `draft_text`: data, from the sender, the string of draft-09 §14.3, when the outcome is `fail`; `would`: keyword, when the outcome is `skipped`, what the check would have given: `passed` or `fail` |
+| Outcomes | `passed`, `fail`, and `skipped` when time checks are off | `passed`, `fail`, `skipped` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §14.3` | `draft-ietf-dkim-dkim2-spec-09 §14.3` |
+| English | "The DKIM2 timestamps at the verification time {time}: {outcome}.", with " Child {signature} decided." when the step has `signature`, or " Time checks are off." when the outcome is `skipped` | "The DKIM2-Signature field {number} was made at {t}: {outcome}.", with " It is {stale}." when the step has `stale`. When skipped: "Time checks are off. The check would have given {would}." |
+| Requirement | TIM-001, TIM-002, TIM-004, DK2-013 | TIM-002, TIM-004, HDR-013, DK2-013 |
+
+Every DKIM2-Signature field gets its `dkim2.timestamp`, whichever one decides. A `t=` too large for 64 bits counts as `future` (HDR-013), and the parameter keeps the digits as written.
+
+### `dkim2.custody`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 3 of `dkim2.verify`, when the timestamps pass or time checks are off |
+| Parameters | `check`: count, when the outcome is `awaiting` or `fail`, the child number of the step that decided: the `dkim2.envelope` that awaits, or the check that broke a rule |
+| Outcomes | `holds`; `awaiting`, when the `nd=` of the highest signature names a domain that the verifying caller signs as, and no other check of the chain breaks a rule; `fail` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §14.4` |
+| English | "The chain of custody: {outcome}.", with " Child {check} decided." when the step has `check` |
+| Requirement | DK2-013, [ADR 0085](../adr/0085-the-dkim2-chain-of-custody-follows-the-order-of-section-14-4-and-an-nd-in-the-highest-signature-awaits-a-caller-that-signs-as-it.md), [ADR 0086](../adr/0086-a-dkim2-message-that-awaits-the-callers-signature-is-fail-with-a-reason-of-its-own-and-the-check-options-name-the-domains-the-caller-signs-as.md) |
+
+The children follow the order in which the checks run, and stop at the first check that breaks a rule, since no check runs after it. Child 1 is `dkim2.envelope`. Child 1 + k is the `dkim2.domain_match` of the signature with the k-th lowest `i=`, and child 1 + n + k the `dkim2.link` of the signature with the (k + 1)-th lowest `i=`, where n is the number of signatures.
+
+A `fail` decides the result, since no check of draft-09 §14 runs after it. After `awaiting`, the checks that follow the chain of custody still run, and `awaiting` decides the result only when all of them pass: the signatures, the hashes and the From check ([ADR 0086](../adr/0086-a-dkim2-message-that-awaits-the-callers-signature-is-fail-with-a-reason-of-its-own-and-the-check-options-name-the-domains-the-caller-signs-as.md)).
+
+### `dkim2.envelope`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 1 of `dkim2.custody` |
+| Parameters | `number`: number, `i=` of the highest signature as written; `next`: data, from the sender, its `nd=` as written, when it has one. When the outcome is `fail`: `rule`: keyword, `mail_from`, `rcpt_to` or `unexpected_next`; `index`: count, for `rcpt_to`, the RCPT TO that matches no path, counted from 1 in the order the verifying caller gave them; `sent`: data, from the sender, for `mail_from` and `rcpt_to`, that MAIL FROM or RCPT TO as the verifying caller gave it; `draft_text`: data, from the sender, the string of draft-09 §14.4 |
+| Outcomes | `matched`; `awaiting`, when `nd=` names a domain that the verifying caller signs as, and the envelope isn't compared; `fail` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §12.2`, `draft-ietf-dkim-dkim2-spec-09 §14.4`, and `draft-ietf-dkim-dkim2-spec-09 §12.3` when the signature has `nd=` |
+| English | "The envelope against the DKIM2-Signature field {number}: {outcome}.", with " It breaks {rule}." when the step has `rule` |
+| Requirement | ADS-024, DK2-013, [ADR 0085](../adr/0085-the-dkim2-chain-of-custody-follows-the-order-of-section-14-4-and-an-nd-in-the-highest-signature-awaits-a-caller-that-signs-as-it.md), [ADR 0086](../adr/0086-a-dkim2-message-that-awaits-the-callers-signature-is-fail-with-a-reason-of-its-own-and-the-check-options-name-the-domains-the-caller-signs-as.md) |
+
+### `dkim2.domain_match`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 1 + k of `dkim2.custody`, for the signature with the k-th lowest `i=` |
+| Parameters | `number`: number, `i=` as written; `mail_from`: data, from the sender, the path that `mf=` decodes to, when it isn't `<>`; `domain`: data, from the sender, `d=` as written, when the step compared it; `draft_text`: data, from the sender, the string of draft-09 §14.4, when the outcome is `fail` |
+| Outcomes | `matched`; `skipped`, for `mf=<>` or `nd=`, which leave no domain to compare; `fail` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §7.1`, `draft-ietf-dkim-dkim2-spec-09 §7.2`, `draft-ietf-dkim-dkim2-spec-09 §14.4` |
+| English | "The domain of {mail_from} against d={domain} of the DKIM2-Signature field {number}: {outcome}." When skipped: "The DKIM2-Signature field {number} has no domain in mf= to compare." |
+| Requirement | DK2-013 |
+
+### `dkim2.link`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 1 + n + k of `dkim2.custody`, for the signature with the (k + 1)-th lowest `i=` against the one below it, where n is the number of signatures |
+| Parameters | `number`: number, `i=` as written; `below`: number, `i=` of the signature below as written; `compared`: keyword, `mail_from` for the domain of `mf=` against the `rt=` addresses below, `domain` for `d=` against the `rt=` addresses below, when `mf=` is `<>` or the signature has `nd=`, or `next` for `d=` against the `nd=` below; `draft_text`: data, from the sender, the string of draft-09 §14.4, when the outcome is `fail` |
+| Outcomes | `matched`, `fail` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §7.1`, `draft-ietf-dkim-dkim2-spec-09 §14.4`, and `draft-ietf-dkim-dkim2-spec-09 §12.3` for `next` |
+| English | "The DKIM2-Signature field {number} against field {below} by {compared}: {outcome}." |
+| Requirement | DK2-013, [ADR 0085](../adr/0085-the-dkim2-chain-of-custody-follows-the-order-of-section-14-4-and-an-nd-in-the-highest-signature-awaits-a-caller-that-signs-as-it.md) |
+
+### `dkim2.signatures` and `dkim2.signature`
+
+| Field | `dkim2.signatures` | `dkim2.signature` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | Child 4 of `dkim2.verify`, when the chain of custody holds or awaits the caller's signature ([ADR 0086](../adr/0086-a-dkim2-message-that-awaits-the-callers-signature-is-fail-with-a-reason-of-its-own-and-the-check-options-name-the-domains-the-caller-signs-as.md)) | Child k of `dkim2.signatures`, for the DKIM2-Signature field with `i=k`, which §14.2 makes the field with the k-th lowest `i=` |
+| Parameters | `signature`: count, when the outcome isn't `passed`, the child number of the `dkim2.signature` that decided: the lowest `i=` whose result is the combined one ([ADR 0095](../adr/0095-dkim2-signatures-combine-as-sig-all-and-the-lowest-i-with-the-combined-state-gives-the-string.md)) | `number`: number, `i=` as written. When the outcome isn't `passed`: `set`: count, the child number of the `dkim2.sig_set` that the result names, which a FAIL with several groups doesn't have; `draft_text`: data, from the sender, the string of draft-09 §14.6 or §14.5 that [ADR 0090](../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) picks, which a limit doesn't have |
+| Outcomes | `passed`, `fail`, `temperror`, `permerror` | `passed`, `fail`, `temperror`, `permerror` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §13`, `draft-ietf-dkim-dkim2-spec-09 §14.6` | `draft-ietf-dkim-dkim2-spec-09 §14.6` |
+| English | "The DKIM2 signatures: {outcome}.", with " Child {signature} decided." when the step has `signature` | "The DKIM2-Signature field {number}: {outcome}.", with " Child {set} decided." when the step has `set` |
+| Requirement | DK2-010, DK2-013, [ADR 0095](../adr/0095-dkim2-signatures-combine-as-sig-all-and-the-lowest-i-with-the-combined-state-gives-the-string.md) | DK2-009, DK2-010, DK2-013, [ADR 0090](../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) |
+
+Every DKIM2-Signature field gets its `dkim2.signature`, whichever one decides. The signatures combine as `sig-all`: FAIL when one fails, TEMPERROR when every one that doesn't pass is TEMPERROR, and PERMERROR otherwise.
+
+### `dkim2.sig_set`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child s of `dkim2.signature`, for the s-th sig-set of `s=`, in the order of the field |
+| Parameters | `group`: count, the `sig-any` group that holds the set, counted from 1 in the order of `s=`; `selector`: data, from the sender; `algorithm`: data, from the sender, the sig-name as written. When the set's own check gives `permerror`: `problem`: keyword, `unknown_algorithm` for a sig-name that names no algorithm of draft-09 §3, `too_short` for an RSA modulus of fewer than 1,024 bits, or `key_type` or `malformed`, as [DKIM2 key problems](#dkim2-key-problems) names them, for a key that was found but can't check the signature; or `limit`: keyword, `rsa_key_bits`, for an RSA modulus over that limit (SAF-002); `bits`: count, the bits of the RSA modulus, with `too_short` and with `limit`. Then `draft_text`: data, from the sender, the string of draft-09 §14.6 or §14.5 for the set's own result, when the outcome is `fail` or the step has `problem` |
+| Outcomes | `passed`, `fail`, `temperror`, `permerror`: the intermediate result of draft-09 §14.6 |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §14.6`, and `draft-ietf-dkim-dkim2-spec-09 §3.2` for `too_short` |
+| English | "The sig-set {selector} with {algorithm}, in group {group}: {outcome}.", with " The problem is {problem}." when the step has `problem`, or " The RSA key of {bits} bits goes over {limit}." when it has `limit` |
+| Requirement | DK2-009, DK2-010, SAF-002, [ADR 0090](../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) |
+
+A key that couldn't be had gives `temperror` or `permerror` with no `problem`: the `dkim2.key` child says why and carries the string of draft-09 §14.5. The set that the signature's result names decides, as [ADR 0090](../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) picks it. When every group fails, the set that names each group's own result decides: the first set that fails in a group that fails, and the first set with PERMERROR in a group whose result is PERMERROR.
+
+### `dkim2.key`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 1 of `dkim2.sig_set`, when the set's sig-name names an algorithm of draft-09 §3 |
+| Parameters | When the outcome isn't `found`: `problem`: keyword, as [DKIM2 key problems](#dkim2-key-problems) names it, when the key name or the records give no key; `limit`: keyword, `dns_question_count`, when the check refused the key question, which then has no `dns.txt` step (SAF-002); `draft_text`: data, from the sender, the string of draft-09 §14.5, which a refused question doesn't have |
+| Outcomes | `found`; `temperror`, when the key question failed or its answer went over `answer_size`, as its `dns.txt` shows; `permerror` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §14.5`, `draft-ietf-dkim-dkim2-dns-03 §3` |
+| English | "The key of the selector: {outcome}.", with " The problem is {problem}." when the step has `problem`, or " The key question reached the limit {limit}." when it has `limit` |
+| Requirement | DK2-011, REC-053, SAF-002, [ADR 0089](../adr/0089-a-dkim2-key-name-with-no-lookup-form-asks-no-question-and-its-key-does-not-exist.md) |
+
+A key name with no lookup form asks no question, so the step has no `dns.txt` and no `dkim2.key_record` ([ADR 0089](../adr/0089-a-dkim2-key-name-with-no-lookup-form-asks-no-question-and-its-key-does-not-exist.md)). Two sets with the same key name share one question, and each shows its answer.
+
+#### DKIM2 key problems
+
+Each keyword names the row of [DKIM2 key records](design/dkim2.md#dkim2-key-records) that gave no key, with the end of its string of draft-09 §14.5.
+
+| Keyword | Fault | String |
+|---|---|---|
+| `no_lookup_form` | The key name has no lookup form within ADS-004 | `does not exist` |
+| `missing` | The name doesn't exist or has no TXT records, or every record was dropped | `does not exist` |
+| `multiple` | More than one record is left | `has multiple records` |
+| `syntax` | The record left breaks a rule of its tags | `has a syntax error` |
+| `revoked` | The record left has an empty `p=` | `has been revoked` |
+| `key_type` | Its `k=` doesn't fit the signature's algorithm | `algorithm mismatch` |
+| `exponent` | Its RSA key has a public exponent other than 65537 ([ADR 0043](../adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md)) | `algorithm mismatch` |
+| `malformed` | Its key data has the wrong form or size, or values that no key of its type has | `is malformed` |
+
+### `dkim2.key_record`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 1 + j of `dkim2.key`, for the j-th TXT record in ascending order of its octets |
+| Parameters | `record`: data, from DNS, the record with its strings joined (DNS-006); `problem`: keyword, when the outcome is `permerror`, as [DKIM2 key problems](#dkim2-key-problems) names it: `syntax`, `revoked`, `key_type`, `exponent` or `malformed`; `rule` and `offset`: for `syntax`, the rule that the record broke and the byte offset in the record (PAR-001). The rule is a keyword of [DKIM2 field rules](#dkim2-field-rules) for the tag list or a tag named twice, or `key-v-tag`, `key-k-tag` or `key-p-tag` of dns-03 §4 |
+| Outcomes | `dropped`, when its first tag is `v=` with another value than `DKIM1`; `multiple`, one of more than one record left, none of which is read; `passed`, the one record left, whose key fits the signature's algorithm; `permerror`, the one record left, with a problem |
+| Cites | `draft-ietf-dkim-dkim2-dns-03 §3`, `draft-ietf-dkim-dkim2-dns-03 §4`, `draft-ietf-dkim-dkim2-spec-09 §14.5` |
+| English | "The key record {record}: {outcome}." |
+| Requirement | REC-053, DNS-006, [ADR 0043](../adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md) |
+
+When no key comes out, the steps that explain why decide: the `dkim2.key_record` that was left with a problem, each one when more than one was left, and each drop when every record was dropped.
+
+### `dkim2.hashes` and `dkim2.instance`
+
+| Field | `dkim2.hashes` | `dkim2.instance` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | Child 5 of `dkim2.verify`, when the check compared the hashes, which run while the body arrives | Child k of `dkim2.hashes`, for the Message-Instance field with `m=k`, which §14.2 makes the field with the k-th lowest `m=` |
+| Parameters | `instance`: count, when the outcome isn't `passed`, the child number of the `dkim2.instance` that decided: the highest `m=` whose result is the combined one ([ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md)) | `number`: number, `m=` as written. When the outcome is `fail` or `permerror`: `set`: count, the child number of the `dkim2.hash_set` that the result names, which a FAIL with several groups and a recipe's PERMERROR don't have; `draft_text`: data, from the sender, the string of draft-09 §14.7, or of §14.2 for a recipe step past the end |
+| Outcomes | `passed`, `fail`, `permerror` | `passed`, `fail`, `permerror`; `skipped`, when a recipe of a higher instance went past the end, so the version that this one describes wasn't built |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §13`, `draft-ietf-dkim-dkim2-spec-09 §14.7` | `draft-ietf-dkim-dkim2-spec-09 §14.7`, and `draft-ietf-dkim-dkim2-spec-09 §14.2` for a recipe step past the end |
+| English | "The DKIM2 hashes: {outcome}.", with " Child {instance} decided." when the step has `instance` | "The Message-Instance field {number}: {outcome}.", with " Child {set} decided." when the step has `set`. When skipped: "A recipe of a higher Message-Instance went past the end, so this version wasn't built." |
+| Requirement | DK2-006, DK2-010, [ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) | DK2-007, DK2-010, [ADR 0088](../adr/0088-a-dkim2-hash-string-names-the-hash-name-and-only-a-single-group-names-its-first-failing-hash-set.md), [ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
+
+Every Message-Instance field gets its `dkim2.instance`, whichever one decides. The instances combine as `hash-all`: FAIL when one fails, and PERMERROR otherwise. An instance with the outcome `skipped` has no child and takes no part. A result of the hashes that isn't PASS is on the decided path once every check before the hashes passed, even when the hashes finished before the signatures (draft-09 §14.1). Below it, the instance that decided is on the path, with the sets that its result names. Its `dkim2.header_hash` joins them when one of those sets has a header hash that differs, and its `dkim2.body_hash` when one has a matching header hash and a body hash that differs. The children of the two hash steps stay off the path.
+
+### `dkim2.header_hash`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 1 of `dkim2.instance`, when the instance's version was built |
+| Parameters | `sha256`: hash, the SHA-256 hash of the header hash input of the instance's version; `sha512`: hash, the SHA-512 hash of that input |
+| Outcomes | none |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §6.2` |
+| English | "The header hash of this version is {sha256} with sha256 and {sha512} with sha512." |
+| Requirement | HCN-005, HCN-009 |
+
+Each `dkim2.header_hash` records its own whole input (HCN-009): the fields it took, then the lines it left out, in the order of the header section, so each line of the header section has a step under it. The lines that a rule of §4.1, §6.2 or HCN-006 leaves out are the same for every version, so they repeat under each instance whose version was built, with their cautions.
+
+### `dkim2.taken_field` and `dkim2.left_out_line`
+
+| Field | `dkim2.taken_field` | `dkim2.left_out_line` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | Child t of `dkim2.header_hash`, for the t-th field that the hash took | Child T + j of `dkim2.header_hash`, for the j-th line of the header section that the hash left out, counted from the top, where T is the count of fields taken |
+| Parameters | `source`: keyword, `header` for a field of the header section, or `recipe` for a field that a `d` or `u` step of a header recipe gave; `line`: count, with `header`, the field's line in the header section, from 1; `field`: data, from the sender, the field in the `relaxed` form that the hash took | `line`: count, the line in the header section, from 1; `rule`: keyword, `unsigned` for a field that draft-09 §4.1 lists, `dkim2_field` for a Message-Instance or DKIM2-Signature field, `not_a_field` for a line that isn't a header field (HCN-006), or `recipe` for a field that header recipes replaced or removed, so an earlier version has no such field (draft-09 §5.1); `name`: data, from the sender, the field name as written, for every rule but `not_a_field` |
+| Outcomes | none | none |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §6.2`, and `draft-ietf-dkim-dkim2-spec-09 §5.1` for `recipe` | `draft-ietf-dkim-dkim2-spec-09 §4.1` for `unsigned`, `draft-ietf-dkim-dkim2-spec-09 §5.1` for `recipe`, and `draft-ietf-dkim-dkim2-spec-09 §6.2` for the other rules |
+| English | "The header hash took {field}" | "Line {line} stays out of the header hash by the rule {rule}." |
+| Requirement | HCN-005, HCN-009 | HCN-005, HCN-006, HCN-009, [ADR 0029](../adr/0029-the-dkim2-header-hash-leaves-out-lines-that-are-not-header-fields.md) |
+
+A field counts as one line, folds included, as the header section splits into lines (HDR-001).
+
+### `dkim2.body_hash`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 2 of `dkim2.instance`, when the instance's version was built |
+| Parameters | `sha256`: hash, the SHA-256 hash of the canonical body of the instance's version; `sha512`: hash, the SHA-512 hash of that body; `octets`: count, the canonical octets hashed |
+| Outcomes | none |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §6.1` |
+| English | "The body hash of this version, over {octets} octets, is {sha256} with sha256 and {sha512} with sha512." |
+| Requirement | DK2-006, TRC-010 |
+
+The instance with the highest `m=` describes the body as received, and only its `dkim2.body_hash` has the steps of [Body](#body) as children. The bodies of lower versions come from body recipes, whose steps explain them. DKIM2 hashes the body like `simple` and has no `l=` (draft-09 §6.1), so only `body.empty_lines`, `body.crlf_added` and `body.bare_cr_lf` occur there.
+
+### `dkim2.hash_set`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 2 + s of `dkim2.instance`, for the s-th hash-set of `h=`, in the order of the field, when the instance's version was built |
+| Parameters | `group`: count, the `hash-any` group that holds the set, counted from 1 in the order of `h=`; `algorithm`: data, from the sender, the hash-name as written. When the hash-name is `sha256` or `sha512`: `header` and `body`: keywords, `match` or `mismatch`, the set's header hash and body hash against the ones the check computed for the instance's version. Then `draft_text`: data, from the sender, the string of draft-09 §14.7 for the set's own result, when the outcome isn't `passed` |
+| Outcomes | `passed`, `fail`, `permerror`: the intermediate result of draft-09 §14.7, which is PERMERROR for a hash-name other than `sha256` and `sha512` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §14.7` |
+| English | "The hash-set {algorithm}, in group {group}: {outcome}." |
+| Requirement | DK2-010, [ADR 0088](../adr/0088-a-dkim2-hash-string-names-the-hash-name-and-only-a-single-group-names-its-first-failing-hash-set.md) |
+
+The set that the instance's result names decides, as [ADR 0088](../adr/0088-a-dkim2-hash-string-names-the-hash-name-and-only-a-single-group-names-its-first-failing-hash-set.md) picks it. When every group fails, the set that names each group's own result decides: the first set that fails in a group that fails, and the first set with an unknown hash-name in a group whose result is PERMERROR. When the instance's own hashes pass and a recipe step past the end gives its PERMERROR, no set decides ([ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md)).
+
+### `dkim2.recipe` and `dkim2.recipe_step`
+
+| Field | `dkim2.recipe` | `dkim2.recipe_step` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | Child 2 + S + r of `dkim2.instance`, for the r-th recipe of `r=`: the header recipes in the order of `h`, then the body recipe, where S is the count of hash-sets of `h=`. Only when the instance's version was built and `m=` is 2 or more | Child j of `dkim2.recipe`, for the j-th step, in the order of the recipe |
+| Parameters | `kind`: keyword, `header` or `body`; `name`: data, from the sender, for a header recipe, the field name as the key of `h` writes it, in lowercase (draft-09 §5) | `key`: keyword, `c`, `d` or `u`; `start` and `end`: numbers, the two numbers of a `c` step as written; `count`: count, when the outcome is `applied`, the header fields or body lines that the step emitted |
+| Outcomes | `applied`; `past_end`, when one of its `c` steps names a header field past the count of its name or a body line past the end of the version it reads; `skipped`, when a recipe before it went past the end | `applied`; `past_end`, for that `c` step; `skipped`, for the steps after it and for every step of a recipe that was skipped |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §5.1` for a header recipe or `draft-ietf-dkim-dkim2-spec-09 §5.2` for the body recipe, and `draft-ietf-dkim-dkim2-spec-09 §14.2` for `past_end` | `draft-ietf-dkim-dkim2-spec-09 §5.1` in a header recipe or `draft-ietf-dkim-dkim2-spec-09 §5.2` in the body recipe, and `draft-ietf-dkim-dkim2-spec-09 §14.2` for `past_end` |
+| English | "The header recipe for {name}: {outcome}." or "The body recipe: {outcome}." | "The {key} step: {outcome}.", with " It names {start} to {end}." for a `c` step and " It emitted {count}." when the step has `count` |
+| Requirement | DK2-004, DK2-007, [ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) | DK2-004, DK2-007, [ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
+
+The recipes of `m=k` rebuild version k-1 from version k, the version that `m=k` describes, so only an instance whose version was built has recipe steps. No instance describes the version before `m=1`, so the recipes of `m=1` have none ([ADR 0082](../adr/0082-a-null-body-recipe-gives-permerror-only-above-the-first-message-instance.md)). A null body recipe gets no `dkim2.recipe` either: above `m=1`, it is a PERMERROR of §14.2, which decides before the hashes. The header recipes run in the order of `h`, then the body recipe, as the header section arrives before the body. An empty header recipe has no step, and removes every field of its name (§5.1).
+
+Once a `c` step goes past the end, version k-1 can't be built ([ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md)). The steps after it and the recipes after its recipe are `skipped`. When the instance decides the hashes with the PERMERROR of that step, the step and its recipe join the instance on the decided path, and no other recipe or step does.
+
+### `dkim2.raw_line` and `dkim2.added_line_ending`
+
+| Field | `dkim2.raw_line` | `dkim2.added_line_ending` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | Child n of the `dkim2.recipe_step` of a `c` step of the body recipe that copied an empty line at the end of the raw body, one of the lines that draft-09 §6.1 drops | Child n of the `dkim2.recipe_step` of a `c` step of the body recipe that copied the last line of a body with no CRLF after it |
+| Parameters | `line`: count, the first of those empty lines that the step copied, counted from 1 in the raw body | `line`: count, that last line, counted from 1 |
+| Outcomes | none | none |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §5.2`, `draft-ietf-dkim-dkim2-spec-09 §6.1` | `draft-ietf-dkim-dkim2-spec-09 §5.2` |
+| English | "Recipe line numbers count the raw body, so line {line} exists." | "A copy step emits each line with CRLF, so line {line} gets one." |
+| Requirement | DK2-008, [ADR 0008](../adr/0008-dkim2-recipe-line-numbers-count-the-raw-body.md) | DK2-008, [ADR 0087](../adr/0087-a-dkim2-copy-step-emits-each-line-with-crlf-also-a-last-line-that-has-none.md) |
+
+Each records a reading that assaytrum takes where draft-09 leaves the question open, every time a `c` step relies on it. The chain gives both notes when the body ends, and they sit under the step that copied the line (TRC-012). Neither changes the result, so neither is a caution, and the summary drops them with the other steps off the decided path. Only a step that ran to its end has either, as a step past the end or skipped copied no line.
+
+### `dkim2.from` and `dkim2.from_version`
+
+| Field | `dkim2.from` | `dkim2.from_version` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | Child 6 of `dkim2.verify`, when the check ran the From check | Child k of `dkim2.from`, for version k, the message that the Message-Instance field with `m=k` describes |
+| Parameters | `version`: count, when the outcome isn't `passed`, the child number of the `dkim2.from_version` that decided: the lowest version whose result is the combined one ([ADR 0092](../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md)) | When the check read the version: `number`: number, `i=` as written of the signature that the version is checked against; `signing_domain`: data, from the sender, `d=` of that signature as written; `domain`: data, from the sender, the From domain in lookup form, whose ASCII letters keep the case that the From field writes, when the From field gives one: when the domains match, or with `no_match` or `signing_no_lookup_form`; `match`: keyword, when the domains match, `from_domain` when the From domain matches `d=` once its `removed` leftmost labels are gone, or `subdomain` when `d=` matches the From domain once its `removed` leftmost labels are gone; `removed`: count, with `match`; `problem`: keyword, when the From fields fail, as [DKIM2 From problems](#dkim2-from-problems) names it; `count`: count, with `several_fields` the From fields, or with `several_addresses` the addresses; with `unparsable`, `rule`: keyword, as [DKIM2 From field rules](#dkim2-from-field-rules) names it, or `limit`: keyword, the limit of SAF-002 that the From field went over: `comment_depth`, `mailbox_count` or `address_size`; `offset`: count, with `rule` or `limit`, the byte of the From field value, after the colon, where the rule failed, or the `(` that nests deeper than `comment_depth`, the first mailbox past `mailbox_count`, or the start of the addr-spec longer than `address_size`; `draft_text`: data, from the sender, the string of draft-09 §14.8, when the outcome isn't `authentic` and the draft has one |
+| Outcomes | `passed`, `fail`, `temperror`, `permerror` | `authentic`, `fail`, `temperror`, `permerror`; `unchanged`, for a version whose From fields are those of version k-1, which the check doesn't read; `unsigned`, for a version below the one that the `m=` of `i=1` names, which no signature covers |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §11`, `draft-ietf-dkim-dkim2-spec-09 §14.8` | `draft-ietf-dkim-dkim2-spec-09 §7.1`, `draft-ietf-dkim-dkim2-spec-09 §11`, `draft-ietf-dkim-dkim2-spec-09 §14.8`, and `draft-ietf-dkim-dkim2-spec-09 §11.1` with `subdomain`, or `RFC 5322 §3.6.2` with `unparsable` |
+| English | "The From check: {outcome}.", with " Child {version} decided." when the step has `version` | "The From fields against d={signing_domain} of the DKIM2-Signature field {number}: {outcome}.", with " The problem is {problem}." when the step has `problem`, and " The From field breaks {rule} at byte {offset}." or " The From field goes over {limit} at byte {offset}." when it has `rule` or `limit`. When unchanged: "The version has the From fields of the version before, so the check doesn't read it." When unsigned: "No DKIM2-Signature field covers the version, so the check doesn't read it." |
+| Requirement | DK2-012, [ADR 0092](../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) | DK2-012, PAR-001, SAF-002, [ADR 0092](../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
+
+Every version gets its `dkim2.from_version`, whichever one decides. The check reads the version that the `m=` of `i=1` names and each later version whose From fields differ from those of the version before, in the form that the header hash of §6.2 takes, as [The From check](design/dkim2.md#the-from-check) gives. With `subdomain`, `d=` is a subdomain of the From domain, and the Domain Policy Record of the From domain gives the outcome (§3.8, §11.1). The versions combine as `sig-all`: FAIL when one fails, TEMPERROR when each that isn't `authentic` is TEMPERROR, and PERMERROR otherwise. A result of the From check that isn't PASS is on the decided path once every check before it passed, with the version that decided.
+
+#### DKIM2 From problems
+
+Each keyword names the row of [The From check](design/dkim2.md#the-from-check) that decided, in the order of that table, with the end of its string of draft-09 §14.8.
+
+| Keyword | The From fields | String |
+|---|---|---|
+| `several_fields` | More than one From field, with `count` | `From has more than one address` |
+| `no_field` | No From field | `matching From is not authentic` |
+| `unparsable` | A From field that doesn't parse as an address list, with `rule` and `offset`, or goes over a limit, with `limit` and `offset` (SAF-002) | `matching From is not authentic` |
+| `no_address` | A From field with only empty groups (RFC 6854 §2.1) | `matching From is not authentic` |
+| `several_addresses` | A From field with more than one address, with `count` | `From has more than one address` |
+| `domain_literal` | An address with a domain literal (draft-09 §7.2 step 2) | `From uses a domain literal` |
+| `no_lookup_form` | A From domain with no lookup form (ADS-003) | `matching From is not authentic` |
+| `signing_no_lookup_form` | A `d=` with no lookup form (ADS-003), with `domain` | `matching From is not authentic` |
+| `no_match` | A From domain and `d=` that match in neither direction (draft-09 §7.1 item 3), with `domain` | `matching From is not authentic` |
+
+#### DKIM2 From field rules
+
+The address list of the From field reads from the start of its value, and the first rule that fails gives the keyword: the name of the ABNF rule in RFC 5322, or in RFC 6532 for UTF-8. A From field of an earlier version is the value that the `d` or `u` step of a recipe gives.
+
+| Keyword | Where it fails |
+|---|---|
+| `UTF8-non-ascii` | The first octet that doesn't start valid UTF-8 (RFC 6532 §3.1) |
+| `comment` | An octet that a comment can't hold, or a comment without its `)` (RFC 5322 §3.2.2) |
+| `quoted-string` | An octet that a quoted string can't hold, or one without its closing quote (RFC 5322 §3.2.4) |
+| `local-part` | A word missing before, between or after the dots of a local part (RFC 5322 §3.4.1) |
+| `addr-spec` | The `@` of an address, or the end of the address (RFC 5322 §3.4.1) |
+| `domain` | An atom missing before, between or after the dots of a domain (RFC 5322 §3.4.1) |
+| `domain-literal` | An octet that a domain literal can't hold, or one without its `]` (RFC 5322 §3.4.1) |
+| `address-list` | No address, or a comma or `;` missing or out of place (RFC 5322 §3.4, RFC 6854 §2.1) |
+| `group` | A group without its `;`, or a group inside another (RFC 5322 §3.4) |
+| `mailbox` | A member that is neither a mailbox nor the start of a group (RFC 5322 §3.4) |
+| `angle-addr` | An angle-addr without its `>`, or an `obs-route` out of order (RFC 5322 §3.4, §4.4) |
+
+### `dkim2.policy` and `dkim2.policy_record`
+
+| Field | `dkim2.policy` | `dkim2.policy_record` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | Child 1 of `dkim2.from_version`, when `match` is `subdomain` | Child 1 + j of `dkim2.policy`, for the j-th TXT record in ascending order of its octets |
+| Parameters | `policy`: keyword, as [DKIM2 policy cases](#dkim2-policy-cases) names it, except when the question failed or the check refused it; `limit`: keyword, `dns_question_count`, when the check refused the policy question, which then has no `dns.txt` step (SAF-002) | `record`: data, from DNS, the record with its strings joined (DNS-006); `rule` and `offset`: when the outcome is `permerror`, the rule that the record broke and the byte offset in the record (PAR-001). The rule is a keyword of [DKIM2 field rules](#dkim2-field-rules) for the tag list or a tag named twice, or `dpr-f-tag` of dns-03 §5.2 |
+| Outcomes | `authorized`; `fail`, for `strict`; `temperror`, when the policy question failed or its answer went over `answer_size`, as its `dns.txt` shows; `permerror` | `dropped`, when its first tag isn't `v=` with the value `DKIM1` ([ADR 0083](../adr/0083-a-dkim2-domain-policy-record-applies-only-when-its-first-tag-is-v-dkim1.md)); `multiple`, one of more than one record that applies, none of which is read; `passed`, the one record that applies, read; `permerror`, the one record that applies, with a rule that it broke |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §11.1`, `draft-ietf-dkim-dkim2-dns-03 §5` | `draft-ietf-dkim-dkim2-dns-03 §5`, `draft-ietf-dkim-dkim2-dns-03 §5.1`, `draft-ietf-dkim-dkim2-dns-03 §5.2` |
+| English | "The Domain Policy Record of the From domain: {outcome}.", with " The case is {policy}." when the step has `policy`, or " The policy question reached the limit {limit}." when it has `limit` | "The policy record {record}: {outcome}.", with " It breaks {rule} at byte {offset}." when the step has `rule` |
+| Requirement | DK2-012, REC-054, SAF-002, [ADR 0094](../adr/0094-a-dkim2-policy-name-with-no-lookup-form-asks-no-question-and-its-domain-has-no-domain-policy-record.md) | REC-054, DNS-006, PAR-001, [ADR 0027](../adr/0027-a-malformed-dkim2-domain-policy-record-gives-permerror.md), [ADR 0083](../adr/0083-a-dkim2-domain-policy-record-applies-only-when-its-first-tag-is-v-dkim1.md) |
+
+The step of the version gives the string of draft-09 §14.8, and `dkim2.policy` gives the case. A policy name with no lookup form asks no question, so the step has no `dns.txt` and no `dkim2.policy_record` ([ADR 0094](../adr/0094-a-dkim2-policy-name-with-no-lookup-form-asks-no-question-and-its-domain-has-no-domain-policy-record.md)). Two versions with the same From domain share one question, and each shows its answer. When the policy decides the From check, the steps that explain it decide too: the `dns.txt` of a question that failed, the record that applies with `strict` or with a rule that it broke, and each record that applies when there are several.
+
+#### DKIM2 policy cases
+
+Each keyword names the row of [Domain Policy Records](design/dkim2.md#domain-policy-records) that decided.
+
+| Keyword | Outcome | Case |
+|---|---|---|
+| `no_lookup_form` | `authorized` | The policy name has no lookup form within ADS-004, so no question goes out and the domain has no policy ([ADR 0094](../adr/0094-a-dkim2-policy-name-with-no-lookup-form-asks-no-question-and-its-domain-has-no-domain-policy-record.md)) |
+| `absent` | `authorized` | The name doesn't exist, has no TXT records, or holds none whose first tag is `v=DKIM1`, so the domain has no policy (dns-03 §5) |
+| `not_strict` | `authorized` | The one record that applies lacks `strict` among its flags (dns-03 §5.2) |
+| `strict` | `fail` | The one record that applies holds `strict` (dns-03 §5.2) |
+| `multiple` | `permerror` | More than one record applies (dns-03 §5) |
+| `syntax` | `permerror` | The one record that applies breaks a rule, which its `dkim2.policy_record` names ([ADR 0027](../adr/0027-a-malformed-dkim2-domain-policy-record-gives-permerror.md)) |
+
+### DKIM2 cautions
+
+A caution never changes the result (TRC-003). Every caution goes into the summary, so a line that isn't a header field gives one caution for each instance whose version was built.
+
+| Code | Position | Parameters | Cites | English | Requirement |
+|---|---|---|---|---|---|
+| `dkim2.caution.not_a_field` | Child 1 of `dkim2.left_out_line`, when the line isn't a header field | `raw`: data, from the sender, the line as it arrived | `draft-ietf-dkim-dkim2-spec-09 §2.7`, `draft-ietf-dkim-dkim2-spec-09 §6.2` | "The line isn't a header field, so the DKIM2 header hash leaves it out: {raw}" | HCN-006, [ADR 0029](../adr/0029-the-dkim2-header-hash-leaves-out-lines-that-are-not-header-fields.md) |
+
 ## DMARC
 
 The steps of a DMARC check, in RFC 9989 mode or RFC 7489 mode, as [DMARC](design/dmarc.md) describes them. Scenarios STEP-020, STEP-044, STEP-074 to STEP-077, STEP-130 to STEP-150, STEP-162 and STEP-163, and the DMARC record, test mode and address scenarios that name a trace step, check them. A cite that differs between the modes gives the RFC 9989 section first and the RFC 7489 section after it.
@@ -1039,7 +1536,7 @@ The steps of the header section that the checks or the signings of a call read, 
 
 ## Body
 
-The steps that describe a body under a body hash step (TRC-010, [ADR 0041](../adr/0041-the-trace-records-places-in-the-body-and-a-separate-api-streams-the-canonical-body.md)). They hold places, counts and flags, never body content. A place has the members of [The body](trace-format.md#the-body). Lists of places stop at the limit `trace_place_count`, and `cut_short` says when they did (TRC-005).
+The steps that describe a body under a body hash step (TRC-010, [ADR 0041](../adr/0041-the-trace-records-places-in-the-body-and-a-separate-api-streams-the-canonical-body.md)). They hold places, counts and flags, never body content. A place has the members of [The body](trace-format.md#the-body). Lists of places stop at the limit `trace_place_count`, and `cut_short` says when they did (TRC-005). Under `dkim2.body_hash`, each step also cites `draft-ietf-dkim-dkim2-spec-09 §6.1`.
 
 ### `body.cut`
 
@@ -1061,7 +1558,7 @@ The steps that describe a body under a body hash step (TRC-010, [ADR 0041](../ad
 | Position | Child 2 of a body hash step, when the body ends with empty lines |
 | Parameters | `place`: place, where the first empty line at the end starts; `lines`: count, the empty lines |
 | Outcomes | none |
-| Cites | `RFC 6376 §3.4.3`, `RFC 6376 §3.4.4` |
+| Cites | `RFC 6376 §3.4.3`, `RFC 6376 §3.4.4`, and also `draft-ietf-dkim-dkim2-spec-09 §6.1` under `dkim2.body_hash` |
 | English | "{lines} empty lines at the end, from {place}, aren't hashed." |
 | Requirement | TRC-010 |
 
@@ -1073,7 +1570,7 @@ The steps that describe a body under a body hash step (TRC-010, [ADR 0041](../ad
 | Position | Child 3 of a body hash step, when canonicalization added a CRLF at the end |
 | Parameters | none |
 | Outcomes | none |
-| Cites | `RFC 6376 §3.4.3`, `RFC 6376 §3.4.4` |
+| Cites | `RFC 6376 §3.4.3`, `RFC 6376 §3.4.4`, and also `draft-ietf-dkim-dkim2-spec-09 §6.1` under `dkim2.body_hash` |
 | English | "The body doesn't end with CRLF, so canonicalization added one." |
 | Requirement | TRC-010 |
 
@@ -1097,7 +1594,7 @@ The steps that describe a body under a body hash step (TRC-010, [ADR 0041](../ad
 | Position | Child 6 of a body hash step, when the body holds a bare CR or LF |
 | Parameters | `cr`: count; `lf`: count; `places`: list of places, the first ones; `cut_short`: boolean |
 | Outcomes | none |
-| Cites | `RFC 5322 §2.3`, `RFC 5321 §2.3.8` |
+| Cites | `RFC 5322 §2.3`, `RFC 5321 §2.3.8`, and also `draft-ietf-dkim-dkim2-spec-09 §6.1` under `dkim2.body_hash` |
 | English | "The body holds {cr} bare CR and {lf} bare LF octets, which canonicalization keeps as octets." |
 | Requirement | STR-011, [ADR 0037](../adr/0037-the-core-takes-crlf-line-endings-only-and-a-bare-cr-or-lf-in-the-body-is-an-octet.md) |
 
@@ -1238,7 +1735,7 @@ A hint is a labeled guess about the cause of a result, and it never changes the 
 | Field | Value |
 |---|---|
 | Kind | `hint` |
-| Position | A child of the chain-of-custody step that compared the two paths |
+| Position | Child 1 of `dkim2.envelope`, when MAIL FROM or a RCPT TO matched no path, and a path that the highest signature recorded differs from it only in the quoting of the local part: `mf=`, or the first such path of `rt=` |
 | Parameters | `recorded`: data, from the sender, the local part that `mf=` or `rt=` recorded; `envelope`: data, from the sender, the local part in MAIL FROM or RCPT TO |
 | Outcomes | none |
 | Cites | `RFC 5321 §4.1.2`, `draft-ietf-dkim-dkim2-spec-09 §14.4` |

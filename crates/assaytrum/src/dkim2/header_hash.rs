@@ -204,8 +204,8 @@ mod tests {
         LeftOut { line, rule }
     }
 
-    /// Draft-09 §3.1, §4.1 and §6.2. The trace of CAN-220 waits for the trace of HCN-009. This
-    /// test checks the input, its hashes and the lines behind the trace.
+    /// Draft-09 §3.1, §4.1 and §6.2. STEP-222 checks the trace of HCN-009. This test checks the
+    /// input, its hashes and the lines behind the trace.
     #[test]
     fn can_220_dkim2_fields_and_trace_fields_stay_out() {
         let (bytes, taken, left) = text(CAN_220);
@@ -297,8 +297,8 @@ mod tests {
         assert_eq!(output, b"kept");
     }
 
-    /// Draft-09 §2.7 and §6.2 (HCN-006). The caution of CAN-260 waits for the trace. This test
-    /// checks the rule behind it.
+    /// Draft-09 §2.7 and §6.2 (HCN-006). STEP-222 checks the caution of CAN-260. This test checks
+    /// the rule behind it.
     #[test]
     fn can_260_a_line_that_is_no_field_stays_out() {
         let header = "Subject: Hi\r\nnot a field\r\nFrom: a@void.test\r\n";

@@ -8,7 +8,7 @@
     expect(dead_code, reason = "the DKIM2 evaluation comes later")
 )]
 
-use super::recipe::Step;
+use super::recipe::{Step, StepNumber};
 use crate::canonical::body::{Drained, Moved};
 use crate::tags::number::Number;
 
@@ -236,7 +236,7 @@ impl<'r> Stage<'r> {
     /// the end of the recipe, each with CRLF, and gives whether the output had room for them.
     fn lines(&mut self, out: &mut Out<'_>) -> bool {
         let steps = self.steps;
-        while let Some(Step::Lines(values)) = steps.get(self.step) {
+        while let Some(Step::Lines { values, .. }) = steps.get(self.step) {
             let Some(value) = values.get(self.piece) else {
                 (self.step, self.piece) = (self.step + 1, 0);
                 continue;
@@ -252,14 +252,18 @@ impl<'r> Stage<'r> {
     /// Whether the running step is a `c` step that copies the line numbered `number`.
     fn copies(&self) -> bool {
         let Some(Step::Copy {
-            start: Number::Finite(start),
+            start:
+                StepNumber {
+                    value: Number::Finite(start),
+                    ..
+                },
             end,
         }) = self.steps.get(self.step)
         else {
             return false;
         };
-        let within = match end {
-            Number::Finite(end) => self.number <= *end,
+        let within = match end.value {
+            Number::Finite(end) => self.number <= end,
             Number::Infinite => true,
         };
         *start <= self.number && within
@@ -280,7 +284,13 @@ impl<'r> Stage<'r> {
         }
         let last = matches!(
             self.steps.get(step),
-            Some(Step::Copy { end: Number::Finite(end), .. }) if *end == line
+            Some(Step::Copy {
+                end: StepNumber {
+                    value: Number::Finite(end),
+                    ..
+                },
+                ..
+            }) if *end == line
         );
         if copied && last {
             self.step += 1;
@@ -354,22 +364,7 @@ mod tests {
     use crate::canonical::body::{BodyCanonicalizer, BodyMode};
     use crate::crypto::{HashAlgorithm, HashState};
     use crate::dkim2::recipe::Step;
-    use crate::tags::number::Number;
-
-    /// A `c` step from `start` to `end`.
-    fn copy(start: u64, end: u64) -> Step {
-        let (start, end) = (Number::Finite(start), Number::Finite(end));
-        Step::Copy { start, end }
-    }
-
-    /// A `d` step with `lines`.
-    fn lines(lines: &[&str]) -> Step {
-        let mut values = Vec::new();
-        for line in lines {
-            values.push(line.as_bytes().to_vec());
-        }
-        Step::Lines(values)
-    }
+    use crate::dkim2::recipe::tests::{copy, data};
 
     /// The body that `steps` rebuild from `body`, read `chunk` octets at a time with room for
     /// `room` octets of output, and the notes; or the step past the end.
@@ -422,7 +417,7 @@ mod tests {
     /// DK2-008, ADR 0087, draft-09 §5.2: a copied last line with no CRLF gets one.
     #[test]
     fn can_340_a_copied_last_line_gets_crlf() {
-        let steps = [copy(2, 2), lines(&["X"])];
+        let steps = [copy(2, 2), data(&["X"])];
         assert_eq!(rebuilt(&steps, "A\r\nB"), "B\r\nX\r\n");
     }
 
@@ -440,19 +435,19 @@ mod tests {
     /// DK2-006, draft-09 §5.2: d steps, skipped lines, and lines after the last step.
     #[test]
     fn can_342_steps_in_order() {
-        let steps = [lines(&["A"]), copy(2, 3), lines(&["B", "C"])];
+        let steps = [data(&["A"]), copy(2, 3), data(&["B", "C"])];
         assert_eq!(rebuilt(&steps, BODY), "A\r\nL2\r\nL3\r\nB\r\nC\r\n");
     }
 
     /// DK2-006, draft-09 §5.2: one octet per chunk or the whole body, with room for one octet.
     #[test]
     fn can_343_one_octet_at_a_time() {
-        let steps = [lines(&["A"]), copy(2, 3), lines(&["B", "C"])];
+        let steps = [data(&["A"]), copy(2, 3), data(&["B", "C"])];
         for chunk in [1, BODY.len()] {
             let (bytes, _) = rebuild(&steps, BODY, chunk, 1).unwrap();
             assert_eq!(bytes, "A\r\nL2\r\nL3\r\nB\r\nC\r\n", "{chunk}");
         }
-        let crlf = rebuild(&[copy(2, 2), lines(&["X"])], "A\r\nB", 1, 1);
+        let crlf = rebuild(&[copy(2, 2), data(&["X"])], "A\r\nB", 1, 1);
         assert_eq!(crlf.unwrap().0, "B\r\nX\r\n");
     }
 

@@ -10,6 +10,7 @@
 
 use core::ops::Range;
 
+use super::State;
 use super::custody::digits;
 use super::fields::set::Fields;
 use super::key::{Algorithm, Key, KeyFault};
@@ -50,6 +51,9 @@ pub(crate) enum SetError {
     OverLimit { limit: Limit, bits: u64 },
     /// TEMPERROR or PERMERROR: the selector's key couldn't be had (§14.5).
     Key(KeyFailure),
+    /// PERMERROR: the selector's key was found for the algorithm but can't check the signature
+    /// (§14.6 step 3), with the string of §14.5 for `fault`.
+    KeyIssue(KeyFault),
 }
 
 /// One sig-set with its intermediate result, for the combination.
@@ -57,6 +61,8 @@ pub(crate) enum SetError {
 pub(crate) struct Checked {
     /// The selector, a range of the DKIM2-Signature field.
     pub(crate) selector: Range<usize>,
+    /// The sig-name as written, a range of the field.
+    pub(crate) algorithm: Range<usize>,
     /// The intermediate result.
     pub(crate) result: SetResult,
 }
@@ -74,6 +80,51 @@ pub(crate) enum Failed {
         selector: Range<usize>,
         error: SetError,
     },
+}
+
+/// One DKIM2-Signature with the combined result of its sig-sets, for the combination of the
+/// signatures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SignatureCheck {
+    /// `i=`, which runs from 1 to the count of signatures once the fields are valid (draft-09
+    /// §14.2), so the place of the field in `Fields::signature_order` is one less.
+    pub(crate) number: usize,
+    /// The place of the field in `Fields::signatures`.
+    pub(crate) at: usize,
+    /// PASS, or why its sig-sets don't give PASS.
+    pub(crate) result: Result<(), Failed>,
+}
+
+/// The sig-sets of one DKIM2-Signature with their intermediate results.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SignatureSets {
+    /// `i=`, as in [`SignatureCheck`].
+    pub(crate) number: usize,
+    /// The place of the field in `Fields::signatures`.
+    pub(crate) at: usize,
+    /// The sig-sets of `s=`, in the order of the field.
+    pub(crate) sets: Groups<Checked>,
+}
+
+impl SignatureSets {
+    /// The signature with the combined result of its sets (draft-09 §14.6).
+    pub(crate) fn check(&self) -> SignatureCheck {
+        let result = combine(&self.sets);
+        SignatureCheck {
+            number: self.number,
+            at: self.at,
+            result,
+        }
+    }
+}
+
+/// The DKIM2-Signature whose failure decides the result of the signatures (ADR 0095).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SignatureFailed {
+    /// The place of the field in `Fields::signatures`.
+    pub(crate) at: usize,
+    /// Why its sig-sets don't give PASS.
+    pub(crate) failed: Failed,
 }
 
 /// The signature algorithm of the sig-set `set` of `field`: `rsa-sha256`, `ed25519-sha256` or
@@ -114,7 +165,7 @@ pub(crate) fn check_set(
             // The key check decoded this key data already, so only the arithmetic can refuse
             // it here. Such key data can't be used, which is what `is malformed` says (§14.5).
             let Some(public) = rsa_key(der) else {
-                return SetResult::Error(SetError::Key(KeyFailure::Key(KeyFault::Malformed)));
+                return SetResult::Error(SetError::KeyIssue(KeyFault::Malformed));
             };
             public.verify_sha256(&sha256(input), signature)
         }
@@ -127,7 +178,7 @@ pub(crate) fn check_set(
         // The key check fits the key to the algorithm, so this is a key of another type, which
         // verifies nothing (§14.5).
         (_, Key::Rsa { .. } | Key::Ed25519(_) | Key::MlDsa44(_)) => {
-            return SetResult::Error(SetError::Key(KeyFailure::Key(KeyFault::Type)));
+            return SetResult::Error(SetError::KeyIssue(KeyFault::Type));
         }
     };
     match verified {
@@ -176,6 +227,42 @@ pub(crate) fn combine(groups: &Groups<Checked>) -> Result<(), Failed> {
     }
 }
 
+/// Combines `checks`, the DKIM2-Signature fields, as `sig-all` in draft-09 §14.6 step 6
+/// (ADR 0095): FAIL when a signature fails, TEMPERROR when every signature that doesn't pass is
+/// TEMPERROR, and PERMERROR otherwise. The lowest `i=` whose state is the combined one decides,
+/// in whatever order `checks` holds them, also when the draft has no string for it.
+pub(crate) fn combine_signatures(checks: &[SignatureCheck]) -> Result<(), SignatureFailed> {
+    let (mut fail, mut temporary, mut permanent) = (None, None, None);
+    for check in checks {
+        let Err(why) = &check.result else {
+            continue;
+        };
+        let lowest = match why.state() {
+            State::Fail => &mut fail,
+            State::Temporary => &mut temporary,
+            State::Permanent => &mut permanent,
+        };
+        let number = check.number;
+        if !matches!(lowest, Some((kept, _, _)) if *kept <= number) {
+            *lowest = Some((number, check.at, why));
+        }
+    }
+    let Some((_, at, why)) = fail.or(permanent).or(temporary) else {
+        return Ok(());
+    };
+    let failed = why.clone();
+    Err(SignatureFailed { at, failed })
+}
+
+/// The selector of the set that names the result of `sets`, a group joined by `,`, as that
+/// result alone would name it (ADR 0090), or `None` when every set passes.
+pub(crate) fn named(sets: &OneOrMore<Checked>) -> Option<&Range<usize>> {
+    match group(sets)? {
+        Decided::Fail(set) => Some(&set.selector),
+        Decided::Temp((selector, _)) | Decided::Perm((selector, _)) => Some(selector),
+    }
+}
+
 /// The result of a group that doesn't pass, with the set that names it.
 enum Decided<'a> {
     /// TEMPERROR: every set that doesn't pass is TEMPERROR.
@@ -217,12 +304,24 @@ impl SetError {
     pub(crate) fn temporary(&self) -> bool {
         match self {
             SetError::Key(failure) => failure.temporary(),
-            SetError::Unknown | SetError::TooShort { .. } | SetError::OverLimit { .. } => false,
+            SetError::Unknown
+            | SetError::TooShort { .. }
+            | SetError::OverLimit { .. }
+            | SetError::KeyIssue(_) => false,
         }
     }
 }
 
 impl Failed {
+    /// The state of the signature (draft-09 §14.6).
+    pub(crate) fn state(&self) -> State {
+        match self {
+            Failed::Incorrect { .. } | Failed::NoGroupPassed => State::Fail,
+            Failed::Error { error, .. } if error.temporary() => State::Temporary,
+            Failed::Error { .. } => State::Permanent,
+        }
+    }
+
     /// The string of draft-09 §14.6 or §14.5 for the signature at `at` of `fields`, with the
     /// `i=` digits and the selector as the header section `raw` writes them (ADR 0080), or
     /// `None` for a limit, for which the draft has no string, or when `raw` doesn't hold them.
@@ -253,20 +352,28 @@ impl Failed {
             )),
             SetError::OverLimit { .. } => None,
             SetError::Key(failure) => failure.draft_text(raw, fields, at, selector),
+            SetError::KeyIssue(fault) => {
+                let failure = KeyFailure::Key(*fault);
+                failure.draft_text(raw, fields, at, selector)
+            }
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Checked, SetError, SetResult, algorithm, check_set, combine};
+pub(crate) mod tests {
+    use super::{
+        Checked, Failed, SetError, SetResult, SignatureCheck, algorithm, check_set, combine,
+        combine_signatures,
+    };
     use crate::crypto::rsa::secret::tests::{Counter, signer};
     use crate::crypto::{ed25519, mldsa, sha256};
-    use crate::dkim2::fields::set::read;
+    use crate::dkim2::custody::digits;
+    use crate::dkim2::fields::set::{Fields, read};
     use crate::dkim2::key::{Algorithm, Key, KeyFault};
     use crate::dkim2::keys::KeyFailure;
     use crate::header::section::split;
-    use crate::tags::groups::{OneOrMore, SignatureValue};
+    use crate::tags::groups::{Groups, OneOrMore, SignatureValue};
     use crate::{Limit, Limits};
 
     /// The signing input of the scenarios.
@@ -378,7 +485,7 @@ mod tests {
             der: Vec::new(),
             modulus_bits: 1024,
         };
-        let mismatch = SetResult::Error(SetError::Key(KeyFailure::Key(KeyFault::Type)));
+        let mismatch = SetResult::Error(SetError::KeyIssue(KeyFault::Type));
         assert_eq!(check(ed25519, &rsa, INPUT, &[0; 64]), mismatch);
     }
 
@@ -397,9 +504,8 @@ mod tests {
         SetResult::Error(SetError::TooShort { bits: 1023 })
     }
 
-    /// The combination of the sets of `s=`, `value`, in a DKIM2-Signature `i=1`, whose results
-    /// are `results` in the order of `s=`: `Ok` for PASS, or the string, if any.
-    fn combined(value: &str, results: &[SetResult]) -> Result<(), Option<String>> {
+    /// The header section of a DKIM2-Signature `i=1` whose `s=` is `value`, and its DKIM2 fields.
+    pub(crate) fn signed(value: &str) -> (String, Fields) {
         let raw = format!(
             "Message-Instance: m=1; h=sha256:AAAA:BBBB\r\nDKIM2-Signature: i=1; m=1; \
              t=1700000000; s={value}; d=void.test; mf=PD4=; rt=PGJAdm9pZC50ZXN0Pg==\r\n"
@@ -408,13 +514,20 @@ mod tests {
         let fields = read(bytes, &split(bytes), &Limits::default())
             .unwrap()
             .unwrap();
+        (raw, fields)
+    }
+
+    /// The sig-sets of the signature at `at` of `fields`, whose results are `results` in the
+    /// order of `s=`.
+    pub(crate) fn checked(fields: &Fields, at: usize, results: &[SetResult]) -> Groups<Checked> {
         let mut results = results.iter();
         let mut groups = Vec::new();
-        for sets in &fields.signatures[0].field.signatures {
+        for sets in &fields.signatures[at].field.signatures {
             let mut checked = Vec::new();
             for set in sets {
                 checked.push(Checked {
                     selector: set.selector.clone(),
+                    algorithm: set.algorithm.clone(),
                     result: results.next().unwrap().clone(),
                 });
             }
@@ -425,16 +538,22 @@ mod tests {
                 rest: checked.collect(),
             });
         }
-        assert!(results.next().is_none(), "{value}");
+        assert!(results.next().is_none());
         let mut groups = groups.into_iter();
         let first = groups.next().unwrap();
-        let groups = OneOrMore {
+        OneOrMore {
             first,
             rest: groups.collect(),
-        };
-        match combine(&groups) {
+        }
+    }
+
+    /// The combination of the sets of `s=`, `value`, in a DKIM2-Signature `i=1`, whose results
+    /// are `results` in the order of `s=`: `Ok` for PASS, or the string, if any.
+    fn combined(value: &str, results: &[SetResult]) -> Result<(), Option<String>> {
+        let (raw, fields) = signed(value);
+        match combine(&checked(&fields, 0, results)) {
             Ok(()) => Ok(()),
-            Err(failed) => Err(failed.draft_text(bytes, &fields, 0)),
+            Err(failed) => Err(failed.draft_text(raw.as_bytes(), &fields, 0)),
         }
     }
 
@@ -488,5 +607,99 @@ mod tests {
         let fetched_c = text("TEMPERROR", "public key c could not be fetched");
         let results = [fail, temporary(), temporary()];
         assert_eq!(combined(value, &results), fetched_c);
+    }
+
+    /// The header section of DV2-044: the DKIM2-Signature `i=2` with the sig-set `b`, above
+    /// `i=1` with the sig-set `a`.
+    const TWO_SIGNATURES: &str = "Message-Instance: m=1; h=sha256:AAAA:BBBB\r\n\
+        DKIM2-Signature: i=2; m=1; t=1700000000; s=b:ed25519-sha256:AAAA; d=void.test; \
+        mf=PD4=; rt=PGJAdm9pZC50ZXN0Pg==\r\n\
+        DKIM2-Signature: i=1; m=1; t=1700000000; s=a:ed25519-sha256:AAAA; d=void.test; \
+        mf=PD4=; rt=PGJAdm9pZC50ZXN0Pg==\r\n";
+
+    /// What the sig-sets of a signature give.
+    #[derive(Clone, Copy)]
+    enum Gives {
+        Pass,
+        Fail,
+        NoGroup,
+        Temporary,
+        Unknown,
+        Short,
+        Over,
+    }
+
+    /// The result of the signature at `at` of `fields`, whose one sig-set gives `gives`.
+    fn result(fields: &Fields, at: usize, gives: Gives) -> Result<(), Failed> {
+        let set = &fields.signatures[at].field.signatures.first.first;
+        let selector = set.selector.clone();
+        let error = match gives {
+            Gives::Pass => return Ok(()),
+            Gives::Fail => return Err(Failed::Incorrect { selector }),
+            Gives::NoGroup => return Err(Failed::NoGroupPassed),
+            Gives::Temporary => SetError::Key(KeyFailure::Failed(None)),
+            Gives::Unknown => SetError::Unknown,
+            Gives::Short => SetError::TooShort { bits: 1023 },
+            Gives::Over => SetError::OverLimit {
+                limit: Limit::RsaKeyBits,
+                bits: 4097,
+            },
+        };
+        Err(Failed::Error { selector, error })
+    }
+
+    /// The `i=` of the signature that decides, with its string, if any.
+    type Decided = (String, Option<String>);
+
+    /// The signatures of DV2-044 combined, whose sig-sets give `lowest` for `i=1` and `highest`
+    /// for `i=2`, handed over in the order of the header section, `i=2` first.
+    fn signatures((lowest, highest): (Gives, Gives)) -> Result<(), Decided> {
+        let bytes = TWO_SIGNATURES.as_bytes();
+        let fields = read(bytes, &split(bytes), &Limits::default())
+            .unwrap()
+            .unwrap();
+        let mut checks = Vec::new();
+        for (number, gives) in [(2, highest), (1, lowest)] {
+            let at = fields.signature_order[number - 1];
+            let result = result(&fields, at, gives);
+            checks.push(SignatureCheck { number, at, result });
+        }
+        let failed = match combine_signatures(&checks) {
+            Ok(()) => return Ok(()),
+            Err(failed) => failed,
+        };
+        let number = digits(bytes, &fields, failed.at).unwrap().to_owned();
+        Err((number, failed.failed.draft_text(bytes, &fields, failed.at)))
+    }
+
+    /// `<state>: DKIM2-Signature i=<number> <problem>`, decided by `i=<number>`.
+    fn decided(number: &str, state: &str, problem: &str) -> Result<(), Decided> {
+        let text = format!("{state}: DKIM2-Signature i={number} {problem}");
+        Err((number.to_owned(), Some(text)))
+    }
+
+    /// DV2-044, DK2-010, draft-09 §13, §14.6, ADR 0095: two signatures combine as sig-all.
+    #[test]
+    fn dv2_044_signatures_combine_as_sig_all() {
+        assert_eq!(signatures((Gives::Pass, Gives::Pass)), Ok(()));
+        let fail_b = decided("2", "FAIL", "selector b incorrect signature");
+        assert_eq!(signatures((Gives::Temporary, Gives::Fail)), fail_b);
+        let fetched_a = decided("1", "TEMPERROR", "public key a could not be fetched");
+        assert_eq!(signatures((Gives::Temporary, Gives::Temporary)), fetched_a);
+        let unknown_b = decided("2", "PERMERROR", "selector b algorithm unknown");
+        assert_eq!(signatures((Gives::Temporary, Gives::Unknown)), unknown_b);
+        assert_eq!(signatures((Gives::Short, Gives::Fail)), fail_b);
+        let fetched_b = decided("2", "TEMPERROR", "public key b could not be fetched");
+        assert_eq!(signatures((Gives::Pass, Gives::Temporary)), fetched_b);
+    }
+
+    /// DV2-045, draft-09 §13, §14.6, ADR 0095: the lowest `i=` with the combined state decides,
+    /// also when it has no string.
+    #[test]
+    fn dv2_045_the_lowest_signature_decides() {
+        let over = signatures((Gives::Over, Gives::Unknown));
+        assert_eq!(over, Err(("1".to_owned(), None)));
+        let fail_a = decided("1", "FAIL", "selector a incorrect signature");
+        assert_eq!(signatures((Gives::Fail, Gives::NoGroup)), fail_a);
     }
 }

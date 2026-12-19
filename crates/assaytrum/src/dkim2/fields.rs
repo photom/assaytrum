@@ -25,6 +25,13 @@ pub(crate) struct Decimal {
     pub(crate) value: Number,
 }
 
+impl Decimal {
+    /// The digits as `field`, the value of the field that holds them, writes them.
+    pub(crate) fn digits<'a>(&self, field: &'a [u8]) -> Option<&'a str> {
+        core::str::from_utf8(field.get(self.written.clone())?).ok()
+    }
+}
+
 /// `value`, a limit, as a count of octets or fields, which a 16-bit platform may not hold whole.
 pub(super) fn size(value: u32) -> usize {
     match usize::try_from(value) {

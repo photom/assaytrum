@@ -3,22 +3,49 @@
 //! module exists only with the `unstable-dkim2` feature.
 
 pub(crate) mod authentic;
+pub(crate) mod body_steps;
+pub(crate) mod codes;
 pub(crate) mod custody;
+pub(crate) mod custody_steps;
 pub(crate) mod domain_match;
 pub(crate) mod envelope_match;
+pub(crate) mod field_steps;
 pub(crate) mod fields;
+pub(crate) mod from_steps;
+pub(crate) mod hash_steps;
 pub(crate) mod hashes;
 pub(crate) mod header_hash;
 pub(crate) mod header_sets;
+pub(crate) mod header_steps;
 pub(crate) mod key;
+pub(crate) mod key_steps;
 pub(crate) mod keys;
 pub(crate) mod policy;
+pub(crate) mod policy_steps;
 pub(crate) mod rebuild;
 pub(crate) mod recipe;
+pub(crate) mod recipe_steps;
+pub(crate) mod signature_steps;
 pub(crate) mod signatures;
 pub(crate) mod signing_input;
+pub(crate) mod timestamp_steps;
 pub(crate) mod timestamps;
 pub(crate) mod versions;
+
+/// The state of a DKIM2 check that doesn't pass (draft-09 §14.1).
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the DKIM2 evaluation comes later")
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum State {
+    /// FAIL.
+    Fail,
+    /// TEMPERROR.
+    Temporary,
+    /// PERMERROR.
+    Permanent,
+}
 
 // The public items wait for verification and stay in the docs until then.
 #[cfg(doc)]
@@ -142,8 +169,11 @@ pub enum Dkim2Reason {
         /// The trace step that decided the state.
         step: Position,
     },
-    /// A From header field isn't Authentic, for `Fail` or `Permerror`
-    /// (draft-09 §14.8).
+    /// A From header field isn't Authentic, for `Fail`, or the Domain Policy
+    /// Record that decides couldn't be fetched, for `Temperror`, or can't be
+    /// used, for `Permerror` (draft-09 §14.8, REC-054). A policy question
+    /// refused past `dns_question_count` gives `Limit` instead when its check
+    /// decides (SAF-002).
     AuthenticFrom {
         /// The trace step that decided the state.
         step: Position,

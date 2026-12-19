@@ -42,12 +42,82 @@ pub(crate) enum Step {
     /// `c`: copy the fields or lines `start` to `end`, numbers of at least 1 (ADR 0081).
     Copy {
         /// The first.
-        start: Number,
+        start: StepNumber,
         /// The last.
-        end: Number,
+        end: StepNumber,
     },
-    /// `d` or `u`: add these lines or values, those of `u` decoded, none with CR or LF.
-    Lines(Vec<Vec<u8>>),
+    /// `d` or `u`, as `form` says: add these lines or values, those of `u` decoded, none with CR
+    /// or LF.
+    Lines {
+        /// The key, `d` or `u`.
+        form: LineForm,
+        /// The lines or values.
+        values: Vec<Vec<u8>>,
+    },
+}
+
+/// A number of a `c` step with its digits as written, which a number of more than 64 bits
+/// needs to be quoted (ADR 0081, ADR 0096).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StepNumber {
+    /// The number.
+    pub(crate) value: Number,
+    /// Its digits, as the JSON text writes them.
+    pub(crate) digits: String,
+}
+
+/// How a `d` or `u` step writes its lines or values (draft-09 §5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LineForm {
+    /// `d`: UTF-8 strings.
+    Utf8,
+    /// `u`: canonical base64, decoded when read.
+    Base64,
+}
+
+/// One recipe of [`Recipes`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Recipe {
+    /// The header recipe at this place in `h`, from 0.
+    Header(usize),
+    /// The body recipe.
+    Body,
+}
+
+/// A `c` step that names a header field past the count of its name, or a body line past the
+/// end of the version it reads (draft-09 §5.1, §5.2, ADR 0096).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BrokenStep {
+    /// The recipe that holds it.
+    pub(crate) recipe: Recipe,
+    /// The place of the step in the recipe, from 0.
+    pub(crate) step: usize,
+}
+
+impl Recipes {
+    /// The steps of `recipe`, or `None` when these recipes have no such recipe or `b` is null.
+    pub(crate) fn steps(&self, recipe: Recipe) -> Option<&[Step]> {
+        match recipe {
+            Recipe::Header(index) => {
+                let (_, steps) = self.header.as_ref()?.get(index)?;
+                Some(steps)
+            }
+            Recipe::Body => match &self.body {
+                Some(Body::Steps(steps)) => Some(steps),
+                Some(Body::Null) | None => None,
+            },
+        }
+    }
+
+    /// `broken` as compact JSON with its numbers as written, as the string of draft-09 §14.2
+    /// quotes a recipe step (ADR 0081, ADR 0096), or `None` when it names no `c` step of these
+    /// recipes.
+    pub(crate) fn quote(&self, broken: BrokenStep) -> Option<String> {
+        let Some(Step::Copy { start, end }) = self.steps(broken.recipe)?.get(broken.step) else {
+            return None;
+        };
+        Some(format!(r#"{{"c":[{},{}]}}"#, start.digits, end.digits))
+    }
 }
 
 /// Why the recipes break the schema of draft-09 §5 or the rules of §5.1 and §5.2.
@@ -181,14 +251,16 @@ fn read_steps(steps: &[Json], limits: &Limits) -> Result<Vec<Step>, Fault> {
     let mut copied = None;
     for step in steps {
         let valid = match read_step(step) {
-            Some(Step::Copy { start, end }) if end < start => None,
-            Some(Step::Copy { start, .. }) if matches!(copied, Some(last) if start <= last) => None,
+            Some(Step::Copy { start, end }) if end.value < start.value => None,
+            Some(Step::Copy { start, .. }) if matches!(copied, Some(last) if start.value <= last) => {
+                None
+            }
             other => other,
         };
         match valid {
             Some(valid) => {
                 if let Step::Copy { end, .. } = &valid {
-                    copied = Some(*end);
+                    copied = Some(end.value);
                 }
                 read.push(valid);
             }
@@ -209,8 +281,8 @@ fn read_step(step: &Json) -> Option<Step> {
     };
     match key.as_str() {
         "c" => read_copy(value),
-        "d" => read_lines(value, false),
-        "u" => read_lines(value, true),
+        "d" => read_lines(value, LineForm::Utf8),
+        "u" => read_lines(value, LineForm::Base64),
         _ => None,
     }
 }
@@ -230,16 +302,19 @@ fn read_copy(value: &Json) -> Option<Step> {
 }
 
 /// `text`, a JSON number, as a line or field number: digits alone, and at least 1.
-fn line_number(text: &str) -> Option<Number> {
+fn line_number(text: &str) -> Option<StepNumber> {
     match decimal(text.as_bytes(), Digits::Dkim2) {
         Ok(Number::Finite(0)) | Err(_) => None,
-        Ok(number) => Some(number),
+        Ok(value) => Some(StepNumber {
+            value,
+            digits: text.to_owned(),
+        }),
     }
 }
 
-/// Reads the strings of a `d` step, or of a `u` step when `encoded`, which decode from
-/// canonical base64 with no white space. There is at least one, and none holds CR or LF.
-fn read_lines(value: &Json, encoded: bool) -> Option<Step> {
+/// Reads the strings of a `d` or `u` step, as `form` says, those of `u` from canonical base64
+/// with no white space. There is at least one, and none holds CR or LF.
+fn read_lines(value: &Json, form: LineForm) -> Option<Step> {
     let Json::Array(strings) = value else {
         return None;
     };
@@ -251,16 +326,19 @@ fn read_lines(value: &Json, encoded: bool) -> Option<Step> {
         let Json::String(text) = string else {
             return None;
         };
-        let line = match encoded {
-            true => decode_line(text)?,
-            false => text.as_bytes().to_vec(),
+        let line = match form {
+            LineForm::Base64 => decode_line(text)?,
+            LineForm::Utf8 => text.as_bytes().to_vec(),
         };
         if line.contains(&b'\r') || line.contains(&b'\n') {
             return None;
         }
         lines.push(line);
     }
-    Some(Step::Lines(lines))
+    Some(Step::Lines {
+        form,
+        values: lines,
+    })
 }
 
 /// The octets of a `u` string: canonical base64 with no white space, as the `base64-line` of
@@ -339,4 +417,47 @@ fn quote(string: &str, text: &mut String) {
         }
     }
     text.push('"');
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::{LineForm, Step, StepNumber};
+    use crate::tags::number::Number;
+
+    /// A `c` step from `start` to `end`, with their digits.
+    pub(crate) fn copy(start: u64, end: u64) -> Step {
+        Step::Copy {
+            start: number(start),
+            end: number(end),
+        }
+    }
+
+    /// `value` as a number of a `c` step.
+    fn number(value: u64) -> StepNumber {
+        let digits = value.to_string();
+        let value = Number::Finite(value);
+        StepNumber { value, digits }
+    }
+
+    /// A `d` step with `values`.
+    pub(crate) fn data(values: &[&str]) -> Step {
+        lines(LineForm::Utf8, values)
+    }
+
+    /// A `u` step whose values decode to `values`.
+    pub(crate) fn encoded(values: &[&str]) -> Step {
+        lines(LineForm::Base64, values)
+    }
+
+    /// A step of `form` with `values`.
+    fn lines(form: LineForm, values: &[&str]) -> Step {
+        let mut lines = Vec::new();
+        for value in values {
+            lines.push(value.as_bytes().to_vec());
+        }
+        Step::Lines {
+            form,
+            values: lines,
+        }
+    }
 }
