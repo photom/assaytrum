@@ -2,6 +2,7 @@
 //! results.
 
 use crate::dns::codes::Lookup;
+use crate::header::input::{HeaderInput, body_inside, bounded, empty_line};
 use crate::header::section::split_within;
 use crate::header::steps::{self, Given};
 use crate::idna::lookup::lookup_form;
@@ -13,7 +14,7 @@ use crate::{
 #[cfg(feature = "unstable-dkim2")]
 use crate::{Domain, Parties};
 use evaluations::Evaluations;
-use inputs::{HeaderInput, Inputs};
+use inputs::Inputs;
 use requests::Requests;
 use std::net::IpAddr;
 // The doc comments link to items of other modules, and the items that come later use them.
@@ -31,28 +32,6 @@ pub use options::{
     CheckOptions, CheckOptionsError, DkimSource, DmarcMode, DmarcSource, Kind, SpfSource,
 };
 pub use results::CheckResults;
-
-/// Whether the raw header section `raw` holds an empty line before its last line (VAL-110).
-fn body_inside(raw: &[u8]) -> bool {
-    match empty_line(raw) {
-        Some(start) => start + 2 < raw.len(),
-        None => false,
-    }
-}
-
-/// Where the first empty line of `message` starts: the empty line that ends
-/// its header section (HDR-001).
-fn empty_line(message: &[u8]) -> Option<usize> {
-    if message.starts_with(b"\r\n") {
-        return Some(0);
-    }
-    for (index, window) in message.windows(4).enumerate() {
-        if window == b"\r\n\r\n" {
-            return Some(index + 2);
-        }
-    }
-    None
-}
 
 /// The parties of a domain that the check options name (TRC-013).
 #[cfg(feature = "unstable-dkim2")]
@@ -398,19 +377,8 @@ impl Check {
         if body_inside(raw) {
             return Err(CheckError::BodyInHeaderSection);
         }
-        let kept = self.bounded(raw).to_vec();
+        let kept = bounded(raw, &self.options.limits).to_vec();
         self.finish_header(kept, Given::HeaderSection)
-    }
-
-    /// The part of the raw header section `raw` that the check keeps: two
-    /// octets past the limit, so the splitter reaches it, and the empty line
-    /// that ends a section within it fits (SAF-002).
-    fn bounded<'a>(&self, raw: &'a [u8]) -> &'a [u8] {
-        let keep = as_size(self.options.limits.header_section_size).saturating_add(2);
-        match raw.get(..keep) {
-            Some(kept) => kept,
-            None => raw,
-        }
     }
 
     /// Takes the complete header section `raw`, which `given` gave: splits it
@@ -471,7 +439,7 @@ impl Check {
         {
             (header, body) = (before, after);
         }
-        let kept = self.bounded(header).to_vec();
+        let kept = bounded(header, &self.options.limits).to_vec();
         self.finish_header(kept, Given::WholeMessage)?;
         self.evaluations.body(body);
         self.end_message();

@@ -2,7 +2,6 @@
 //! ([ADR 0101](https://github.com/photom/assaytrum/blob/main/docs/adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md)).
 
 use super::identifiers::from_sources;
-use super::inputs::HeaderInput;
 use super::requests::Requests;
 use super::{CheckOptions, DkimSource, DmarcMode, Envelope, Kind, SpfSource, handed_over};
 #[cfg(feature = "unstable-dkim2")]
@@ -17,6 +16,7 @@ use crate::dmarc::discovery::rfc7489::SuffixLookup;
 use crate::dmarc::evaluation::Dmarc;
 use crate::dmarc::record::Mode;
 use crate::dns::codes::Lookup;
+use crate::header::input::HeaderInput;
 use crate::limits::as_size;
 use crate::spf::evaluation::{Identity, NoDomain, Source, Spf};
 use crate::trace::recorder::Recorder;
