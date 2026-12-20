@@ -106,6 +106,7 @@ impl core::fmt::Display for SignaturePlace {
 /// | `signing_options.header_name_invalid` | [`HeaderNameInvalid`](Self::HeaderNameInvalid) | [`Signing::new`] | VAL-226 | DKS-003 |
 /// | `signing_options.from_not_signed` | [`FromNotSigned`](Self::FromNotSigned) | [`Signing::new`] | VAL-227 | DKS-003 |
 /// | `signing_options.expiration_invalid` | [`ExpirationInvalid`](Self::ExpirationInvalid) | [`Signing::new`] | VAL-228 | DKS-004 |
+/// | `signing_options.oversign_invalid` | [`OversignInvalid`](Self::OversignInvalid) | [`Signing::new`] | VAL-229 | DKS-003, DKS-006 |
 /// | `signing_options.no_signer` | `NoSigner`, with `unstable-dkim2` | [`Signing::new`] | VAL-231 | DK2-009 |
 /// | `signing_options.dkim2_envelope_invalid` | `Dkim2EnvelopeInvalid`, with `unstable-dkim2` | [`Signing::new`] | VAL-237 | DK2-003 |
 /// | `signing_options.path_invalid` | `PathInvalid`, with `unstable-dkim2` | [`Signing::new`] | VAL-238 | ADS-020, ADS-021 |
@@ -195,6 +196,16 @@ pub enum SigningOptionsError {
         /// The entry of [`SigningOptions::dkim`] that breaks the rule, from 0.
         index: usize,
     },
+    /// `signing_options.oversign_invalid`: a name to oversign that the list
+    /// of fields to sign doesn't hold, or DKIM-Signature, whose extra name
+    /// would select the new signature's own field (DKS-003, DKS-006).
+    OversignInvalid {
+        /// The entry of [`SigningOptions::dkim`] that breaks the rule, from 0.
+        index: usize,
+        /// The first name in the entry's list to oversign that breaks the
+        /// rule.
+        name: String,
+    },
     /// `signing_options.no_signer`: DKIM2 signing with no group, or an empty
     /// group (DK2-009). Available with the `unstable-dkim2` feature.
     #[cfg(all(doc, feature = "unstable-dkim2"))]
@@ -246,6 +257,7 @@ impl SigningOptionsError {
             SigningOptionsError::HeaderNameInvalid { .. } => "signing_options.header_name_invalid",
             SigningOptionsError::FromNotSigned { .. } => "signing_options.from_not_signed",
             SigningOptionsError::ExpirationInvalid { .. } => "signing_options.expiration_invalid",
+            SigningOptionsError::OversignInvalid { .. } => "signing_options.oversign_invalid",
         }
     }
 }
@@ -304,6 +316,10 @@ impl core::fmt::Display for SigningOptionsError {
                 let text = "has an expiration of 0, or one that makes x= longer than 12 digits";
                 write!(f, "{code}: dkim[{index}] {text}")
             }
+            SigningOptionsError::OversignInvalid { index, name } => {
+                let text = "which isn't a name to sign, or is DKIM-Signature";
+                write!(f, "{code}: dkim[{index}] oversigns {name:?}, {text}")
+            }
         }
     }
 }
@@ -321,7 +337,8 @@ impl std::error::Error for SigningOptionsError {
             | SigningOptionsError::RsaKeyTooLarge { .. }
             | SigningOptionsError::HeaderNameInvalid { .. }
             | SigningOptionsError::FromNotSigned { .. }
-            | SigningOptionsError::ExpirationInvalid { .. } => None,
+            | SigningOptionsError::ExpirationInvalid { .. }
+            | SigningOptionsError::OversignInvalid { .. } => None,
             #[cfg(feature = "unstable-dkim2")]
             SigningOptionsError::AlgorithmNotAllowed { .. } => None,
         }

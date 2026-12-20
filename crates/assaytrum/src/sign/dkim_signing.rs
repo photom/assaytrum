@@ -28,11 +28,16 @@ const DEFAULT_HEADERS: [&str; 19] = [
     "List-Archive",
 ];
 
+/// The names of the fields to oversign by default: those whose addition
+/// changes who the message claims to come from, whom it addresses, or what
+/// it says (RFC 6376 §8.15, ADR 0105).
+const DEFAULT_OVERSIGN: [&str; 5] = ["From", "Reply-To", "Subject", "To", "Cc"];
+
 /// One DKIM-Signature field to add (DKS-002).
 ///
 /// The signing caller builds it with [`DkimSigning::new`] and sets the other
 /// public fields, and [`SigningOptions::dkim`] holds it. [`Signing::new`]
-/// checks it (VAL-220 to VAL-228). `t=` comes from [`SigningOptions::time`]
+/// checks it (VAL-220 to VAL-229). `t=` comes from [`SigningOptions::time`]
 /// (DKS-004), and assaytrum never writes `l=`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -53,9 +58,13 @@ pub struct DkimSigning {
     /// List-Help, List-Unsubscribe, List-Subscribe, List-Post, List-Owner and
     /// List-Archive.
     pub headers: Vec<String>,
-    /// Sign one more instance of each listed field than the message has,
-    /// DKIM-Signature excepted. Default `false` (DKS-003, DKS-006).
-    pub oversign: bool,
+    /// The names of the fields to oversign: `h=` names each such field once
+    /// more than the message has it, even when the message has none, so a
+    /// field of that name added later breaks the signature (RFC 6376 §8.15).
+    /// Each is a name of `headers` other than DKIM-Signature (VAL-229).
+    /// Default From, Reply-To, Subject, To and Cc (DKS-003,
+    /// [ADR 0105](https://github.com/photom/assaytrum/blob/main/docs/adr/0105-dkim-signing-oversigns-the-names-the-signing-caller-lists-and-signs-only-a-message-with-one-from-field.md)).
+    pub oversign: Vec<String>,
     /// `c=`. Default `relaxed/relaxed` (DKS-003).
     pub canonicalization: DkimCanonicalization,
     /// Seconds after `t=`: `x=` is `t=` plus this. Default `None`, so no `x=`
@@ -86,6 +95,10 @@ impl DkimSigning {
         for name in DEFAULT_HEADERS {
             headers.push(name.to_owned());
         }
+        let mut oversign = Vec::with_capacity(DEFAULT_OVERSIGN.len());
+        for name in DEFAULT_OVERSIGN {
+            oversign.push(name.to_owned());
+        }
         let canonicalization = DkimCanonicalization {
             header: CanonAlgorithm::Relaxed,
             body: CanonAlgorithm::Relaxed,
@@ -95,7 +108,7 @@ impl DkimSigning {
             selector,
             statement,
             headers,
-            oversign: false,
+            oversign,
             canonicalization,
             expiration: None,
             verify: false,

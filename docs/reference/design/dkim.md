@@ -134,8 +134,8 @@ None of them changes a result (TRC-003).
 sequenceDiagram
     participant Signing
     participant Caller as Signing caller
-    Note over Signing: options checked at Signing::new (VAL-220 to VAL-228)
-    Signing->>Signing: header section ends: build h= from the list, with oversigning
+    Note over Signing: options checked at Signing::new (VAL-220 to VAL-229)
+    Signing->>Signing: header section ends: stop unless one From field, then build h= from the list and the names to oversign
     Signing->>Signing: body streams through the body hash
     Signing->>Signing: message ends: build the field with b= empty, and its header hash input
     Signing-->>Caller: SigningRequest with the SHA-256 hash
@@ -146,7 +146,10 @@ sequenceDiagram
 
 | Rule | Requirements |
 |---|---|
-| `h=` names each listed field the message has, as often as it has it, plus one more with oversigning. From is always listed | DKS-003 |
+| `h=` names each listed field the message has, as often as it has it, plus one more when the field is oversigned, even when the message lacks it. From is always listed, and the names to oversign are From, Reply-To, Subject, To and Cc by default | DKS-003, [ADR 0105](../../adr/0105-dkim-signing-oversigns-the-names-the-signing-caller-lists-and-signs-only-a-message-with-one-from-field.md) |
+| A name listed twice counts once, at the place of its first listing, and `h=` writes each name in ASCII lowercase. RFC 6376 §3.5 compares names without regard to case | DKS-003, [ADR 0105](../../adr/0105-dkim-signing-oversigns-the-names-the-signing-caller-lists-and-signs-only-a-message-with-one-from-field.md) |
+| Each name to oversign is one of the list, and isn't DKIM-Signature, so `Signing::new` refuses any other (VAL-229) | DKS-006, [ADR 0105](../../adr/0105-dkim-signing-oversigns-the-names-the-signing-caller-lists-and-signs-only-a-message-with-one-from-field.md) |
+| DKIM signing stops with `signature.from_count` unless the header section holds exactly one From field, which RFC 5322 §3.6 requires and DMARC needs | DKS-003, [ADR 0105](../../adr/0105-dkim-signing-oversigns-the-names-the-signing-caller-lists-and-signs-only-a-message-with-one-from-field.md) |
 | `h=` names `dkim-signature` once for each such field at signing time, and never for the new one | DKS-006 |
 | No name in `h=` holds `;`. RFC 5322 allows it in a field name, but RFC 6376 §3.2 keeps it out of a tag value, so `Signing::new` refuses such a name (VAL-226) | DKS-003, RFC 6376 §3.2 |
 | `t=` comes from the signing time of the signing options, `x=` from the expiration, and no `l=` is written | DKS-004 |

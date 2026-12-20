@@ -38,6 +38,7 @@ pub enum SigningOutcome {
 /// | `signature.wrong_size` | [`WrongSize`](Self::WrongSize) | [`Signing::answer`] | VAL-142 | SGN-004 | SIGN-007 |
 /// | `signature.not_verified` | [`NotVerified`](Self::NotVerified) | [`Signing::answer`], with `verify` on in the signing options | VAL-143 | SGN-006 | SIGN-016 |
 /// | `signature.header_limit` | [`HeaderLimit`](Self::HeaderLimit) | The end of the header section | | SAF-002 | SIGN-027 |
+/// | `signature.from_count` | [`FromCount`](Self::FromCount) | The end of the header section, for DKIM signing | | DKS-003, ADR 0105 | SIGN-043 |
 /// | `signature.exploded_first_signature` | [`ExplodedFirstSignature`](Self::ExplodedFirstSignature) | The end of the header section | | draft-09 §12.5 | SIGN-026 |
 /// | `signature.revision_mismatch` | [`RevisionMismatch`](Self::RevisionMismatch) | The end of the message | | DK2-014 | SIGN-022, SIGN-023 |
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +76,13 @@ pub enum SignatureError {
     },
     /// `signature.header_limit`: the header section reached a header limit.
     HeaderLimit(HeaderLimit),
+    /// `signature.from_count`: a header section without exactly one From
+    /// field, which RFC 5322 §3.6 requires and DMARC needs, so DKIM signing
+    /// stops ([ADR 0105](https://github.com/photom/assaytrum/blob/main/docs/adr/0105-dkim-signing-oversigns-the-names-the-signing-caller-lists-and-signs-only-a-message-with-one-from-field.md)).
+    FromCount {
+        /// The From fields in the header section.
+        count: usize,
+    },
     /// `signature.exploded_first_signature`: the `exploded` flag on a message
     /// with no DKIM2-Signature yet.
     ExplodedFirstSignature,

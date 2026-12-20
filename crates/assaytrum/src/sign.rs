@@ -114,6 +114,7 @@ impl Signing {
     /// | VAL-226 | `DkimSigning.headers` | Each name matches `field-name` of RFC 5322 §3.6.8 and holds no `;`, which RFC 6376 §3.2 keeps out of a tag value such as `h=` | [`signing_options.header_name_invalid`](SigningOptionsError::HeaderNameInvalid), with the place of the first entry that breaks it and its first name that breaks it | DKS-003, RFC 6376 §3.2 | API-226 |
     /// | VAL-227 | `DkimSigning.headers` | Holds From, in any case | [`signing_options.from_not_signed`](SigningOptionsError::FromNotSigned), with the place of the first entry that breaks it | DKS-003, RFC 6376 §5.4 | API-227 |
     /// | VAL-228 | `DkimSigning.expiration` | At least 1, and `time` plus it at most 999,999,999,999 | [`signing_options.expiration_invalid`](SigningOptionsError::ExpirationInvalid), with the place of the first entry that breaks it | DKS-004, RFC 6376 §3.5 | API-228 |
+    /// | VAL-229 | `DkimSigning.oversign` | Each name is a name of `headers`, in any case, and isn't DKIM-Signature | [`signing_options.oversign_invalid`](SigningOptionsError::OversignInvalid), with the place of the first entry that breaks it and its first name that breaks it | DKS-003, DKS-006, ADR 0105 | API-229 |
     /// | VAL-230 | `Dkim2Signing.domain` | A domain name with a lookup form | [`signing_options.signing_domain_invalid`](SigningOptionsError::SigningDomainInvalid) | ADS-002, draft-09 §10.8 | API-230 |
     /// | VAL-231 | `Dkim2Signing.groups` | At least one group, and at least one signer in each | `signing_options.no_signer`, with `unstable-dkim2` | draft-09 §10.9 | API-231 |
     /// | VAL-232 | `Dkim2Signing.groups` | Each selector matches `selector` of RFC 6376 §3.1 and fits ADS-004 in its key name | [`signing_options.selector_invalid`](SigningOptionsError::SelectorInvalid) | dns-03 §3 | API-232 |
@@ -912,6 +913,7 @@ mod tests {
     fn api_227_the_names_to_sign_hold_from() {
         let mut signing = signing(rsa_2048());
         signing.headers = vec!["Subject".to_owned(), "Date".to_owned()];
+        signing.oversign = Vec::new();
         let error = refused(with(signing.clone()));
         assert_eq!(error, SigningOptionsError::FromNotSigned { index: 0 });
         assert_eq!(error.code(), "signing_options.from_not_signed");
@@ -955,8 +957,61 @@ mod tests {
         assert_eq!(error, SigningOptionsError::ExpirationInvalid { index: 1 });
     }
 
-    /// SIGN-042, DKS-002 to DKS-004, SGN-006 and RFC 6376 §5.4.1: the
-    /// defaults of the options and of DKIM signing.
+    /// API-229, VAL-229, DKS-006 and ADR 0105: each name to oversign is a
+    /// name to sign, in any case, and isn't DKIM-Signature.
+    #[test]
+    fn api_229_each_name_to_oversign_is_a_name_to_sign() {
+        let mut listed = signing(rsa_2048());
+        listed.headers = names(&["From", "Subject"]);
+        for extra in ["X-Extra", "DKIM-Signature"] {
+            let mut oversigning = listed.clone();
+            if extra == "DKIM-Signature" {
+                oversigning.headers.push(extra.to_owned());
+            }
+            oversigning.oversign = names(&["From", extra]);
+            let error = refused(with(oversigning));
+            let (index, name) = (0, extra.to_owned());
+            assert_eq!(error, SigningOptionsError::OversignInvalid { index, name });
+            assert_eq!(error.code(), "signing_options.oversign_invalid");
+            let message = format!("signing_options.oversign_invalid: dkim[0] oversigns {extra:?}");
+            assert!(error.to_string().starts_with(&message));
+        }
+        for oversign in [names(&["from", "SUBJECT"]), Vec::new()] {
+            let mut in_any_case = listed.clone();
+            in_any_case.oversign = oversign;
+            assert!(Signing::new(with(in_any_case)).is_ok());
+        }
+        let mut unlisted = listed;
+        unlisted.oversign = names(&["X-Extra"]);
+        let mut expiring = signing(rsa_2048());
+        expiring.expiration = Some(0);
+        let mut options = with(unlisted);
+        options.dkim.push(expiring);
+        let error = refused(options);
+        assert_eq!(error, SigningOptionsError::ExpirationInvalid { index: 1 });
+        let mut from_only = signing(rsa_2048());
+        from_only.headers = names(&["From"]);
+        from_only.oversign = names(&["Cc"]);
+        let mut options = with(signing(rsa_2048()));
+        options.dkim.push(from_only);
+        let (index, name) = (1, "Cc".to_owned());
+        assert_eq!(
+            refused(options),
+            SigningOptionsError::OversignInvalid { index, name }
+        );
+    }
+
+    /// The names of `list`, as owned strings.
+    fn names(list: &[&str]) -> Vec<String> {
+        let mut names = Vec::with_capacity(list.len());
+        for name in list {
+            names.push((*name).to_owned());
+        }
+        names
+    }
+
+    /// SIGN-042, DKS-002 to DKS-004, SGN-006, RFC 6376 §5.4.1 and ADR 0105:
+    /// the defaults of the options and of DKIM signing.
     #[test]
     fn sign_042_options_and_dkim_signing_start_at_their_defaults() {
         let options = options(&[]);
@@ -977,7 +1032,7 @@ mod tests {
             Resent-Cc In-Reply-To References List-Id List-Help List-Unsubscribe List-Subscribe \
             List-Post List-Owner List-Archive";
         assert_eq!(signing.headers.join(" "), headers);
-        assert!(!signing.oversign);
+        assert_eq!(signing.oversign.join(" "), "From Reply-To Subject To Cc");
         let relaxed = DkimCanonicalization {
             header: CanonAlgorithm::Relaxed,
             body: CanonAlgorithm::Relaxed,

@@ -17,6 +17,7 @@ use crate::{
     Algorithm, DkimSigning, SignaturePlace, SignerStatement, SigningOptions, SigningOptionsError,
     VerificationTime,
 };
+use std::collections::BTreeSet;
 
 /// Checks the rules of `options` in the order of the validation table of
 /// [`Signing::new`], and gives the error of the first one broken.
@@ -42,7 +43,8 @@ pub(super) fn validate(options: &SigningOptions) -> Result<(), SigningOptionsErr
     }
     check_rsa_key_sizes(&all_bits, options.limits.rsa_key_bits)?;
     check_headers(&options.dkim)?;
-    check_expirations(&options.dkim, options.time)
+    check_expirations(&options.dkim, options.time)?;
+    check_oversign(&options.dkim)
 }
 
 /// The `domain-name` of each entry of `dkim`, in order, or the error with the
@@ -195,6 +197,26 @@ fn check_expirations(
         };
         if expiration == 0 || !fits {
             return Err(SigningOptionsError::ExpirationInvalid { index });
+        }
+    }
+    Ok(())
+}
+
+/// Checks that each name to oversign of each entry of `dkim` is one of its
+/// names to sign, in any case, and isn't DKIM-Signature, whose extra name
+/// would select the new signature's own field (VAL-229, DKS-006).
+fn check_oversign(dkim: &[DkimSigning]) -> Result<(), SigningOptionsError> {
+    for (index, signing) in dkim.iter().enumerate() {
+        let mut listed = BTreeSet::new();
+        for name in &signing.headers {
+            listed.insert(name.to_ascii_lowercase());
+        }
+        for name in &signing.oversign {
+            let lowercase = name.to_ascii_lowercase();
+            if !listed.contains(&lowercase) || lowercase == "dkim-signature" {
+                let name = name.clone();
+                return Err(SigningOptionsError::OversignInvalid { index, name });
+            }
         }
     }
     Ok(())

@@ -108,6 +108,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0102](0102-a-mail-from-or-rcpt-to-that-doesnt-parse-matches-no-path-of-a-dkim2-signature-and-its-string-shows-at-most-address-size-octets-of-it-with-no-control-octet.md) | A MAIL FROM or RCPT TO that doesn't parse matches no path of a DKIM2 signature, and its string shows at most address_size octets of it with no control octet | Accepted |
 | [0103](0103-a-dkim2-result-other-than-pass-carries-a-text-in-the-drafts-words-where-it-has-them-and-in-assaytrums-own-otherwise.md) | A DKIM2 result other than PASS carries a text, in the draft's words where it has them and in assaytrum's own otherwise | Accepted |
 | [0104](0104-dkim-signing-writes-d-and-s-in-u-labels-only-when-the-header-section-already-holds-utf-8.md) | DKIM signing writes `d=` and `s=` in U-labels only when the header section already holds UTF-8 | Accepted |
+| [0105](0105-dkim-signing-oversigns-the-names-the-signing-caller-lists-and-signs-only-a-message-with-one-from-field.md) | DKIM signing oversigns the names the signing caller lists, and signs only a message with one From field | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.
