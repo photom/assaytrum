@@ -265,7 +265,8 @@ pub(crate) mod tests {
             panic!("line {own} is malformed");
         };
         let field = &input[value.clone()];
-        let list = TagList::parse(field, Grammar::Dkim).unwrap();
+        // The grammar of every DKIM-Signature field at verification (HDR-006).
+        let list = TagList::parse(field, Grammar::DkimUtf8).unwrap();
         let (mut h_value, mut b_tag, mut c_value) = (None, None, None);
         for tag in list.tags() {
             match &field[tag.name.clone()] {
