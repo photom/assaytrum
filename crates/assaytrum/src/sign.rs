@@ -1,20 +1,26 @@
 //! The `Signing` aggregate: its input, its signing requests, its options and
 //! its results.
 
+#[cfg(doc)]
 use crate::{Check, ExpectedInput, RequestId, Signature, SignerFailure, SigningRequest, TraceRead};
 
-#[cfg(feature = "unstable-dkim2")]
+#[cfg(all(doc, feature = "unstable-dkim2"))]
 mod dkim2_signing;
 mod dkim_signing;
 mod options;
+#[cfg(doc)]
 mod results;
+mod validation;
+
+use validation::validate;
 
 pub use dkim_signing::{CanonAlgorithm, DkimCanonicalization, DkimSigning};
-#[cfg(feature = "unstable-dkim2")]
+#[cfg(all(doc, feature = "unstable-dkim2"))]
 pub use dkim2_signing::{
     BodyRevision, Dkim2Flags, Dkim2Signer, Dkim2Signing, EarlierLines, FieldRevision, Revision,
 };
 pub use options::{SigningOptions, SigningOptionsError};
+#[cfg(doc)]
 pub use results::{SignatureError, SigningOutcome, SigningResults};
 
 /// One run of DKIM signing, DKIM2 signing or both on one message: the type
@@ -48,10 +54,13 @@ pub use results::{SignatureError, SigningOutcome, SigningResults};
 /// | An error of the signing caller never becomes a signing outcome, and an outcome never comes back as an error | INV-010 |
 /// | A rule whose error code reads "Not an error" never stops the call. The signing takes the input and applies the rule named | CHK-004 |
 #[derive(Debug)]
+#[cfg_attr(not(test), expect(dead_code, reason = "public once VAL-228 is in"))]
 pub struct Signing {
-    state: (),
+    /// The options, unchanged (INV-015).
+    options: SigningOptions,
 }
 
+#[cfg_attr(not(test), expect(dead_code, reason = "public once VAL-228 is in"))]
 impl Signing {
     /// Creates a signing in Created.
     ///
@@ -75,7 +84,7 @@ impl Signing {
     /// | VAL-251 | `message_id` | 1 to 256 octets, when given | [`signing_options.message_id_invalid`](SigningOptionsError::MessageIdInvalid) | TRC-014, RFC 7493 §2.1 | API-251 |
     /// | VAL-220 | `DkimSigning.domain` | A domain name with a lookup form | [`signing_options.signing_domain_invalid`](SigningOptionsError::SigningDomainInvalid) | ADS-002, RFC 6376 §3.5 | API-220 |
     /// | VAL-221 | `DkimSigning.selector` | Matches `selector` of RFC 6376 §3.1, and the key name `<selector>._domainkey.<domain>` fits ADS-004 | [`signing_options.selector_invalid`](SigningOptionsError::SelectorInvalid) | DNS-008, RFC 6376 §3.1 | API-221 |
-    /// | VAL-222 | `DkimSigning.statement` | The algorithm is `RsaSha256` or `Ed25519Sha256` | [`signing_options.algorithm_not_allowed`](SigningOptionsError::AlgorithmNotAllowed) | DKS-001 | API-222 |
+    /// | VAL-222 | `DkimSigning.statement` | The algorithm is `RsaSha256` or `Ed25519Sha256` | `signing_options.algorithm_not_allowed`, with `unstable-dkim2` | DKS-001 | API-222 |
     /// | VAL-223 | `DkimSigning.statement` | The public key decodes for its algorithm: an RSAPublicKey or a SubjectPublicKeyInfo that holds one, or 32 octets of Ed25519 | [`signing_options.public_key_invalid`](SigningOptionsError::PublicKeyInvalid) | SGN-003, RFC 8463 §4.2 | API-223 |
     /// | VAL-224 | `DkimSigning.statement` | An RSA modulus has at least 1,024 bits | [`signing_options.rsa_key_too_small`](SigningOptionsError::RsaKeyTooSmall) | SGN-003, RFC 8301 §3.2 | SIGN-004 |
     /// | VAL-225 | `DkimSigning.statement` | An RSA modulus has at most `rsa_key_bits` bits | [`signing_options.rsa_key_too_large`](SigningOptionsError::RsaKeyTooLarge) | SAF-002 | API-225 |
@@ -83,22 +92,23 @@ impl Signing {
     /// | VAL-227 | `DkimSigning.headers` | Holds From, in any case | [`signing_options.from_not_signed`](SigningOptionsError::FromNotSigned) | DKS-003, RFC 6376 §5.4 | API-227 |
     /// | VAL-228 | `DkimSigning.expiration` | At least 1, and `time` plus it at most 999,999,999,999 | [`signing_options.expiration_invalid`](SigningOptionsError::ExpirationInvalid) | DKS-004, RFC 6376 §3.5 | API-228 |
     /// | VAL-230 | `Dkim2Signing.domain` | A domain name with a lookup form | [`signing_options.signing_domain_invalid`](SigningOptionsError::SigningDomainInvalid) | ADS-002, draft-09 §10.8 | API-230 |
-    /// | VAL-231 | `Dkim2Signing.groups` | At least one group, and at least one signer in each | [`signing_options.no_signer`](SigningOptionsError::NoSigner) | draft-09 §10.9 | API-231 |
+    /// | VAL-231 | `Dkim2Signing.groups` | At least one group, and at least one signer in each | `signing_options.no_signer`, with `unstable-dkim2` | draft-09 §10.9 | API-231 |
     /// | VAL-232 | `Dkim2Signing.groups` | Each selector matches `selector` of RFC 6376 §3.1 and fits ADS-004 in its key name | [`signing_options.selector_invalid`](SigningOptionsError::SelectorInvalid) | dns-03 §3 | API-232 |
-    /// | VAL-233 | `Dkim2Signing.groups` | No selector appears twice | [`signing_options.selector_repeated`](SigningOptionsError::SelectorRepeated) | draft-09 §10.9 | API-233 |
+    /// | VAL-233 | `Dkim2Signing.groups` | No selector appears twice | `signing_options.selector_repeated`, with `unstable-dkim2` | draft-09 §10.9 | API-233 |
     /// | VAL-234 | `Dkim2Signing.groups` | Each public key decodes for its algorithm: RSA as in VAL-223, 32 octets of Ed25519, or 1,312 octets of ML-DSA-44 | [`signing_options.public_key_invalid`](SigningOptionsError::PublicKeyInvalid) | DK2-011, dns-03 §4 | API-234 |
     /// | VAL-235 | `Dkim2Signing.groups` | An RSA modulus has from 1,024 to `rsa_key_bits` bits | [`signing_options.rsa_key_too_small`](SigningOptionsError::RsaKeyTooSmall) or [`signing_options.rsa_key_too_large`](SigningOptionsError::RsaKeyTooLarge) | SGN-003, draft-09 §3.2 | API-235 |
-    /// | VAL-236 | `Dkim2Signing.groups` | An RSA public exponent is 65537 | [`signing_options.rsa_exponent_not_65537`](SigningOptionsError::RsaExponentNot65537) | SGN-003, draft-09 §3.2 | SIGN-005 |
-    /// | VAL-237 | `Dkim2Signing` | Either `next_domain` with no `mail_from` and no `rcpt_to`, or `mail_from` and at least one `rcpt_to` with no `next_domain` | [`signing_options.dkim2_envelope_invalid`](SigningOptionsError::Dkim2EnvelopeInvalid) | draft-09 §10.7 | API-237 |
-    /// | VAL-238 | `Dkim2Signing.mail_from`, `rcpt_to` | `mail_from` is a Reverse-path and each `rcpt_to` a Forward-path, with angle brackets and without parameters | [`signing_options.path_invalid`](SigningOptionsError::PathInvalid) | ADS-020, ADS-021, draft-09 §10.5, §10.6 | API-238 |
-    /// | VAL-239 | `Dkim2Signing.rcpt_to` | At most `rcpt_to_count` paths | [`signing_options.rcpt_to_limit`](SigningOptionsError::RcptToLimit) | SAF-004 | API-239 |
+    /// | VAL-236 | `Dkim2Signing.groups` | An RSA public exponent is 65537 | `signing_options.rsa_exponent_not_65537`, with `unstable-dkim2` | SGN-003, draft-09 §3.2 | SIGN-005 |
+    /// | VAL-237 | `Dkim2Signing` | Either `next_domain` with no `mail_from` and no `rcpt_to`, or `mail_from` and at least one `rcpt_to` with no `next_domain` | `signing_options.dkim2_envelope_invalid`, with `unstable-dkim2` | draft-09 §10.7 | API-237 |
+    /// | VAL-238 | `Dkim2Signing.mail_from`, `rcpt_to` | `mail_from` is a Reverse-path and each `rcpt_to` a Forward-path, with angle brackets and without parameters | `signing_options.path_invalid`, with `unstable-dkim2` | ADS-020, ADS-021, draft-09 §10.5, §10.6 | API-238 |
+    /// | VAL-239 | `Dkim2Signing.rcpt_to` | At most `rcpt_to_count` paths | `signing_options.rcpt_to_limit`, with `unstable-dkim2` | SAF-004 | API-239 |
     /// | VAL-240 | `Dkim2Signing.next_domain` | A domain name with a lookup form | [`signing_options.signing_domain_invalid`](SigningOptionsError::SigningDomainInvalid) | ADS-002, draft-09 §10.7 | API-240 |
-    /// | VAL-241 | `Dkim2Signing.nonce` | At most 64 characters of printable ASCII other than `;` | [`signing_options.nonce_invalid`](SigningOptionsError::NonceInvalid) | draft-09 §10.3 | API-241 |
-    /// | VAL-242 | `Dkim2Signing.revision` | The `Unchanged` ranges have `first` at most `last`, start at line 1 or later, and go in ascending order without overlap | [`signing_options.revision_invalid`](SigningOptionsError::RevisionInvalid) | DK2-014, draft-09 §5.2 | API-242 |
+    /// | VAL-241 | `Dkim2Signing.nonce` | At most 64 characters of printable ASCII other than `;` | `signing_options.nonce_invalid`, with `unstable-dkim2` | draft-09 §10.3 | API-241 |
+    /// | VAL-242 | `Dkim2Signing.revision` | The `Unchanged` ranges have `first` at most `last`, start at line 1 or later, and go in ascending order without overlap | `signing_options.revision_invalid`, with `unstable-dkim2` | DK2-014, draft-09 §5.2 | API-242 |
     ///
     /// Requirements: CHK-006, PAR-004.
     pub fn new(options: SigningOptions) -> Result<Signing, SigningOptionsError> {
-        unimplemented!()
+        validate(&options)?;
+        Ok(Signing { options })
     }
 
     /// Takes one header field as a milter receives it: a name and a value.
@@ -122,6 +132,7 @@ impl Signing {
     /// | VAL-170 | The call | The signing is in Created or Headers | [`signing.out_of_order`](SigningError::OutOfOrder) | CHK-004 | API-170 |
     ///
     /// Requirements: STR-008, HDR-005.
+    #[cfg(doc)]
     pub fn header_field(&mut self, name: &[u8], value: &[u8]) -> Result<(), SigningError> {
         unimplemented!()
     }
@@ -137,6 +148,7 @@ impl Signing {
     /// | VAL-171 | The call | The signing is in Created or Headers | [`signing.out_of_order`](SigningError::OutOfOrder) | CHK-004 | API-171 |
     ///
     /// Requirements: CHK-006.
+    #[cfg(doc)]
     pub fn end_of_header_fields(&mut self) -> Result<(), SigningError> {
         unimplemented!()
     }
@@ -159,6 +171,7 @@ impl Signing {
     /// | VAL-173 | `raw` | No empty line before its last line. The empty line that ends the header section may be its last line, or may be left out | [`signing.body_in_header_section`](SigningError::BodyInHeaderSection) | HDR-001 | API-173 |
     ///
     /// Requirements: HDR-001.
+    #[cfg(doc)]
     pub fn header_section(&mut self, raw: &[u8]) -> Result<(), SigningError> {
         unimplemented!()
     }
@@ -180,6 +193,7 @@ impl Signing {
     /// | VAL-174 | The call | The signing is in Created | [`signing.out_of_order`](SigningError::OutOfOrder) | CHK-004 | API-174 |
     ///
     /// Requirements: GEN-003.
+    #[cfg(doc)]
     pub fn whole_message(&mut self, message: &[u8]) -> Result<(), SigningError> {
         unimplemented!()
     }
@@ -201,6 +215,7 @@ impl Signing {
     /// | VAL-175 | The call | The signing is in Body | [`signing.out_of_order`](SigningError::OutOfOrder) | CHK-004 | API-175 |
     ///
     /// Requirements: STR-001, STR-007.
+    #[cfg(doc)]
     pub fn body_chunk(&mut self, chunk: &[u8]) -> Result<(), SigningError> {
         unimplemented!()
     }
@@ -217,6 +232,7 @@ impl Signing {
     /// | VAL-176 | The call | The signing is in Body | [`signing.out_of_order`](SigningError::OutOfOrder) | CHK-004 | API-176 |
     ///
     /// Requirements: CHK-006.
+    #[cfg(doc)]
     pub fn end_of_message(&mut self) -> Result<(), SigningError> {
         unimplemented!()
     }
@@ -231,6 +247,7 @@ impl Signing {
     /// input, so it has no rule to check (SIGN-001).
     ///
     /// Requirements: SGN-002, CHK-006.
+    #[cfg(doc)]
     pub fn take_requests(&mut self) -> Vec<SigningRequest> {
         unimplemented!()
     }
@@ -258,6 +275,7 @@ impl Signing {
     /// | VAL-143 | `answer` | An `Ok` signature verifies with the stated public key, when `verify` is on in its [`DkimSigning`] or `Dkim2Signing` | Not an error: signing stops with [`signature.not_verified`](SignatureError::NotVerified) in the results | SGN-006 | SIGN-016 |
     ///
     /// Requirements: SGN-004.
+    #[cfg(doc)]
     pub fn answer(
         &mut self,
         id: RequestId,
@@ -284,6 +302,7 @@ impl Signing {
     /// | VAL-177 | `buffer` | Holds at least 1 byte | [`signing.buffer_empty`](SigningError::BufferEmpty) | STR-002 | API-177 |
     ///
     /// Requirements: TRC-004, STR-002.
+    #[cfg(doc)]
     pub fn read_trace(&mut self, buffer: &mut [u8]) -> Result<TraceRead, SigningError> {
         unimplemented!()
     }
@@ -295,6 +314,7 @@ impl Signing {
     /// to check (API-178).
     ///
     /// Requirements: CHK-002.
+    #[cfg(doc)]
     pub fn waiting(&self) -> SigningWaiting {
         unimplemented!()
     }
@@ -311,6 +331,7 @@ impl Signing {
     /// | VAL-179 | The call | The results haven't been taken | [`signing.results_taken`](SigningError::ResultsTaken) | CHK-002 | API-179 |
     ///
     /// Requirements: CHK-002.
+    #[cfg(doc)]
     pub fn take_results(&mut self) -> Result<SigningResults, SigningError> {
         unimplemented!()
     }
@@ -322,7 +343,7 @@ impl Signing {
     ///
     /// Requirements: INV-015.
     pub fn options(&self) -> &SigningOptions {
-        unimplemented!()
+        &self.options
     }
 }
 
@@ -330,6 +351,7 @@ impl Signing {
 ///
 /// [`Signing::waiting`] gives it, and [`SigningError::NotFinished`] carries
 /// it.
+#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SigningWaiting {
@@ -353,6 +375,7 @@ pub struct SigningWaiting {
 /// | `signing.buffer_empty` | [`BufferEmpty`](Self::BufferEmpty) | [`Signing::read_trace`] | VAL-177 | STR-002 |
 /// | `signing.not_finished` | [`NotFinished`](Self::NotFinished) | [`Signing::take_results`] | VAL-178 | CHK-002 |
 /// | `signing.results_taken` | [`ResultsTaken`](Self::ResultsTaken) | [`Signing::take_results`] | VAL-179 | CHK-002 |
+#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SigningError {
@@ -376,6 +399,7 @@ pub enum SigningError {
     ResultsTaken,
 }
 
+#[cfg(doc)]
 impl SigningError {
     /// The error's code, such as `signing.out_of_order` (STB-001).
     pub fn code(&self) -> &'static str {
@@ -383,10 +407,136 @@ impl SigningError {
     }
 }
 
+#[cfg(doc)]
 impl core::fmt::Display for SigningError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         unimplemented!()
     }
 }
 
+#[cfg(doc)]
 impl std::error::Error for SigningError {}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        CanonAlgorithm, DkimCanonicalization, DkimSigning, Signing, SigningOptions,
+        SigningOptionsError,
+    };
+    use crate::crypto::rsa::tests::key;
+    use crate::{
+        Algorithm, FieldForm, Level, Limit, Limits, LimitsError, SignerStatement, VerificationTime,
+    };
+    use std::error::Error;
+
+    /// The statement of a 2,048-bit RSA key: a modulus of 256 octets 0xff and
+    /// the exponent 65537.
+    fn rsa_2048() -> SignerStatement {
+        let public_key = key(&[0xff; 256], &[1, 0, 1]);
+        SignerStatement::new(Algorithm::RsaSha256, public_key)
+    }
+
+    /// Options with the time 0 and, for each domain and selector, one DKIM
+    /// signing with the statement of `rsa_2048`.
+    fn options(signatures: &[(&str, &[u8])]) -> SigningOptions {
+        let time = VerificationTime::from_unix_seconds(0).unwrap();
+        let mut options = SigningOptions::new(time);
+        for (domain, selector) in signatures {
+            let domain = (*domain).to_owned();
+            let signing = DkimSigning::new(domain, selector.to_vec(), rsa_2048());
+            options.dkim.push(signing);
+        }
+        options
+    }
+
+    /// The error that `Signing::new` gives for `options`.
+    fn refused(options: SigningOptions) -> SigningOptionsError {
+        Signing::new(options).unwrap_err()
+    }
+
+    /// API-249, VAL-249 and PAR-004: limits that break their rules stop the
+    /// options before any rule reads the stated key, which is over the
+    /// `rsa_key_bits` given.
+    #[test]
+    fn api_249_the_limits_come_before_the_stated_key() {
+        let mut options = options(&[("void.test", b"sel")]);
+        options.limits.rsa_key_bits = 512;
+        let error = refused(options);
+        let limit = Limit::RsaKeyBits;
+        let limits = LimitsError::OutOfRange { limit };
+        assert_eq!(error, SigningOptionsError::LimitsInvalid(limits.clone()));
+        assert_eq!(error.code(), "signing_options.limits_invalid");
+        let message = "signing_options.limits_invalid: limits.out_of_range: rsa_key_bits";
+        assert!(error.to_string().starts_with(message));
+        assert_eq!(error.source().unwrap().to_string(), limits.to_string());
+    }
+
+    /// API-250, VAL-250 and CHK-006: a signing adds at least one signature,
+    /// and keeps the options it was created with.
+    #[test]
+    fn api_250_a_signing_adds_a_signature() {
+        let error = refused(options(&[]));
+        assert_eq!(error, SigningOptionsError::NoSignature);
+        assert_eq!(error.code(), "signing_options.no_signature");
+        assert!(
+            error
+                .to_string()
+                .starts_with("signing_options.no_signature: ")
+        );
+        assert!(error.source().is_none());
+        let options = options(&[("void.test", b"sel")]);
+        let signing = Signing::new(options.clone()).unwrap();
+        assert_eq!(signing.options(), &options);
+    }
+
+    /// API-251, VAL-251 and TRC-014: a message ID holds 1 to 256 octets.
+    #[test]
+    fn api_251_a_message_id_holds_1_to_256_octets() {
+        for message_id in [String::new(), "a".repeat(257)] {
+            let mut options = options(&[("void.test", b"sel")]);
+            options.message_id = Some(message_id);
+            let error = refused(options);
+            assert_eq!(error, SigningOptionsError::MessageIdInvalid);
+            assert_eq!(error.code(), "signing_options.message_id_invalid");
+            let message = "signing_options.message_id_invalid: ";
+            assert!(error.to_string().starts_with(message));
+        }
+        for message_id in ["a".repeat(256), "4XyZ12".to_owned()] {
+            let mut options = options(&[("void.test", b"sel")]);
+            options.message_id = Some(message_id);
+            assert!(Signing::new(options).is_ok());
+        }
+    }
+
+    /// SIGN-042, DKS-002 to DKS-004, SGN-006 and RFC 6376 §5.4.1: the
+    /// defaults of the options and of DKIM signing.
+    #[test]
+    fn sign_042_options_and_dkim_signing_start_at_their_defaults() {
+        let options = options(&[]);
+        assert_eq!(
+            options.time,
+            VerificationTime::from_unix_seconds(0).unwrap()
+        );
+        assert_eq!(options.trace_level, Level::Summary);
+        assert_eq!(options.message_id, None);
+        assert_eq!(options.limits, Limits::default());
+        assert_eq!(options.field_form, FieldForm::default());
+        assert!(options.dkim.is_empty());
+        let signing = DkimSigning::new("void.test".to_owned(), b"sel".to_vec(), rsa_2048());
+        assert_eq!(signing.domain, "void.test");
+        assert_eq!(signing.selector, b"sel");
+        assert_eq!(signing.statement, rsa_2048());
+        let headers = "From Reply-To Subject Date To Cc Resent-Date Resent-From Resent-To \
+            Resent-Cc In-Reply-To References List-Id List-Help List-Unsubscribe List-Subscribe \
+            List-Post List-Owner List-Archive";
+        assert_eq!(signing.headers.join(" "), headers);
+        assert!(!signing.oversign);
+        let relaxed = DkimCanonicalization {
+            header: CanonAlgorithm::Relaxed,
+            body: CanonAlgorithm::Relaxed,
+        };
+        assert_eq!(signing.canonicalization, relaxed);
+        assert_eq!(signing.expiration, None);
+        assert!(!signing.verify);
+    }
+}

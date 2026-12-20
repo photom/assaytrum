@@ -1,10 +1,10 @@
 //! The options of a signing.
 
-#[cfg(feature = "unstable-dkim2")]
+#[cfg(all(doc, feature = "unstable-dkim2"))]
 use crate::Dkim2Signing;
-use crate::{
-    CheckOptions, DkimSigning, FieldForm, Level, Limits, LimitsError, Signing, VerificationTime,
-};
+#[cfg(doc)]
+use crate::{CheckOptions, Signing};
+use crate::{DkimSigning, FieldForm, Level, Limits, LimitsError, VerificationTime};
 
 /// Everything a signing caller fixes when it creates a signing. Nothing
 /// changes the options later (INV-015).
@@ -35,7 +35,7 @@ pub struct SigningOptions {
     pub dkim: Vec<DkimSigning>,
     /// The DKIM2 signature to add. Default `None` (DK2-003). Available with
     /// the `unstable-dkim2` feature.
-    #[cfg(feature = "unstable-dkim2")]
+    #[cfg(all(doc, feature = "unstable-dkim2"))]
     pub dkim2: Option<Dkim2Signing>,
 }
 
@@ -50,7 +50,16 @@ impl SigningOptions {
     ///
     /// Requirements: CHK-006, DKS-004.
     pub fn new(time: VerificationTime) -> SigningOptions {
-        unimplemented!()
+        SigningOptions {
+            time,
+            trace_level: Level::Summary,
+            message_id: None,
+            limits: Limits::default(),
+            field_form: FieldForm::default(),
+            dkim: Vec::new(),
+            #[cfg(all(doc, feature = "unstable-dkim2"))]
+            dkim2: None,
+        }
     }
 }
 
@@ -63,94 +72,139 @@ impl SigningOptions {
 /// | `signing_options.message_id_invalid` | [`MessageIdInvalid`](Self::MessageIdInvalid) | [`Signing::new`] | VAL-251 | TRC-014 |
 /// | `signing_options.signing_domain_invalid` | [`SigningDomainInvalid`](Self::SigningDomainInvalid) | [`Signing::new`] | VAL-220, VAL-230, VAL-240 | ADS-002 |
 /// | `signing_options.selector_invalid` | [`SelectorInvalid`](Self::SelectorInvalid) | [`Signing::new`] | VAL-221, VAL-232 | DNS-008 |
-/// | `signing_options.selector_repeated` | [`SelectorRepeated`](Self::SelectorRepeated) | [`Signing::new`] | VAL-233 | DK2-009 |
-/// | `signing_options.algorithm_not_allowed` | [`AlgorithmNotAllowed`](Self::AlgorithmNotAllowed) | [`Signing::new`] | VAL-222 | DKS-001 |
+/// | `signing_options.selector_repeated` | `SelectorRepeated`, with `unstable-dkim2` | [`Signing::new`] | VAL-233 | DK2-009 |
+/// | `signing_options.algorithm_not_allowed` | `AlgorithmNotAllowed`, with `unstable-dkim2` | [`Signing::new`] | VAL-222 | DKS-001 |
 /// | `signing_options.public_key_invalid` | [`PublicKeyInvalid`](Self::PublicKeyInvalid) | [`Signing::new`] | VAL-223, VAL-234 | SGN-003 |
 /// | `signing_options.rsa_key_too_small` | [`RsaKeyTooSmall`](Self::RsaKeyTooSmall) | [`Signing::new`] | VAL-224, VAL-235 | SGN-003 |
 /// | `signing_options.rsa_key_too_large` | [`RsaKeyTooLarge`](Self::RsaKeyTooLarge) | [`Signing::new`] | VAL-225, VAL-235 | SAF-002 |
-/// | `signing_options.rsa_exponent_not_65537` | [`RsaExponentNot65537`](Self::RsaExponentNot65537) | [`Signing::new`] | VAL-236 | SGN-003 |
+/// | `signing_options.rsa_exponent_not_65537` | `RsaExponentNot65537`, with `unstable-dkim2` | [`Signing::new`] | VAL-236 | SGN-003 |
 /// | `signing_options.header_name_invalid` | [`HeaderNameInvalid`](Self::HeaderNameInvalid) | [`Signing::new`] | VAL-226 | DKS-003 |
 /// | `signing_options.from_not_signed` | [`FromNotSigned`](Self::FromNotSigned) | [`Signing::new`] | VAL-227 | DKS-003 |
 /// | `signing_options.expiration_invalid` | [`ExpirationInvalid`](Self::ExpirationInvalid) | [`Signing::new`] | VAL-228 | DKS-004 |
-/// | `signing_options.no_signer` | [`NoSigner`](Self::NoSigner) | [`Signing::new`] | VAL-231 | DK2-009 |
-/// | `signing_options.dkim2_envelope_invalid` | [`Dkim2EnvelopeInvalid`](Self::Dkim2EnvelopeInvalid) | [`Signing::new`] | VAL-237 | DK2-003 |
-/// | `signing_options.path_invalid` | [`PathInvalid`](Self::PathInvalid) | [`Signing::new`] | VAL-238 | ADS-020, ADS-021 |
-/// | `signing_options.rcpt_to_limit` | [`RcptToLimit`](Self::RcptToLimit) | [`Signing::new`] | VAL-239 | SAF-004 |
-/// | `signing_options.nonce_invalid` | [`NonceInvalid`](Self::NonceInvalid) | [`Signing::new`] | VAL-241 | DK2-003 |
-/// | `signing_options.revision_invalid` | [`RevisionInvalid`](Self::RevisionInvalid) | [`Signing::new`] | VAL-242 | DK2-014 |
+/// | `signing_options.no_signer` | `NoSigner`, with `unstable-dkim2` | [`Signing::new`] | VAL-231 | DK2-009 |
+/// | `signing_options.dkim2_envelope_invalid` | `Dkim2EnvelopeInvalid`, with `unstable-dkim2` | [`Signing::new`] | VAL-237 | DK2-003 |
+/// | `signing_options.path_invalid` | `PathInvalid`, with `unstable-dkim2` | [`Signing::new`] | VAL-238 | ADS-020, ADS-021 |
+/// | `signing_options.rcpt_to_limit` | `RcptToLimit`, with `unstable-dkim2` | [`Signing::new`] | VAL-239 | SAF-004 |
+/// | `signing_options.nonce_invalid` | `NonceInvalid`, with `unstable-dkim2` | [`Signing::new`] | VAL-241 | DK2-003 |
+/// | `signing_options.revision_invalid` | `RevisionInvalid`, with `unstable-dkim2` | [`Signing::new`] | VAL-242 | DK2-014 |
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SigningOptionsError {
-    /// `signing_options.limits_invalid`: limits that break a rule of their `validate` method.
+    /// `signing_options.limits_invalid`: limits that break a rule of their
+    /// `validate` method. Carries that error (PAR-004).
     LimitsInvalid(LimitsError),
     /// `signing_options.no_signature`: neither a DKIM nor a DKIM2 signature
-    /// to add.
+    /// to add (CHK-006).
     NoSignature,
     /// `signing_options.message_id_invalid`: a message ID of 0 octets or over
-    /// 256.
+    /// 256 (TRC-014).
     MessageIdInvalid,
     /// `signing_options.signing_domain_invalid`: a `d=` or `nd=` domain with
-    /// no lookup form.
+    /// no lookup form (ADS-002).
+    #[cfg(doc)]
     SigningDomainInvalid,
     /// `signing_options.selector_invalid`: a selector that breaks RFC 6376
-    /// §3.1 or makes a key name too long.
+    /// §3.1 or makes a key name too long (DNS-008).
+    #[cfg(doc)]
     SelectorInvalid,
     /// `signing_options.selector_repeated`: one selector twice in a DKIM2
-    /// signature.
+    /// signature (DK2-009). Available with the `unstable-dkim2` feature.
+    #[cfg(all(doc, feature = "unstable-dkim2"))]
     SelectorRepeated,
-    /// `signing_options.algorithm_not_allowed`: `Mldsa44` for DKIM.
+    /// `signing_options.algorithm_not_allowed`: `Mldsa44` for DKIM (DKS-001).
+    /// Available with the `unstable-dkim2` feature.
+    #[cfg(all(doc, feature = "unstable-dkim2"))]
     AlgorithmNotAllowed,
     /// `signing_options.public_key_invalid`: a stated public key that doesn't
-    /// decode for its algorithm.
+    /// decode for its algorithm (SGN-003).
+    #[cfg(doc)]
     PublicKeyInvalid,
-    /// `signing_options.rsa_key_too_small`: a stated RSA key under 1,024 bits.
+    /// `signing_options.rsa_key_too_small`: a stated RSA key under 1,024 bits
+    /// (SGN-003).
+    #[cfg(doc)]
     RsaKeyTooSmall,
     /// `signing_options.rsa_key_too_large`: a stated RSA key over
-    /// `rsa_key_bits`.
+    /// `rsa_key_bits` (SAF-002).
+    #[cfg(doc)]
     RsaKeyTooLarge,
     /// `signing_options.rsa_exponent_not_65537`: a stated DKIM2 RSA key whose
-    /// exponent isn't 65537.
+    /// exponent isn't 65537 (SGN-003). Available with the `unstable-dkim2`
+    /// feature.
+    #[cfg(all(doc, feature = "unstable-dkim2"))]
     RsaExponentNot65537,
     /// `signing_options.header_name_invalid`: a name to sign that isn't a
-    /// field name.
+    /// field name (DKS-003).
+    #[cfg(doc)]
     HeaderNameInvalid,
     /// `signing_options.from_not_signed`: a list of fields to sign without
-    /// From.
+    /// From (DKS-003).
+    #[cfg(doc)]
     FromNotSigned,
     /// `signing_options.expiration_invalid`: an expiration of 0, or one that
-    /// makes `x=` longer than twelve digits.
+    /// makes `x=` longer than twelve digits (DKS-004).
+    #[cfg(doc)]
     ExpirationInvalid,
     /// `signing_options.no_signer`: DKIM2 signing with no group, or an empty
-    /// group.
+    /// group (DK2-009). Available with the `unstable-dkim2` feature.
+    #[cfg(all(doc, feature = "unstable-dkim2"))]
     NoSigner,
     /// `signing_options.dkim2_envelope_invalid`: `nd=` together with `mf=` or
-    /// `rt=`, or neither.
+    /// `rt=`, or neither (DK2-003). Available with the `unstable-dkim2`
+    /// feature.
+    #[cfg(all(doc, feature = "unstable-dkim2"))]
     Dkim2EnvelopeInvalid,
     /// `signing_options.path_invalid`: an outgoing path that isn't a
-    /// Reverse-path or a Forward-path.
+    /// Reverse-path or a Forward-path (ADS-020, ADS-021). Available with the
+    /// `unstable-dkim2` feature.
+    #[cfg(all(doc, feature = "unstable-dkim2"))]
     PathInvalid,
     /// `signing_options.rcpt_to_limit`: more outgoing RCPT TO paths than
-    /// `rcpt_to_count`.
+    /// `rcpt_to_count` (SAF-004). Available with the `unstable-dkim2` feature.
+    #[cfg(all(doc, feature = "unstable-dkim2"))]
     RcptToLimit,
     /// `signing_options.nonce_invalid`: an `n=` over 64 characters, or with a
-    /// character outside printable ASCII or a `;`.
+    /// character outside printable ASCII or a `;` (DK2-003). Available with
+    /// the `unstable-dkim2` feature.
+    #[cfg(all(doc, feature = "unstable-dkim2"))]
     NonceInvalid,
     /// `signing_options.revision_invalid`: a revision whose `Unchanged` ranges
-    /// are empty, overlap or go backwards.
+    /// are empty, overlap or go backwards (DK2-014). Available with the
+    /// `unstable-dkim2` feature.
+    #[cfg(all(doc, feature = "unstable-dkim2"))]
     RevisionInvalid,
 }
 
 impl SigningOptionsError {
     /// The error's code, such as `signing_options.no_signature` (STB-001).
     pub fn code(&self) -> &'static str {
-        unimplemented!()
+        match self {
+            SigningOptionsError::LimitsInvalid(_) => "signing_options.limits_invalid",
+            SigningOptionsError::NoSignature => "signing_options.no_signature",
+            SigningOptionsError::MessageIdInvalid => "signing_options.message_id_invalid",
+        }
     }
 }
 
 impl core::fmt::Display for SigningOptionsError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        unimplemented!()
+        let code = self.code();
+        match self {
+            SigningOptionsError::LimitsInvalid(error) => write!(f, "{code}: {error}"),
+            SigningOptionsError::NoSignature => {
+                write!(f, "{code}: no DKIM or DKIM2 signature to add")
+            }
+            SigningOptionsError::MessageIdInvalid => {
+                write!(f, "{code}: a message ID of 0 octets or over 256")
+            }
+        }
     }
 }
 
-impl std::error::Error for SigningOptionsError {}
+impl std::error::Error for SigningOptionsError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            SigningOptionsError::LimitsInvalid(error) => Some(error),
+            SigningOptionsError::NoSignature | SigningOptionsError::MessageIdInvalid => None,
+        }
+    }
+}

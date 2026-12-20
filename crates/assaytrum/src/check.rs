@@ -6,7 +6,7 @@ use crate::header::section::split_within;
 use crate::header::steps::{self, Given};
 use crate::idna::lookup::lookup_form;
 use crate::limits::as_size;
-use crate::trace::recorder::Recorder;
+use crate::trace::recorder::{MESSAGE_ID_SIZE, Recorder};
 use crate::{
     Answer, Limit, Question, QuestionId, QuestionType, SpfIdentity, SuffixAnswer, SuffixQuestion,
 };
@@ -53,9 +53,6 @@ fn empty_line(message: &[u8]) -> Option<usize> {
     }
     None
 }
-
-/// The most octets of [`CheckOptions::message_id`] (VAL-214).
-const MESSAGE_ID_SIZE: usize = 256;
 
 /// The parties of a domain that the check options name (TRC-013).
 #[cfg(feature = "unstable-dkim2")]
