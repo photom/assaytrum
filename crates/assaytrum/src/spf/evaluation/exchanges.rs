@@ -48,7 +48,7 @@ pub(super) struct Exchanges {
 }
 
 /// What makes a name's addresses match the term.
-enum Rule {
+pub(super) enum Rule {
     /// `mx`: an address in the client's network, of these CIDR lengths
     /// (RFC 7208 §5.4).
     Network { ip4: u8, ip6: u8 },
@@ -64,9 +64,20 @@ pub(super) struct Exchange {
     pub(super) index: u64,
     /// The name to ask, in lookup form without a final dot.
     pub(super) name: String,
-    /// The answer, once it came.
-    pub(super) answer: Option<Stored>,
+    /// What its answer means, and the answer, once it came.
+    pub(super) answer: Option<Answered>,
 }
+
+/// What a name's answer means, kept from the moment it comes, and the answer
+/// for the name's step.
+pub(super) struct Answered {
+    pub(super) outcome: Outcome,
+    pub(super) stored: Stored,
+}
+
+/// What validates a name for `%{p}` and `ptr`: an address that is the
+/// client's (RFC 7208 §5.5, §7.3).
+pub(super) const VALIDATES: Rule = Rule::Network { ip4: 32, ip6: 128 };
 
 /// An answer that a name holds until the term decides.
 pub(super) enum Stored {
@@ -100,7 +111,7 @@ enum Decision {
 }
 
 /// What a name's answer means for the term.
-enum Outcome {
+pub(super) enum Outcome {
     /// The addresses match, as [`Decision::Match`] says.
     Match,
     /// They don't match, there are none, or a `ptr` name's question failed.
@@ -150,11 +161,18 @@ pub(super) fn waits(names: &[Exchange], name: &str) -> bool {
     false
 }
 
-/// Keeps the answer at `name` for each name of `names` that waits for it.
-pub(super) fn keep(names: &mut [Exchange], name: &str, lookup: &Lookup<'_>) {
+/// Keeps the answer at `name`, and what it means under `rule` for the client
+/// `client`, for each name of `names` that waits for it.
+pub(super) fn keep(
+    names: &mut [Exchange],
+    (name, lookup): (&str, &Lookup<'_>),
+    (client, rule): (IpAddr, &Rule),
+) {
     for exchange in names {
         if exchange.answer.is_none() && exchange.name.eq_ignore_ascii_case(name) {
-            exchange.answer = Some(store(lookup));
+            let outcome = classify(lookup, client, rule, &exchange.name);
+            let stored = store(lookup);
+            exchange.answer = Some(Answered { outcome, stored });
         }
     }
 }
@@ -292,9 +310,13 @@ impl Evaluation {
         lookup: &Lookup<'_>,
         recorder: &mut Recorder,
     ) {
-        keep(&mut exchanges.names, name, lookup);
         let client = self.subject.client.to_canonical();
-        let (deciding, decision) = match decide(&exchanges, client) {
+        keep(
+            &mut exchanges.names,
+            (name, lookup),
+            (client, &exchanges.rule),
+        );
+        let (deciding, decision) = match decide(&exchanges) {
             Verdict::Wait => {
                 self.state = State::Exchanges(terms, exchanges);
                 return;
@@ -373,17 +395,18 @@ impl Evaluation {
 /// Where the names stand: the first name, in the order of the answer, whose
 /// answer matches or failed decides, once every name before it has its
 /// answer (RFC 7208 §5, §5.4, §5.5).
-fn decide(exchanges: &Exchanges, client: IpAddr) -> Verdict {
+fn decide(exchanges: &Exchanges) -> Verdict {
     for (place, exchange) in exchanges.names.iter().enumerate() {
-        let Some(stored) = &exchange.answer else {
+        let Some(answered) = &exchange.answer else {
             return Verdict::Wait;
         };
-        match classify(stored, client, &exchanges.rule, &exchange.name) {
+        match &answered.outcome {
             Outcome::Miss => {}
             Outcome::Match => return Verdict::Decided(place, Decision::Match),
             Outcome::Failed(description, limit) => {
                 let name = exchange.name.clone();
-                return Verdict::Decided(place, Decision::Failed(name, description, limit));
+                let failed = Decision::Failed(name, description.clone(), *limit);
+                return Verdict::Decided(place, failed);
             }
             Outcome::Refused => return Verdict::Decided(place, Decision::Refused),
         }
@@ -400,17 +423,17 @@ fn record_exchanges(exchanges: &Exchanges, deciding: Option<usize>, recorder: &m
     }
     let position = exchanges.position.as_slice();
     for (place, exchange) in exchanges.names.iter().enumerate() {
-        let Some(stored) = &exchange.answer else {
+        let Some(answered) = &exchange.answer else {
             continue;
         };
         let j = exchange.index + 1;
         let child = (position, EXCHANGE_BASE + j);
-        let lookup = stored.lookup();
+        let lookup = answered.stored.lookup();
         let decided = deciding == Some(place);
         // A refused question has no lookup step (SAF-002). `decide` stops at
         // the first refused name, so it is the one that decides, and no step
         // follows it, as after any name that decides.
-        if let Stored::Limited(Limit::DnsQuestionCount) = stored {
+        if let Outcome::Refused = answered.outcome {
             let term = Position {
                 path: position.to_vec(),
             };
@@ -451,13 +474,6 @@ pub(super) fn ptr_names(records: &[Record]) -> Vec<Exchange> {
     names
 }
 
-/// Whether the answer for a name holds the client's address, which validates
-/// the name (RFC 7208 §5.5). An error validates nothing.
-pub(super) fn validates(stored: &Stored, client: IpAddr) -> bool {
-    let exact = Rule::Network { ip4: 32, ip6: 128 };
-    matches!(classify(stored, client, &exact, ""), Outcome::Match)
-}
-
 impl Stored {
     /// The answer as the trace records it.
     pub(super) fn lookup(&self) -> Lookup<'_> {
@@ -477,18 +493,18 @@ fn store(lookup: &Lookup<'_>) -> Stored {
 }
 
 /// What the answer for `name` means for the term (RFC 7208 §5.4, §5.5).
-fn classify(stored: &Stored, client: IpAddr, rule: &Rule, name: &str) -> Outcome {
-    let records = match stored {
-        Stored::Answer(Answer::Records(records)) => records,
-        Stored::Answer(Answer::NameNotFound | Answer::NoRecords) => return Outcome::Miss,
-        Stored::Limited(Limit::DnsQuestionCount) => return Outcome::Refused,
+fn classify(lookup: &Lookup<'_>, client: IpAddr, rule: &Rule, name: &str) -> Outcome {
+    let records = match lookup {
+        Lookup::Answer(Answer::Records(records)) => records,
+        Lookup::Answer(Answer::NameNotFound | Answer::NoRecords) => return Outcome::Miss,
+        Lookup::Limited(Limit::DnsQuestionCount) => return Outcome::Refused,
         // A DNS error skips a `ptr` name, and the search goes on (§5.5). An
         // answer over a limit counts as one.
         _ if matches!(rule, Rule::Validated { .. }) => return Outcome::Miss,
-        Stored::Answer(Answer::TemporaryFailure(description)) => {
+        Lookup::Answer(Answer::TemporaryFailure(description)) => {
             return Outcome::Failed(description.clone(), None);
         }
-        Stored::Limited(limit) => return Outcome::Failed(None, Some(*limit)),
+        Lookup::Limited(limit) => return Outcome::Failed(None, Some(*limit)),
     };
     let (ip4, ip6) = match rule {
         Rule::Network { ip4, ip6 } => (*ip4, *ip6),
