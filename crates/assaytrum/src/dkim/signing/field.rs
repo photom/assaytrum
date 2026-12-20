@@ -41,6 +41,30 @@ pub(crate) struct FieldTags<'a> {
     pub(crate) body_hash: &'a [u8; 32],
 }
 
+/// `d=` and `s=` of a field to write, as the signing caller gave them and in lookup form
+/// (ADR 0104).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct KeyNames {
+    /// `d=` and `s=` as the signing caller gave them, in A-labels or U-labels (RFC 8616 §5).
+    pub(crate) given: (String, String),
+    /// `d=` and `s=` in lookup form, which together name the key record (DNS-008).
+    pub(crate) lookup: (String, String),
+}
+
+/// The tag values that one entry of the options fixes for its field, as `Signing::new` checked
+/// them (VAL-220 to VAL-228).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EntryTags {
+    /// `a=`.
+    pub(crate) algorithm: SigningAlgorithm,
+    /// `c=`: the header canonicalization, then the body canonicalization.
+    pub(crate) canonicalization: (Algorithm, Algorithm),
+    /// `d=` and `s=`.
+    pub(crate) names: KeyNames,
+    /// `x=`, in seconds, when the field expires.
+    pub(crate) expiration: Option<u64>,
+}
+
 /// The form of `d=` and `s=` in the field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NameForm {
