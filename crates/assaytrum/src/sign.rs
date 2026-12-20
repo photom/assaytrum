@@ -86,10 +86,10 @@ impl Signing {
     /// | VAL-251 | `message_id` | 1 to 256 octets, when given | [`signing_options.message_id_invalid`](SigningOptionsError::MessageIdInvalid) | TRC-014, RFC 7493 §2.1 | API-251 |
     /// | VAL-220 | `DkimSigning.domain` | A `domain-name` of RFC 6376 §3.5, which has two or more labels, A-labels or U-labels as RFC 8616 §5 allows, with a lookup form | [`signing_options.signing_domain_invalid`](SigningOptionsError::SigningDomainInvalid), with the place of the first entry that breaks it | ADS-002, RFC 6376 §3.5, ADR 0104 | API-220 |
     /// | VAL-221 | `DkimSigning.selector` | Matches `selector` of RFC 6376 §3.1, with A-labels or U-labels as RFC 8616 §5 allows, and the key name `<selector>._domainkey.<domain>` fits ADS-004 | [`signing_options.selector_invalid`](SigningOptionsError::SelectorInvalid), with the place of the first entry that breaks it | DNS-008, RFC 6376 §3.1, ADR 0104 | API-221 |
-    /// | VAL-222 | `DkimSigning.statement` | The algorithm is `RsaSha256` or `Ed25519Sha256` | `signing_options.algorithm_not_allowed`, with `unstable-dkim2` | DKS-001 | API-222 |
-    /// | VAL-223 | `DkimSigning.statement` | The public key decodes for its algorithm: an RSAPublicKey or a SubjectPublicKeyInfo that holds one, or 32 octets of Ed25519 | [`signing_options.public_key_invalid`](SigningOptionsError::PublicKeyInvalid) | SGN-003, RFC 8463 §4.2 | API-223 |
-    /// | VAL-224 | `DkimSigning.statement` | An RSA modulus has at least 1,024 bits | [`signing_options.rsa_key_too_small`](SigningOptionsError::RsaKeyTooSmall) | SGN-003, RFC 8301 §3.2 | SIGN-004 |
-    /// | VAL-225 | `DkimSigning.statement` | An RSA modulus has at most `rsa_key_bits` bits | [`signing_options.rsa_key_too_large`](SigningOptionsError::RsaKeyTooLarge) | SAF-002 | API-225 |
+    /// | VAL-222 | `DkimSigning.statement` | The algorithm is `RsaSha256` or `Ed25519Sha256` | `signing_options.algorithm_not_allowed`, with `unstable-dkim2`, which carries the place of the first entry that breaks it | DKS-001 | API-222 |
+    /// | VAL-223 | `DkimSigning.statement` | The public key decodes for its algorithm: an RSAPublicKey or a SubjectPublicKeyInfo that holds one, or 32 octets of Ed25519 | [`signing_options.public_key_invalid`](SigningOptionsError::PublicKeyInvalid), with the place of the first entry that breaks it | SGN-003, RFC 8463 §4.2 | API-223 |
+    /// | VAL-224 | `DkimSigning.statement` | An RSA modulus has at least 1,024 bits | [`signing_options.rsa_key_too_small`](SigningOptionsError::RsaKeyTooSmall), with the place of the first entry that breaks it and the bits of its modulus | SGN-003, RFC 8301 §3.2 | SIGN-004 |
+    /// | VAL-225 | `DkimSigning.statement` | An RSA modulus has at most `rsa_key_bits` bits | [`signing_options.rsa_key_too_large`](SigningOptionsError::RsaKeyTooLarge), with the place of the first entry that breaks it and the bits of its modulus | SAF-002 | API-225 |
     /// | VAL-226 | `DkimSigning.headers` | Each name matches `field-name` of RFC 5322 §3.6.8 | [`signing_options.header_name_invalid`](SigningOptionsError::HeaderNameInvalid) | DKS-003 | API-226 |
     /// | VAL-227 | `DkimSigning.headers` | Holds From, in any case | [`signing_options.from_not_signed`](SigningOptionsError::FromNotSigned) | DKS-003, RFC 6376 §5.4 | API-227 |
     /// | VAL-228 | `DkimSigning.expiration` | At least 1, and `time` plus it at most 999,999,999,999 | [`signing_options.expiration_invalid`](SigningOptionsError::ExpirationInvalid) | DKS-004, RFC 6376 §3.5 | API-228 |
@@ -431,12 +431,32 @@ mod tests {
     };
     use std::error::Error;
 
-    /// The statement of a 2,048-bit RSA key: a modulus of 256 octets 0xff and
-    /// the exponent 65537.
-    fn rsa_2048() -> SignerStatement {
-        let public_key = key(&[0xff; 256], &[1, 0, 1]);
+    /// The statement of an RSA key whose modulus is `octets` octets 0xff, so
+    /// of `8 * octets` bits, with `exponent`.
+    fn rsa(octets: usize, exponent: &[u8]) -> SignerStatement {
+        let public_key = key(&vec![0xff; octets], exponent);
         SignerStatement::new(Algorithm::RsaSha256, public_key)
     }
+
+    /// The statement of a 2,048-bit RSA key with the exponent 65537.
+    fn rsa_2048() -> SignerStatement {
+        rsa(256, &[1, 0, 1])
+    }
+
+    /// DKIM signing for `void.test` with the selector `sel` and `statement`.
+    fn signing(statement: SignerStatement) -> DkimSigning {
+        DkimSigning::new("void.test".to_owned(), b"sel".to_vec(), statement)
+    }
+
+    /// Options with the time 0 and `signing` alone.
+    fn with(signing: DkimSigning) -> SigningOptions {
+        let mut options = options(&[]);
+        options.dkim.push(signing);
+        options
+    }
+
+    /// The place of the first DKIM signing.
+    const DKIM_0: SignaturePlace = SignaturePlace::Dkim { index: 0 };
 
     /// Options with the time 0 and, for each domain and selector, one DKIM
     /// signing with the statement of `rsa_2048`.
@@ -547,6 +567,98 @@ mod tests {
         }
         let options = options(&[("ü.void.test", "ü".as_bytes())]);
         assert!(Signing::new(options).is_ok());
+    }
+
+    /// API-222, VAL-222 and DKS-001: DKIM refuses a statement for ML-DSA-44.
+    #[cfg(feature = "unstable-dkim2")]
+    #[test]
+    fn api_222_dkim_refuses_mldsa44() {
+        let statement = SignerStatement::new(Algorithm::Mldsa44, vec![0; 1312]);
+        let error = refused(with(signing(statement)));
+        assert_eq!(error, SigningOptionsError::AlgorithmNotAllowed { index: 0 });
+        assert_eq!(error.code(), "signing_options.algorithm_not_allowed");
+        let message = "signing_options.algorithm_not_allowed: dkim[0] ";
+        assert!(error.to_string().starts_with(message));
+        let not_der = SignerStatement::new(Algorithm::RsaSha256, vec![1, 2]);
+        let mut options = with(signing(not_der));
+        let statement = SignerStatement::new(Algorithm::Mldsa44, vec![0; 1312]);
+        options.dkim.push(signing(statement));
+        let error = refused(options);
+        assert_eq!(error, SigningOptionsError::AlgorithmNotAllowed { index: 1 });
+    }
+
+    /// API-223, VAL-223, RFC 8463 §4.2 and RFC 8017 Appendix A.1.1: a stated
+    /// key decodes for its algorithm.
+    #[test]
+    fn api_223_a_stated_key_decodes_for_its_algorithm() {
+        let ed25519 = SignerStatement::new(Algorithm::Ed25519Sha256, vec![0; 31]);
+        let not_der = SignerStatement::new(Algorithm::RsaSha256, vec![1, 2]);
+        for statement in [ed25519, not_der] {
+            let error = refused(with(signing(statement)));
+            let place = DKIM_0;
+            assert_eq!(error, SigningOptionsError::PublicKeyInvalid { place });
+            assert_eq!(error.code(), "signing_options.public_key_invalid");
+            let message = "signing_options.public_key_invalid: dkim[0] ";
+            assert!(error.to_string().starts_with(message));
+        }
+        // RFC 8032 §7.1, Test 1.
+        let test_1 = [
+            0xd7, 0x5a, 0x98, 0x01, 0x82, 0xb1, 0x0a, 0xb7, 0xd5, 0x4b, 0xfe, 0xd3, 0xc9, 0x64,
+            0x07, 0x3a, 0x0e, 0xe1, 0x72, 0xf3, 0xda, 0xa6, 0x23, 0x25, 0xaf, 0x02, 0x1a, 0x68,
+            0xf7, 0x07, 0x51, 0x1a,
+        ];
+        let statement = SignerStatement::new(Algorithm::Ed25519Sha256, test_1.to_vec());
+        assert!(Signing::new(with(signing(statement))).is_ok());
+        let mut options = with(signing(rsa(64, &[1, 0, 1])));
+        let ed25519 = SignerStatement::new(Algorithm::Ed25519Sha256, vec![0; 31]);
+        options.dkim.push(signing(ed25519));
+        let place = SignaturePlace::Dkim { index: 1 };
+        let error = refused(options);
+        assert_eq!(error, SigningOptionsError::PublicKeyInvalid { place });
+    }
+
+    /// SIGN-004, VAL-224 and RFC 8301 §3.2: a stated RSA key has at least
+    /// 1,024 bits.
+    #[test]
+    fn sign_004_an_rsa_key_has_at_least_1024_bits() {
+        let error = refused(with(signing(rsa(64, &[1, 0, 1]))));
+        let place = DKIM_0;
+        assert_eq!(
+            error,
+            SigningOptionsError::RsaKeyTooSmall { place, bits: 512 }
+        );
+        assert_eq!(error.code(), "signing_options.rsa_key_too_small");
+        let message = "signing_options.rsa_key_too_small: dkim[0] states an RSA key of 512 bits";
+        assert!(error.to_string().starts_with(message));
+        assert!(Signing::new(with(signing(rsa(128, &[1, 0, 1])))).is_ok());
+    }
+
+    /// SIGN-006 and RFC 6376 §3.3.2: DKIM takes an RSA exponent other than
+    /// 65537.
+    #[test]
+    fn sign_006_dkim_takes_the_exponent_3() {
+        assert!(Signing::new(with(signing(rsa(256, &[3])))).is_ok());
+    }
+
+    /// API-225, VAL-225 and SAF-002: a stated RSA key has at most
+    /// `rsa_key_bits` bits.
+    #[test]
+    fn api_225_an_rsa_key_has_at_most_rsa_key_bits() {
+        let mut options = with(signing(rsa_2048()));
+        options.limits.rsa_key_bits = 2048;
+        assert!(Signing::new(options.clone()).is_ok());
+        let mut both = options.clone();
+        both.dkim.push(signing(rsa(384, &[1, 0, 1])));
+        let error = refused(both);
+        let place = SignaturePlace::Dkim { index: 1 };
+        let too_large = SigningOptionsError::RsaKeyTooLarge { place, bits: 3072 };
+        assert_eq!(error, too_large);
+        assert_eq!(error.code(), "signing_options.rsa_key_too_large");
+        let message = "signing_options.rsa_key_too_large: dkim[1] states an RSA key of 3072 bits";
+        assert!(error.to_string().starts_with(message));
+        options.dkim = vec![signing(rsa(384, &[1, 0, 1])), signing(rsa(64, &[1, 0, 1]))];
+        let too_small = SigningOptionsError::RsaKeyTooSmall { place, bits: 512 };
+        assert_eq!(refused(options), too_small);
     }
 
     /// SIGN-042, DKS-002 to DKS-004, SGN-006 and RFC 6376 §5.4.1: the

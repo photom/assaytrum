@@ -142,20 +142,33 @@ pub enum SigningOptionsError {
     SelectorRepeated,
     /// `signing_options.algorithm_not_allowed`: `Mldsa44` for DKIM (DKS-001).
     /// Available with the `unstable-dkim2` feature.
-    #[cfg(all(doc, feature = "unstable-dkim2"))]
-    AlgorithmNotAllowed,
+    #[cfg(feature = "unstable-dkim2")]
+    AlgorithmNotAllowed {
+        /// The entry of [`SigningOptions::dkim`] that breaks the rule, from 0.
+        index: usize,
+    },
     /// `signing_options.public_key_invalid`: a stated public key that doesn't
     /// decode for its algorithm (SGN-003).
-    #[cfg(doc)]
-    PublicKeyInvalid,
+    PublicKeyInvalid {
+        /// The signature whose stated key breaks the rule.
+        place: SignaturePlace,
+    },
     /// `signing_options.rsa_key_too_small`: a stated RSA key under 1,024 bits
     /// (SGN-003).
-    #[cfg(doc)]
-    RsaKeyTooSmall,
+    RsaKeyTooSmall {
+        /// The signature whose stated key breaks the rule.
+        place: SignaturePlace,
+        /// The bits of the stated modulus.
+        bits: u64,
+    },
     /// `signing_options.rsa_key_too_large`: a stated RSA key over
     /// `rsa_key_bits` (SAF-002).
-    #[cfg(doc)]
-    RsaKeyTooLarge,
+    RsaKeyTooLarge {
+        /// The signature whose stated key breaks the rule.
+        place: SignaturePlace,
+        /// The bits of the stated modulus.
+        bits: u64,
+    },
     /// `signing_options.rsa_exponent_not_65537`: a stated DKIM2 RSA key whose
     /// exponent isn't 65537 (SGN-003). Available with the `unstable-dkim2`
     /// feature.
@@ -214,6 +227,13 @@ impl SigningOptionsError {
                 "signing_options.signing_domain_invalid"
             }
             SigningOptionsError::SelectorInvalid { .. } => "signing_options.selector_invalid",
+            #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::AlgorithmNotAllowed { .. } => {
+                "signing_options.algorithm_not_allowed"
+            }
+            SigningOptionsError::PublicKeyInvalid { .. } => "signing_options.public_key_invalid",
+            SigningOptionsError::RsaKeyTooSmall { .. } => "signing_options.rsa_key_too_small",
+            SigningOptionsError::RsaKeyTooLarge { .. } => "signing_options.rsa_key_too_large",
         }
     }
 }
@@ -240,6 +260,27 @@ impl core::fmt::Display for SigningOptionsError {
                     "{code}: {place} has a selector that breaks RFC 6376 §3.1 {text}"
                 )
             }
+            #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::AlgorithmNotAllowed { index } => {
+                write!(
+                    f,
+                    "{code}: dkim[{index}] states mldsa44, which DKIM doesn't allow"
+                )
+            }
+            SigningOptionsError::PublicKeyInvalid { place } => {
+                let text = "states a public key that doesn't decode for its algorithm";
+                write!(f, "{code}: {place} {text}")
+            }
+            SigningOptionsError::RsaKeyTooSmall { place, bits } => {
+                write!(
+                    f,
+                    "{code}: {place} states an RSA key of {bits} bits, under 1024"
+                )
+            }
+            SigningOptionsError::RsaKeyTooLarge { place, bits } => {
+                let text = "bits, over rsa_key_bits";
+                write!(f, "{code}: {place} states an RSA key of {bits} {text}")
+            }
         }
     }
 }
@@ -251,7 +292,12 @@ impl std::error::Error for SigningOptionsError {
             SigningOptionsError::NoSignature
             | SigningOptionsError::MessageIdInvalid
             | SigningOptionsError::SigningDomainInvalid { .. }
-            | SigningOptionsError::SelectorInvalid { .. } => None,
+            | SigningOptionsError::SelectorInvalid { .. }
+            | SigningOptionsError::PublicKeyInvalid { .. }
+            | SigningOptionsError::RsaKeyTooSmall { .. }
+            | SigningOptionsError::RsaKeyTooLarge { .. } => None,
+            #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::AlgorithmNotAllowed { .. } => None,
         }
     }
 }

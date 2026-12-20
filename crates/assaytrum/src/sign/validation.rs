@@ -5,10 +5,15 @@ use crate::Signing;
 use crate::address::dkim::{selector, signing_domain};
 use crate::address::envelope::Octets;
 use crate::address::parts::DomainName;
+use crate::crypto::ed25519;
+use crate::crypto::rsa::KeyData;
 use crate::dkim::field::key_name;
+use crate::dkim::key_check::RSA_FEWEST_BITS;
 use crate::idna::lookup::lookup_form;
 use crate::trace::recorder::MESSAGE_ID_SIZE;
-use crate::{DkimSigning, SignaturePlace, SigningOptions, SigningOptionsError};
+use crate::{
+    Algorithm, DkimSigning, SignaturePlace, SignerStatement, SigningOptions, SigningOptionsError,
+};
 
 /// Checks the rules of `options` in the order of the validation table of
 /// [`Signing::new`], and gives the error of the first one broken.
@@ -26,7 +31,14 @@ pub(super) fn validate(options: &SigningOptions) -> Result<(), SigningOptionsErr
         return Err(SigningOptionsError::MessageIdInvalid);
     }
     let domains = signing_domains(&options.dkim)?;
-    check_selectors(&options.dkim, &domains)
+    check_selectors(&options.dkim, &domains)?;
+    #[cfg(feature = "unstable-dkim2")]
+    check_algorithms(&options.dkim)?;
+    let mut all_bits = Vec::with_capacity(options.dkim.len());
+    for (index, signing) in options.dkim.iter().enumerate() {
+        all_bits.push(modulus_bits(&signing.statement, index)?);
+    }
+    check_rsa_key_sizes(&all_bits, options.limits.rsa_key_bits)
 }
 
 /// The `domain-name` of each entry of `dkim`, in order, or the error with the
@@ -62,6 +74,69 @@ fn check_selectors(
         };
         if key_name(&selector, domain).is_none() {
             return Err(SigningOptionsError::SelectorInvalid { place });
+        }
+    }
+    Ok(())
+}
+
+/// Checks that no entry of `dkim` states ML-DSA-44, which DKIM doesn't
+/// define, and gives the error with the place of the first that does
+/// (VAL-222, DKS-001).
+#[cfg(feature = "unstable-dkim2")]
+fn check_algorithms(dkim: &[DkimSigning]) -> Result<(), SigningOptionsError> {
+    for (index, signing) in dkim.iter().enumerate() {
+        if signing.statement.algorithm == Algorithm::Mldsa44 {
+            return Err(SigningOptionsError::AlgorithmNotAllowed { index });
+        }
+    }
+    Ok(())
+}
+
+/// The bits of the RSA modulus that `statement`, of the entry at `index`,
+/// states, or `None` for an Ed25519 key, or the error when its public key
+/// doesn't decode for its algorithm (VAL-223, RFC 8463 §4.2, ADR 0026).
+fn modulus_bits(
+    statement: &SignerStatement,
+    index: usize,
+) -> Result<Option<u64>, SigningOptionsError> {
+    let place = SignaturePlace::Dkim { index };
+    match statement.algorithm {
+        Algorithm::RsaSha256 => match KeyData::decode(&statement.public_key) {
+            Ok(data) => Ok(Some(data.modulus_bits())),
+            Err(_) => Err(SigningOptionsError::PublicKeyInvalid { place }),
+        },
+        Algorithm::Ed25519Sha256 => match ed25519::PublicKey::from_bytes(&statement.public_key) {
+            Ok(_) => Ok(None),
+            Err(_) => Err(SigningOptionsError::PublicKeyInvalid { place }),
+        },
+        // VAL-222 has refused it already.
+        #[cfg(feature = "unstable-dkim2")]
+        Algorithm::Mldsa44 => Err(SigningOptionsError::AlgorithmNotAllowed { index }),
+    }
+}
+
+/// Checks the RSA modulus of each entry, with its bits in `all_bits`: first
+/// that none has fewer than 1,024 bits (VAL-224, RFC 8301 §3.2), then that
+/// none has more than `rsa_key_bits` (VAL-225, SAF-002). The error carries
+/// the place of the first entry that breaks the rule and its bits.
+fn check_rsa_key_sizes(
+    all_bits: &[Option<u64>],
+    rsa_key_bits: u32,
+) -> Result<(), SigningOptionsError> {
+    for (index, bits) in all_bits.iter().enumerate() {
+        if let Some(bits) = *bits
+            && bits < RSA_FEWEST_BITS
+        {
+            let place = SignaturePlace::Dkim { index };
+            return Err(SigningOptionsError::RsaKeyTooSmall { place, bits });
+        }
+    }
+    for (index, bits) in all_bits.iter().enumerate() {
+        if let Some(bits) = *bits
+            && bits > u64::from(rsa_key_bits)
+        {
+            let place = SignaturePlace::Dkim { index };
+            return Err(SigningOptionsError::RsaKeyTooLarge { place, bits });
         }
     }
     Ok(())
