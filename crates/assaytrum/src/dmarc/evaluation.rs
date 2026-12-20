@@ -90,7 +90,8 @@ enum Awaiting {
 
 impl Awaiting {
     /// The questions whose answers the steps show, in the order of the steps: the TXT
-    /// questions of the tree walk, then the A question at the author domain when it went out.
+    /// questions of discovery, then those of alignment's walks, then the A question at the
+    /// author domain when it went out.
     fn questions(&self) -> Vec<(QuestionType, &str)> {
         let concluded = match self {
             Awaiting::Discovered(steps, _) => return steps.questions(),
@@ -100,6 +101,7 @@ impl Awaiting {
             TraceOnly::Kept(steps) => steps.questions(),
             TraceOnly::Dropped => Vec::new(),
         };
+        questions.extend(concluded.alignment.hand_over());
         if concluded.asked {
             questions.push((QuestionType::A, concluded.applying.lookup.as_str()));
         }
@@ -490,8 +492,9 @@ impl Evaluation {
     }
 
     /// Ends the evaluation with the steps of `concluded`, or, when the trace records and some
-    /// of them show answers, waits for the check to hand those over: the TXT answers of the
-    /// tree walk, and the A answer when the question went out (DNS-007, ADR 0101).
+    /// of them show answers, waits for the check to hand those over: the TXT answers of
+    /// discovery and of alignment's walks, and the A answer when the question went out
+    /// (DNS-007, ADR 0101). Discovery has steps whenever the trace records.
     fn ended(&self, concluded: Concluded, recorder: &mut Recorder) -> State {
         let walked = matches!(concluded.applying.discovery, TraceOnly::Kept(_));
         if (concluded.asked || walked) && recorder.records() {
@@ -553,13 +556,16 @@ impl Evaluation {
             TraceOnly::Kept(steps) => steps.record(lookups, recorder),
             TraceOnly::Dropped => lookups,
         };
-        let answer = if asked { rest.first() } else { None };
         let parts = (applying.text.as_slice(), &applying.record);
         record_steps(recorder, &[SLOT, RESULT, RECORD], parts, self.mode);
         // DMARC doesn't apply (RFC 9989 §4.10.1), so alignment didn't run.
-        if !matches!(decision, Decision::NotApplied) {
-            alignment.record(recorder, &[SLOT, RESULT, ALIGNMENT], spf_failure.kept());
-        }
+        let rest = if matches!(decision, Decision::NotApplied) {
+            rest
+        } else {
+            let position = [SLOT, RESULT, ALIGNMENT];
+            alignment.record(recorder, &position, spf_failure.kept(), rest)
+        };
+        let answer = if asked { rest.first() } else { None };
         let parts = (applying.text.as_slice(), &applying.record, self.mode);
         let question = (applying.lookup.as_str(), answer);
         policy_steps(recorder, &[SLOT, RESULT, POLICY], parts, decision, question);

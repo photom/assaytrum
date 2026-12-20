@@ -1035,22 +1035,9 @@ mod tests {
     /// position in that check.
     #[test]
     fn run_020_an_earlier_spf_result_gives_the_identifier() {
-        let from = Parties {
-            caller: true,
-            dns: false,
-            sender: true,
-        };
-        let earlier = SpfResult {
-            identity: SpfIdentity::MailFrom,
-            domain: Domain::new(b"void.test", "void.test", from).unwrap(),
-            outcome: SpfOutcome::Pass,
-            reason: SpfReason::Default,
-            explanation: None,
-            position: Position { path: vec![2] },
-        };
         let time = VerificationTime::from_unix_seconds(0).unwrap();
         let mut options = CheckOptions::new(vec![Kind::Dmarc], time);
-        options.dmarc_spf = SpfSource::Earlier(earlier);
+        options.dmarc_spf = SpfSource::Earlier(earlier_spf_pass());
         options.dmarc_dkim = DkimSource::Absent;
         let mut check = ended(options, "From: a@void.test\r\n\r\n");
         answer_all(&mut check, &[("_dmarc.void.test", "v=DMARC1; p=reject")]);
@@ -1058,6 +1045,23 @@ mod tests {
         assert_eq!(dmarc.outcome, DmarcOutcome::Pass);
         let identifier = Position { path: vec![2] };
         assert_eq!(dmarc.reason, DmarcReason::AlignedPass { identifier });
+    }
+
+    /// The SPF `pass` for the MAIL FROM domain `void.test` of an earlier check, at `[2]`.
+    fn earlier_spf_pass() -> SpfResult {
+        let from = Parties {
+            caller: true,
+            dns: false,
+            sender: true,
+        };
+        SpfResult {
+            identity: SpfIdentity::MailFrom,
+            domain: Domain::new(b"void.test", "void.test", from).unwrap(),
+            outcome: SpfOutcome::Pass,
+            reason: SpfReason::Default,
+            explanation: None,
+            position: Position { path: vec![2] },
+        }
     }
 
     /// Options for a DMARC check in RFC 7489 mode with no SPF or DKIM source,
@@ -1849,6 +1853,62 @@ mod tests {
             r#""pos":[5,2],"#,
         ];
         assert_order(&traces[0], &order);
+    }
+
+    /// TRC-004, TRC-008, DNS-007, DMC-005, RFC 9989 §4.10.2, ADR 0101: the steps of the tree
+    /// walks that find the organizational domains for relaxed alignment show the TXT answers
+    /// that the check hands over to DMARC once it has its result, each name's steps before
+    /// their `dmarc.org_domain`, that before `dmarc.alignment`, and that before `dmarc.result`
+    /// (RUN-030).
+    #[test]
+    fn run_030_dmarc_alignment_shows_the_txt_answers_handed_over() {
+        let record = txt_answer("v=DMARC1; p=reject");
+        let answers = [(QuestionType::Txt, "_dmarc.void.test", record)];
+        let mut results = Vec::new();
+        let mut traces = Vec::new();
+        for level in [Level::Full, Level::Off] {
+            let time = VerificationTime::from_unix_seconds(0).unwrap();
+            let mut options = CheckOptions::new(vec![Kind::Dmarc], time);
+            options.trace_level = level;
+            options.dmarc_spf = SpfSource::Earlier(earlier_spf_pass());
+            options.dmarc_dkim = DkimSource::Absent;
+            let mut check = ended(options, "From: a@mail.void.test\r\n\r\n");
+            answer_typed(&mut check, &answers);
+            results.push(check.take_results().unwrap().dmarc.unwrap());
+            traces.push(read_all(&mut check));
+        }
+        assert_eq!(results[0].outcome, DmarcOutcome::Pass);
+        let identifier = Position { path: vec![2] };
+        assert_eq!(results[0].reason, DmarcReason::AlignedPass { identifier });
+        assert_eq!(results[0], results[1]);
+        assert!(traces[1].is_empty());
+        let shown = r#""kind":"fact","code":"dns.txt","outcome":"records","params":{"name":{"text":"_dmarc.void.test","from":["sender"]},"records":[[{"text":"v=DMARC1; p=reject","from":["dns"]}]]}"#;
+        for position in ["5,2,3,1,3,1", "5,2,3,2,1,2,1"] {
+            let event = format!(r#""pos":[{position}],{shown}"#);
+            assert!(traces[0].contains(&event), "{}", traces[0]);
+        }
+        let author = [
+            r#""pos":[5,2,3,1,2,1],"#,
+            r#""pos":[5,2,3,1,2],"#,
+            r#""pos":[5,2,3,1,3,1],"#,
+            r#""pos":[5,2,3,1,3],"#,
+            r#""pos":[5,2,3,1,4,1],"#,
+            r#""pos":[5,2,3,1,4],"#,
+            r#""pos":[5,2,3,1],"#,
+            r#""pos":[5,2,3],"#,
+            r#""pos":[5,2],"#,
+        ];
+        assert_order(&traces[0], &author);
+        let identifier = [
+            r#""pos":[5,2,3,2,1,2,1],"#,
+            r#""pos":[5,2,3,2,1,2],"#,
+            r#""pos":[5,2,3,2,1,3,1],"#,
+            r#""pos":[5,2,3,2,1,3],"#,
+            r#""pos":[5,2,3,2,1],"#,
+            r#""pos":[5,2,3,2],"#,
+            r#""pos":[5,2,3],"#,
+        ];
+        assert_order(&traces[0], &identifier);
     }
 
     /// Asserts that the lines of `trace` that hold each of `texts` come in that order.

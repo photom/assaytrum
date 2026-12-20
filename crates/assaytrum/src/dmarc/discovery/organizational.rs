@@ -14,13 +14,13 @@
 
 use super::rfc7489::{Suffix, SuffixLookup, Unavailable, record_suffix, suffix_of};
 use super::{
-    Asked, FROM_SENDER, Failure, QUERY_BASE, Query, RFC_9989_CITES, SUFFIX, dmarc_records, failure,
-    labels, last_labels, names, record_query, remember,
+    FROM_SENDER, Failure, QUERY_BASE, Query, RFC_9989_CITES, SUFFIX, dmarc_records, failure,
+    labels, last_labels, names, record_query, shows,
 };
 use crate::dmarc::codes::{DmarcCode, step};
 use crate::dmarc::record::{Mode, Psd};
-use crate::dns::Answer;
 use crate::dns::codes::Lookup;
+use crate::dns::{Answer, QuestionType};
 use crate::trace::recorder::Recorder;
 use crate::{Data, Limit, Value};
 
@@ -55,8 +55,16 @@ pub(crate) struct OrgWalk {
     /// The place in `names` of each name that holds one DMARC record, its
     /// domain, and that record's `psd`, in walk order.
     found: Vec<(usize, String, Psd)>,
-    /// Each name asked so far, with its answer and outcome, for the trace.
+    /// Each name asked so far whose `dmarc.query` step the trace shows, with its outcome, in
+    /// walk order, kept only when the recorder records. The walk keeps no answer (ADR 0101).
     queries: Vec<Asked>,
+}
+
+/// A name the walk asked, as its `dmarc.query` step shows it.
+struct Asked {
+    /// `_dmarc.` and the domain.
+    name: String,
+    outcome: Query,
 }
 
 impl OrgWalk {
@@ -90,7 +98,13 @@ impl OrgWalk {
         let domain = self.names.get(place)?;
         if let Some(cause) = failure(lookup) {
             let name = format!("_dmarc.{domain}");
-            remember(&mut self.queries, lookup, Query::Tempfail, recorder);
+            if shows(lookup, recorder) {
+                let outcome = Query::Tempfail;
+                self.queries.push(Asked {
+                    name: name.clone(),
+                    outcome,
+                });
+            }
             self.next = self.names.len();
             return Some(OrgDomain::Unknown { name, cause });
         }
@@ -111,7 +125,10 @@ impl OrgWalk {
             (None, 0) => Query::Nothing,
             (None, _) => Query::Discarded,
         };
-        remember(&mut self.queries, lookup, outcome, recorder);
+        if shows(lookup, recorder) {
+            let name = format!("_dmarc.{domain}");
+            self.queries.push(Asked { name, outcome });
+        }
         let stops = matches!(outcome, Query::Found(Some(_)));
         if stops || self.next >= self.names.len() {
             self.next = self.names.len();
@@ -149,29 +166,39 @@ impl OrgWalk {
         }
     }
 
+    /// Adds to `questions` the TXT question of each name whose `dmarc.query` step the trace
+    /// shows, in walk order.
+    pub(crate) fn hand_over<'a>(&'a self, questions: &mut Vec<(QuestionType, &'a str)>) {
+        for asked in &self.queries {
+            questions.push((QuestionType::Txt, asked.name.as_str()));
+        }
+    }
+
+    /// How many names [`OrgWalk::hand_over`] gives.
+    pub(crate) fn shown(&self) -> usize {
+        self.queries.len()
+    }
+
     /// Records the `dmarc.org_domain` step of the walk that `ended` so at
     /// `position`, on the decided path when `decided`, with a `dmarc.query`
-    /// for each name asked from child 2.
+    /// for each name asked from child 2. `lookups` holds the answers to the
+    /// questions of [`OrgWalk::hand_over`] in that order.
     pub(crate) fn record(
         &self,
         recorder: &mut Recorder,
         position: &[u64],
-        ended: &OrgDomain,
-        decided: bool,
+        (ended, decided): (&OrgDomain, bool),
+        lookups: &[Lookup<'_>],
     ) {
         if !recorder.records() {
             return;
         }
         let deciding = self.deciding(ended);
-        for (place, asked) in self.queries.iter().enumerate() {
-            let Some(domain) = self.names.get(place) else {
-                continue;
-            };
+        for (place, (asked, lookup)) in self.queries.iter().zip(lookups).enumerate() {
             // The name at `place`, counted from 0, is the j-th asked, with j = place + 1.
             let j = crate::trace::wide(place) + 1;
             let child = [position, &[QUERY_BASE + j]].concat();
-            let name = format!("_dmarc.{domain}");
-            let query = (name.as_str(), &asked.lookup(), asked.outcome);
+            let query = (asked.name.as_str(), lookup, asked.outcome);
             let decides = deciding == Some(place);
             record_query(recorder, &child, query, decides, &RFC_9989_CITES);
         }
@@ -300,23 +327,27 @@ mod tests {
         let mut asked = Vec::new();
         let ended = loop {
             let name = walk.question().unwrap();
-            let found = txt_at(records, &name);
-            let failed = match failing {
-                Some(at) => format!("_dmarc.{at}") == name,
-                None => false,
-            };
+            let answer = answer_at(records, failing, &name);
             asked.push(name);
-            let answer = match (failed, found.is_empty()) {
-                (true, _) => Answer::TemporaryFailure(None),
-                (false, true) => Answer::NoRecords,
-                (false, false) => Answer::Records(found),
-            };
             if let Some(ended) = walk.answer(&Lookup::Answer(&answer), &recorder) {
                 break ended;
             }
         };
         assert_eq!(walk.question(), None);
-        walk.record(&mut recorder, &ORG, &ended, true);
+        // The check hands over the answer to each name asked, in walk order.
+        let mut questions = Vec::new();
+        walk.hand_over(&mut questions);
+        let (mut handed, mut answers) = (Vec::new(), Vec::new());
+        for (_, name) in &questions {
+            handed.push((*name).to_owned());
+            answers.push(answer_at(records, failing, name));
+        }
+        assert_eq!(handed, asked);
+        let mut lookups = Vec::new();
+        for answer in &answers {
+            lookups.push(Lookup::Answer(answer));
+        }
+        walk.record(&mut recorder, &ORG, (&ended, true), &lookups);
         recorder.finish();
         let mut buffer = vec![0_u8; 1 << 16];
         let length = recorder.read(&mut buffer);
@@ -326,6 +357,21 @@ mod tests {
             events.push((position, String::from_utf8(event.to_vec()).unwrap()));
         }
         (asked, ended, events)
+    }
+
+    /// The answer at `name`: a temporary failure at the domain `failing`, else
+    /// the TXT records of `records` there, or none.
+    fn answer_at(records: &[(&str, &str)], failing: Option<&str>, name: &str) -> Answer {
+        let failed = match failing {
+            Some(at) => format!("_dmarc.{at}") == name,
+            None => false,
+        };
+        let found = txt_at(records, name);
+        match (failed, found.is_empty()) {
+            (true, _) => Answer::TemporaryFailure(None),
+            (false, true) => Answer::NoRecords,
+            (false, false) => Answer::Records(found),
+        }
     }
 
     /// The TXT records of `records` at `name`.

@@ -81,30 +81,6 @@ impl Queried {
     }
 }
 
-/// A name the walk asked.
-pub(super) struct Asked {
-    pub(super) answer: Stored,
-    pub(super) outcome: Query,
-}
-
-impl Asked {
-    /// The answer, as the check gave it.
-    pub(super) fn lookup(&self) -> Lookup<'_> {
-        match &self.answer {
-            Stored::Answer(answer) => Lookup::Answer(answer),
-            Stored::Limited(limit) => Lookup::Limited(*limit),
-        }
-    }
-}
-
-/// The answer to a TXT question, kept until the walk ends.
-pub(super) enum Stored {
-    /// The resolver's answer.
-    Answer(Answer),
-    /// The answer went over this limit.
-    Limited(Limit),
-}
-
 /// The outcome of a `dmarc.query` step.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Query {
@@ -367,39 +343,25 @@ pub(super) fn failure(lookup: &Lookup<'_>) -> Option<Failure> {
     }
 }
 
-/// Keeps `outcome`, of the name asked now, in `queries` for its `dmarc.query` step when the
-/// recorder records, so that a check without a trace keeps nothing (TRC-004). A question that
-/// the check refused has no step (SAF-002).
+/// Whether a `dmarc.query` step shows the name asked with `lookup`: the recorder records, so
+/// that a check without a trace keeps nothing (TRC-004), and the check didn't refuse the
+/// question, which has no step (SAF-002).
+pub(super) fn shows(lookup: &Lookup<'_>, recorder: &Recorder) -> bool {
+    let refused = matches!(lookup, Lookup::Limited(Limit::DnsQuestionCount));
+    recorder.records() && !refused
+}
+
+/// Keeps `outcome`, of the name asked now, in `queries` for its `dmarc.query` step when a step
+/// [`shows`] the name.
 pub(super) fn note(
     queries: &mut Vec<Query>,
     lookup: &Lookup<'_>,
     outcome: Query,
     recorder: &Recorder,
 ) {
-    let refused = matches!(lookup, Lookup::Limited(Limit::DnsQuestionCount));
-    if recorder.records() && !refused {
+    if shows(lookup, recorder) {
         queries.push(outcome);
     }
-}
-
-/// Keeps `lookup` and `outcome` in `queries` for the trace, when the recorder
-/// records, so that a check without a trace copies no answer.
-pub(super) fn remember(
-    queries: &mut Vec<Asked>,
-    lookup: &Lookup<'_>,
-    outcome: Query,
-    recorder: &Recorder,
-) {
-    if !recorder.records() {
-        return;
-    }
-    let answer = match lookup {
-        Lookup::Answer(answer) => Stored::Answer((*answer).clone()),
-        // The check refused the question, so it has no `dmarc.query` step (SAF-002).
-        Lookup::Limited(Limit::DnsQuestionCount) => return,
-        Lookup::Limited(limit) => Stored::Limited(*limit),
-    };
-    queries.push(Asked { answer, outcome });
 }
 
 /// Whether the name `domain` asked, with `outcome`, decided how discovery

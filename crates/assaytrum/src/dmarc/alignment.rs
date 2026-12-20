@@ -17,6 +17,7 @@ mod steps;
 use super::discovery::organizational::{OrgDomain, OrgWalk, SuffixOrg};
 use super::discovery::rfc7489::SuffixLookup;
 use super::record::{Mode, Record};
+use crate::dns::QuestionType;
 use crate::dns::codes::Lookup;
 use crate::trace::recorder::Recorder;
 use crate::{AlignmentMode, AlignmentStatus, Position};
@@ -205,6 +206,18 @@ impl Alignment {
             }
         }
         found
+    }
+
+    /// The TXT questions whose answers the steps of the walks show, walk by walk in the order
+    /// of `compared`, each in walk order (DNS-007, ADR 0101).
+    pub(crate) fn hand_over(&self) -> Vec<(QuestionType, &str)> {
+        let mut questions = Vec::new();
+        for compared in &self.compared {
+            if let Finding::Walk { walk, .. } = &compared.finding {
+                walk.hand_over(&mut questions);
+            }
+        }
+        questions
     }
 
     /// The domains whose public suffix answer alignment waits for.
