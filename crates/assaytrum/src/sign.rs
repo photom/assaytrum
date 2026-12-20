@@ -1,9 +1,9 @@
 //! The `Signing` aggregate: its input, its signing requests, its options and
 //! its results.
 
-use crate::SigningRequest;
 #[cfg(doc)]
-use crate::{Check, ExpectedInput, RequestId, Signature, SignerFailure, TraceRead};
+use crate::{Check, ExpectedInput, TraceRead};
+use crate::{RequestId, Signature, SignerFailure, SigningRequest};
 
 #[cfg(all(doc, feature = "unstable-dkim2"))]
 mod dkim2_signing;
@@ -376,13 +376,12 @@ impl Signing {
     /// | VAL-143 | `answer` | An `Ok` signature verifies with the stated public key, when `verify` is on in its [`DkimSigning`] or `Dkim2Signing` | Not an error: signing stops with [`signature.not_verified`](SignatureError::NotVerified) in the results | SGN-006 | SIGN-016 |
     ///
     /// Requirements: SGN-004.
-    #[cfg(doc)]
     pub fn answer(
         &mut self,
         id: RequestId,
         answer: Result<Signature, SignerFailure>,
     ) -> Result<(), SigningError> {
-        unimplemented!()
+        self.requests.answer(id, answer)
     }
 
     /// Writes the next trace bytes into `buffer`.
@@ -487,10 +486,8 @@ pub enum SigningError {
     BodyInHeaderSection,
     /// `signing.unknown_request`: no signing request with that ID was handed
     /// out.
-    #[cfg(doc)]
     UnknownRequest,
     /// `signing.already_answered`: the request has its answer.
-    #[cfg(doc)]
     AlreadyAnswered,
     /// `signing.buffer_empty`: a buffer of 0 bytes.
     #[cfg(doc)]
@@ -510,6 +507,8 @@ impl SigningError {
         match self {
             SigningError::OutOfOrder => "signing.out_of_order",
             SigningError::BodyInHeaderSection => "signing.body_in_header_section",
+            SigningError::UnknownRequest => "signing.unknown_request",
+            SigningError::AlreadyAnswered => "signing.already_answered",
         }
     }
 }
@@ -524,6 +523,10 @@ impl core::fmt::Display for SigningError {
             SigningError::BodyInHeaderSection => {
                 write!(f, "{code}: an empty line inside the raw header section")
             }
+            SigningError::UnknownRequest => {
+                write!(f, "{code}: no signing request with that ID was handed out")
+            }
+            SigningError::AlreadyAnswered => write!(f, "{code}: the request has its answer"),
         }
     }
 }
@@ -547,8 +550,8 @@ mod tests {
     use crate::dkim::signing::{Header, Stop};
     use crate::tags::canon::Algorithm as Canon;
     use crate::{
-        Algorithm, FieldForm, HeaderLimit, Level, Limit, Limits, LimitsError, RequestId,
-        SignerStatement, SigningKind, SigningRequest, VerificationTime,
+        Algorithm, FieldForm, HeaderLimit, Level, Limit, Limits, LimitsError, RequestId, Signature,
+        SignerFailure, SignerStatement, SigningKind, SigningRequest, VerificationTime,
     };
     use std::error::Error;
 
@@ -620,6 +623,56 @@ mod tests {
         let message = "signing.out_of_order: message input in a state that doesn't accept it";
         assert_eq!(error.to_string(), message);
         assert!(error.source().is_none());
+    }
+
+    /// A signing that has handed out the one request of a whole message, and
+    /// the request's ID.
+    fn asked() -> (Signing, RequestId) {
+        let mut signing = created();
+        signing.whole_message(b"From: a@void.test\r\n\r\n").unwrap();
+        let requests = signing.take_requests();
+        let [request] = requests.as_slice() else {
+            panic!("one request");
+        };
+        (signing, request.id)
+    }
+
+    /// API-140, VAL-140 and CHK-004: an ID that the signing never handed out,
+    /// whether no request has it or its request still waits for
+    /// `take_requests`, is unknown, and the request stays open.
+    #[test]
+    fn api_140_an_unknown_request_is_refused() {
+        let signature = Signature::new(vec![1; 256]);
+        let mut waiting = created();
+        waiting.whole_message(b"From: a@void.test\r\n\r\n").unwrap();
+        let error = waiting.answer(RequestId::of(0), Ok(signature.clone()));
+        assert_eq!(error, Err(SigningError::UnknownRequest));
+        let (mut signing, id) = asked();
+        let error = signing
+            .answer(RequestId::of(1), Ok(signature.clone()))
+            .unwrap_err();
+        assert_eq!(error, SigningError::UnknownRequest);
+        assert_eq!(error.code(), "signing.unknown_request");
+        let message = "signing.unknown_request: no signing request with that ID was handed out";
+        assert_eq!(error.to_string(), message);
+        assert_eq!(signing.requests.answered(id), None);
+        assert_eq!(signing.answer(id, Ok(signature)), Ok(()));
+    }
+
+    /// API-141, VAL-141 and CHK-004: a second answer to a request is refused,
+    /// and the signing keeps the first.
+    #[test]
+    fn api_141_a_second_answer_is_refused() {
+        let (mut signing, id) = asked();
+        let first = Signature::new(vec![1; 256]);
+        signing.answer(id, Ok(first.clone())).unwrap();
+        let failure = SignerFailure::new("later".to_owned());
+        let error = signing.answer(id, Err(failure)).unwrap_err();
+        assert_eq!(error, SigningError::AlreadyAnswered);
+        assert_eq!(error.code(), "signing.already_answered");
+        let message = "signing.already_answered: the request has its answer";
+        assert_eq!(error.to_string(), message);
+        assert_eq!(signing.requests.answered(id), Some(&Ok(first)));
     }
 
     /// API-171, VAL-171 and CHK-004: a second end of the header fields is out

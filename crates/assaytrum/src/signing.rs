@@ -119,6 +119,11 @@ impl RequestId {
     pub(crate) fn of(number: u64) -> RequestId {
         RequestId(number)
     }
+
+    /// The ID's number.
+    pub(crate) fn number(self) -> u64 {
+        self.0
+    }
 }
 
 /// A signature that a signer made, for [`Signing::answer`], which checks it
