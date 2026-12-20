@@ -7,8 +7,8 @@
 //! domain, and a `dmarc.query` for each name asked.
 
 use super::{
-    Asked, Cites, Discovered, FROM_SENDER, QUERY_BASE, Query, SUFFIX, deciding, dmarc_records,
-    failure, last_labels, record_discovery, record_query, remember,
+    Asked, Cites, Discovered, FROM_SENDER, QUERY_BASE, Query, SUFFIX, deciding, discovery_step,
+    dmarc_records, failure, last_labels, record_discovery, record_query, remember,
 };
 use crate::dmarc::codes::{DmarcCode, step};
 use crate::dmarc::record::Mode;
@@ -256,16 +256,14 @@ impl Discovery {
             // The name at `place`, counted from 0, is the j-th asked, with j = place + 1.
             let j = crate::trace::wide(place) + 1;
             let position = [self.position, &[QUERY_BASE + j]].concat();
-            let deciding = deciding(domain, asked, ended);
-            record_query(
-                recorder,
-                &position,
-                (domain, asked),
-                deciding,
-                &RFC_7489_CITES,
-            );
+            let deciding = deciding(domain, asked.outcome, ended);
+            let name = format!("_dmarc.{domain}");
+            let query = (name.as_str(), &asked.lookup(), asked.outcome);
+            record_query(recorder, &position, query, deciding, &RFC_7489_CITES);
         }
-        record_discovery(recorder, self.position, ended, RFC_7489_CITES.discovery);
+        let discovery = discovery_step(ended);
+        let cite = RFC_7489_CITES.discovery;
+        record_discovery(recorder, self.position, &discovery, cite);
     }
 }
 
