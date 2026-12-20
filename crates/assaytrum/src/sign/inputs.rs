@@ -54,7 +54,6 @@ impl SigningInputs {
     }
 
     /// The header section, once complete.
-    #[cfg_attr(not(test), expect(dead_code, reason = "DKIM signing reads it next"))]
     pub(super) fn header(&self) -> Option<&HeaderInput> {
         self.header.get()
     }
