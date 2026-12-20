@@ -38,9 +38,12 @@ const DEFAULT_HEADERS: [&str; 19] = [
 #[non_exhaustive]
 pub struct DkimSigning {
     /// `d=`, as UTF-8 text: A-labels, or U-labels that RFC 8616 §5 allows
-    /// (RFC 6376 §3.5).
+    /// (RFC 6376 §3.5). The field carries it as given when the header section
+    /// holds an octet outside ASCII, and in A-labels otherwise
+    /// ([ADR 0104](https://github.com/photom/assaytrum/blob/main/docs/adr/0104-dkim-signing-writes-d-and-s-in-u-labels-only-when-the-header-section-already-holds-utf-8.md)).
     pub domain: String,
-    /// `s=` (RFC 6376 §3.1).
+    /// `s=`, as A-labels or U-labels, in the form that `domain` takes in the
+    /// field (RFC 6376 §3.1, RFC 8616 §5).
     pub selector: Vec<u8>,
     /// The signer's algorithm and public key (SGN-003).
     pub statement: SignerStatement,

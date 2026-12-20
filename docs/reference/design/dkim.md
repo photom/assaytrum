@@ -150,6 +150,7 @@ sequenceDiagram
 | `h=` names `dkim-signature` once for each such field at signing time, and never for the new one | DKS-006 |
 | `t=` comes from the signing time of the signing options, `x=` from the expiration, and no `l=` is written | DKS-004 |
 | Each `DkimSigning` gives one field, so RSA and Ed25519 can sign together | DKS-002 |
+| `d=` and `s=` keep the form the signing caller gave when the header section holds an octet outside ASCII, the new field not counted, and are in A-labels otherwise | ADS-008, [ADR 0104](../../adr/0104-dkim-signing-writes-d-and-s-in-u-labels-only-when-the-header-section-already-holds-utf-8.md) |
 | Only the header fields to add come back | DKS-005 |
 
 ## Trace

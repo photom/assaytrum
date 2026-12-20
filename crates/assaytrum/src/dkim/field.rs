@@ -219,7 +219,7 @@ fn names_from(field: &[u8], headers: &[Range<usize>]) -> bool {
 
 /// The lookup form of the key name `s._domainkey.d`, if it has one within RFC 1035 §2.3.4
 /// (RFC 6376 §3.6.2.1, ADS-004, DNS-008).
-fn key_name(selector: &DomainName, domain: &DomainName) -> Option<String> {
+pub(crate) fn key_name(selector: &DomainName, domain: &DomainName) -> Option<String> {
     let selector = std::str::from_utf8(&selector.value).ok()?;
     let domain = std::str::from_utf8(&domain.value).ok()?;
     lookup_form(&format!("{selector}._domainkey.{domain}")).ok()
