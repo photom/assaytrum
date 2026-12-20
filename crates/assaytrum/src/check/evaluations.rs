@@ -1801,13 +1801,63 @@ mod tests {
             r#""pos":[5,2,1],"#,
             r#""pos":[5,2],"#,
         ];
-        for trace in [&traces[0], &traces[2]] {
-            let mut last = None;
-            for position in order {
-                let place = line_of(trace, position);
-                assert!(last < Some(place), "{position}: {trace}");
-                last = Some(place);
-            }
+        assert_order(&traces[0], &order);
+        assert_order(&traces[2], &order);
+    }
+
+    /// TRC-004, TRC-008, DNS-007, DMC-010, RFC 7489 §6.6.3, ADR 0101: in RFC 7489 mode, the
+    /// steps of discovery show the TXT answers that the check hands over to DMARC once it has
+    /// its result, the suffix step and each name's steps before `dmarc.discovery` and that
+    /// before `dmarc.result` (RUN-029).
+    #[test]
+    fn run_029_dmarc_in_rfc_7489_mode_shows_the_txt_answers_handed_over() {
+        let records = [("_dmarc.void.test", "v=DMARC1; p=reject")];
+        let mut results = Vec::new();
+        let mut traces = Vec::new();
+        for level in [Level::Full, Level::Off] {
+            let mut options = rfc_7489_options();
+            options.trace_level = level;
+            let mut check = ended(options, "From: a@mail.void.test\r\n\r\n");
+            let suffixes = answer_dns(&mut check, &records);
+            assert_eq!(suffixes[0].domain, b"mail.void.test");
+            check.answer_suffix(suffixes[0].id, suffix(1)).unwrap();
+            assert!(answer_dns(&mut check, &records).is_empty());
+            results.push(check.take_results().unwrap().dmarc.unwrap());
+            traces.push(read_all(&mut check));
+        }
+        assert_eq!(results[0].outcome, DmarcOutcome::Fail);
+        assert_eq!(results[0], results[1]);
+        assert!(traces[1].is_empty());
+        let organizational = r#""organizational":{"text":"void.test","from":["sender"]}"#;
+        let shown = r#""pos":[5,2,1,3,1],"kind":"fact","code":"dns.txt","outcome":"records","params":{"name":{"text":"_dmarc.void.test","from":["sender"]},"records":[[{"text":"v=DMARC1; p=reject","from":["dns"]}]]}"#;
+        for text in [organizational, shown] {
+            assert!(traces[0].contains(text), "{}", traces[0]);
+        }
+        let cite = r#""cite":["RFC 7489 §6.6.3"]"#;
+        for position in [r#""pos":[5,2,1,3],"#, r#""pos":[5,2,1],"#] {
+            let place = line_of(&traces[0], position);
+            let event = traces[0].lines().nth(place).unwrap();
+            assert!(event.contains(cite), "{event}");
+        }
+        let order = [
+            r#""pos":[5,2,1,1],"#,
+            r#""pos":[5,2,1,2,1],"#,
+            r#""pos":[5,2,1,2],"#,
+            r#""pos":[5,2,1,3,1],"#,
+            r#""pos":[5,2,1,3],"#,
+            r#""pos":[5,2,1],"#,
+            r#""pos":[5,2],"#,
+        ];
+        assert_order(&traces[0], &order);
+    }
+
+    /// Asserts that the lines of `trace` that hold each of `texts` come in that order.
+    fn assert_order(trace: &str, texts: &[&str]) {
+        let mut last = None;
+        for text in texts {
+            let place = line_of(trace, text);
+            assert!(last < Some(place), "{text}: {trace}");
+            last = Some(place);
         }
     }
 

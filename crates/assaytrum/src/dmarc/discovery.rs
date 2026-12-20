@@ -8,6 +8,7 @@
 pub(crate) mod organizational;
 pub(crate) mod rfc7489;
 
+use self::rfc7489::{Suffix, record_suffix};
 use super::codes::{DmarcCode, step};
 use super::record::{self, Mode, NotDmarc, Psd, Record};
 use crate::dns::codes::{Lookup, dns_data, record_lookup};
@@ -43,16 +44,21 @@ pub(crate) struct TreeWalk {
     queries: Vec<Query>,
 }
 
-/// The steps of a tree walk that has ended, which the DMARC evaluation records once it has
-/// its result, from the TXT answers that the check hands over (DNS-007, ADR 0101): a
+/// The steps of policy discovery that has ended, in either mode, which the DMARC evaluation
+/// records once it has its result, from the TXT answers that the check hands over (DNS-007,
+/// ADR 0101): `dmarc.suffix` when RFC 7489 mode needed the organizational domain, a
 /// `dmarc.query` for each name asked, with its `dns.txt` and a `dmarc.txt_record` for each TXT
 /// record, then `dmarc.discovery`.
 pub(crate) struct WalkSteps {
     /// The position of `dmarc.discovery`.
     position: &'static [u64],
-    /// Each name asked whose answer the check hands over, in walk order.
+    /// The author domain and what its public suffix answer gave, for `dmarc.suffix`.
+    suffix: Option<(String, Suffix)>,
+    /// Each name asked whose answer the check hands over, in the order asked.
     queries: Vec<Queried>,
     discovery: DiscoveryStep,
+    /// The cites of the mode.
+    cites: &'static Cites,
 }
 
 /// A name that a walk asked, as its `dmarc.query` step shows it.
@@ -62,6 +68,17 @@ struct Queried {
     outcome: Query,
     /// Whether the name decided how the walk ended, which puts its steps on the decided path.
     deciding: bool,
+}
+
+impl Queried {
+    /// The name `domain` asked, with `outcome`, in discovery that `ended` so.
+    fn new(domain: &str, outcome: Query, ended: &Discovered) -> Queried {
+        Queried {
+            name: format!("_dmarc.{domain}"),
+            outcome,
+            deciding: deciding(domain, outcome, ended),
+        }
+    }
 }
 
 /// A name the walk asked.
@@ -204,16 +221,14 @@ impl TreeWalk {
     pub(crate) fn steps(self, ended: &Discovered) -> WalkSteps {
         let mut queries = Vec::new();
         for (domain, outcome) in self.names.iter().zip(self.queries) {
-            queries.push(Queried {
-                name: format!("_dmarc.{domain}"),
-                outcome,
-                deciding: deciding(domain, outcome, ended),
-            });
+            queries.push(Queried::new(domain, outcome, ended));
         }
         WalkSteps {
             position: self.position,
+            suffix: None,
             queries,
             discovery: discovery_step(ended),
+            cites: &RFC_9989_CITES,
         }
     }
 
@@ -221,7 +236,7 @@ impl TreeWalk {
     fn step(&mut self, lookup: &Lookup<'_>, recorder: &Recorder) -> Option<Discovered> {
         let domain = self.names.get(self.next)?.clone();
         if let Some(cause) = failure(lookup) {
-            self.note(lookup, Query::Tempfail, recorder);
+            note(&mut self.queries, lookup, Query::Tempfail, recorder);
             let name = format!("_dmarc.{domain}");
             return Some(Discovered::Tempfail { name, cause });
         }
@@ -238,7 +253,7 @@ impl TreeWalk {
                 (false, Psd::No) => Some("n"),
                 _ => None,
             };
-            self.note(lookup, Query::Found(psd), recorder);
+            note(&mut self.queries, lookup, Query::Found(psd), recorder);
             return self.keep(at_author, domain, text, record);
         }
         let outcome = if count > 1 {
@@ -246,21 +261,11 @@ impl TreeWalk {
         } else {
             Query::Nothing
         };
-        self.note(lookup, outcome, recorder);
+        note(&mut self.queries, lookup, outcome, recorder);
         if self.next >= self.names.len() {
             return Some(select(core::mem::take(&mut self.found)));
         }
         None
-    }
-
-    /// Keeps `outcome`, of the name asked now, for its `dmarc.query` step when the recorder
-    /// records, so that a check without a trace keeps nothing (TRC-004). A question that the
-    /// check refused has no step (SAF-002).
-    fn note(&mut self, lookup: &Lookup<'_>, outcome: Query, recorder: &Recorder) {
-        let refused = matches!(lookup, Lookup::Limited(Limit::DnsQuestionCount));
-        if recorder.records() && !refused {
-            self.queries.push(outcome);
-        }
     }
 
     /// Keeps the one DMARC record at `domain`, and gives how discovery ended
@@ -316,15 +321,19 @@ impl WalkSteps {
             // questions take them all.
             None => (lookups, &[][..]),
         };
+        if let Some((author, suffix)) = &self.suffix {
+            let position = [self.position, &[SUFFIX]].concat();
+            record_suffix(recorder, &position, author, suffix, true);
+        }
         for (place, (queried, lookup)) in self.queries.iter().zip(own).enumerate() {
             // The name at `place`, counted from 0, is the j-th asked, with j = place + 1.
             let j = crate::trace::wide(place) + 1;
             let position = [self.position, &[QUERY_BASE + j]].concat();
             let query = (queried.name.as_str(), lookup, queried.outcome);
             let deciding = queried.deciding;
-            record_query(recorder, &position, query, deciding, &RFC_9989_CITES);
+            record_query(recorder, &position, query, deciding, self.cites);
         }
-        let cite = RFC_9989_CITES.discovery;
+        let cite = self.cites.discovery;
         record_discovery(recorder, self.position, &self.discovery, cite);
         rest
     }
@@ -355,6 +364,21 @@ pub(super) fn failure(lookup: &Lookup<'_>) -> Option<Failure> {
         }
         Lookup::Answer(_) => None,
         Lookup::Limited(limit) => Some(Failure::Limited(*limit)),
+    }
+}
+
+/// Keeps `outcome`, of the name asked now, in `queries` for its `dmarc.query` step when the
+/// recorder records, so that a check without a trace keeps nothing (TRC-004). A question that
+/// the check refused has no step (SAF-002).
+pub(super) fn note(
+    queries: &mut Vec<Query>,
+    lookup: &Lookup<'_>,
+    outcome: Query,
+    recorder: &Recorder,
+) {
+    let refused = matches!(lookup, Lookup::Limited(Limit::DnsQuestionCount));
+    if recorder.records() && !refused {
+        queries.push(outcome);
     }
 }
 

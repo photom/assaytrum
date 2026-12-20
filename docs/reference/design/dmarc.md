@@ -188,4 +188,4 @@ Each result carries a `DmarcReason` that names the case of this table: the ident
 
 [Trace codes](../trace-codes.md#the-dmarc-tree) gives the position of each step and the parameters of each code.
 
-Once DMARC has its result, it records the steps that show its answers, from the answers that the check hands over ([Modules](modules.md#inside-the-check)): in RFC 9989 mode the steps of the tree walk under `dmarc.discovery`, then the steps from `dmarc.record` to `dmarc.result`, with the `dns.a` step of the existence question.
+Once DMARC has its result, it records the steps that show its answers, from the answers that the check hands over ([Modules](modules.md#inside-the-check)): the steps under `dmarc.discovery`, then the steps from `dmarc.record` to `dmarc.result`, with the `dns.a` step of the existence question.

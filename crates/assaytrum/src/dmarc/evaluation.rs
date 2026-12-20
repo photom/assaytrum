@@ -41,17 +41,9 @@ struct Applying {
     lookup: String,
     text: Vec<u8>,
     record: Record,
-    discovery: DiscoverySteps,
-}
-
-/// The steps of policy discovery, once it has ended.
-enum DiscoverySteps {
-    /// Recorded as discovery ended, as in RFC 7489 mode, or none, for a check that doesn't
-    /// record (TRC-004).
-    Recorded,
-    /// The steps of the tree walk, which wait for the TXT answers that the check hands over
-    /// once the evaluation has its result (DNS-007, ADR 0101).
-    Waiting(WalkSteps),
+    /// The steps of policy discovery, which wait for the TXT answers that the check hands
+    /// over once the evaluation has its result (DNS-007, ADR 0101).
+    discovery: TraceOnly<WalkSteps>,
 }
 
 /// The policy of the record that applies (REC-032, ADR 0076).
@@ -105,8 +97,8 @@ impl Awaiting {
             Awaiting::Concluded(concluded) => concluded,
         };
         let mut questions = match &concluded.applying.discovery {
-            DiscoverySteps::Waiting(steps) => steps.questions(),
-            DiscoverySteps::Recorded => Vec::new(),
+            TraceOnly::Kept(steps) => steps.questions(),
+            TraceOnly::Dropped => Vec::new(),
         };
         if concluded.asked {
             questions.push((QuestionType::A, concluded.applying.lookup.as_str()));
@@ -378,19 +370,17 @@ impl Evaluation {
             return;
         };
         let steps = match discovery {
-            Discovery::Walk(walk) if recorder.records() => {
-                DiscoverySteps::Waiting(walk.steps(&ended))
-            }
-            // RFC 7489 mode records its steps as discovery ends, and a check that doesn't
-            // record has none (TRC-004).
-            Discovery::Walk(_) | Discovery::Rfc7489(_) => DiscoverySteps::Recorded,
+            // A check that doesn't record has no steps (TRC-004).
+            _ if !recorder.records() => TraceOnly::Dropped,
+            Discovery::Walk(walk) => TraceOnly::Kept(walk.steps(&ended)),
+            Discovery::Rfc7489(discovery) => TraceOnly::Kept(discovery.steps(&ended)),
         };
         self.state = match from_discovery(&domain, ended, &result_position()) {
             AfterDiscovery::Result(result) => match steps {
-                DiscoverySteps::Waiting(steps) => {
+                TraceOnly::Kept(steps) => {
                     State::AwaitingHandOver(Awaiting::Discovered(steps, result))
                 }
-                DiscoverySteps::Recorded => finish(recorder, self.mode, *result),
+                TraceOnly::Dropped => finish(recorder, self.mode, *result),
             },
             AfterDiscovery::Found { at, text, record } => {
                 let at_author = at.eq_ignore_ascii_case(without_dot(&lookup));
@@ -503,7 +493,7 @@ impl Evaluation {
     /// of them show answers, waits for the check to hand those over: the TXT answers of the
     /// tree walk, and the A answer when the question went out (DNS-007, ADR 0101).
     fn ended(&self, concluded: Concluded, recorder: &mut Recorder) -> State {
-        let walked = matches!(concluded.applying.discovery, DiscoverySteps::Waiting(_));
+        let walked = matches!(concluded.applying.discovery, TraceOnly::Kept(_));
         if (concluded.asked || walked) && recorder.records() {
             return State::AwaitingHandOver(Awaiting::Concluded(Box::new(concluded)));
         }
@@ -560,8 +550,8 @@ impl Evaluation {
             asked,
         } = concluded;
         let rest = match &applying.discovery {
-            DiscoverySteps::Waiting(steps) => steps.record(lookups, recorder),
-            DiscoverySteps::Recorded => lookups,
+            TraceOnly::Kept(steps) => steps.record(lookups, recorder),
+            TraceOnly::Dropped => lookups,
         };
         let answer = if asked { rest.first() } else { None };
         let parts = (applying.text.as_slice(), &applying.record);
