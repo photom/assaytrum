@@ -7,8 +7,8 @@
 //! domain, and a `dmarc.query` for each name asked.
 
 use super::{
-    Asked, Cites, Discovered, FROM_SENDER, QUERY_BASE, Query, SUFFIX, deciding, discovery_step,
-    dmarc_records, failure, last_labels, record_discovery, record_query, remember,
+    Cites, Discovered, FROM_SENDER, Queried, Query, WalkSteps, discovery_step, dmarc_records,
+    failure, last_labels, note,
 };
 use crate::dmarc::codes::{DmarcCode, step};
 use crate::dmarc::record::Mode;
@@ -52,9 +52,9 @@ pub(crate) struct Discovery {
     /// The position of the `dmarc.discovery` step, fixed for the evaluation, so a check that
     /// doesn't record builds nothing for it (TRC-004).
     position: &'static [u64],
-    /// The author domain's answer and outcome, then the organizational
-    /// domain's, for the trace.
-    queries: Vec<Asked>,
+    /// The outcome of the author domain's TXT question, then the organizational domain's,
+    /// kept only when the recorder records. Discovery keeps no answer (ADR 0101).
+    queries: Vec<Query>,
 }
 
 /// What discovery knows of the author domain's organizational domain.
@@ -98,8 +98,8 @@ enum Stage {
     Suffix,
     /// The TXT question at the organizational domain.
     Organizational(String),
-    /// Discovery has ended.
-    Done,
+    /// Discovery has ended, after it needed the organizational domain or not.
+    Done { needed_suffix: bool },
 }
 
 impl Discovery {
@@ -125,7 +125,7 @@ impl Discovery {
         match &self.stage {
             Stage::Author => Some(format!("_dmarc.{}", self.author)),
             Stage::Organizational(domain) => Some(format!("_dmarc.{domain}")),
-            Stage::Suffix | Stage::Done => None,
+            Stage::Suffix | Stage::Done { .. } => None,
         }
     }
 
@@ -144,12 +144,12 @@ impl Discovery {
     pub(crate) fn answer(
         &mut self,
         lookup: &Lookup<'_>,
-        recorder: &mut Recorder,
+        recorder: &Recorder,
     ) -> Option<Discovered> {
         let domain = match &self.stage {
             Stage::Author => self.author.clone(),
             Stage::Organizational(domain) => domain.clone(),
-            Stage::Suffix | Stage::Done => return None,
+            Stage::Suffix | Stage::Done { .. } => return None,
         };
         let found = match lookup {
             Lookup::Answer(Answer::Records(records)) => dmarc_records(records, Mode::Rfc7489),
@@ -171,16 +171,16 @@ impl Discovery {
             (None, (0, None)) => (Query::Nothing, None),
             (None, (_, None)) => (Query::Several, Some(Discovered::SeveralRecords)),
         };
-        remember(&mut self.queries, lookup, outcome, recorder);
+        note(&mut self.queries, lookup, outcome, recorder);
         match ended {
-            Some(ended) => Some(self.end(ended, recorder)),
+            Some(ended) => Some(self.end(ended)),
             // No record at the author domain needs the organizational
             // domain (step 3), and none there applies no DMARC (step 5).
             None if matches!(self.stage, Stage::Author) => {
                 self.stage = Stage::Suffix;
-                self.organizational(recorder)
+                self.organizational()
             }
-            None => Some(self.end(Discovered::NoRecord, recorder)),
+            None => Some(self.end(Discovered::NoRecord)),
         }
     }
 
@@ -189,7 +189,7 @@ impl Discovery {
     pub(crate) fn answer_suffix(
         &mut self,
         lookup: &SuffixLookup<'_>,
-        recorder: &mut Recorder,
+        recorder: &Recorder,
     ) -> Option<Discovered> {
         if !matches!(self.organizational, Organizational::Pending) {
             return None;
@@ -197,7 +197,7 @@ impl Discovery {
         let suffix = suffix_of(&self.author, lookup, recorder.records());
         self.organizational = Organizational::Answered(suffix);
         if matches!(self.stage, Stage::Suffix) {
-            return self.organizational(recorder);
+            return self.organizational();
         }
         None
     }
@@ -205,7 +205,7 @@ impl Discovery {
     /// Goes on with the organizational domain once the suffix is known: its
     /// TXT question, or `none` when the author domain is its own (§6.6.3
     /// step 3), or `suffix_unavailable` (DMC-011).
-    fn organizational(&mut self, recorder: &mut Recorder) -> Option<Discovered> {
+    fn organizational(&mut self) -> Option<Discovered> {
         let ended = match &self.organizational {
             Organizational::Pending => return None,
             Organizational::Answered(Suffix::Known { domain, .. }) if *domain != self.author => {
@@ -217,35 +217,22 @@ impl Discovery {
                 Discovered::SuffixUnavailable(unavailable.clone())
             }
         };
-        Some(self.end(ended, recorder))
+        Some(self.end(ended))
     }
 
-    /// Ends discovery with `ended`, and records its steps: the suffix when
-    /// discovery needed the organizational domain, each name asked, and
-    /// `dmarc.discovery`.
-    fn end(&mut self, ended: Discovered, recorder: &mut Recorder) -> Discovered {
+    /// Ends discovery with `ended`.
+    fn end(&mut self, ended: Discovered) -> Discovered {
         let needed_suffix = !matches!(self.stage, Stage::Author);
-        self.stage = Stage::Done;
-        if recorder.records() {
-            if needed_suffix {
-                self.record_suffix(recorder);
-            }
-            self.record_queries(&ended, recorder);
-        }
+        self.stage = Stage::Done { needed_suffix };
         ended
     }
 
-    /// Records the `dmarc.suffix` step at child 1 (RFC 7489 §3.2).
-    fn record_suffix(&self, recorder: &mut Recorder) {
-        if let Organizational::Answered(suffix) = &self.organizational {
-            let position = [self.position, &[SUFFIX]].concat();
-            record_suffix(recorder, &position, &self.author, suffix, true);
-        }
-    }
-
-    /// Records the steps of each name asked, and the `dmarc.discovery` step.
-    fn record_queries(&self, ended: &Discovered, recorder: &mut Recorder) {
-        for (place, asked) in self.queries.iter().enumerate() {
+    /// The steps of discovery that `ended` so, which wait for the TXT answers that the check
+    /// hands over (ADR 0101): the suffix at child 1 when discovery needed the organizational
+    /// domain (RFC 7489 §3.2), and each name asked.
+    pub(crate) fn steps(self, ended: &Discovered) -> WalkSteps {
+        let mut queries = Vec::new();
+        for (place, outcome) in self.queries.into_iter().enumerate() {
             let domain = match (place, &self.organizational) {
                 (0, _) => self.author.as_str(),
                 (_, Organizational::Answered(Suffix::Known { domain, .. })) => domain.as_str(),
@@ -253,17 +240,25 @@ impl Discovery {
                     continue;
                 }
             };
-            // The name at `place`, counted from 0, is the j-th asked, with j = place + 1.
-            let j = crate::trace::wide(place) + 1;
-            let position = [self.position, &[QUERY_BASE + j]].concat();
-            let deciding = deciding(domain, asked.outcome, ended);
-            let name = format!("_dmarc.{domain}");
-            let query = (name.as_str(), &asked.lookup(), asked.outcome);
-            record_query(recorder, &position, query, deciding, &RFC_7489_CITES);
+            queries.push(Queried::new(domain, outcome, ended));
         }
-        let discovery = discovery_step(ended);
-        let cite = RFC_7489_CITES.discovery;
-        record_discovery(recorder, self.position, &discovery, cite);
+        let needed_suffix = match self.stage {
+            Stage::Done { needed_suffix } => needed_suffix,
+            // The evaluation asks for the steps only once discovery has ended.
+            Stage::Author | Stage::Suffix | Stage::Organizational(_) => false,
+        };
+        let suffix = match (needed_suffix, self.organizational) {
+            (true, Organizational::Answered(suffix)) => Some((self.author, suffix)),
+            // Discovery ended at the author domain, which needs no suffix (§6.6.3 step 3).
+            (true, Organizational::Pending) | (false, _) => None,
+        };
+        WalkSteps {
+            position: self.position,
+            suffix,
+            queries,
+            discovery: discovery_step(ended),
+            cites: &RFC_7489_CITES,
+        }
     }
 }
 
@@ -382,23 +377,68 @@ mod tests {
         assert_eq!(discovery.suffix_question(), Some(author));
         let mut ended = None;
         if suffix_first {
-            ended = discovery.answer_suffix(suffix, &mut recorder);
+            ended = discovery.answer_suffix(suffix, &recorder);
         }
         let mut asked = Vec::new();
+        let mut answers = Vec::new();
         while let Some(name) = discovery.question() {
             let found = txt_at(records, &name);
-            asked.push(name);
             let answer = if found.is_empty() {
                 Answer::NoRecords
             } else {
                 Answer::Records(found)
             };
-            ended = discovery.answer(&Lookup::Answer(&answer), &mut recorder);
+            ended = discovery.answer(&Lookup::Answer(&answer), &recorder);
             if ended.is_none() && discovery.question().is_none() {
-                ended = discovery.answer_suffix(suffix, &mut recorder);
+                ended = discovery.answer_suffix(suffix, &recorder);
+            }
+            asked.push(name);
+            answers.push(answer);
+        }
+        let ended = ended.unwrap();
+        let mut given = Vec::new();
+        for (name, answer) in asked.iter().zip(&answers) {
+            given.push((name.as_str(), Given::Answer(answer)));
+        }
+        hand_over(discovery, &ended, &given, &mut recorder);
+        (asked, ended, events(&mut recorder))
+    }
+
+    /// What the check took for a TXT question, which it hands over again.
+    #[derive(Clone, Copy)]
+    enum Given<'a> {
+        Answer(&'a Answer),
+        Limited(Limit),
+    }
+
+    /// Records the steps of `discovery`, which ended so, with what the check took for each
+    /// TXT question in `given`, by name, as the check hands those over (ADR 0101).
+    fn hand_over(
+        discovery: Discovery,
+        ended: &Discovered,
+        given: &[(&str, Given<'_>)],
+        recorder: &mut Recorder,
+    ) {
+        let steps = discovery.steps(ended);
+        let mut lookups = Vec::new();
+        for (_, name) in steps.questions() {
+            lookups.push(match given_at(given, name) {
+                Given::Answer(answer) => Lookup::Answer(answer),
+                Given::Limited(limit) => Lookup::Limited(limit),
+            });
+        }
+        assert_eq!(lookups.len(), given.len());
+        assert!(steps.record(&lookups, recorder).is_empty());
+    }
+
+    /// What `given` holds for the question at `name`.
+    fn given_at<'a>(given: &[(&str, Given<'a>)], name: &str) -> Given<'a> {
+        for (at, found) in given {
+            if *at == name {
+                return *found;
             }
         }
-        (asked, ended.unwrap(), events(&mut recorder))
+        panic!("{name} wasn't asked");
     }
 
     /// The events that `recorder` holds.
@@ -565,10 +605,13 @@ mod tests {
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
         let mut discovery = Discovery::start("a.b.void.test", &[5, 2, 1]);
         let failure = Answer::TemporaryFailure(None);
-        let ended = discovery.answer(&Lookup::Answer(&failure), &mut recorder);
+        let ended = discovery.answer(&Lookup::Answer(&failure), &recorder);
         let name = "_dmarc.a.b.void.test".to_owned();
         let cause = Failure::Dns(None);
-        assert_eq!(ended, Some(Discovered::Tempfail { name, cause }));
+        let tempfail = Discovered::Tempfail { name, cause };
+        assert_eq!(ended.as_ref(), Some(&tempfail));
+        let given = [("_dmarc.a.b.void.test", Given::Answer(&failure))];
+        hand_over(discovery, &tempfail, &given, &mut recorder);
         let failed = events(&mut recorder);
         assert!(
             event(&failed, &[2])
@@ -590,17 +633,20 @@ mod tests {
         assert_eq!((asked.len(), ended), (2, Discovered::NoRecord));
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
         let mut discovery = Discovery::start("a.b.void.test", &[5, 2, 1]);
-        assert_eq!(discovery.answer_suffix(&lookup, &mut recorder), None);
+        assert_eq!(discovery.answer_suffix(&lookup, &recorder), None);
         let none = Answer::NoRecords;
-        assert_eq!(
-            discovery.answer(&Lookup::Answer(&none), &mut recorder),
-            None
-        );
+        assert_eq!(discovery.answer(&Lookup::Answer(&none), &recorder), None);
         let over = Lookup::Limited(Limit::AnswerSize);
-        let ended = discovery.answer(&over, &mut recorder);
+        let ended = discovery.answer(&over, &recorder);
         let name = "_dmarc.void.test".to_owned();
         let cause = Failure::Limited(Limit::AnswerSize);
-        assert_eq!(ended, Some(Discovered::Tempfail { name, cause }));
+        let tempfail = Discovered::Tempfail { name, cause };
+        assert_eq!(ended.as_ref(), Some(&tempfail));
+        let given = [
+            ("_dmarc.a.b.void.test", Given::Answer(&none)),
+            ("_dmarc.void.test", Given::Limited(Limit::AnswerSize)),
+        ];
+        hand_over(discovery, &tempfail, &given, &mut recorder);
         let limited = events(&mut recorder);
         let txt = event(&limited, &[3, 1]).unwrap();
         assert!(txt.contains(r#""limit":"answer_size""#), "{txt}");
