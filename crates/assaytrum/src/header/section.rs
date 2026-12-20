@@ -13,9 +13,6 @@ use core::ops::Range;
 pub(crate) struct HeaderSection {
     /// The header fields and malformed lines, in message order.
     lines: Vec<HeaderLine>,
-    /// The offset of the body, after the empty line that ends the header
-    /// section. `None` when the input holds no empty line.
-    body: Option<usize>,
 }
 
 impl HeaderSection {
@@ -84,8 +81,8 @@ impl HeaderLine {
 /// `limits` that it reaches, which it gives (SAF-002). The splitter reads no
 /// more of a line than the limits leave, so a hostile line costs no more
 /// than the limits allow. A stopped section holds the lines before the one
-/// that went over the limit, and no body offset, so a caller reads the limit
-/// before it reads the section.
+/// that went over the limit, so a caller reads the limit before it reads the
+/// section.
 pub(crate) fn split_within(input: &[u8], limits: &Limits) -> (HeaderSection, Option<HeaderLimit>) {
     let bounds = Bounds {
         count: as_size(limits.header_field_count),
@@ -150,15 +147,11 @@ pub(crate) fn split(input: &[u8]) -> HeaderSection {
 /// Splits `input`, and stops after the line that goes over a limit of
 /// `bounds`, when it gets some.
 fn run(input: &[u8], bounds: Option<&Bounds>) -> (HeaderSection, Option<HeaderLimit>) {
-    let mut section = HeaderSection {
-        lines: Vec::new(),
-        body: None,
-    };
+    let mut section = HeaderSection { lines: Vec::new() };
     let mut start = 0;
     let mut rest = input;
     while let Some(&first) = rest.first() {
         if rest.starts_with(b"\r\n") {
-            section.body = Some(start + 2);
             break;
         }
         let mut scan = rest;
@@ -305,7 +298,6 @@ mod tests {
         assert_eq!(name(input, line), b"Subject");
         assert_eq!(value(input, line), b" This is a test");
         assert_eq!(raw(input, line), b"Subject: This\r\n is a test\r\n");
-        assert_eq!(section.body, Some(input.len()));
     }
 
     #[test]
@@ -314,7 +306,7 @@ mod tests {
         let section = split(input);
         assert_eq!(section.lines.len(), 1);
         assert_eq!(name(input, &section.lines[0]), b"A");
-        assert_eq!(section.body, Some(8));
+        assert_eq!(raw(input, &section.lines[0]), b"A: 1\r\n");
     }
 
     #[test]
@@ -344,8 +336,8 @@ mod tests {
         assert_eq!(section.lines.len(), 2);
         assert_eq!(name(input, &section.lines[0]), b"A");
         assert_eq!(name(input, &section.lines[1]), b"B");
+        assert!(section.lines[0].line_ending);
         assert!(section.lines[1].line_ending);
-        assert_eq!(section.body, None);
         // FLD-006: the last line ends with no CRLF.
         let input = b"A: 1\r\nB: 2";
         let section = split(input);
@@ -441,15 +433,15 @@ mod tests {
                 input.push([drawn, octet][usize::from(every_octet)]);
             }
             let section = split(&input);
-            let end = match section.body {
-                Some(body) => body - 2,
-                None => input.len(),
-            };
-            let mut joined = Vec::with_capacity(end);
+            let mut joined = Vec::with_capacity(input.len());
             for line in &section.lines {
                 joined.extend_from_slice(raw(&input, line));
             }
-            assert_eq!(joined, &input[..end]);
+            // The header section ends at the first empty line or at the end
+            // of the input.
+            assert!(input.starts_with(&joined));
+            let rest = &input[joined.len()..];
+            assert!(rest.is_empty() || rest.starts_with(b"\r\n"));
         }
     }
 
@@ -500,7 +492,7 @@ mod tests {
             ..crate::Limits::default()
         };
         let (section, _) = split_within(input.as_bytes(), &over_count);
-        assert_eq!((section.lines.len(), section.body), (2, None));
+        assert_eq!(section.lines.len(), 2);
         // The From field takes 19 octets, the next two 6 each.
         let at_size = crate::Limits {
             header_field_size: 19,
