@@ -148,15 +148,20 @@ fn check_rsa_key_sizes(
     Ok(())
 }
 
+/// The most octets of a name to sign: the fold's tab, `h=`, the name and `:`
+/// or `;` then make a line of 998 octets (RFC 5322 §2.1.1, ADR 0106).
+const NAME_OCTETS: usize = 994;
+
 /// Checks the names to sign of each entry of `dkim`: first that each is a
-/// `field-name` of RFC 5322 §3.6.8 with no `;` (VAL-226), then that each
-/// entry names From, in any case (VAL-227, RFC 6376 §5.4).
+/// `field-name` of RFC 5322 §3.6.8 with no `;` and at most [`NAME_OCTETS`]
+/// octets (VAL-226), then that each entry names From, in any case (VAL-227,
+/// RFC 6376 §5.4).
 fn check_headers(dkim: &[DkimSigning]) -> Result<(), SigningOptionsError> {
     for (index, signing) in dkim.iter().enumerate() {
         for name in &signing.headers {
             // RFC 6376 §3.2: `ftext` allows `;`, but a tag value such as `h=`
-            // can't hold it.
-            if !is_field_name(name) || name.contains(';') {
+            // can't hold it. A name never breaks across lines (ADR 0106).
+            if !is_field_name(name) || name.contains(';') || name.len() > NAME_OCTETS {
                 let name = name.clone();
                 return Err(SigningOptionsError::HeaderNameInvalid { index, name });
             }

@@ -115,7 +115,7 @@ impl Signing {
     /// | VAL-223 | `DkimSigning.statement` | The public key decodes for its algorithm: an RSAPublicKey or a SubjectPublicKeyInfo that holds one, or 32 octets of Ed25519 | [`signing_options.public_key_invalid`](SigningOptionsError::PublicKeyInvalid), with the place of the first entry that breaks it | SGN-003, RFC 8463 §4.2 | API-223 |
     /// | VAL-224 | `DkimSigning.statement` | An RSA modulus has at least 1,024 bits | [`signing_options.rsa_key_too_small`](SigningOptionsError::RsaKeyTooSmall), with the place of the first entry that breaks it and the bits of its modulus | SGN-003, RFC 8301 §3.2 | SIGN-004 |
     /// | VAL-225 | `DkimSigning.statement` | An RSA modulus has at most `rsa_key_bits` bits | [`signing_options.rsa_key_too_large`](SigningOptionsError::RsaKeyTooLarge), with the place of the first entry that breaks it and the bits of its modulus | SAF-002 | API-225 |
-    /// | VAL-226 | `DkimSigning.headers` | Each name matches `field-name` of RFC 5322 §3.6.8 and holds no `;`, which RFC 6376 §3.2 keeps out of a tag value such as `h=` | [`signing_options.header_name_invalid`](SigningOptionsError::HeaderNameInvalid), with the place of the first entry that breaks it and its first name that breaks it | DKS-003, RFC 6376 §3.2 | API-226 |
+    /// | VAL-226 | `DkimSigning.headers` | Each name matches `field-name` of RFC 5322 §3.6.8, holds no `;`, which RFC 6376 §3.2 keeps out of a tag value such as `h=`, and has at most 994 octets, so that no line of `h=` passes 998 octets ([ADR 0106](https://github.com/photom/assaytrum/blob/main/docs/adr/0106-a-dkim-signature-field-that-assaytrum-writes-has-a-fixed-tag-order-folds-at-78-characters-and-comes-out-in-the-order-of-the-signings.md)) | [`signing_options.header_name_invalid`](SigningOptionsError::HeaderNameInvalid), with the place of the first entry that breaks it and its first name that breaks it | DKS-003, RFC 6376 §3.2, RFC 5322 §2.1.1 | API-226 |
     /// | VAL-227 | `DkimSigning.headers` | Holds From, in any case | [`signing_options.from_not_signed`](SigningOptionsError::FromNotSigned), with the place of the first entry that breaks it | DKS-003, RFC 6376 §5.4 | API-227 |
     /// | VAL-228 | `DkimSigning.expiration` | At least 1, and `time` plus it at most 999,999,999,999 | [`signing_options.expiration_invalid`](SigningOptionsError::ExpirationInvalid), with the place of the first entry that breaks it | DKS-004, RFC 6376 §3.5 | API-228 |
     /// | VAL-229 | `DkimSigning.oversign` | Each name is a name of `headers`, in any case, and isn't DKIM-Signature | [`signing_options.oversign_invalid`](SigningOptionsError::OversignInvalid), with the place of the first entry that breaks it and its first name that breaks it | DKS-003, DKS-006, ADR 0105 | API-229 |
@@ -920,6 +920,16 @@ mod tests {
         let index = 0;
         let header_name_invalid = SigningOptionsError::HeaderNameInvalid { index, name };
         assert_eq!(refused(with(semicolon)), header_name_invalid);
+        // ADR 0106: a line of the fold's tab, `h=`, the name and `:` has at
+        // most 998 octets (RFC 5322 §2.1.1).
+        let mut long = signing(rsa_2048());
+        long.headers = vec!["From".to_owned(), format!("X{}", "a".repeat(994))];
+        long.oversign = Vec::new();
+        let name = long.headers[1].clone();
+        let header_name_invalid = SigningOptionsError::HeaderNameInvalid { index, name };
+        assert_eq!(refused(with(long.clone())), header_name_invalid);
+        long.headers[1].pop();
+        assert!(Signing::new(with(long)).is_ok());
     }
 
     /// API-227, VAL-227 and RFC 6376 §5.4: the names to sign hold From, in
