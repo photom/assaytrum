@@ -186,6 +186,8 @@ sequenceDiagram
     Check->>DKIM2: the answers in that order, a refused name as a lookup that reached dns_question_count
 ```
 
+DMARC keeps what the answer to its existence question gave, and not the answer ([ADR 0101](../../adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md)). Once it has its result and the trace records, it lists that question, and the check hands over the answer from the table, as it does for DKIM2. DMARC then records its last steps, from `dmarc.record` to `dmarc.result`, with the `dns.a` step under `dmarc.policy`, so each step still goes out after the steps it ran ([Trace format](../trace-format.md#levels-and-order)). It gives its result after that. A question that the table refused, or an answer over a limit, needs no hand-over, since the step shows only the limit.
+
 ## Inside the signing
 
 `Signing` is the aggregate root of the Signing context. It keeps the input order, and it holds the values below, each in a crate-private submodule, under the same rules as the check ([ADR 0062](../../adr/0062-verification-and-signing-have-separate-entry-types.md), [ADR 0101](../../adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md)).

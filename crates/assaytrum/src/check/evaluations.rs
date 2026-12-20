@@ -286,6 +286,20 @@ impl Evaluations {
         }
     }
 
+    /// The questions whose answers DMARC waits for the check to hand over, once it has its
+    /// result and the trace records (DNS-007, ADR 0101).
+    pub(super) fn dmarc_hand_over(&self) -> Option<Vec<(QuestionType, &str)>> {
+        self.dmarc.as_ref()?.hand_over()
+    }
+
+    /// Hands `lookups`, the answers to the questions of [`Evaluations::dmarc_hand_over`] in
+    /// that order, to the DMARC evaluation.
+    pub(super) fn dmarc_answers(&mut self, lookups: &[Lookup<'_>], recorder: &mut Recorder) {
+        if let Some(dmarc) = &mut self.dmarc {
+            dmarc.answers(lookups, recorder);
+        }
+    }
+
     /// Gives DMARC its authenticated identifiers once it runs and each of its
     /// `sources` has its results (DMC-005).
     pub(super) fn identify(&mut self, sources: (&SpfSource, &DkimSource), recorder: &mut Recorder) {
@@ -1694,6 +1708,55 @@ mod tests {
         let trace = read_all(&mut check);
         let policy = r#""code":"dmarc.policy","outcome":"undetermined","params":{"limit":"dns_question_count"}"#;
         assert!(trace.contains(policy), "{trace}");
+    }
+
+    /// REC-032, DNS-007, TRC-004, RFC 9989 §3.2.13: a DMARC check whose policy
+    /// asks whether the author domain exists finishes, at the full level, once
+    /// the check has handed the A answer back to DMARC, whose `dns.a` step
+    /// shows it and goes out before `dmarc.result` (ADR 0101). The off level
+    /// gives the same result.
+    #[test]
+    fn run_027_dmarc_shows_the_existence_answer_that_the_check_hands_over() {
+        let address = Record::A("192.0.2.1".parse().unwrap());
+        let record = txt_answer("v=DMARC1; p=reject; np=reject");
+        let answers = [
+            (QuestionType::Txt, "_dmarc.void.test", record),
+            (
+                QuestionType::A,
+                "mail.void.test",
+                Answer::Records(vec![address]),
+            ),
+        ];
+        let mut results = Vec::new();
+        let mut traces = Vec::new();
+        for level in [Level::Full, Level::Off] {
+            let time = VerificationTime::from_unix_seconds(0).unwrap();
+            let mut options = CheckOptions::new(vec![Kind::Dmarc], time);
+            options.trace_level = level;
+            options.dmarc_spf = SpfSource::Absent;
+            options.dmarc_dkim = DkimSource::Absent;
+            let mut check = ended(options, "From: a@mail.void.test\r\n\r\n");
+            answer_typed(&mut check, &answers);
+            results.push(check.take_results().unwrap().dmarc.unwrap());
+            traces.push(read_all(&mut check));
+        }
+        assert_eq!(results[0].outcome, DmarcOutcome::Fail);
+        assert_eq!(results[0], results[1]);
+        let existence = r#""pos":[5,2,4,1],"kind":"fact","code":"dns.a","outcome":"records","params":{"name":{"text":"mail.void.test","from":["sender"]},"records":["192.0.2.1"]}"#;
+        let mut places = (None, None);
+        for (place, event) in traces[0].lines().enumerate() {
+            if event.contains(existence) {
+                places.0 = Some(place);
+            }
+            if event.contains(r#""pos":[5,2],"#) {
+                places.1 = Some(place);
+            }
+        }
+        let (Some(asked), Some(result)) = places else {
+            panic!("{}", traces[0]);
+        };
+        assert!(asked < result, "{}", traces[0]);
+        assert!(traces[1].is_empty());
     }
 
     /// The tags of a DKIM-Signature with `c=` set to `canon` and the

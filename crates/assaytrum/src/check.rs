@@ -607,7 +607,8 @@ impl Check {
     /// wait for has an answer, each becomes a request: the DNS questions, then
     /// the public suffix questions. An evaluation moves on for every question
     /// it lists, so the loop ends. DKIM2 takes its answers together, once none
-    /// of its names is open.
+    /// of its names is open, and DMARC takes again the answers that its last
+    /// trace steps show, once it has its result.
     fn ask(&mut self) {
         loop {
             let sources = (&self.options.dmarc_spf, &self.options.dmarc_dkim);
@@ -624,6 +625,7 @@ impl Check {
                 continue;
             }
             self.hand_over_dkim2();
+            self.hand_over_dmarc();
             for domain in &domains {
                 self.requests.need_suffix(domain);
             }
@@ -660,6 +662,24 @@ impl Check {
     /// Without DKIM2, no evaluation takes its answers together.
     #[cfg(not(feature = "unstable-dkim2"))]
     fn hand_over_dkim2(&mut self) {}
+
+    /// Hands the DMARC evaluation the answers that its last trace steps show, once it has its
+    /// result and waits for them (DNS-007, ADR 0101). DMARC has its result only after those
+    /// answers came, so the table holds each of them. A name that it doesn't answer goes over
+    /// as a lookup that reached `dns_question_count`, which shows no step (SAF-002).
+    fn hand_over_dmarc(&mut self) {
+        let Some(questions) = self.evaluations.dmarc_hand_over() else {
+            return;
+        };
+        let mut lookups = Vec::new();
+        for (record_type, name) in questions {
+            match self.requests.answered(record_type, name) {
+                Some(lookup) => lookups.push(lookup),
+                None => lookups.push(Lookup::Limited(Limit::DnsQuestionCount)),
+            }
+        }
+        self.evaluations.dmarc_answers(&lookups, &mut self.recorder);
+    }
 
     /// Passes the answer of the first question in `questions` that the table
     /// answered to the evaluations, and says whether there was one.
