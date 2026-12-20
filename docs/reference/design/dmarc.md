@@ -187,3 +187,5 @@ Each result carries a `DmarcReason` that names the case of this table: the ident
 | Hints | `dmarc.hint.forwarded` | The forwarding hint of DMC-009 | DMC-009 |
 
 [Trace codes](../trace-codes.md#the-dmarc-tree) gives the position of each step and the parameters of each code.
+
+DMARC keeps no answer. Once it has its result, it records the steps from `dmarc.record` to `dmarc.result`, with the `dns.a` step of the existence question, from the answer that the check hands over ([Modules](modules.md#inside-the-check)).

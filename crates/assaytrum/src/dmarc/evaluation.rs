@@ -18,7 +18,7 @@ use crate::dns::Answer;
 use crate::dns::codes::Lookup;
 use crate::trace::TraceOnly;
 use crate::trace::recorder::Recorder;
-use crate::{DmarcResult, Domain, HeaderLimit, Limit, Position, QuestionType};
+use crate::{DmarcResult, Domain, HeaderLimit, Position, QuestionType};
 
 /// The position of the `dmarc` slot under the root.
 pub(crate) const SLOT: u64 = 5;
@@ -49,14 +49,29 @@ enum Tags {
     Decided(Decision),
     /// Waits for the answer to the A question at the author domain.
     Asking(Pending),
-    /// The answer to the A question, which the policy and the trace read.
-    Answered(Pending, Asked),
+    /// What the answer to the A question gave, which the policy reads.
+    Answered(Pending, AuthorExistence),
 }
 
-/// The answer to the A question at the author domain, as the check took it.
-enum Asked {
-    Answer(Answer),
-    Limited(Limit),
+/// Whether the author domain exists, as the answer to the A question at it gave. The
+/// evaluation keeps this, and no copy of the answer (RFC 9989 §3.2.13, ADR 0101).
+enum AuthorExistence {
+    /// NXDOMAIN: the author domain doesn't exist.
+    Absent,
+    /// Records, or none of that type: the author domain exists.
+    Exists,
+    /// The question failed, or the check refused it.
+    Failed(Failure),
+}
+
+/// A record that applies with its result, and what its last steps show: the alignment, with
+/// the SPF failure for the hint of DMC-009, and the decision of the policy.
+struct Concluded {
+    applying: Applying,
+    alignment: Alignment,
+    spf_failure: TraceOnly<Option<Position>>,
+    decision: Decision,
+    result: DmarcResult,
 }
 
 /// Where the evaluation stands.
@@ -77,6 +92,9 @@ enum State {
         alignment: Alignment,
         spf_failure: TraceOnly<Option<Position>>,
     },
+    /// The result, whose steps wait for the A answer that the check hands over, when the
+    /// trace records (DNS-007, ADR 0101).
+    AwaitingHandOver(Box<Concluded>),
     /// The result, with its steps recorded.
     Done(DmarcResult),
     /// Only while the evaluation moves from one state to the next.
@@ -187,11 +205,16 @@ impl Evaluation {
         if !applying.lookup.eq_ignore_ascii_case(name) {
             return;
         }
-        let asked = match lookup {
-            Lookup::Answer(answer) => Asked::Answer((*answer).clone()),
-            Lookup::Limited(limit) => Asked::Limited(*limit),
+        let existence = match lookup {
+            Lookup::Answer(Answer::TemporaryFailure(description)) => {
+                AuthorExistence::Failed(Failure::Dns(description.clone()))
+            }
+            Lookup::Limited(limit) => AuthorExistence::Failed(Failure::Limited(*limit)),
+            // RFC 9989 §3.2.13: only NXDOMAIN says that a name doesn't exist.
+            Lookup::Answer(Answer::NameNotFound) => AuthorExistence::Absent,
+            Lookup::Answer(Answer::Records(_) | Answer::NoRecords) => AuthorExistence::Exists,
         };
-        *policy = Tags::Answered(*pending, asked);
+        *policy = Tags::Answered(*pending, existence);
         self.advance(recorder);
     }
 
@@ -295,6 +318,7 @@ impl Evaluation {
             State::Discovering { .. }
             | State::Found(..)
             | State::Aligning { .. }
+            | State::AwaitingHandOver(_)
             | State::Moving => None,
         }
     }
@@ -370,16 +394,12 @@ impl Evaluation {
         (alignment, spf_failure): (Alignment, TraceOnly<Option<Position>>),
         recorder: &mut Recorder,
     ) -> State {
-        let failure = match &policy {
-            Tags::Answered(_, asked) => failure(asked),
-            Tags::Decided(_) | Tags::Asking(_) => None,
-        };
         let ready = match (&policy, alignment.outcome()) {
             (Tags::Decided(decision), Some(outcome)) => {
                 Some((Settled::Decided(*decision), outcome))
             }
-            (Tags::Answered(pending, asked), Some(outcome)) => {
-                let answer = existence(asked, &applying.lookup, failure.as_ref());
+            (Tags::Answered(pending, existence), Some(outcome)) => {
+                let answer = existence_answer(existence, &applying.lookup);
                 Some((Settled::Answered(*pending, answer), outcome))
             }
             // The result waits for alignment, and for the A answer, which the result names
@@ -410,69 +430,99 @@ impl Evaluation {
                 spf_failure,
             };
         };
-        let ran = match decision {
-            Decision::NotApplied => None,
-            _ => Some((&alignment, spf_failure.kept())),
+        let concluded = Concluded {
+            applying,
+            alignment,
+            spf_failure,
+            decision,
+            result,
         };
-        let asked = match &policy {
-            Tags::Answered(_, Asked::Answer(answer)) => Some(Lookup::Answer(answer)),
-            Tags::Answered(_, Asked::Limited(limit)) => Some(Lookup::Limited(*limit)),
-            Tags::Decided(_) | Tags::Asking(_) => None,
-        };
-        self.conclude(&applying, (decision, asked.as_ref()), ran, result, recorder)
+        self.ended(concluded, &policy, recorder)
     }
 
-    /// Records the steps of a record that applies and `result`, and ends the evaluation:
+    /// Ends the evaluation with the steps of `concluded`, or, when the A question of `policy`
+    /// had an answer and the trace records, waits for the check to hand that answer over for
+    /// the `dns.a` step (DNS-007, ADR 0101). The limit that an answer went over, or past which
+    /// the check refused the question, is all that its step shows, so it needs no hand-over.
+    fn ended(&self, concluded: Concluded, policy: &Tags, recorder: &mut Recorder) -> State {
+        let lookup = match policy {
+            Tags::Answered(_, AuthorExistence::Failed(Failure::Limited(limit))) => {
+                Lookup::Limited(*limit)
+            }
+            Tags::Answered(..) if recorder.records() => {
+                return State::AwaitingHandOver(Box::new(concluded));
+            }
+            // No A question went out, or no step shows its answer.
+            Tags::Answered(..) | Tags::Decided(_) | Tags::Asking(_) => {
+                return State::Done(self.conclude(concluded, None, recorder));
+            }
+        };
+        State::Done(self.conclude(concluded, Some(&lookup), recorder))
+    }
+
+    /// The questions whose answers the last steps of the evaluation show, once it has its
+    /// result and waits for the check to hand them over: the A question at the author domain
+    /// (DNS-007, ADR 0101).
+    pub(crate) fn hand_over(&self) -> Option<Vec<(QuestionType, &str)>> {
+        match &self.state {
+            State::AwaitingHandOver(concluded) => {
+                Some(vec![(QuestionType::A, concluded.applying.lookup.as_str())])
+            }
+            _ => None,
+        }
+    }
+
+    /// Takes `lookups`, the answers to the questions of [`Evaluation::hand_over`] in that
+    /// order, records the last steps with them, and ends with the result.
+    pub(crate) fn answers(&mut self, lookups: &[Lookup<'_>], recorder: &mut Recorder) {
+        if !matches!(self.state, State::AwaitingHandOver(_)) {
+            return;
+        }
+        let State::AwaitingHandOver(concluded) = core::mem::replace(&mut self.state, State::Moving)
+        else {
+            return;
+        };
+        self.state = State::Done(self.conclude(*concluded, lookups.first(), recorder));
+    }
+
+    /// Records the steps of a record that applies and its result, and gives the result:
     /// `dmarc.record`, `dmarc.alignment` when alignment ran, with the SPF failure for its hint,
-    /// and `dmarc.policy` with the A question when it went out (DMC-005, DMC-006, DMC-009,
-    /// REC-032).
+    /// `dmarc.policy` with the A question when it went out and `asked`, its answer, and
+    /// `dmarc.result` (DMC-005, DMC-006, DMC-009, REC-032).
     fn conclude(
         &self,
-        applying: &Applying,
-        (decision, asked): (Decision, Option<&Lookup<'_>>),
-        ran: Option<(&Alignment, Option<&Position>)>,
-        result: DmarcResult,
+        concluded: Concluded,
+        asked: Option<&Lookup<'_>>,
         recorder: &mut Recorder,
-    ) -> State {
+    ) -> DmarcResult {
+        let Concluded {
+            applying,
+            alignment,
+            spf_failure,
+            decision,
+            result,
+        } = concluded;
         let parts = (applying.text.as_slice(), &applying.record);
         record_steps(recorder, &[SLOT, RESULT, RECORD], parts, self.mode);
-        if let Some((alignment, spf_failure)) = ran {
-            alignment.record(recorder, &[SLOT, RESULT, ALIGNMENT], spf_failure);
+        // DMARC doesn't apply (RFC 9989 §4.10.1), so alignment didn't run.
+        if !matches!(decision, Decision::NotApplied) {
+            alignment.record(recorder, &[SLOT, RESULT, ALIGNMENT], spf_failure.kept());
         }
         let parts = (applying.text.as_slice(), &applying.record, self.mode);
-        policy_steps(
-            recorder,
-            &[SLOT, RESULT, POLICY],
-            parts,
-            decision,
-            (&applying.lookup, asked),
-        );
-        finish(recorder, self.mode, result)
+        let question = (applying.lookup.as_str(), asked);
+        policy_steps(recorder, &[SLOT, RESULT, POLICY], parts, decision, question);
+        record_result(recorder, self.mode, &result);
+        result
     }
 }
 
-/// Why the A question failed, if it did (GEN-005).
-fn failure(asked: &Asked) -> Option<Failure> {
-    match asked {
-        Asked::Answer(Answer::TemporaryFailure(description)) => {
-            Some(Failure::Dns(description.clone()))
-        }
-        Asked::Limited(limit) => Some(Failure::Limited(*limit)),
-        Asked::Answer(_) => None,
-    }
-}
-
-/// The answer to the A question at `name`, as the policy reads it: the name doesn't exist
-/// for NXDOMAIN, and exists for records or no records of that type (RFC 9989 §3.2.13).
-fn existence<'a>(
-    asked: &Asked,
-    name: &'a str,
-    failure: Option<&'a Failure>,
-) -> ExistenceAnswer<'a> {
-    match (asked, failure) {
-        (_, Some(cause)) => ExistenceAnswer::Failed { name, cause },
-        (Asked::Answer(Answer::NameNotFound), None) => ExistenceAnswer::Absent,
-        (_, None) => ExistenceAnswer::Exists,
+/// The answer to the A question at `name`, as the policy reads it from `existence`, with the
+/// cause of a failed question (RFC 9989 §3.2.13, GEN-005).
+fn existence_answer<'a>(existence: &'a AuthorExistence, name: &'a str) -> ExistenceAnswer<'a> {
+    match existence {
+        AuthorExistence::Failed(cause) => ExistenceAnswer::Failed { name, cause },
+        AuthorExistence::Absent => ExistenceAnswer::Absent,
+        AuthorExistence::Exists => ExistenceAnswer::Exists,
     }
 }
 
@@ -582,6 +632,23 @@ impl Dmarc {
     ) {
         if let Dmarc::Running(evaluation) = self {
             evaluation.answer_suffix(domain, lookup, recorder);
+        }
+    }
+
+    /// The questions whose answers the last steps of the evaluation show, as
+    /// [`Evaluation::hand_over`] gives them.
+    pub(crate) fn hand_over(&self) -> Option<Vec<(QuestionType, &str)>> {
+        match self {
+            Dmarc::Header => None,
+            Dmarc::Running(evaluation) => evaluation.hand_over(),
+        }
+    }
+
+    /// Takes `lookups`, the answers to the questions of [`Dmarc::hand_over`] in that order, as
+    /// [`Evaluation::answers`] does.
+    pub(crate) fn answers(&mut self, lookups: &[Lookup<'_>], recorder: &mut Recorder) {
+        if let Dmarc::Running(evaluation) = self {
+            evaluation.answers(lookups, recorder);
         }
     }
 
@@ -712,6 +779,7 @@ mod tests {
             assert_eq!(evaluation.result(), None);
             evaluation.identifiers(list, TraceOnly::Kept(None), &mut recorder);
         }
+        hand_over(&mut evaluation, (record, failing), &mut recorder);
         recorder.finish();
         let mut buffer = vec![0_u8; 1 << 16];
         let length = recorder.read(&mut buffer);
@@ -725,6 +793,35 @@ mod tests {
             evaluation,
             events,
         }
+    }
+
+    /// Hands `evaluation` the answers to the names it lists once it has its result, as the
+    /// check does from its question table, with the answers of [`answer_at`]: an answer at a
+    /// name under `big.` goes over `answer_size`.
+    fn hand_over(
+        evaluation: &mut Evaluation,
+        (record, failing): (Option<&str>, &[&str]),
+        recorder: &mut Recorder,
+    ) {
+        let Some(questions) = evaluation.hand_over() else {
+            return;
+        };
+        let mut names = Vec::new();
+        for (_, name) in questions {
+            names.push(name.to_owned());
+        }
+        let mut answers = Vec::new();
+        for name in &names {
+            answers.push(answer_at(name, record, failing));
+        }
+        let mut lookups = Vec::new();
+        for (name, answer) in names.iter().zip(&answers) {
+            match name.starts_with("big.") {
+                true => lookups.push(Lookup::Limited(Limit::AnswerSize)),
+                false => lookups.push(Lookup::Answer(answer)),
+            }
+        }
+        evaluation.answers(&lookups, recorder);
     }
 
     /// The answer at `name`.
