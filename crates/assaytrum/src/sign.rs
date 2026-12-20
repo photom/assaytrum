@@ -7,11 +7,16 @@ use crate::{Check, ExpectedInput, RequestId, Signature, SignerFailure, SigningRe
 #[cfg(all(doc, feature = "unstable-dkim2"))]
 mod dkim2_signing;
 mod dkim_signing;
+mod inputs;
 mod options;
 #[cfg(doc)]
 mod results;
 mod validation;
 
+use crate::header::input::{HeaderInput, body_inside, bounded, empty_line};
+use crate::header::section::split_within;
+use crate::limits::as_size;
+use inputs::SigningInputs;
 use validation::validate;
 
 pub use dkim_signing::{CanonAlgorithm, DkimCanonicalization, DkimSigning};
@@ -57,6 +62,24 @@ pub use results::{SignatureError, SigningOutcome, SigningResults};
 pub struct Signing {
     /// The options, unchanged (INV-015).
     options: SigningOptions,
+    /// Where the signing stands in the order of its input.
+    state: State,
+    /// The header section, once complete (INV-017).
+    inputs: SigningInputs,
+}
+
+/// Where a signing stands in the order of its input
+/// ([Lifecycle](https://github.com/photom/assaytrum/blob/main/docs/reference/design/lifecycle.md#signing)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
+    /// The signing waits for the header section.
+    Created,
+    /// Header fields arrive one at a time (STR-008).
+    Headers,
+    /// The header section is complete, and the body arrives.
+    Body,
+    /// The input is complete.
+    Ended,
 }
 
 impl Signing {
@@ -108,7 +131,11 @@ impl Signing {
     /// Requirements: CHK-006, PAR-004.
     pub fn new(options: SigningOptions) -> Result<Signing, SigningOptionsError> {
         validate(&options)?;
-        Ok(Signing { options })
+        Ok(Signing {
+            options,
+            state: State::Created,
+            inputs: SigningInputs::new(),
+        })
     }
 
     /// Takes one header field as a milter receives it: a name and a value.
@@ -132,9 +159,15 @@ impl Signing {
     /// | VAL-170 | The call | The signing is in Created or Headers | [`signing.out_of_order`](SigningError::OutOfOrder) | CHK-004 | API-170 |
     ///
     /// Requirements: STR-008, HDR-005.
-    #[cfg(doc)]
     pub fn header_field(&mut self, name: &[u8], value: &[u8]) -> Result<(), SigningError> {
-        unimplemented!()
+        if !matches!(self.state, State::Created | State::Headers) {
+            return Err(SigningError::OutOfOrder);
+        }
+        let form = self.options.field_form;
+        let section_size = as_size(self.options.limits.header_section_size);
+        self.inputs.add_field(name, value, form, section_size);
+        self.state = State::Headers;
+        Ok(())
     }
 
     /// Ends the header fields that [`Signing::header_field`] passed.
@@ -148,9 +181,12 @@ impl Signing {
     /// | VAL-171 | The call | The signing is in Created or Headers | [`signing.out_of_order`](SigningError::OutOfOrder) | CHK-004 | API-171 |
     ///
     /// Requirements: CHK-006.
-    #[cfg(doc)]
     pub fn end_of_header_fields(&mut self) -> Result<(), SigningError> {
-        unimplemented!()
+        if !matches!(self.state, State::Created | State::Headers) {
+            return Err(SigningError::OutOfOrder);
+        }
+        let raw = self.inputs.take_fields();
+        self.finish_header(raw)
     }
 
     /// Takes the raw header section in one piece.
@@ -171,9 +207,25 @@ impl Signing {
     /// | VAL-173 | `raw` | No empty line before its last line. The empty line that ends the header section may be its last line, or may be left out | [`signing.body_in_header_section`](SigningError::BodyInHeaderSection) | HDR-001 | API-173 |
     ///
     /// Requirements: HDR-001.
-    #[cfg(doc)]
     pub fn header_section(&mut self, raw: &[u8]) -> Result<(), SigningError> {
-        unimplemented!()
+        if self.state != State::Created {
+            return Err(SigningError::OutOfOrder);
+        }
+        if body_inside(raw) {
+            return Err(SigningError::BodyInHeaderSection);
+        }
+        let kept = bounded(raw, &self.options.limits).to_vec();
+        self.finish_header(kept)
+    }
+
+    /// Takes the complete header section `raw`: splits it within the header
+    /// limits, keeps it, and moves the signing to Body (HDR-001, SAF-002).
+    fn finish_header(&mut self, raw: Vec<u8>) -> Result<(), SigningError> {
+        let (section, limit) = split_within(&raw, &self.options.limits);
+        self.inputs
+            .set_header(HeaderInput::new(raw, section, limit))?;
+        self.state = State::Body;
+        Ok(())
     }
 
     /// Takes the whole message in one piece: the header section, the empty
@@ -193,9 +245,20 @@ impl Signing {
     /// | VAL-174 | The call | The signing is in Created | [`signing.out_of_order`](SigningError::OutOfOrder) | CHK-004 | API-174 |
     ///
     /// Requirements: GEN-003.
-    #[cfg(doc)]
     pub fn whole_message(&mut self, message: &[u8]) -> Result<(), SigningError> {
-        unimplemented!()
+        if self.state != State::Created {
+            return Err(SigningError::OutOfOrder);
+        }
+        let mut header = message;
+        if let Some(start) = empty_line(message)
+            && let Some((before, _)) = message.split_at_checked(start + 2)
+        {
+            header = before;
+        }
+        let kept = bounded(header, &self.options.limits).to_vec();
+        self.finish_header(kept)?;
+        self.state = State::Ended;
+        Ok(())
     }
 
     /// Takes the next body bytes.
@@ -215,9 +278,12 @@ impl Signing {
     /// | VAL-175 | The call | The signing is in Body | [`signing.out_of_order`](SigningError::OutOfOrder) | CHK-004 | API-175 |
     ///
     /// Requirements: STR-001, STR-007.
-    #[cfg(doc)]
+    #[expect(unused_variables, reason = "the DKIM body hash takes it next")]
     pub fn body_chunk(&mut self, chunk: &[u8]) -> Result<(), SigningError> {
-        unimplemented!()
+        if self.state != State::Body {
+            return Err(SigningError::OutOfOrder);
+        }
+        Ok(())
     }
 
     /// Ends the message. Only this call tells the signing that the body is
@@ -232,9 +298,12 @@ impl Signing {
     /// | VAL-176 | The call | The signing is in Body | [`signing.out_of_order`](SigningError::OutOfOrder) | CHK-004 | API-176 |
     ///
     /// Requirements: CHK-006.
-    #[cfg(doc)]
     pub fn end_of_message(&mut self) -> Result<(), SigningError> {
-        unimplemented!()
+        if self.state != State::Body {
+            return Err(SigningError::OutOfOrder);
+        }
+        self.state = State::Ended;
+        Ok(())
     }
 
     /// Gives the signing requests that appeared since the last call, in the
@@ -375,7 +444,6 @@ pub struct SigningWaiting {
 /// | `signing.buffer_empty` | [`BufferEmpty`](Self::BufferEmpty) | [`Signing::read_trace`] | VAL-177 | STR-002 |
 /// | `signing.not_finished` | [`NotFinished`](Self::NotFinished) | [`Signing::take_results`] | VAL-178 | CHK-002 |
 /// | `signing.results_taken` | [`ResultsTaken`](Self::ResultsTaken) | [`Signing::take_results`] | VAL-179 | CHK-002 |
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SigningError {
@@ -387,41 +455,56 @@ pub enum SigningError {
     BodyInHeaderSection,
     /// `signing.unknown_request`: no signing request with that ID was handed
     /// out.
+    #[cfg(doc)]
     UnknownRequest,
     /// `signing.already_answered`: the request has its answer.
+    #[cfg(doc)]
     AlreadyAnswered,
     /// `signing.buffer_empty`: a buffer of 0 bytes.
+    #[cfg(doc)]
     BufferEmpty,
     /// `signing.not_finished`: the signing isn't Finished. Carries what it
     /// waits for.
+    #[cfg(doc)]
     NotFinished(SigningWaiting),
     /// `signing.results_taken`: the results were taken before.
+    #[cfg(doc)]
     ResultsTaken,
 }
 
-#[cfg(doc)]
 impl SigningError {
     /// The error's code, such as `signing.out_of_order` (STB-001).
     pub fn code(&self) -> &'static str {
-        unimplemented!()
+        match self {
+            SigningError::OutOfOrder => "signing.out_of_order",
+            SigningError::BodyInHeaderSection => "signing.body_in_header_section",
+        }
     }
 }
 
-#[cfg(doc)]
 impl core::fmt::Display for SigningError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        unimplemented!()
+        let code = self.code();
+        match self {
+            SigningError::OutOfOrder => {
+                write!(f, "{code}: message input in a state that doesn't accept it")
+            }
+            SigningError::BodyInHeaderSection => {
+                write!(f, "{code}: an empty line inside the raw header section")
+            }
+        }
     }
 }
 
-#[cfg(doc)]
+/// No variant carries another error, so [`Error::source`](std::error::Error::source)
+/// gives `None` (ADR 0065).
 impl std::error::Error for SigningError {}
 
 #[cfg(test)]
 mod tests {
     use super::{
-        CanonAlgorithm, DkimCanonicalization, DkimSigning, SignaturePlace, Signing, SigningOptions,
-        SigningOptionsError,
+        CanonAlgorithm, DkimCanonicalization, DkimSigning, SignaturePlace, Signing, SigningError,
+        SigningOptions, SigningOptionsError, State,
     };
     use crate::crypto::rsa::tests::key;
     use crate::{
@@ -472,6 +555,136 @@ mod tests {
     /// The error that `Signing::new` gives for `options`.
     fn refused(options: SigningOptions) -> SigningOptionsError {
         Signing::new(options).unwrap_err()
+    }
+
+    /// A signing in Created with one DKIM signing for `void.test`.
+    fn created() -> Signing {
+        Signing::new(options(&[("void.test", b"sel")])).unwrap()
+    }
+
+    /// API-170, VAL-170 and CHK-004: a header field in Body is out of order.
+    #[test]
+    fn api_170_a_header_field_in_body_is_out_of_order() {
+        let mut signing = created();
+        signing.header_section(b"From: a@void.test\r\n").unwrap();
+        let error = signing.header_field(b"Subject", b" Hi").unwrap_err();
+        assert_eq!(error, SigningError::OutOfOrder);
+        assert_eq!(error.code(), "signing.out_of_order");
+        let message = "signing.out_of_order: message input in a state that doesn't accept it";
+        assert_eq!(error.to_string(), message);
+        assert!(error.source().is_none());
+    }
+
+    /// API-171, VAL-171 and CHK-004: a second end of the header fields is out
+    /// of order.
+    #[test]
+    fn api_171_a_second_end_of_header_fields_is_out_of_order() {
+        let mut signing = created();
+        signing.header_field(b"From", b" a@void.test").unwrap();
+        signing.header_field(b"Subject", b" Hi").unwrap();
+        signing.end_of_header_fields().unwrap();
+        let error = signing.end_of_header_fields();
+        assert_eq!(error, Err(SigningError::OutOfOrder));
+        let header = signing.inputs.header().unwrap();
+        assert_eq!(header.raw(), b"From: a@void.test\r\nSubject: Hi\r\n");
+    }
+
+    /// FLD-065, SAF-002 and HDR-001: a raw header section over
+    /// `header_section_size` stays in the signing only up to two octets past
+    /// the limit, alone or in a whole message.
+    #[test]
+    fn fld_065_the_signing_keeps_no_more_of_the_header_than_the_limit_allows() {
+        let mut header = String::new();
+        while header.len() < 10_000 {
+            header.push_str("X-Filler: abcdefghij\r\n");
+        }
+        let message = format!("{header}\r\nHello\r\n");
+        for whole in [false, true] {
+            let mut options = options(&[("void.test", b"sel")]);
+            options.limits.header_section_size = 128;
+            options.limits.header_field_size = 128;
+            let mut signing = Signing::new(options).unwrap();
+            match whole {
+                false => signing.header_section(header.as_bytes()).unwrap(),
+                true => signing.whole_message(message.as_bytes()).unwrap(),
+            }
+            assert!(signing.inputs.header().unwrap().raw().len() <= 130);
+        }
+    }
+
+    /// API-172, VAL-172 and CHK-004: a raw header section after one header
+    /// field is out of order, and the signing keeps its field.
+    #[test]
+    fn api_172_a_header_section_after_a_field_is_out_of_order() {
+        let mut signing = created();
+        signing.header_field(b"From", b" a@void.test").unwrap();
+        let error = signing.header_section(b"Subject: Hi\r\n").unwrap_err();
+        assert_eq!(error, SigningError::OutOfOrder);
+        signing.end_of_header_fields().unwrap();
+        let header = signing.inputs.header().unwrap();
+        assert_eq!(header.raw(), b"From: a@void.test\r\n");
+    }
+
+    /// API-173, VAL-173 and HDR-001: a raw header section holds no empty line
+    /// before its last line, which may be the empty line that ends it.
+    #[test]
+    fn api_173_no_body_in_a_raw_header_section() {
+        let mut signing = created();
+        let raw = b"From: a@void.test\r\n\r\nHello\r\n";
+        let error = signing.header_section(raw).unwrap_err();
+        assert_eq!(error, SigningError::BodyInHeaderSection);
+        assert_eq!(error.code(), "signing.body_in_header_section");
+        let message = "signing.body_in_header_section: an empty line inside the raw header section";
+        assert_eq!(error.to_string(), message);
+        signing
+            .header_section(b"From: a@void.test\r\n\r\n")
+            .unwrap();
+        let header = signing.inputs.header().unwrap();
+        assert_eq!(header.raw(), b"From: a@void.test\r\n\r\n");
+        assert_eq!(signing.state, State::Body);
+    }
+
+    /// API-174, VAL-174 and CHK-004: a whole message in Body is out of order,
+    /// and one in Created gives the header section up to the empty line and
+    /// ends the message.
+    #[test]
+    fn api_174_a_whole_message_in_body_is_out_of_order() {
+        let message = b"From: a@void.test\r\n\r\nHello\r\n";
+        let mut signing = created();
+        signing.end_of_header_fields().unwrap();
+        let error = signing.whole_message(message);
+        assert_eq!(error, Err(SigningError::OutOfOrder));
+        let mut signing = created();
+        signing.whole_message(message).unwrap();
+        let header = signing.inputs.header().unwrap();
+        assert_eq!(header.raw(), b"From: a@void.test\r\n\r\n");
+        assert_eq!(signing.state, State::Ended);
+        let error = signing.end_of_message();
+        assert_eq!(error, Err(SigningError::OutOfOrder));
+    }
+
+    /// API-175, VAL-175 and CHK-004: a body chunk in Created is out of order.
+    #[test]
+    fn api_175_a_body_chunk_in_created_is_out_of_order() {
+        let mut signing = created();
+        let error = signing.body_chunk(b"Hello\r\n");
+        assert_eq!(error, Err(SigningError::OutOfOrder));
+    }
+
+    /// API-176, VAL-176 and CHK-004: the end of the message in Headers is out
+    /// of order, and a body chunk after the end of the message is too.
+    #[test]
+    fn api_176_the_end_of_the_message_in_headers_is_out_of_order() {
+        let mut signing = created();
+        signing.header_field(b"From", b" a@void.test").unwrap();
+        let error = signing.end_of_message();
+        assert_eq!(error, Err(SigningError::OutOfOrder));
+        signing.end_of_header_fields().unwrap();
+        signing.body_chunk(b"Hello\r\n").unwrap();
+        signing.end_of_message().unwrap();
+        assert_eq!(signing.state, State::Ended);
+        let error = signing.body_chunk(b"Hello\r\n");
+        assert_eq!(error, Err(SigningError::OutOfOrder));
     }
 
     /// API-249, VAL-249 and PAR-004: limits that break their rules stop the

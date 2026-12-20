@@ -60,7 +60,8 @@ impl HeaderInput {
     }
 }
 
-/// Whether the raw header section `raw` holds an empty line before its last line (VAL-110).
+/// Whether the raw header section `raw` holds an empty line before its last line (VAL-110,
+/// VAL-173).
 pub(crate) fn body_inside(raw: &[u8]) -> bool {
     match empty_line(raw) {
         Some(start) => start + 2 < raw.len(),
