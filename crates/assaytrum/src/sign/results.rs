@@ -24,6 +24,10 @@ pub enum SigningOutcome {
     /// header section: for DKIM, the field of the first entry of
     /// [`SigningOptions::dkim`] first (DKS-005, STR-009,
     /// [ADR 0106](https://github.com/photom/assaytrum/blob/main/docs/adr/0106-a-dkim-signature-field-that-assaytrum-writes-has-a-fixed-tag-order-folds-at-78-characters-and-comes-out-in-the-order-of-the-signings.md)).
+    /// The signing caller puts them above the first header field, as
+    /// RFC 6376 §3.5 asks: below a DKIM-Signature field that its `h=` names,
+    /// a DKIM field would select itself at verification and fail
+    /// ([ADR 0028](https://github.com/photom/assaytrum/blob/main/docs/adr/0028-dkim-h-selection-counts-the-signatures-own-dkim-signature-field.md)).
     Written(Vec<HeaderFieldOut>),
     /// The error that stopped signing (SGN-004).
     Stopped(SignatureError),
