@@ -9,15 +9,17 @@ use crate::crypto::ed25519;
 use crate::crypto::rsa::KeyData;
 use crate::dkim::field::key_name;
 use crate::dkim::key_check::RSA_FEWEST_BITS;
+use crate::header::is_field_name;
 use crate::idna::lookup::lookup_form;
+use crate::time::LARGEST_SECONDS;
 use crate::trace::recorder::MESSAGE_ID_SIZE;
 use crate::{
     Algorithm, DkimSigning, SignaturePlace, SignerStatement, SigningOptions, SigningOptionsError,
+    VerificationTime,
 };
 
 /// Checks the rules of `options` in the order of the validation table of
 /// [`Signing::new`], and gives the error of the first one broken.
-#[cfg_attr(not(test), expect(dead_code, reason = "public once VAL-228 is in"))]
 pub(super) fn validate(options: &SigningOptions) -> Result<(), SigningOptionsError> {
     if let Err(error) = options.limits.validate() {
         return Err(SigningOptionsError::LimitsInvalid(error));
@@ -38,7 +40,9 @@ pub(super) fn validate(options: &SigningOptions) -> Result<(), SigningOptionsErr
     for (index, signing) in options.dkim.iter().enumerate() {
         all_bits.push(modulus_bits(&signing.statement, index)?);
     }
-    check_rsa_key_sizes(&all_bits, options.limits.rsa_key_bits)
+    check_rsa_key_sizes(&all_bits, options.limits.rsa_key_bits)?;
+    check_headers(&options.dkim)?;
+    check_expirations(&options.dkim, options.time)
 }
 
 /// The `domain-name` of each entry of `dkim`, in order, or the error with the
@@ -137,6 +141,58 @@ fn check_rsa_key_sizes(
         {
             let place = SignaturePlace::Dkim { index };
             return Err(SigningOptionsError::RsaKeyTooLarge { place, bits });
+        }
+    }
+    Ok(())
+}
+
+/// Checks the names to sign of each entry of `dkim`: first that each is a
+/// `field-name` of RFC 5322 §3.6.8 (VAL-226), then that each entry names
+/// From, in any case (VAL-227, RFC 6376 §5.4).
+fn check_headers(dkim: &[DkimSigning]) -> Result<(), SigningOptionsError> {
+    for (index, signing) in dkim.iter().enumerate() {
+        for name in &signing.headers {
+            if !is_field_name(name) {
+                let name = name.clone();
+                return Err(SigningOptionsError::HeaderNameInvalid { index, name });
+            }
+        }
+    }
+    for (index, signing) in dkim.iter().enumerate() {
+        if !names_from(&signing.headers) {
+            return Err(SigningOptionsError::FromNotSigned { index });
+        }
+    }
+    Ok(())
+}
+
+/// Whether `headers` holds From, in any case.
+fn names_from(headers: &[String]) -> bool {
+    for name in headers {
+        if name.eq_ignore_ascii_case("From") {
+            return true;
+        }
+    }
+    false
+}
+
+/// Checks that each expiration of `dkim` is at least 1 and that `time` plus
+/// it, the `x=` of the signature, has at most twelve digits (VAL-228,
+/// RFC 6376 §3.5).
+fn check_expirations(
+    dkim: &[DkimSigning],
+    time: VerificationTime,
+) -> Result<(), SigningOptionsError> {
+    for (index, signing) in dkim.iter().enumerate() {
+        let Some(expiration) = signing.expiration else {
+            continue;
+        };
+        let fits = match time.unix_seconds().checked_add(expiration) {
+            Some(seconds) => seconds <= LARGEST_SECONDS,
+            None => false,
+        };
+        if expiration == 0 || !fits {
+            return Err(SigningOptionsError::ExpirationInvalid { index });
         }
     }
     Ok(())

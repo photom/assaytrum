@@ -176,16 +176,24 @@ pub enum SigningOptionsError {
     RsaExponentNot65537,
     /// `signing_options.header_name_invalid`: a name to sign that isn't a
     /// field name (DKS-003).
-    #[cfg(doc)]
-    HeaderNameInvalid,
+    HeaderNameInvalid {
+        /// The entry of [`SigningOptions::dkim`] that breaks the rule, from 0.
+        index: usize,
+        /// The first name in the entry's list that isn't a field name.
+        name: String,
+    },
     /// `signing_options.from_not_signed`: a list of fields to sign without
     /// From (DKS-003).
-    #[cfg(doc)]
-    FromNotSigned,
+    FromNotSigned {
+        /// The entry of [`SigningOptions::dkim`] that breaks the rule, from 0.
+        index: usize,
+    },
     /// `signing_options.expiration_invalid`: an expiration of 0, or one that
     /// makes `x=` longer than twelve digits (DKS-004).
-    #[cfg(doc)]
-    ExpirationInvalid,
+    ExpirationInvalid {
+        /// The entry of [`SigningOptions::dkim`] that breaks the rule, from 0.
+        index: usize,
+    },
     /// `signing_options.no_signer`: DKIM2 signing with no group, or an empty
     /// group (DK2-009). Available with the `unstable-dkim2` feature.
     #[cfg(all(doc, feature = "unstable-dkim2"))]
@@ -234,6 +242,9 @@ impl SigningOptionsError {
             SigningOptionsError::PublicKeyInvalid { .. } => "signing_options.public_key_invalid",
             SigningOptionsError::RsaKeyTooSmall { .. } => "signing_options.rsa_key_too_small",
             SigningOptionsError::RsaKeyTooLarge { .. } => "signing_options.rsa_key_too_large",
+            SigningOptionsError::HeaderNameInvalid { .. } => "signing_options.header_name_invalid",
+            SigningOptionsError::FromNotSigned { .. } => "signing_options.from_not_signed",
+            SigningOptionsError::ExpirationInvalid { .. } => "signing_options.expiration_invalid",
         }
     }
 }
@@ -281,6 +292,17 @@ impl core::fmt::Display for SigningOptionsError {
                 let text = "bits, over rsa_key_bits";
                 write!(f, "{code}: {place} states an RSA key of {bits} {text}")
             }
+            SigningOptionsError::HeaderNameInvalid { index, name } => {
+                let text = "to sign, which isn't a field name";
+                write!(f, "{code}: dkim[{index}] names {name:?} {text}")
+            }
+            SigningOptionsError::FromNotSigned { index } => {
+                write!(f, "{code}: dkim[{index}] doesn't sign From")
+            }
+            SigningOptionsError::ExpirationInvalid { index } => {
+                let text = "has an expiration of 0, or one that makes x= longer than 12 digits";
+                write!(f, "{code}: dkim[{index}] {text}")
+            }
         }
     }
 }
@@ -295,7 +317,10 @@ impl std::error::Error for SigningOptionsError {
             | SigningOptionsError::SelectorInvalid { .. }
             | SigningOptionsError::PublicKeyInvalid { .. }
             | SigningOptionsError::RsaKeyTooSmall { .. }
-            | SigningOptionsError::RsaKeyTooLarge { .. } => None,
+            | SigningOptionsError::RsaKeyTooLarge { .. }
+            | SigningOptionsError::HeaderNameInvalid { .. }
+            | SigningOptionsError::FromNotSigned { .. }
+            | SigningOptionsError::ExpirationInvalid { .. } => None,
             #[cfg(feature = "unstable-dkim2")]
             SigningOptionsError::AlgorithmNotAllowed { .. } => None,
         }

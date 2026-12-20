@@ -1,7 +1,7 @@
 //! The verification time, which a signing also takes as its signing time.
 
-/// The largest `t=` of twelve digits (RFC 6376 §3.5, HDR-013).
-const LARGEST_SECONDS: u64 = 999_999_999_999;
+/// The largest `t=` or `x=` of twelve digits (RFC 6376 §3.5, HDR-013).
+pub(crate) const LARGEST_SECONDS: u64 = 999_999_999_999;
 
 /// A time in seconds since 1970-01-01T00:00:00Z: for a check, the time the
 /// message was received, and for a signing, the signing time.

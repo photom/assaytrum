@@ -10,6 +10,20 @@ pub(crate) mod rebuild;
 pub(crate) mod section;
 pub(crate) mod steps;
 
+/// Whether `name` is a header field name, `1*ftext`: printable ASCII other than `:`
+/// (RFC 5322 §3.6.8).
+pub(crate) fn is_field_name(name: &str) -> bool {
+    if name.is_empty() {
+        return false;
+    }
+    for octet in name.bytes() {
+        if !matches!(octet, 33..=57 | 59..=126) {
+            return false;
+        }
+    }
+    true
+}
+
 /// The form of the header field values that [`Check::header_field`] and
 /// [`Signing::header_field`] take, and that assaytrum generates (STR-008,
 /// STR-009).
