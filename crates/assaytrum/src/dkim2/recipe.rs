@@ -10,6 +10,7 @@ use super::fields::size;
 use super::header_hash::rule_for;
 use crate::Limits;
 use crate::base64;
+use crate::header::is_field_name;
 use crate::json::Json;
 use crate::tags::number::{Digits, Number, decimal};
 
@@ -184,20 +185,6 @@ fn check_keys(value: &Json) -> Result<(), Fault> {
         Json::Null | Json::Bool(_) | Json::Number(_) | Json::String(_) => {}
     }
     Ok(())
-}
-
-/// Whether `name` is a header field name, `1*ftext`: printable ASCII other than `:`
-/// (RFC 5322 §3.6.8).
-fn is_field_name(name: &str) -> bool {
-    if name.is_empty() {
-        return false;
-    }
-    for octet in name.bytes() {
-        if !matches!(octet, 33..=57 | 59..=126) {
-            return false;
-        }
-    }
-    true
 }
 
 /// Reads `h`: an object with at least one member, whose keys name signed fields and whose

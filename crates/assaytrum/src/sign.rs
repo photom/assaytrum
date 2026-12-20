@@ -54,13 +54,11 @@ pub use results::{SignatureError, SigningOutcome, SigningResults};
 /// | An error of the signing caller never becomes a signing outcome, and an outcome never comes back as an error | INV-010 |
 /// | A rule whose error code reads "Not an error" never stops the call. The signing takes the input and applies the rule named | CHK-004 |
 #[derive(Debug)]
-#[cfg_attr(not(test), expect(dead_code, reason = "public once VAL-228 is in"))]
 pub struct Signing {
     /// The options, unchanged (INV-015).
     options: SigningOptions,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "public once VAL-228 is in"))]
 impl Signing {
     /// Creates a signing in Created.
     ///
@@ -90,9 +88,9 @@ impl Signing {
     /// | VAL-223 | `DkimSigning.statement` | The public key decodes for its algorithm: an RSAPublicKey or a SubjectPublicKeyInfo that holds one, or 32 octets of Ed25519 | [`signing_options.public_key_invalid`](SigningOptionsError::PublicKeyInvalid), with the place of the first entry that breaks it | SGN-003, RFC 8463 §4.2 | API-223 |
     /// | VAL-224 | `DkimSigning.statement` | An RSA modulus has at least 1,024 bits | [`signing_options.rsa_key_too_small`](SigningOptionsError::RsaKeyTooSmall), with the place of the first entry that breaks it and the bits of its modulus | SGN-003, RFC 8301 §3.2 | SIGN-004 |
     /// | VAL-225 | `DkimSigning.statement` | An RSA modulus has at most `rsa_key_bits` bits | [`signing_options.rsa_key_too_large`](SigningOptionsError::RsaKeyTooLarge), with the place of the first entry that breaks it and the bits of its modulus | SAF-002 | API-225 |
-    /// | VAL-226 | `DkimSigning.headers` | Each name matches `field-name` of RFC 5322 §3.6.8 | [`signing_options.header_name_invalid`](SigningOptionsError::HeaderNameInvalid) | DKS-003 | API-226 |
-    /// | VAL-227 | `DkimSigning.headers` | Holds From, in any case | [`signing_options.from_not_signed`](SigningOptionsError::FromNotSigned) | DKS-003, RFC 6376 §5.4 | API-227 |
-    /// | VAL-228 | `DkimSigning.expiration` | At least 1, and `time` plus it at most 999,999,999,999 | [`signing_options.expiration_invalid`](SigningOptionsError::ExpirationInvalid) | DKS-004, RFC 6376 §3.5 | API-228 |
+    /// | VAL-226 | `DkimSigning.headers` | Each name matches `field-name` of RFC 5322 §3.6.8 and holds no `;`, which RFC 6376 §3.2 keeps out of a tag value such as `h=` | [`signing_options.header_name_invalid`](SigningOptionsError::HeaderNameInvalid), with the place of the first entry that breaks it and its first name that breaks it | DKS-003, RFC 6376 §3.2 | API-226 |
+    /// | VAL-227 | `DkimSigning.headers` | Holds From, in any case | [`signing_options.from_not_signed`](SigningOptionsError::FromNotSigned), with the place of the first entry that breaks it | DKS-003, RFC 6376 §5.4 | API-227 |
+    /// | VAL-228 | `DkimSigning.expiration` | At least 1, and `time` plus it at most 999,999,999,999 | [`signing_options.expiration_invalid`](SigningOptionsError::ExpirationInvalid), with the place of the first entry that breaks it | DKS-004, RFC 6376 §3.5 | API-228 |
     /// | VAL-230 | `Dkim2Signing.domain` | A domain name with a lookup form | [`signing_options.signing_domain_invalid`](SigningOptionsError::SigningDomainInvalid) | ADS-002, draft-09 §10.8 | API-230 |
     /// | VAL-231 | `Dkim2Signing.groups` | At least one group, and at least one signer in each | `signing_options.no_signer`, with `unstable-dkim2` | draft-09 §10.9 | API-231 |
     /// | VAL-232 | `Dkim2Signing.groups` | Each selector matches `selector` of RFC 6376 §3.1 and fits ADS-004 in its key name | [`signing_options.selector_invalid`](SigningOptionsError::SelectorInvalid) | dns-03 §3 | API-232 |
@@ -659,6 +657,89 @@ mod tests {
         options.dkim = vec![signing(rsa(384, &[1, 0, 1])), signing(rsa(64, &[1, 0, 1]))];
         let too_small = SigningOptionsError::RsaKeyTooSmall { place, bits: 512 };
         assert_eq!(refused(options), too_small);
+    }
+
+    /// API-226, VAL-226, RFC 5322 §3.6.8 and RFC 6376 §3.2: each name to
+    /// sign is a field name with no `;`, and the error names the first that
+    /// isn't.
+    #[test]
+    fn api_226_each_name_to_sign_is_a_field_name() {
+        let mut signing_with_names = signing(rsa_2048());
+        signing_with_names.headers = vec!["From".to_owned(), "Sub ject".to_owned()];
+        let error = refused(with(signing_with_names.clone()));
+        let name = "Sub ject".to_owned();
+        let index = 0;
+        assert_eq!(
+            error,
+            SigningOptionsError::HeaderNameInvalid { index, name }
+        );
+        assert_eq!(error.code(), "signing_options.header_name_invalid");
+        let message = "signing_options.header_name_invalid: dkim[0] names \"Sub ject\" ";
+        assert!(error.to_string().starts_with(message));
+        let mut no_from = signing(rsa_2048());
+        no_from.headers = vec!["Subject".to_owned()];
+        let mut options = with(no_from);
+        options.dkim.push(signing_with_names);
+        let name = "Sub ject".to_owned();
+        let index = 1;
+        let header_name_invalid = SigningOptionsError::HeaderNameInvalid { index, name };
+        assert_eq!(refused(options), header_name_invalid);
+        // RFC 6376 §3.2: no `;` in a tag value, though `ftext` allows it.
+        let mut semicolon = signing(rsa_2048());
+        semicolon.headers = vec!["From".to_owned(), "X;Y".to_owned()];
+        let name = "X;Y".to_owned();
+        let index = 0;
+        let header_name_invalid = SigningOptionsError::HeaderNameInvalid { index, name };
+        assert_eq!(refused(with(semicolon)), header_name_invalid);
+    }
+
+    /// API-227, VAL-227 and RFC 6376 §5.4: the names to sign hold From, in
+    /// any case.
+    #[test]
+    fn api_227_the_names_to_sign_hold_from() {
+        let mut signing = signing(rsa_2048());
+        signing.headers = vec!["Subject".to_owned(), "Date".to_owned()];
+        let error = refused(with(signing.clone()));
+        assert_eq!(error, SigningOptionsError::FromNotSigned { index: 0 });
+        assert_eq!(error.code(), "signing_options.from_not_signed");
+        let message = "signing_options.from_not_signed: dkim[0] ";
+        assert!(error.to_string().starts_with(message));
+        let mut options = with(signing.clone());
+        options.dkim[0].headers.push("from".to_owned());
+        assert!(Signing::new(options.clone()).is_ok());
+        options.dkim[0].expiration = Some(0);
+        options.dkim.push(signing);
+        let error = refused(options);
+        assert_eq!(error, SigningOptionsError::FromNotSigned { index: 1 });
+    }
+
+    /// API-228, VAL-228 and RFC 6376 §3.5: an expiration is at least 1, and
+    /// `x=` keeps to twelve digits.
+    #[test]
+    fn api_228_an_expiration_keeps_x_to_twelve_digits() {
+        let time = VerificationTime::from_unix_seconds(999_999_999_000).unwrap();
+        for expiration in [1_000, 0, u64::MAX] {
+            let mut signing = signing(rsa_2048());
+            signing.expiration = Some(expiration);
+            let mut options = with(signing);
+            options.time = time;
+            let error = refused(options);
+            assert_eq!(error, SigningOptionsError::ExpirationInvalid { index: 0 });
+            assert_eq!(error.code(), "signing_options.expiration_invalid");
+            let message = "signing_options.expiration_invalid: dkim[0] ";
+            assert!(error.to_string().starts_with(message));
+        }
+        let mut in_range = signing(rsa_2048());
+        in_range.expiration = Some(999);
+        let mut options = with(in_range);
+        options.time = time;
+        assert!(Signing::new(options).is_ok());
+        let mut options = with(signing(rsa_2048()));
+        let mut expiring = signing(rsa_2048());
+        expiring.expiration = Some(0);
+        options.dkim.push(expiring);
+        let error = refused(options);
+        assert_eq!(error, SigningOptionsError::ExpirationInvalid { index: 1 });
     }
 
     /// SIGN-042, DKS-002 to DKS-004, SGN-006 and RFC 6376 §5.4.1: the
