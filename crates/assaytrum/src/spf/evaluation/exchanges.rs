@@ -66,28 +66,14 @@ pub(super) struct Exchange {
     pub(super) index: u64,
     /// The name to ask, in lookup form without a final dot.
     pub(super) name: String,
-    /// What its answer means, and the answer, once it came.
-    pub(super) answer: Option<Answered>,
-}
-
-/// What a name's answer means, kept from the moment it comes, and the answer
-/// for the name's step.
-pub(super) struct Answered {
-    pub(super) outcome: Outcome,
-    pub(super) stored: Stored,
+    /// What its answer means, once it came. The name keeps no answer
+    /// (ADR 0101).
+    pub(super) outcome: Option<Outcome>,
 }
 
 /// What validates a name for `%{p}` and `ptr`: an address that is the
 /// client's (RFC 7208 §5.5, §7.3).
 pub(super) const VALIDATES: Rule = Rule::Network { ip4: 32, ip6: 128 };
-
-/// An answer that a name holds until the term decides.
-pub(super) enum Stored {
-    /// The resolver's answer.
-    Answer(Answer),
-    /// A temporary failure because the answer went over a limit.
-    Limited(Limit),
-}
 
 /// Where the names stand, in the order of the answer.
 enum Verdict {
@@ -146,7 +132,7 @@ pub(super) fn questions_of(
     let mut questions = Vec::new();
     for exchange in names {
         let name = exchange.name.as_str();
-        if exchange.answer.is_none() && !asks(&questions, name) {
+        if exchange.outcome.is_none() && !asks(&questions, name) {
             questions.push((record_type, name));
         }
     }
@@ -156,25 +142,23 @@ pub(super) fn questions_of(
 /// Whether a name of `names` waits for the answer at `name`.
 pub(super) fn waits(names: &[Exchange], name: &str) -> bool {
     for exchange in names {
-        if exchange.answer.is_none() && exchange.name.eq_ignore_ascii_case(name) {
+        if exchange.outcome.is_none() && exchange.name.eq_ignore_ascii_case(name) {
             return true;
         }
     }
     false
 }
 
-/// Keeps the answer at `name`, and what it means under `rule` for the client
-/// `client`, for each name of `names` that waits for it.
+/// Keeps what the answer at `name` means under `rule` for the client `client`,
+/// for each name of `names` that waits for it.
 pub(super) fn keep(
     names: &mut [Exchange],
     (name, lookup): (&str, &Lookup<'_>),
     (client, rule): (IpAddr, &Rule),
 ) {
     for exchange in names {
-        if exchange.answer.is_none() && exchange.name.eq_ignore_ascii_case(name) {
-            let outcome = classify(lookup, client, rule, &exchange.name);
-            let stored = store(lookup);
-            exchange.answer = Some(Answered { outcome, stored });
+        if exchange.outcome.is_none() && exchange.name.eq_ignore_ascii_case(name) {
+            exchange.outcome = Some(classify(lookup, client, rule, &exchange.name));
         }
     }
 }
@@ -189,10 +173,11 @@ pub(super) fn shown(
 ) -> Vec<(QuestionType, &str)> {
     let mut questions = Vec::new();
     for (place, exchange) in names.iter().enumerate() {
-        if let Some(answered) = &exchange.answer
-            && !matches!(answered.outcome, Outcome::Refused)
-        {
-            questions.push((record_type, exchange.name.as_str()));
+        match exchange.outcome {
+            Some(Outcome::Match | Outcome::Miss | Outcome::Failed(..)) => {
+                questions.push((record_type, exchange.name.as_str()));
+            }
+            Some(Outcome::Refused) | None => {}
         }
         if deciding == Some(place) {
             break;
@@ -240,7 +225,7 @@ impl Evaluation {
                 names.push(Exchange {
                     index,
                     name,
-                    answer: None,
+                    outcome: None,
                 });
             }
         }
@@ -474,10 +459,10 @@ impl Decided {
 /// answer (RFC 7208 §5, §5.4, §5.5).
 fn decide(exchanges: &Exchanges) -> Verdict {
     for (place, exchange) in exchanges.names.iter().enumerate() {
-        let Some(answered) = &exchange.answer else {
+        let Some(outcome) = &exchange.outcome else {
             return Verdict::Wait;
         };
-        match &answered.outcome {
+        match outcome {
             Outcome::Miss => {}
             Outcome::Match => return Verdict::Decided(place, Decision::Match),
             Outcome::Failed(description, limit) => {
@@ -507,7 +492,7 @@ fn record_exchanges(
     let position = exchanges.position.as_slice();
     let mut lookups = lookups.iter();
     for (place, exchange) in exchanges.names.iter().enumerate() {
-        let Some(answered) = &exchange.answer else {
+        let Some(outcome) = &exchange.outcome else {
             continue;
         };
         let j = exchange.index + 1;
@@ -516,7 +501,7 @@ fn record_exchanges(
         // A refused question has no lookup step (SAF-002). `decide` stops at
         // the first refused name, so it is the one that decides, and no step
         // follows it, as after any name that decides.
-        if let Outcome::Refused = answered.outcome {
+        if let Outcome::Refused = outcome {
             let term = Position {
                 path: position.to_vec(),
             };
@@ -553,29 +538,11 @@ pub(super) fn ptr_names(records: &[Record]) -> Vec<Exchange> {
             names.push(Exchange {
                 index,
                 name,
-                answer: None,
+                outcome: None,
             });
         }
     }
     names
-}
-
-impl Stored {
-    /// The answer as the trace records it.
-    pub(super) fn lookup(&self) -> Lookup<'_> {
-        match self {
-            Stored::Answer(answer) => Lookup::Answer(answer),
-            Stored::Limited(limit) => Lookup::Limited(*limit),
-        }
-    }
-}
-
-/// The answer to keep until the term decides.
-fn store(lookup: &Lookup<'_>) -> Stored {
-    match lookup {
-        Lookup::Answer(answer) => Stored::Answer((*answer).clone()),
-        Lookup::Limited(limit) => Stored::Limited(*limit),
-    }
 }
 
 /// What the answer for `name` means for the term (RFC 7208 §5.4, §5.5).

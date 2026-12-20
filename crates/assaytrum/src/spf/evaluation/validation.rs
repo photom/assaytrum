@@ -3,17 +3,20 @@
 //! validate them as `ptr` does (§5.5, §4.6.4). An address error skips its
 //! name, and a PTR error leaves no name. Every answer is in before the pick,
 //! so the result doesn't depend on the order in which they arrive (TRC-012).
+//! Each name keeps what its answer means, and the steps of the names show the
+//! answers that the check hands over once every answer is in, when the trace
+//! records (DNS-007, ADR 0101).
 //! The lookups add nothing to the counts of §4.6.4. Their steps sit under the
 //! `spf.target` step of a term or an explanation, or for the text of an
 //! explanation, after its `dns.txt` step.
 
 use super::exchanges::{
-    Exchange, Outcome, VALIDATES, keep, ptr_names, questions_of, waits, within,
+    Exchange, Outcome, VALIDATES, keep, ptr_names, questions_of, shown, waits, within,
 };
 use super::explanation::{EXPLANATION_TARGET, REFUSED, TEXT_P_LOOKUP, record_explanation};
 use super::lookups::{FIRST_P_LOOKUP, FROM_DNS, FROM_SENDER, record_check_limit, reverse_name};
 use super::terms::{TERM_TARGET, Terms, range, record_term};
-use super::{Evaluation, State};
+use super::{Evaluation, Shown, State};
 use crate::dns::codes::{Lookup, record_lookup};
 use crate::dns::{Answer, QuestionType};
 use crate::spf::{SpfOutcome, SpfReason};
@@ -44,6 +47,22 @@ pub(super) enum Resume {
     /// The fetched text of an explanation, for a `fail` with this reason, at
     /// this child of the frame.
     Text(SpfReason, Vec<u8>, u64),
+}
+
+/// The lookups of `%{p}` with every answer in, whose steps wait for the
+/// address answers that the check hands over (DNS-007, ADR 0101).
+pub(super) struct Validated {
+    resume: Resume,
+    record_type: QuestionType,
+    names: Vec<Exchange>,
+}
+
+impl Validated {
+    /// The address questions whose answers the steps of the names show, in
+    /// the order of the PTR answer.
+    pub(super) fn questions(&self) -> Vec<(QuestionType, &str)> {
+        shown(self.record_type, &self.names, None)
+    }
 }
 
 /// The lookups under way.
@@ -126,7 +145,33 @@ impl Evaluation {
             self.state = State::Validating(validation);
             return;
         }
-        self.record_names(&validation.resume, record_type, &names, recorder);
+        let validated = Validated {
+            resume: validation.resume,
+            record_type,
+            names,
+        };
+        if recorder.records() && !validated.questions().is_empty() {
+            self.state = State::Shown(Shown::Names(validated));
+            return;
+        }
+        self.names_answered(validated, &[], recorder);
+    }
+
+    /// Records the steps of the names of `validated`, with `lookups`, the
+    /// answers to the questions of [`Validated::questions`] in that order, and
+    /// expands what waited with the name they give.
+    pub(super) fn names_answered(
+        &mut self,
+        validated: Validated,
+        lookups: &[Lookup<'_>],
+        recorder: &mut Recorder,
+    ) {
+        let Validated {
+            resume,
+            record_type,
+            names,
+        } = validated;
+        self.record_names(&resume, (record_type, &names), lookups, recorder);
         let picked = self.pick(&names);
         // A refused name could change the pick, unless `<domain>` itself
         // validated, which the pick takes first (§7.3).
@@ -135,9 +180,9 @@ impl Evaluation {
             None => false,
         };
         if refused_any(&names) && !settled {
-            return self.refused(validation.resume, recorder);
+            return self.refused(resume, recorder);
         }
-        self.resume(validation.resume, picked.as_deref(), recorder);
+        self.resume(resume, picked.as_deref(), recorder);
     }
 
     /// `<domain>` as written, without a final dot.
@@ -205,10 +250,7 @@ impl Evaluation {
         let mut below = None;
         let mut first = None;
         for exchange in names {
-            let Some(answered) = &exchange.answer else {
-                continue;
-            };
-            if !matches!(answered.outcome, Outcome::Match) {
+            if !matches!(exchange.outcome, Some(Outcome::Match)) {
                 continue;
             }
             let name = exchange.name.as_bytes();
@@ -267,26 +309,27 @@ impl Evaluation {
     /// Records the address steps of the names, in the order of the PTR answer,
     /// after the PTR step of the lookups of `%{p}` for what `resume` names. It
     /// builds their place only when the recorder records (TRC-004). A refused
-    /// question has no lookup step (SAF-002).
+    /// question has no lookup step (SAF-002). `lookups` holds the answers to
+    /// the questions of [`Validated::questions`] in that order.
     fn record_names(
         &self,
         resume: &Resume,
-        record_type: QuestionType,
-        names: &[Exchange],
+        names: (QuestionType, &[Exchange]),
+        lookups: &[Lookup<'_>],
         recorder: &mut Recorder,
     ) {
         if !recorder.records() {
             return;
         }
         let (parent, first) = self.steps(resume);
-        record_name_steps((&parent, first), record_type, names, recorder);
+        record_name_steps((&parent, first), names, lookups, recorder);
     }
 }
 
 /// Whether a name of `names` still waits for its answer.
 fn waits_for_any(names: &[Exchange]) -> bool {
     for exchange in names {
-        if exchange.answer.is_none() {
+        if exchange.outcome.is_none() {
             return true;
         }
     }
@@ -297,9 +340,7 @@ fn waits_for_any(names: &[Exchange]) -> bool {
 /// `dns_question_count` (SAF-002).
 fn refused_any(names: &[Exchange]) -> bool {
     for exchange in names {
-        if let Some(answered) = &exchange.answer
-            && matches!(answered.outcome, Outcome::Refused)
-        {
+        if let Some(Outcome::Refused) = &exchange.outcome {
             return true;
         }
     }
@@ -308,28 +349,25 @@ fn refused_any(names: &[Exchange]) -> bool {
 
 /// Records the address steps of `names` under `parent`, in the order of the
 /// PTR answer, after the PTR step at `first`. A refused question has no
-/// lookup step (SAF-002).
+/// lookup step (SAF-002). `lookups` holds the answers to the questions of
+/// [`Validated::questions`] in that order.
 fn record_name_steps(
     (parent, first): (&[u64], u64),
-    record_type: QuestionType,
-    names: &[Exchange],
+    (record_type, names): (QuestionType, &[Exchange]),
+    lookups: &[Lookup<'_>],
     recorder: &mut Recorder,
 ) {
+    let mut lookups = lookups.iter();
     for exchange in names {
-        let Some(answered) = &exchange.answer else {
-            continue;
-        };
-        if let Outcome::Refused = answered.outcome {
-            continue;
+        match exchange.outcome {
+            Some(Outcome::Match | Outcome::Miss | Outcome::Failed(..)) => {}
+            Some(Outcome::Refused) | None => continue,
         }
+        let Some(lookup) = lookups.next() else {
+            return;
+        };
         let j = exchange.index + 1;
         let asked = (record_type, exchange.name.as_bytes(), FROM_DNS);
-        record_lookup(
-            recorder,
-            (parent, first + j),
-            asked,
-            &answered.stored.lookup(),
-            false,
-        );
+        record_lookup(recorder, (parent, first + j), asked, lookup, false);
     }
 }
