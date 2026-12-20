@@ -1,16 +1,18 @@
 //! The names of an `mx` or `ptr` term: the exchanges of an MX answer, with
 //! the limit of 10 MX records (RFC 7208 §5.4, §4.6.4), and the first 10 names
 //! of a PTR answer (§5.5), each with its address question. The questions go
-//! out together, and the term decides in the order of the answer. The answers
-//! wait until the term decides, so the result and the trace don't depend on
-//! the order in which they arrive (TRC-012).
+//! out together, and the term decides in the order of the answer. Each name
+//! keeps what its answer means until the term decides, so the result and the
+//! trace don't depend on the order in which they arrive (TRC-012). The steps
+//! of the names show the answers that the check hands over then, when the
+//! trace records (DNS-007, ADR 0101).
 
 use super::lookups::{Pending, record_check_limit};
 use super::terms::{
     EXCHANGE_BASE, EXCHANGE_LIMIT, TERM_LOOKUP, Terms, in_ip4, in_ip6, outcome_of, range,
     record_term,
 };
-use super::{Evaluation, State, step};
+use super::{Evaluation, Shown, State, step};
 use crate::dns::codes::{Lookup, record_lookup};
 use crate::dns::{Answer, QuestionType, Record};
 use crate::spf::codes::SpfCode;
@@ -177,6 +179,28 @@ pub(super) fn keep(
     }
 }
 
+/// The address question of each name of `names` whose step shows its answer,
+/// in the order of the answer, up to the one at `deciding` when one decided.
+/// A refused question has no step (SAF-002).
+pub(super) fn shown(
+    record_type: QuestionType,
+    names: &[Exchange],
+    deciding: Option<usize>,
+) -> Vec<(QuestionType, &str)> {
+    let mut questions = Vec::new();
+    for (place, exchange) in names.iter().enumerate() {
+        if let Some(answered) = &exchange.answer
+            && !matches!(answered.outcome, Outcome::Refused)
+        {
+            questions.push((record_type, exchange.name.as_str()));
+        }
+        if deciding == Some(place) {
+            break;
+        }
+    }
+    questions
+}
+
 /// Whether `questions` already holds `name`, without regard to ASCII case.
 fn asks(questions: &[(QuestionType, &str)], name: &str) -> bool {
     for (_, asked) in questions {
@@ -301,7 +325,9 @@ impl Evaluation {
     }
 
     /// Takes the answer for a name, and decides the term once the names
-    /// before the first that decides it have their answers.
+    /// before the first that decides it have their answers. When the trace
+    /// records and the steps of the names show answers, the term waits for
+    /// the check to hand those over (DNS-007, ADR 0101).
     pub(super) fn answer_exchange(
         &mut self,
         terms: Terms,
@@ -316,16 +342,45 @@ impl Evaluation {
             (name, lookup),
             (client, &exchanges.rule),
         );
-        let (deciding, decision) = match decide(&exchanges) {
+        let verdict = match decide(&exchanges) {
             Verdict::Wait => {
                 self.state = State::Exchanges(terms, exchanges);
                 return;
             }
-            Verdict::Miss => (None, None),
-            Verdict::Decided(index, decision) => (Some(index), Some(decision)),
+            Verdict::Miss => None,
+            Verdict::Decided(index, decision) => Some((index, decision)),
+        };
+        let decided = Decided {
+            terms,
+            exchanges,
+            verdict,
+        };
+        if recorder.records() && !decided.questions().is_empty() {
+            self.state = State::Shown(Shown::Term(decided));
+            return;
+        }
+        self.term_decided(decided, &[], recorder);
+    }
+
+    /// Records the steps of a term that `decided`, with `lookups`, the answers
+    /// to the questions of [`Decided::questions`] in that order, and goes on.
+    pub(super) fn term_decided(
+        &mut self,
+        decided: Decided,
+        lookups: &[Lookup<'_>],
+        recorder: &mut Recorder,
+    ) {
+        let Decided {
+            terms,
+            exchanges,
+            verdict,
+        } = decided;
+        let (deciding, decision) = match verdict {
+            Some((index, decision)) => (Some(index), Some(decision)),
+            None => (None, None),
         };
         let position = exchanges.position.as_slice();
-        record_exchanges(&exchanges, deciding, recorder);
+        record_exchanges(&exchanges, deciding, lookups, recorder);
         let term = Position {
             path: position.to_vec(),
         };
@@ -392,6 +447,28 @@ impl Evaluation {
     }
 }
 
+/// An `mx` or `ptr` term that decided: the place of the name that decided it
+/// and how, or none when no name did. Its steps wait for the address answers
+/// that the check hands over when the trace records (DNS-007, ADR 0101).
+pub(super) struct Decided {
+    terms: Terms,
+    exchanges: Exchanges,
+    verdict: Option<(usize, Decision)>,
+}
+
+impl Decided {
+    /// The address questions whose answers the steps of the names show, in
+    /// the order of the answer.
+    pub(super) fn questions(&self) -> Vec<(QuestionType, &str)> {
+        let deciding = match &self.verdict {
+            Some((place, _)) => Some(*place),
+            None => None,
+        };
+        let names = &self.exchanges.names;
+        shown(self.exchanges.record_type, names, deciding)
+    }
+}
+
 /// Where the names stand: the first name, in the order of the answer, whose
 /// answer matches or failed decides, once every name before it has its
 /// answer (RFC 7208 §5, §5.4, §5.5).
@@ -416,19 +493,25 @@ fn decide(exchanges: &Exchanges) -> Verdict {
 
 /// Records the address steps of the names in the order of the answer, up to
 /// the one at `deciding`, which decided the term, or all of them when none
-/// did.
-fn record_exchanges(exchanges: &Exchanges, deciding: Option<usize>, recorder: &mut Recorder) {
+/// did. `lookups` holds the answers to the questions of [`shown`] in that
+/// order.
+fn record_exchanges(
+    exchanges: &Exchanges,
+    deciding: Option<usize>,
+    lookups: &[Lookup<'_>],
+    recorder: &mut Recorder,
+) {
     if !recorder.records() {
         return;
     }
     let position = exchanges.position.as_slice();
+    let mut lookups = lookups.iter();
     for (place, exchange) in exchanges.names.iter().enumerate() {
         let Some(answered) = &exchange.answer else {
             continue;
         };
         let j = exchange.index + 1;
         let child = (position, EXCHANGE_BASE + j);
-        let lookup = answered.stored.lookup();
         let decided = deciding == Some(place);
         // A refused question has no lookup step (SAF-002). `decide` stops at
         // the first refused name, so it is the one that decides, and no step
@@ -440,8 +523,11 @@ fn record_exchanges(exchanges: &Exchanges, deciding: Option<usize>, recorder: &m
             record_check_limit(recorder, child, Some(&term));
             return;
         }
+        let Some(lookup) = lookups.next() else {
+            return;
+        };
         let asked = (exchanges.record_type, exchange.name.as_bytes(), FROM_DNS);
-        record_lookup(recorder, child, asked, &lookup, decided);
+        record_lookup(recorder, child, asked, lookup, decided);
         if decided {
             return;
         }

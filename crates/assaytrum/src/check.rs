@@ -606,9 +606,11 @@ impl Check {
     /// a time, since each can change what they wait for. Once no question they
     /// wait for has an answer, each becomes a request: the DNS questions, then
     /// the public suffix questions. An evaluation moves on for every question
-    /// it lists, so the loop ends. DKIM2 takes its answers together, once none
-    /// of its names is open, and DMARC takes again the answers that its trace
-    /// steps show, once it has its result.
+    /// it lists, so the loop ends. SPF takes again the address answers that its
+    /// trace steps show, once its `mx` or `ptr` term decides, and can then ask
+    /// more, so the loop goes on after that. DKIM2 takes its answers together,
+    /// once none of its names is open, and DMARC takes again the answers that
+    /// its trace steps show, once it has its result.
     fn ask(&mut self) {
         loop {
             let sources = (&self.options.dmarc_spf, &self.options.dmarc_dkim);
@@ -624,6 +626,9 @@ impl Check {
             if self.need_all(&questions) {
                 continue;
             }
+            if self.hand_over_spf() {
+                continue;
+            }
             self.hand_over_dkim2();
             self.hand_over_dmarc();
             for domain in &domains {
@@ -631,6 +636,13 @@ impl Check {
             }
             return;
         }
+    }
+
+    /// Hands an SPF evaluation the address answers that its trace steps show, through
+    /// [`Evaluations::hand_over_spf`], and says whether it did.
+    fn hand_over_spf(&mut self) -> bool {
+        self.evaluations
+            .hand_over_spf(&self.requests, &mut self.recorder)
     }
 
     /// Hands the DKIM2 evaluation the answers to every name that it asked, once each has its
@@ -671,13 +683,7 @@ impl Check {
         let Some(questions) = self.evaluations.dmarc_hand_over() else {
             return;
         };
-        let mut lookups = Vec::new();
-        for (record_type, name) in questions {
-            match self.requests.answered(record_type, name) {
-                Some(lookup) => lookups.push(lookup),
-                None => lookups.push(Lookup::Limited(Limit::DnsQuestionCount)),
-            }
-        }
+        let lookups = handed_over(&self.requests, questions);
         self.evaluations.dmarc_answers(&lookups, &mut self.recorder);
     }
 
@@ -1054,6 +1060,23 @@ impl core::fmt::Display for CheckError {
 }
 
 impl std::error::Error for CheckError {}
+
+/// The answer that `requests` took for each of `questions`, in that order. A question that
+/// it has no answer for is one that it refused, past `dns_question_count`, and goes over as a
+/// lookup that reached that limit (SAF-002).
+fn handed_over<'a>(
+    requests: &'a Requests,
+    questions: Vec<(QuestionType, &str)>,
+) -> Vec<Lookup<'a>> {
+    let mut lookups = Vec::new();
+    for (record_type, name) in questions {
+        match requests.answered(record_type, name) {
+            Some(lookup) => lookups.push(lookup),
+            None => lookups.push(Lookup::Limited(Limit::DnsQuestionCount)),
+        }
+    }
+    lookups
+}
 
 /// Whether `kinds` hold DKIM2, whose chain of custody reads MAIL FROM and
 /// RCPT TO (draft-09 §14.4).

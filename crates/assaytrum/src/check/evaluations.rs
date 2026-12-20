@@ -3,7 +3,8 @@
 
 use super::identifiers::from_sources;
 use super::inputs::HeaderInput;
-use super::{CheckOptions, DkimSource, DmarcMode, Envelope, Kind, SpfSource};
+use super::requests::Requests;
+use super::{CheckOptions, DkimSource, DmarcMode, Envelope, Kind, SpfSource, handed_over};
 #[cfg(feature = "unstable-dkim2")]
 use crate::Dkim2Result;
 use crate::address::envelope::{ReversePath, helo, reverse_path};
@@ -263,6 +264,24 @@ impl Evaluations {
         }
     }
 
+    /// Hands the first SPF evaluation that waits for a hand-over the address answers that its
+    /// trace steps show, once its `mx` or `ptr` term decided, and says whether it did (DNS-007,
+    /// ADR 0101). Each of those answers came before, so `requests` holds it, and the answers go
+    /// to the evaluation that listed their questions.
+    pub(super) fn hand_over_spf(&mut self, requests: &Requests, recorder: &mut Recorder) -> bool {
+        for spf in [&mut self.spf_helo, &mut self.spf_mail_from]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(questions) = spf.hand_over() {
+                let lookups = handed_over(requests, questions);
+                spf.answers(&lookups, recorder);
+                return true;
+            }
+        }
+        false
+    }
+
     /// The names whose answers the DKIM2 evaluation waits for together, in the order it asked
     /// them, once each has its answer in the table or the table refused it.
     #[cfg(feature = "unstable-dkim2")]
@@ -505,6 +524,12 @@ mod tests {
         let mut options = CheckOptions::new(kinds, time);
         options.trace_level = Level::Full;
         options.limits.dns_question_count = count;
+        with_envelope(options, (mail_from, helo))
+    }
+
+    /// A check with `options` that has taken an envelope from the client 192.0.2.1 with
+    /// `mail_from` and `helo`.
+    fn with_envelope(options: CheckOptions, (mail_from, helo): (&str, &str)) -> Check {
         let mut check = Check::new(options).unwrap();
         let envelope = Envelope {
             client_ip: Some("192.0.2.1".parse().unwrap()),
@@ -1909,6 +1934,91 @@ mod tests {
             r#""pos":[5,2,3],"#,
         ];
         assert_order(&traces[0], &identifier);
+    }
+
+    /// TRC-004, DNS-007, REC-017, RFC 7208 §5.4, ADR 0101: the address step of an `mx`
+    /// exchange shows the answer that the check hands back to SPF once the term decides, after
+    /// the MX step and before the term's step (RUN-031).
+    #[test]
+    fn run_031_spf_shows_the_exchange_answer_handed_over() {
+        let mx = Record::Mx {
+            preference: 10,
+            exchange: b"e.void.test".to_vec(),
+        };
+        let address = Answer::Records(vec![Record::A("192.0.2.1".parse().unwrap())]);
+        let answers = [
+            (QuestionType::Txt, "void.test", txt_answer("v=spf1 mx -all")),
+            (QuestionType::Mx, "void.test", Answer::Records(vec![mx])),
+            (QuestionType::A, "e.void.test", address),
+        ];
+        let traces = assert_spf_pass_at_both_levels(&answers, 5);
+        let shown = r#""pos":[2,1,5,3],"kind":"fact","code":"dns.a","outcome":"records","params":{"name":{"text":"e.void.test","from":["dns"]},"records":["192.0.2.1"]}"#;
+        assert!(traces[0].contains(shown), "{}", traces[0]);
+        let order = [
+            r#""pos":[2,1,5,2],"#,
+            r#""pos":[2,1,5,3],"#,
+            r#""pos":[2,1,5],"#,
+            r#""pos":[2],"#,
+        ];
+        assert_order(&traces[0], &order);
+    }
+
+    /// TRC-004, DNS-007, RFC 7208 §5.3, §5.4, ADR 0101: once the check hands the address
+    /// answers back to SPF for an `mx` term that missed, SPF goes on to the next term, and the
+    /// check asks its question (RUN-032).
+    #[test]
+    fn run_032_spf_goes_on_after_the_exchange_answers_handed_over() {
+        let mx = Record::Mx {
+            preference: 10,
+            exchange: b"e.void.test".to_vec(),
+        };
+        let exchange = Answer::Records(vec![Record::A("192.0.2.9".parse().unwrap())]);
+        let client = Answer::Records(vec![Record::A("192.0.2.1".parse().unwrap())]);
+        let record = txt_answer("v=spf1 mx a:a.void.test -all");
+        let answers = [
+            (QuestionType::Txt, "void.test", record),
+            (QuestionType::Mx, "void.test", Answer::Records(vec![mx])),
+            (QuestionType::A, "e.void.test", exchange),
+            (QuestionType::A, "a.void.test", client),
+        ];
+        let traces = assert_spf_pass_at_both_levels(&answers, 6);
+        let shown = r#""pos":[2,1,5,3],"kind":"fact","code":"dns.a","outcome":"records","params":{"name":{"text":"e.void.test","from":["dns"]},"records":["192.0.2.9"]}"#;
+        assert!(traces[0].contains(shown), "{}", traces[0]);
+        let order = [
+            r#""pos":[2,1,5,3],"#,
+            r#""pos":[2,1,5],"#,
+            r#""pos":[2,1,6],"#,
+            r#""pos":[2],"#,
+        ];
+        assert_order(&traces[0], &order);
+    }
+
+    /// Runs the SPF MAIL FROM check of `<x@void.test>` from 192.0.2.1 at the full and the off
+    /// level with `answers`, asserts that both pass, matched by the term at `[2,1,term]`, and
+    /// that the off level gives no trace, and gives both traces.
+    fn assert_spf_pass_at_both_levels(
+        answers: &[(QuestionType, &str, Answer)],
+        term: u64,
+    ) -> Vec<String> {
+        let mut results = Vec::new();
+        let mut traces = Vec::new();
+        for level in [Level::Full, Level::Off] {
+            let time = VerificationTime::from_unix_seconds(0).unwrap();
+            let mut options = CheckOptions::new(vec![Kind::SpfMailFrom], time);
+            options.trace_level = level;
+            let mut check = with_envelope(options, ("<x@void.test>", "mail.void.test"));
+            answer_typed(&mut check, answers);
+            results.push(mail_from_result(&mut check));
+            traces.push(read_all(&mut check));
+        }
+        assert_eq!(results[0].outcome, SpfOutcome::Pass);
+        let term = Position {
+            path: vec![2, 1, term],
+        };
+        assert_eq!(results[0].reason, SpfReason::Matched { term });
+        assert_eq!(results[0], results[1]);
+        assert!(traces[1].is_empty());
+        traces
     }
 
     /// Asserts that the lines of `trace` that hold each of `texts` come in that order.
