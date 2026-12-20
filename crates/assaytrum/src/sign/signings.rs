@@ -1,10 +1,10 @@
 //! The kinds of signing that a signing runs, fixed when it is created (INV-016,
 //! [ADR 0101](https://github.com/photom/assaytrum/blob/main/docs/adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md)).
 
-use crate::canonical::body::BodyMode;
+use crate::SigningOptions;
 use crate::dkim::signing::Signing;
+use crate::dkim::signing::field::EntryTags;
 use crate::header::input::HeaderInput;
-use crate::{CanonAlgorithm, SigningOptions};
 
 /// DKIM signing, and DKIM2 signing once it is in. `new` alone decides which
 /// fields hold a signing, and `None` means the signing caller didn't ask for
@@ -16,21 +16,14 @@ pub(super) struct Signings {
 }
 
 impl Signings {
-    /// The kinds of signing that `options` ask for.
-    pub(super) fn new(options: &SigningOptions) -> Signings {
-        if options.dkim.is_empty() {
+    /// The kinds of signing that the options ask for, with `tags`, the tag values that
+    /// `Signing::new` checked for each entry of [`SigningOptions::dkim`].
+    pub(super) fn new(tags: Vec<EntryTags>) -> Signings {
+        if tags.is_empty() {
             return Signings { dkim: None };
         }
-        let mut modes = Vec::with_capacity(options.dkim.len());
-        for signing in &options.dkim {
-            let mode = match signing.canonicalization.body {
-                CanonAlgorithm::Simple => BodyMode::Simple,
-                CanonAlgorithm::Relaxed => BodyMode::Relaxed,
-            };
-            modes.push(mode);
-        }
         Signings {
-            dkim: Some(Signing::new(&modes)),
+            dkim: Some(Signing::new(tags)),
         }
     }
 

@@ -13,13 +13,17 @@ use crate::canonical::body::BodyMode;
 use crate::canonical::pipeline::{BodyPipeline, Form, FormId, Forms};
 use crate::crypto::{Digest, HashAlgorithm, HashState};
 use crate::header::section::{HeaderLine, HeaderSection};
+use crate::tags::canon::Algorithm;
 use crate::{DkimSigning, HeaderLimit};
+use field::EntryTags;
 
 /// The DKIM signing of a message from its first state (ADR 0101). It hashes the body once for
 /// each distinct body canonicalization of the fields to write (STR-010).
 #[derive(Debug)]
 pub(crate) struct Signing {
-    /// The body form of each field to write, in the order of the entries of the options.
+    /// The tag values of each field to write, in the order of the entries of the options.
+    tags: Vec<EntryTags>,
+    /// The body form of each field to write, in the same order.
     forms: Vec<FormId>,
     /// The body.
     body: Body,
@@ -64,17 +68,18 @@ enum Body {
 }
 
 impl Signing {
-    /// DKIM signing of fields with the body canonicalizations `modes`, in order. A field has no
-    /// `l=` (DKS-004), so each form covers the whole body, and both algorithms of DKIM signing
+    /// DKIM signing of fields with the tag values `tags`, in order. A field has no `l=`
+    /// (DKS-004), so each body form covers the whole body, and both algorithms of DKIM signing
     /// hash with SHA-256 (RFC 6376 §3.3, RFC 8463 §3).
-    pub(crate) fn new(modes: &[BodyMode]) -> Signing {
+    pub(crate) fn new(tags: Vec<EntryTags>) -> Signing {
         let mut forms = Forms::new();
-        let mut ids = Vec::with_capacity(modes.len());
-        for mode in modes {
-            ids.push(forms.add(Form {
-                mode: *mode,
-                length: None,
-            }));
+        let mut ids = Vec::with_capacity(tags.len());
+        for entry in &tags {
+            let mode = match entry.canonicalization.1 {
+                Algorithm::Simple => BodyMode::Simple,
+                Algorithm::Relaxed => BodyMode::Relaxed,
+            };
+            ids.push(forms.add(Form { mode, length: None }));
         }
         let mut hashes = Vec::with_capacity(forms.len());
         for _ in 0..forms.len() {
@@ -82,6 +87,7 @@ impl Signing {
         }
         let pipeline = Box::new(BodyPipeline::new(&forms));
         Signing {
+            tags,
             forms: ids,
             body: Body::Reading { pipeline, hashes },
             header: Header::Open,
@@ -102,6 +108,15 @@ impl Signing {
             Ok(names) => Header::Named(names),
             Err(stop) => Header::Stopped(stop),
         };
+    }
+
+    /// The tag values of each field to write, in the order of the entries.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "DKIM signing builds its fields with it next")
+    )]
+    pub(crate) fn tags(&self) -> &[EntryTags] {
+        &self.tags
     }
 
     /// What the end of the header section gave.
@@ -243,11 +258,32 @@ pub(crate) fn header_names(
 
 #[cfg(test)]
 mod tests {
+    use super::field::{EntryTags, KeyNames};
     use super::{Header, HeaderNames, Signing, Stop, header_names};
     use crate::base64;
-    use crate::canonical::body::BodyMode;
+    use crate::dkim::field::SigningAlgorithm;
     use crate::header::section::split;
+    use crate::tags::canon::Algorithm as Canon;
     use crate::{Algorithm, DkimSigning, HeaderLimit, SignerStatement};
+
+    /// The tag values of fields for `void.test` and `sel` with `ed25519-sha256` and `relaxed`
+    /// headers, with the body canonicalizations `bodies`, in order.
+    fn entry_tags(bodies: &[Canon]) -> Vec<EntryTags> {
+        let mut all = Vec::with_capacity(bodies.len());
+        for body in bodies {
+            let names = ("void.test".to_owned(), "sel".to_owned());
+            all.push(EntryTags {
+                algorithm: SigningAlgorithm::Ed25519Sha256,
+                canonicalization: (Canon::Relaxed, *body),
+                names: KeyNames {
+                    given: names.clone(),
+                    lookup: names,
+                },
+                expiration: None,
+            });
+        }
+        all
+    }
 
     /// The names of `h=` for `listed` and `oversign` over the header section `header`.
     fn names(listed: &[&str], oversign: &[&str], header: &str) -> HeaderNames {
@@ -336,8 +372,8 @@ mod tests {
     /// share a form.
     #[test]
     fn sign_048_an_empty_body_in_each_form() {
-        let modes = [BodyMode::Simple, BodyMode::Relaxed, BodyMode::Relaxed];
-        let mut signing = Signing::new(&modes);
+        let bodies = [Canon::Simple, Canon::Relaxed, Canon::Relaxed];
+        let mut signing = Signing::new(entry_tags(&bodies));
         assert_eq!(signing.body_hash(0), None);
         signing.end_body();
         let simple = base64::decode(b"frcCV1k9oG9oKj3dpUqdJg1PxRT2RSN/XKdLCPjaYaY=").unwrap();
@@ -359,7 +395,7 @@ mod tests {
         let section = split(header);
         let statement = SignerStatement::new(Algorithm::Ed25519Sha256, vec![0; 32]);
         let entry = DkimSigning::new("void.test".to_owned(), b"sel".to_vec(), statement);
-        let mut signing = Signing::new(&[BodyMode::Relaxed]);
+        let mut signing = Signing::new(entry_tags(&[Canon::Relaxed]));
         signing.end_header((&header[..10], &section), None, &[entry]);
         let stop = Stop::HeaderLimit(HeaderLimit::HeaderSectionSize);
         assert_eq!(signing.header(), &Header::Stopped(stop));

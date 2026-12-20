@@ -7,21 +7,24 @@ use crate::address::envelope::Octets;
 use crate::address::parts::DomainName;
 use crate::crypto::ed25519;
 use crate::crypto::rsa::KeyData;
-use crate::dkim::field::key_name;
+use crate::dkim::field::{SigningAlgorithm, key_name};
 use crate::dkim::key_check::RSA_FEWEST_BITS;
+use crate::dkim::signing::field::{EntryTags, KeyNames};
 use crate::header::is_field_name;
 use crate::idna::lookup::lookup_form;
+use crate::tags::canon::Algorithm as Canon;
 use crate::time::LARGEST_SECONDS;
 use crate::trace::recorder::MESSAGE_ID_SIZE;
 use crate::{
-    Algorithm, DkimSigning, SignaturePlace, SignerStatement, SigningOptions, SigningOptionsError,
-    VerificationTime,
+    Algorithm, CanonAlgorithm, DkimSigning, SignaturePlace, SignerStatement, SigningOptions,
+    SigningOptionsError, VerificationTime,
 };
 use std::collections::BTreeSet;
 
 /// Checks the rules of `options` in the order of the validation table of
-/// [`Signing::new`], and gives the error of the first one broken.
-pub(super) fn validate(options: &SigningOptions) -> Result<(), SigningOptionsError> {
+/// [`Signing::new`], and gives the tag values they checked for each entry of
+/// `dkim`, in order, or the error of the first rule broken.
+pub(super) fn validate(options: &SigningOptions) -> Result<Vec<EntryTags>, SigningOptionsError> {
     if let Err(error) = options.limits.validate() {
         return Err(SigningOptionsError::LimitsInvalid(error));
     }
@@ -34,55 +37,101 @@ pub(super) fn validate(options: &SigningOptions) -> Result<(), SigningOptionsErr
         return Err(SigningOptionsError::MessageIdInvalid);
     }
     let domains = signing_domains(&options.dkim)?;
-    check_selectors(&options.dkim, &domains)?;
+    let names = check_selectors(&options.dkim, domains)?;
     #[cfg(feature = "unstable-dkim2")]
     check_algorithms(&options.dkim)?;
+    let mut algorithms = Vec::with_capacity(options.dkim.len());
     let mut all_bits = Vec::with_capacity(options.dkim.len());
     for (index, signing) in options.dkim.iter().enumerate() {
-        all_bits.push(modulus_bits(&signing.statement, index)?);
+        let (algorithm, bits) = stated_key(&signing.statement, index)?;
+        algorithms.push(algorithm);
+        all_bits.push(bits);
     }
     check_rsa_key_sizes(&all_bits, options.limits.rsa_key_bits)?;
     check_headers(&options.dkim)?;
-    check_expirations(&options.dkim, options.time)?;
-    check_oversign(&options.dkim)
+    let expirations = check_expirations(&options.dkim, options.time)?;
+    check_oversign(&options.dkim)?;
+    Ok(entry_tags(&options.dkim, (algorithms, names, expirations)))
 }
 
-/// The `domain-name` of each entry of `dkim`, in order, or the error with the
-/// place of the first entry whose domain isn't one or has no lookup form
-/// (VAL-220, RFC 6376 §3.5).
-fn signing_domains(dkim: &[DkimSigning]) -> Result<Vec<DomainName>, SigningOptionsError> {
+/// The tag values of each entry of `dkim`, in order, with the `a=` of `algorithms`, the `d=`
+/// and `s=` of `names` and the `x=` of `expirations` that the rules gave.
+fn entry_tags(
+    dkim: &[DkimSigning],
+    (algorithms, names, expirations): (Vec<SigningAlgorithm>, Vec<KeyNames>, Vec<Option<u64>>),
+) -> Vec<EntryTags> {
+    let mut all = Vec::with_capacity(dkim.len());
+    let checked = dkim.iter().zip(algorithms).zip(names).zip(expirations);
+    for (((signing, algorithm), names), expiration) in checked {
+        let canonicalization = &signing.canonicalization;
+        all.push(EntryTags {
+            algorithm,
+            canonicalization: (canon(canonicalization.header), canon(canonicalization.body)),
+            names,
+            expiration,
+        });
+    }
+    all
+}
+
+/// The canonicalization of `c=` that `algorithm` names.
+fn canon(algorithm: CanonAlgorithm) -> Canon {
+    match algorithm {
+        CanonAlgorithm::Simple => Canon::Simple,
+        CanonAlgorithm::Relaxed => Canon::Relaxed,
+    }
+}
+
+/// The `domain-name` of each entry of `dkim`, in order, with its lookup form,
+/// or the error with the place of the first entry whose domain isn't one or
+/// has no lookup form (VAL-220, RFC 6376 §3.5).
+fn signing_domains(dkim: &[DkimSigning]) -> Result<Vec<(DomainName, String)>, SigningOptionsError> {
     let mut domains = Vec::with_capacity(dkim.len());
     for (index, signing) in dkim.iter().enumerate() {
         let place = SignaturePlace::Dkim { index };
         let Ok(domain) = signing_domain(signing.domain.as_bytes(), Octets::Utf8) else {
             return Err(SigningOptionsError::SigningDomainInvalid { place });
         };
-        if lookup_form(&signing.domain).is_err() {
+        let Ok(lookup) = lookup_form(&signing.domain) else {
             return Err(SigningOptionsError::SigningDomainInvalid { place });
-        }
-        domains.push(domain);
+        };
+        domains.push((domain, lookup));
     }
     Ok(domains)
 }
 
 /// Checks that the selector of each entry of `dkim` matches `selector` of
 /// RFC 6376 §3.1 and makes a key name with a lookup form with the entry's
-/// domain in `domains`, and gives the error with the place of the first entry
-/// that doesn't (VAL-221, ADS-004).
+/// domain in `domains`, and gives `d=` and `s=` of each entry as given and in
+/// lookup form, or the error with the place of the first entry that breaks
+/// the rule (VAL-221, ADS-004).
 fn check_selectors(
     dkim: &[DkimSigning],
-    domains: &[DomainName],
-) -> Result<(), SigningOptionsError> {
-    for (index, (signing, domain)) in dkim.iter().zip(domains).enumerate() {
+    domains: Vec<(DomainName, String)>,
+) -> Result<Vec<KeyNames>, SigningOptionsError> {
+    let mut all = Vec::with_capacity(dkim.len());
+    for (index, (signing, (domain, lookup))) in dkim.iter().zip(domains).enumerate() {
         let place = SignaturePlace::Dkim { index };
-        let Ok(selector) = selector(&signing.selector, Octets::Utf8) else {
+        let Ok(parsed) = selector(&signing.selector, Octets::Utf8) else {
             return Err(SigningOptionsError::SelectorInvalid { place });
         };
-        if key_name(&selector, domain).is_none() {
+        if key_name(&parsed, &domain).is_none() {
             return Err(SigningOptionsError::SelectorInvalid { place });
         }
+        // The selector parsed as UTF-8, and the key name that holds it has a lookup form, so
+        // these give the rule's error for no input.
+        let Ok(given) = std::str::from_utf8(&signing.selector) else {
+            return Err(SigningOptionsError::SelectorInvalid { place });
+        };
+        let Ok(selector_lookup) = lookup_form(given) else {
+            return Err(SigningOptionsError::SelectorInvalid { place });
+        };
+        all.push(KeyNames {
+            given: (signing.domain.clone(), given.to_owned()),
+            lookup: (lookup, selector_lookup),
+        });
     }
-    Ok(())
+    Ok(all)
 }
 
 /// Checks that no entry of `dkim` states ML-DSA-44, which DKIM doesn't
@@ -98,21 +147,22 @@ fn check_algorithms(dkim: &[DkimSigning]) -> Result<(), SigningOptionsError> {
     Ok(())
 }
 
-/// The bits of the RSA modulus that `statement`, of the entry at `index`,
-/// states, or `None` for an Ed25519 key, or the error when its public key
-/// doesn't decode for its algorithm (VAL-223, RFC 8463 §4.2, ADR 0026).
-fn modulus_bits(
+/// The `a=` that `statement`, of the entry at `index`, signs with, and the
+/// bits of the RSA modulus it states, or `None` for an Ed25519 key, or the
+/// error when its public key doesn't decode for its algorithm (VAL-223,
+/// RFC 8463 §4.2, ADR 0026).
+fn stated_key(
     statement: &SignerStatement,
     index: usize,
-) -> Result<Option<u64>, SigningOptionsError> {
+) -> Result<(SigningAlgorithm, Option<u64>), SigningOptionsError> {
     let place = SignaturePlace::Dkim { index };
     match statement.algorithm {
         Algorithm::RsaSha256 => match KeyData::decode(&statement.public_key) {
-            Ok(data) => Ok(Some(data.modulus_bits())),
+            Ok(data) => Ok((SigningAlgorithm::RsaSha256, Some(data.modulus_bits()))),
             Err(_) => Err(SigningOptionsError::PublicKeyInvalid { place }),
         },
         Algorithm::Ed25519Sha256 => match ed25519::PublicKey::from_bytes(&statement.public_key) {
-            Ok(_) => Ok(None),
+            Ok(_) => Ok((SigningAlgorithm::Ed25519Sha256, None)),
             Err(_) => Err(SigningOptionsError::PublicKeyInvalid { place }),
         },
         // VAL-222 has refused it already.
@@ -186,25 +236,25 @@ fn names_from(headers: &[String]) -> bool {
 }
 
 /// Checks that each expiration of `dkim` is at least 1 and that `time` plus
-/// it, the `x=` of the signature, has at most twelve digits (VAL-228,
-/// RFC 6376 §3.5).
+/// it, the `x=` of the signature, has at most twelve digits, and gives the
+/// `x=` of each entry, in order (VAL-228, RFC 6376 §3.5).
 fn check_expirations(
     dkim: &[DkimSigning],
     time: VerificationTime,
-) -> Result<(), SigningOptionsError> {
+) -> Result<Vec<Option<u64>>, SigningOptionsError> {
+    let mut all = Vec::with_capacity(dkim.len());
     for (index, signing) in dkim.iter().enumerate() {
         let Some(expiration) = signing.expiration else {
+            all.push(None);
             continue;
         };
-        let fits = match time.unix_seconds().checked_add(expiration) {
-            Some(seconds) => seconds <= LARGEST_SECONDS,
-            None => false,
+        let x = match time.unix_seconds().checked_add(expiration) {
+            Some(seconds) if expiration > 0 && seconds <= LARGEST_SECONDS => seconds,
+            _ => return Err(SigningOptionsError::ExpirationInvalid { index }),
         };
-        if expiration == 0 || !fits {
-            return Err(SigningOptionsError::ExpirationInvalid { index });
-        }
+        all.push(Some(x));
     }
-    Ok(())
+    Ok(all)
 }
 
 /// Checks that each name to oversign of each entry of `dkim` is one of its

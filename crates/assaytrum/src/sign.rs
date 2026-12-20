@@ -135,8 +135,8 @@ impl Signing {
     ///
     /// Requirements: CHK-006, PAR-004.
     pub fn new(options: SigningOptions) -> Result<Signing, SigningOptionsError> {
-        validate(&options)?;
-        let signings = Signings::new(&options);
+        let tags = validate(&options)?;
+        let signings = Signings::new(tags);
         Ok(Signing {
             options,
             state: State::Created,
@@ -526,8 +526,11 @@ mod tests {
     };
     use crate::base64;
     use crate::crypto::rsa::tests::key;
+    use crate::dkim::field::SigningAlgorithm;
     use crate::dkim::header_hash::tests::{RFC_8463, RFC_8463_BODY};
+    use crate::dkim::signing::field::{EntryTags, KeyNames};
     use crate::dkim::signing::{Header, Stop};
+    use crate::tags::canon::Algorithm as Canon;
     use crate::{
         Algorithm, FieldForm, HeaderLimit, Level, Limit, Limits, LimitsError, SignerStatement,
         VerificationTime,
@@ -560,6 +563,13 @@ mod tests {
 
     /// The place of the first DKIM signing.
     const DKIM_0: SignaturePlace = SignaturePlace::Dkim { index: 0 };
+
+    /// The public key of RFC 8032 §7.1, Test 1.
+    const TEST_1: [u8; 32] = [
+        0xd7, 0x5a, 0x98, 0x01, 0x82, 0xb1, 0x0a, 0xb7, 0xd5, 0x4b, 0xfe, 0xd3, 0xc9, 0x64, 0x07,
+        0x3a, 0x0e, 0xe1, 0x72, 0xf3, 0xda, 0xa6, 0x23, 0x25, 0xaf, 0x02, 0x1a, 0x68, 0xf7, 0x07,
+        0x51, 0x1a,
+    ];
 
     /// Options with the time 0 and, for each domain and selector, one DKIM
     /// signing with the statement of `rsa_2048`.
@@ -834,13 +844,7 @@ mod tests {
             let message = "signing_options.public_key_invalid: dkim[0] ";
             assert!(error.to_string().starts_with(message));
         }
-        // RFC 8032 §7.1, Test 1.
-        let test_1 = [
-            0xd7, 0x5a, 0x98, 0x01, 0x82, 0xb1, 0x0a, 0xb7, 0xd5, 0x4b, 0xfe, 0xd3, 0xc9, 0x64,
-            0x07, 0x3a, 0x0e, 0xe1, 0x72, 0xf3, 0xda, 0xa6, 0x23, 0x25, 0xaf, 0x02, 0x1a, 0x68,
-            0xf7, 0x07, 0x51, 0x1a,
-        ];
-        let statement = SignerStatement::new(Algorithm::Ed25519Sha256, test_1.to_vec());
+        let statement = SignerStatement::new(Algorithm::Ed25519Sha256, TEST_1.to_vec());
         assert!(Signing::new(with(signing(statement))).is_ok());
         let mut options = with(signing(rsa(64, &[1, 0, 1])));
         let ed25519 = SignerStatement::new(Algorithm::Ed25519Sha256, vec![0; 31]);
@@ -1039,6 +1043,45 @@ mod tests {
             names.push((*name).to_owned());
         }
         names
+    }
+
+    /// `d=` and `s=` as given, then in lookup form.
+    fn key_names(given: (&str, &str), lookup: (&str, &str)) -> KeyNames {
+        KeyNames {
+            given: (given.0.to_owned(), given.1.to_owned()),
+            lookup: (lookup.0.to_owned(), lookup.1.to_owned()),
+        }
+    }
+
+    /// SIGN-060, VAL-220, VAL-221, VAL-228 and ADR 0104: `Signing::new`
+    /// keeps the tag values it checked for each entry, in order: `a=`, `c=`,
+    /// `d=` and `s=` as given and in lookup form, and `x=`.
+    #[test]
+    fn sign_060_signing_keeps_the_checked_tag_values() {
+        let statement = SignerStatement::new(Algorithm::Ed25519Sha256, TEST_1.to_vec());
+        let selector = "ü".as_bytes().to_vec();
+        let mut first = DkimSigning::new("ü.void.test".to_owned(), selector, statement);
+        first.expiration = Some(3_600);
+        let mut second = signing(rsa_2048());
+        second.canonicalization.header = CanonAlgorithm::Simple;
+        let mut options = with(first);
+        options.dkim.push(second);
+        options.time = VerificationTime::from_unix_seconds(1_700_000_000).unwrap();
+        let signing = Signing::new(options).unwrap();
+        let first = EntryTags {
+            algorithm: SigningAlgorithm::Ed25519Sha256,
+            canonicalization: (Canon::Relaxed, Canon::Relaxed),
+            names: key_names(("ü.void.test", "ü"), ("xn--tda.void.test", "xn--tda")),
+            expiration: Some(1_700_003_600),
+        };
+        let second = EntryTags {
+            algorithm: SigningAlgorithm::RsaSha256,
+            canonicalization: (Canon::Simple, Canon::Relaxed),
+            names: key_names(("void.test", "sel"), ("void.test", "sel")),
+            expiration: None,
+        };
+        let dkim = signing.signings.dkim().unwrap();
+        assert_eq!(dkim.tags(), [first, second]);
     }
 
     /// What the end of the header section gave DKIM signing in `signing`.
