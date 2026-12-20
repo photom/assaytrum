@@ -86,7 +86,10 @@ pub(crate) fn hash_input(
 /// The lines of each field name, lowercased (HDR-002), in header order, so the last index of a
 /// name is its lowest field. A malformed line has no name, so it is in no list (HCN-006).
 /// `None` when a name lies outside `input`, because a name in `h=` could select that field.
-fn fields_by_name(input: &[u8], lines: &[HeaderLine]) -> Option<BTreeMap<Vec<u8>, Vec<usize>>> {
+pub(super) fn fields_by_name(
+    input: &[u8],
+    lines: &[HeaderLine],
+) -> Option<BTreeMap<Vec<u8>, Vec<usize>>> {
     let mut fields: BTreeMap<Vec<u8>, Vec<usize>> = BTreeMap::new();
     for (index, line) in lines.iter().enumerate() {
         let LineKind::Field { name, .. } = &line.kind else {
