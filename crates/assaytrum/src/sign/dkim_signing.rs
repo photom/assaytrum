@@ -1,6 +1,32 @@
 //! The options of DKIM signing.
 
-use crate::{SignerStatement, Signing, SigningOptions};
+use crate::SignerStatement;
+#[cfg(doc)]
+use crate::{Signing, SigningOptions};
+
+/// The names of the fields to sign by default: the common examples of
+/// RFC 6376 §5.4.1, From first (DKS-003).
+const DEFAULT_HEADERS: [&str; 19] = [
+    "From",
+    "Reply-To",
+    "Subject",
+    "Date",
+    "To",
+    "Cc",
+    "Resent-Date",
+    "Resent-From",
+    "Resent-To",
+    "Resent-Cc",
+    "In-Reply-To",
+    "References",
+    "List-Id",
+    "List-Help",
+    "List-Unsubscribe",
+    "List-Subscribe",
+    "List-Post",
+    "List-Owner",
+    "List-Archive",
+];
 
 /// One DKIM-Signature field to add (DKS-002).
 ///
@@ -53,7 +79,24 @@ impl DkimSigning {
     ///
     /// Requirements: DKS-002.
     pub fn new(domain: String, selector: Vec<u8>, statement: SignerStatement) -> DkimSigning {
-        unimplemented!()
+        let mut headers = Vec::with_capacity(DEFAULT_HEADERS.len());
+        for name in DEFAULT_HEADERS {
+            headers.push(name.to_owned());
+        }
+        let canonicalization = DkimCanonicalization {
+            header: CanonAlgorithm::Relaxed,
+            body: CanonAlgorithm::Relaxed,
+        };
+        DkimSigning {
+            domain,
+            selector,
+            statement,
+            headers,
+            oversign: false,
+            canonicalization,
+            expiration: None,
+            verify: false,
+        }
     }
 }
 

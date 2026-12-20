@@ -6,6 +6,10 @@
 use super::writer::{Step, write_event};
 use super::{EventKind, Level, Value, wide};
 
+/// The most octets of the message ID that a check or a signing takes, which
+/// the root event carries (TRC-014, VAL-214, VAL-251).
+pub(crate) const MESSAGE_ID_SIZE: usize = 256;
+
 /// A trace code. Each code owner implements it on its own crate-private enum,
 /// so a context records only its own codes and the kernel depends on no
 /// context
@@ -63,7 +67,7 @@ struct Held {
 
 impl Recorder {
     /// A recorder at `level`. The message ID is the caller's, checked by
-    /// VAL-214. At the off level the recorder allocates nothing (TRC-004).
+    /// VAL-214 or VAL-251. At the off level the recorder allocates nothing (TRC-004).
     /// `trace_size` counts the events other than the root event, which always
     /// goes out and which the message ID limit bounds.
     pub(crate) fn new(level: Level, message_id: Option<&str>, trace_size: u32) -> Recorder {

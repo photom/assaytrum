@@ -209,7 +209,6 @@ mod limits;
 mod parse;
 #[cfg(doc)]
 mod render;
-#[cfg(doc)]
 mod sign;
 mod signing;
 mod snapshot;
@@ -249,10 +248,12 @@ pub use header::{HeaderFieldError, HeaderFieldOut};
 pub use keys::{KeyError, MemorySigner, RandomFailure, RandomSource, RsaPrimeWidth};
 pub use limits::{DocumentLimits, HeaderLimit, Limit, Limits, LimitsError};
 pub use parse::ParseError;
+pub use sign::{
+    CanonAlgorithm, DkimCanonicalization, DkimSigning, SigningOptions, SigningOptionsError,
+};
 #[cfg(doc)]
 pub use sign::{
-    CanonAlgorithm, DkimCanonicalization, DkimSigning, SignatureError, Signing, SigningError,
-    SigningOptions, SigningOptionsError, SigningOutcome, SigningResults, SigningWaiting,
+    SignatureError, Signing, SigningError, SigningOutcome, SigningResults, SigningWaiting,
 };
 pub use signing::{Algorithm, Signature, SignerFailure, SignerStatement};
 #[cfg(doc)]
