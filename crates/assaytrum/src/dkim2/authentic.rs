@@ -442,11 +442,11 @@ mod tests {
         }
         // The current header section is the highest version, and the recipes of `m=k` rebuild
         // version `k-1`, from `m=2` down to version 1.
-        let mut set = HeaderSet::current(bytes, &section.lines).unwrap();
-        let mut versions = vec![set.relaxed(b"from", bytes, &section.lines).unwrap()];
+        let mut set = HeaderSet::current(bytes, section.lines()).unwrap();
+        let mut versions = vec![set.relaxed(b"from", bytes, section.lines()).unwrap()];
         for recipe in built.iter().rev() {
             set = set.earlier(recipe).unwrap();
-            versions.push(set.relaxed(b"from", bytes, &section.lines).unwrap());
+            versions.push(set.relaxed(b"from", bytes, section.lines()).unwrap());
         }
         versions.reverse();
         (versions, fields)
@@ -606,12 +606,12 @@ mod tests {
         let raw = header(&[" list@lists.void.test"], 2, TWO);
         let bytes = raw.as_bytes();
         let section = split(bytes);
-        let current = HeaderSet::current(bytes, &section.lines).unwrap();
-        let now = current.values(b"From", bytes, &section.lines).unwrap();
+        let current = HeaderSet::current(bytes, section.lines()).unwrap();
+        let now = current.values(b"From", bytes, section.lines()).unwrap();
         let recipe = vec![(String::from("from"), given(&[" a@news.void.test"]))];
         // The values of version 2 outlive its set, which builds version 1.
         let earlier = current.earlier(&recipe).unwrap();
-        let before = earlier.values(b"from", bytes, &section.lines).unwrap();
+        let before = earlier.values(b"from", bytes, section.lines()).unwrap();
         assert_eq!(now, [b" list@lists.void.test".as_slice()]);
         let signing = domain("news.void.test");
         assert_eq!(check(&before, &signing, &limits()), Ok(exact));

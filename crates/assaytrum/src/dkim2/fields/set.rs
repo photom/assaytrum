@@ -138,7 +138,7 @@ pub(crate) fn pick<'a>(raw: &'a [u8], section: &HeaderSection) -> Picked<'a> {
         instances: Vec::new(),
         signatures: Vec::new(),
     };
-    for (place, line) in section.lines.iter().enumerate() {
+    for (place, line) in section.lines().iter().enumerate() {
         let LineKind::Field { value, .. } = &line.kind else {
             continue;
         };

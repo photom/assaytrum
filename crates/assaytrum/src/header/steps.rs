@@ -94,7 +94,7 @@ pub(crate) fn record(
     }
     let mut fields = 0;
     let mut malformed = Vec::new();
-    for line in &section.lines {
+    for line in section.lines() {
         match line.kind {
             LineKind::Field { .. } => fields += 1,
             LineKind::Malformed(..) => malformed.push(line),
@@ -135,7 +135,7 @@ pub(crate) fn record(
     }
     let lines = Lines::of(input);
     record_bare(recorder, (input, &lines, section), place_count);
-    if let Some(last) = section.lines.last()
+    if let Some(last) = section.lines().last()
         && !last.line_ending
     {
         let params = [("line", Value::Count(lines.at(last.raw.end)))];
@@ -198,7 +198,7 @@ fn record_rebuilt(recorder: &mut Recorder, form: FieldForm, assumed: u64) {
 /// else, so inside a field a CRLF is a fold. Only the trace reads them, so
 /// they are found only when it records (TRC-004).
 pub(super) fn bare_offsets(input: &[u8], section: &HeaderSection) -> Vec<usize> {
-    let end = match section.lines.last() {
+    let end = match section.lines().last() {
         Some(last) => last.raw.end,
         None => 0,
     };

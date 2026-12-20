@@ -236,7 +236,7 @@ impl Evaluation {
             };
         }
         let mut fields = 0;
-        for (index, line) in section.lines.iter().enumerate() {
+        for (index, line) in section.lines().iter().enumerate() {
             let Some(value) = signature_value(input, line) else {
                 continue;
             };
@@ -536,7 +536,7 @@ fn check(
         header: field.canonicalization.header,
     };
     let mut hashed = Vec::new();
-    let picks = hash_input(input, &section.lines, &signed, &mut hashed)?;
+    let picks = hash_input(input, section.lines(), &signed, &mut hashed)?;
     // The field check lets only `rsa-sha256` and `ed25519-sha256` through (DKV-002), so both
     // hashes are SHA-256.
     let mut state = HashState::new(HashAlgorithm::Sha256);
@@ -553,7 +553,7 @@ fn check(
         false => BodyHash::Mismatched,
     };
     let checked = verify_signature(found, body, &digest, &field.signature)?;
-    let lines = (input, section.lines.as_slice());
+    let lines = (input, section.lines());
     let header_hash = (position.as_slice(), HEADER_HASH);
     record_header_hash(
         recorder,

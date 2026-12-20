@@ -185,9 +185,10 @@ mod tests {
     /// The DKIM2 header hash input of `header` as text, the fields it took, and the lines it
     /// left out.
     fn text(header: &str) -> (String, Vec<usize>, Vec<LeftOut>) {
-        let lines = split(header.as_bytes()).lines;
+        let section = split(header.as_bytes());
+        let lines = section.lines();
         let mut output = Vec::new();
-        let selection = hash_input(header.as_bytes(), &lines, &mut output).unwrap();
+        let selection = hash_input(header.as_bytes(), lines, &mut output).unwrap();
         let bytes = String::from_utf8(output).unwrap();
         (bytes, selection.taken, selection.left_out)
     }
@@ -291,9 +292,10 @@ mod tests {
     #[test]
     fn can_228_lines_from_another_input_give_nothing() {
         let long = b"A: 1\r\nB: 22222\r\n";
-        let lines = split(long).lines;
+        let section = split(long);
+        let lines = section.lines();
         let mut output = b"kept".to_vec();
-        assert_eq!(hash_input(&long[..10], &lines, &mut output), None);
+        assert_eq!(hash_input(&long[..10], lines, &mut output), None);
         assert_eq!(output, b"kept");
     }
 

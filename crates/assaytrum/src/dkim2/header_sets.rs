@@ -263,16 +263,18 @@ mod tests {
 
     /// The hash input of `set` for the header section `header`.
     fn input(set: &HeaderSet<'_>, header: &str) -> String {
-        let lines = split(header.as_bytes()).lines;
+        let section = split(header.as_bytes());
+        let lines = section.lines();
         let mut output = Vec::new();
-        assert!(set.hash_input(header.as_bytes(), &lines, &mut output));
+        assert!(set.hash_input(header.as_bytes(), lines, &mut output));
         String::from_utf8(output).unwrap()
     }
 
     /// The hash input of the version that `recipes` rebuild from the header section `header`.
     fn earlier(header: &str, recipes: &[(String, Vec<Step>)]) -> String {
-        let lines = split(header.as_bytes()).lines;
-        let current = HeaderSet::current(header.as_bytes(), &lines).unwrap();
+        let section = split(header.as_bytes());
+        let lines = section.lines();
+        let current = HeaderSet::current(header.as_bytes(), lines).unwrap();
         input(&current.earlier(recipes).unwrap(), header)
     }
 
@@ -313,8 +315,9 @@ mod tests {
     /// DK2-007, draft-09 §5.1, §14.2: a c step past the count of its name.
     #[test]
     fn can_363_a_copy_past_the_count() {
-        let lines = split(THREE.as_bytes()).lines;
-        let current = HeaderSet::current(THREE.as_bytes(), &lines).unwrap();
+        let section = split(THREE.as_bytes());
+        let lines = section.lines();
+        let current = HeaderSet::current(THREE.as_bytes(), lines).unwrap();
         let steps = recipe("subject", vec![copy(1, 4)]);
         let broken = current.earlier(&steps).unwrap_err();
         let recipe = Recipe::Header(0);
@@ -325,8 +328,9 @@ mod tests {
     #[test]
     fn can_364_versions_one_after_another() {
         let header = "Subject: New\r\n";
-        let lines = split(header.as_bytes()).lines;
-        let third = HeaderSet::current(header.as_bytes(), &lines).unwrap();
+        let section = split(header.as_bytes());
+        let lines = section.lines();
+        let third = HeaderSet::current(header.as_bytes(), lines).unwrap();
         let three = recipe("subject", vec![lines_step("Old")]);
         let two = recipe("subject", vec![copy(1, 1), lines_step("Older")]);
         let second = third.earlier(&three).unwrap();
@@ -349,10 +353,11 @@ mod tests {
             "Received: from mx.void.test\r\n",
             "Subject: Hi\r\nFrom: a@void.test\r\nTo: b@void.test\r\n",
         );
-        let lines = split(header.as_bytes()).lines;
+        let section = split(header.as_bytes());
+        let lines = section.lines();
         let mut expected = Vec::new();
-        let selection = hash_input(header.as_bytes(), &lines, &mut expected).unwrap();
-        let current = HeaderSet::current(header.as_bytes(), &lines).unwrap();
+        let selection = hash_input(header.as_bytes(), lines, &mut expected).unwrap();
+        let current = HeaderSet::current(header.as_bytes(), lines).unwrap();
         assert_eq!(input(&current, header).as_bytes(), expected);
         let mut taken = Vec::new();
         for index in selection.taken {
@@ -368,11 +373,12 @@ mod tests {
     #[test]
     fn can_366_a_failure_appends_nothing() {
         let header = "A: 1\r\nB: 22222\r\n";
-        let lines = split(header.as_bytes()).lines;
-        let current = HeaderSet::current(header.as_bytes(), &lines).unwrap();
+        let section = split(header.as_bytes());
+        let lines = section.lines();
+        let current = HeaderSet::current(header.as_bytes(), lines).unwrap();
         let mut output = b"kept".to_vec();
         let cut = header.as_bytes().get(..10).unwrap();
-        assert!(!current.hash_input(cut, &lines, &mut output));
+        assert!(!current.hash_input(cut, lines, &mut output));
         assert_eq!(output, b"kept");
     }
 }

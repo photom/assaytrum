@@ -580,8 +580,9 @@ mod tests {
     /// of [`section`], which are the same for any `h=` and `r=`.
     fn built(octets: u64, broken: Option<BrokenStep>) -> Version<'static> {
         let raw = section("", "");
-        let lines = split(raw.as_bytes()).lines;
-        let header = HeaderSet::current(raw.as_bytes(), &lines).unwrap();
+        let section = split(raw.as_bytes());
+        let lines = section.lines();
+        let header = HeaderSet::current(raw.as_bytes(), lines).unwrap();
         let computed = Box::new(both());
         Version::Built {
             computed,
@@ -621,7 +622,8 @@ mod tests {
         notes: &[(u64, Note)],
     ) -> Events {
         let (raw, fields) = two(lowest, highest);
-        let lines = split(raw.as_bytes()).lines;
+        let section = split(raw.as_bytes());
+        let lines = section.lines();
         let (low, high) = (fields.instance_order[0], fields.instance_order[1]);
         let instances = [
             InstanceHashes {
@@ -636,7 +638,7 @@ mod tests {
             },
         ];
         let mut recorder = Recorder::new(level, None, 1 << 20);
-        let section = (raw.as_bytes(), lines.as_slice(), &fields);
+        let section = (raw.as_bytes(), lines, &fields);
         let body = (&instances[..], &facts(), notes);
         record_hashes(&mut recorder, deciding, section, body);
         if level == Level::Summary {

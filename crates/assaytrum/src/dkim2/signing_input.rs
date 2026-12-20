@@ -111,7 +111,7 @@ fn count(number: Number) -> Option<usize> {
 
 /// Appends the field `raw` in the form of the signing input, which ends in CRLF (§12.8).
 fn write_own(raw: &[u8], output: &mut Vec<u8>) -> bool {
-    match split(raw).lines.first() {
+    match split(raw).lines().first() {
         Some(line) => write_field(raw, line, HeaderMode::Dkim2Signing, output),
         None => false,
     }
@@ -121,7 +121,8 @@ fn write_own(raw: &[u8], output: &mut Vec<u8>) -> bool {
 /// selectors, the algorithm names and the `:`, `,` and `|` between them stay (§12.8, §14.6).
 /// The WSP around a deleted value goes with the other WSP when the field is put in form.
 fn emptied_field(raw: &[u8], s_tag: &Tag) -> Option<Vec<u8>> {
-    let lines = split(raw).lines;
+    let section = split(raw);
+    let lines = section.lines();
     let LineKind::Field { value, .. } = &lines.first()?.kind else {
         return None;
     };
@@ -163,7 +164,8 @@ mod tests {
 
     /// The `s=` tag of the DKIM2-Signature field `own`, as ranges into its field value.
     fn s_tag(own: &[u8]) -> Tag {
-        let own_lines = split(own).lines;
+        let own_section = split(own);
+        let own_lines = own_section.lines();
         let LineKind::Field { value, .. } = &own_lines[0].kind else {
             panic!("the own field is malformed");
         };
@@ -181,9 +183,10 @@ mod tests {
     /// Message-Instance lines and then the DKIM2-Signature lines, into `output`.
     fn build(picked: [&[usize]; 2], own: &OwnField<'_>, output: &mut Vec<u8>) -> bool {
         let input = SECTION.as_bytes();
-        let lines = split(input).lines;
+        let section = split(input);
+        let lines = section.lines();
         let [instances, signatures] = picked;
-        signing_input(input, &lines, instances, signatures, own, output)
+        signing_input(input, lines, instances, signatures, own, output)
     }
 
     /// The signing input of the checked field `own` after the given lines of [`SECTION`], as
@@ -201,7 +204,8 @@ mod tests {
 
     /// The raw bytes of line `index` of `section`.
     fn line(section: &str, index: usize) -> &[u8] {
-        let lines = split(section.as_bytes()).lines;
+        let split_section = split(section.as_bytes());
+        let lines = split_section.lines();
         &section.as_bytes()[lines[index].raw.clone()]
     }
 
@@ -317,7 +321,8 @@ mod tests {
             tags(two, "sel2:ed25519-sha256:CCCC"),
         );
         let raw = section.as_bytes();
-        let lines = split(raw).lines;
+        let section = split(raw);
+        let lines = section.lines();
         let fields = read(raw, &split(raw), &Limits::default()).unwrap().unwrap();
         let first = "message-instance:m=1;h=sha256:AAAA:BBBB\r\n";
         let second = "message-instance:m=2;h=sha256:EEEE:FFFF\r\n";
@@ -335,7 +340,7 @@ mod tests {
             }),
         ];
         for (at, expected) in cases {
-            let input = signature_input(raw, &lines, &fields, at).unwrap();
+            let input = signature_input(raw, lines, &fields, at).unwrap();
             assert_eq!(String::from_utf8(input).unwrap(), expected, "{at}");
         }
     }

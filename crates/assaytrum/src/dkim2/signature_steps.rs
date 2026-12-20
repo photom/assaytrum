@@ -652,7 +652,9 @@ mod tests {
         ];
         let questions = asked(raw, &fields);
         let answers = questions.answers(&lookups);
-        let verified = verify(raw, &fields, &answers, &Limits::default()).unwrap();
+        let split_section = split(raw);
+        let header = (raw, &split_section);
+        let verified = verify(header, &fields, &answers, &Limits::default()).unwrap();
         let full = recorded(raw, &fields, &verified, Level::Full);
         let (key, txt) = ("dkim2.key", "dns.txt");
         let steps: [(&[u64], (&str, &str)); 8] = [

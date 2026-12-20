@@ -80,7 +80,7 @@ pub(crate) fn record_fields(
         Ok(_) | Err(_) => None,
     };
     let mut child = 0;
-    for line in &section.lines {
+    for line in section.lines() {
         // As `fields::set::read` picks the fields, so the numbers name the same ones.
         let LineKind::Field { value, .. } = &line.kind else {
             continue;
@@ -150,7 +150,7 @@ pub(crate) fn decided_step(raw: &[u8], section: &HeaderSection, invalid: &Invali
         | Invalid::NullRecipe(_) => return vec![SLOT, FIELDS],
     };
     let mut child = 0;
-    for line in &section.lines {
+    for line in section.lines() {
         let LineKind::Field { value, .. } = &line.kind else {
             continue;
         };

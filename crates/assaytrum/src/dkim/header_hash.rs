@@ -71,7 +71,8 @@ pub(crate) fn hash_input(
         picks.push(pick);
     }
     let emptied = emptied_field(input, lines.get(signature.line)?, signature.b_tag)?;
-    let emptied_lines = split(&emptied).lines;
+    let emptied_section = split(&emptied);
+    let emptied_lines = emptied_section.lines();
     let mut signature_form = Vec::new();
     if !write_field(&emptied, emptied_lines.first()?, mode, &mut signature_form) {
         return None;
@@ -208,7 +209,8 @@ pub(crate) mod tests {
     /// Runs `hash_input` for the signature on line `own` of `input`, with the lines of `input`
     /// and only its first `cut` octets.
     fn run(input: &[u8], own: usize, cut: usize, output: &mut Vec<u8>) -> Option<Vec<Pick>> {
-        let lines = split(input).lines;
+        let section = split(input);
+        let lines = section.lines();
         let LineKind::Field { value, .. } = &lines[own].kind else {
             panic!("line {own} is malformed");
         };
@@ -234,7 +236,7 @@ pub(crate) mod tests {
             b_tag: b_tag.unwrap(),
             header: canonicalization(c_value).unwrap().header,
         };
-        hash_input(&input[..cut], &lines, &signature, output)
+        hash_input(&input[..cut], lines, &signature, output)
     }
 
     #[test]

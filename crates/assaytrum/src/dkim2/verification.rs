@@ -10,7 +10,7 @@ use super::signatures::{Checked, SetError, SetResult, SignatureSets, algorithm, 
 use super::signing_input::signature_input;
 use crate::Limits;
 use crate::dns::codes::Lookup;
-use crate::header::section::split;
+use crate::header::section::HeaderSection;
 use crate::tags::groups::{OneOrMore, SignatureValue};
 
 /// The key of one sig-set, for its `dkim2.key` step.
@@ -31,20 +31,19 @@ pub(crate) struct Verified<'a> {
     pub(crate) keys: Vec<Option<SetKey<'a>>>,
 }
 
-/// Checks each DKIM2-Signature of `fields`, read from the header section `raw`, by ascending
-/// `i=`, over its signing input (HCN-007) with the keys of `answers` (§14.5, §14.6), under
-/// `limits`. `None`, and nothing checked, when an answer is missing or `fields` don't come from
-/// `raw`.
+/// Checks each DKIM2-Signature of `fields`, read from the header section `raw` that `section`
+/// splits, by ascending `i=`, over its signing input (HCN-007) with the keys of `answers` (§14.5,
+/// §14.6), under `limits`. `None`, and nothing checked, when an answer is missing or `fields`
+/// don't come from `raw`.
 pub(crate) fn verify<'a>(
-    raw: &[u8],
+    (raw, section): (&[u8], &HeaderSection),
     fields: &Fields,
     answers: &Answers<'a>,
     limits: &Limits,
 ) -> Option<Vec<Verified<'a>>> {
-    let lines = split(raw).lines;
     let mut verified = Vec::new();
     for (place, at) in fields.signature_order.iter().enumerate() {
-        let input = signature_input(raw, &lines, fields, *at)?;
+        let input = signature_input(raw, section.lines(), fields, *at)?;
         let signature = Signature {
             number: place.checked_add(1)?,
             at: *at,
@@ -204,7 +203,7 @@ pub(crate) mod tests {
             let fields = read(bytes, &split(bytes), &Limits::default())
                 .unwrap()
                 .unwrap();
-            let input = signature_input(bytes, &split(bytes).lines, &fields, *at).unwrap();
+            let input = signature_input(bytes, split(bytes).lines(), &fields, *at).unwrap();
             let data = match over_input {
                 true => input,
                 false => b"other".to_vec(),
@@ -274,7 +273,8 @@ pub(crate) mod tests {
             Lookup::Answer(&records[2]),
         ];
         let answers = questions.answers(&lookups);
-        let verified = verify(raw, &fields, &answers, &Limits::default()).unwrap();
+        let section = split(raw);
+        let verified = verify((raw, &section), &fields, &answers, &Limits::default()).unwrap();
         let one = Some((Some(expected_names[0].clone()), true));
         let unknown = SetResult::Error(SetError::Unknown);
         assert_eq!(
@@ -295,7 +295,7 @@ pub(crate) mod tests {
         assert_eq!(outcome(&verified[1]), expected);
         assert_eq!((verified[0].sets.number, verified[1].sets.number), (1, 2));
         let fewer = questions.answers(&lookups[..2]);
-        assert!(verify(raw, &fields, &fewer, &Limits::default()).is_none());
+        assert!(verify((raw, &section), &fields, &fewer, &Limits::default()).is_none());
     }
 
     /// The signed header section of DV2-062 and its DKIM2 fields: `i=1` with `one` and `three`,
