@@ -19,7 +19,7 @@ pub use dkim_signing::{CanonAlgorithm, DkimCanonicalization, DkimSigning};
 pub use dkim2_signing::{
     BodyRevision, Dkim2Flags, Dkim2Signer, Dkim2Signing, EarlierLines, FieldRevision, Revision,
 };
-pub use options::{SigningOptions, SigningOptionsError};
+pub use options::{SignaturePlace, SigningOptions, SigningOptionsError};
 #[cfg(doc)]
 pub use results::{SignatureError, SigningOutcome, SigningResults};
 
@@ -65,11 +65,13 @@ impl Signing {
     /// Creates a signing in Created.
     ///
     /// `Signing::new` checks every rule of the options at once, in the order
-    /// of the table below, and gives the code of the first one broken. Rules
-    /// that depend on the message, such as an `exploded` flag on the first
-    /// DKIM2-Signature (draft-09 §12.5) or a revision that misses a body
-    /// change (SIGN-022), stop that kind of signing with a [`SignatureError`]
-    /// in the results.
+    /// of the table below, and gives the code of the first one broken. A rule
+    /// about [`SigningOptions::dkim`] reads every entry, from the first, before
+    /// the next rule, and its error carries the [`SignaturePlace`] of the entry
+    /// that broke it. Rules that depend on the message, such as an `exploded`
+    /// flag on the first DKIM2-Signature (draft-09 §12.5) or a revision that
+    /// misses a body change (SIGN-022), stop that kind of signing with a
+    /// [`SignatureError`] in the results.
     ///
     /// # Parameters
     ///
@@ -82,8 +84,8 @@ impl Signing {
     /// | VAL-249 | `limits` | Each limit within its range, and `header_field_size` at most `header_section_size`, as [`Limits::validate`](crate::Limits::validate) checks them | [`signing_options.limits_invalid`](SigningOptionsError::LimitsInvalid), which carries the [`LimitsError`](crate::LimitsError) | PAR-004 | API-249 |
     /// | VAL-250 | `dkim`, `dkim2` | `dkim` holds at least one entry, or `dkim2` is `Some` | [`signing_options.no_signature`](SigningOptionsError::NoSignature) | CHK-006 | API-250 |
     /// | VAL-251 | `message_id` | 1 to 256 octets, when given | [`signing_options.message_id_invalid`](SigningOptionsError::MessageIdInvalid) | TRC-014, RFC 7493 §2.1 | API-251 |
-    /// | VAL-220 | `DkimSigning.domain` | A domain name with a lookup form | [`signing_options.signing_domain_invalid`](SigningOptionsError::SigningDomainInvalid) | ADS-002, RFC 6376 §3.5 | API-220 |
-    /// | VAL-221 | `DkimSigning.selector` | Matches `selector` of RFC 6376 §3.1, and the key name `<selector>._domainkey.<domain>` fits ADS-004 | [`signing_options.selector_invalid`](SigningOptionsError::SelectorInvalid) | DNS-008, RFC 6376 §3.1 | API-221 |
+    /// | VAL-220 | `DkimSigning.domain` | A `domain-name` of RFC 6376 §3.5, which has two or more labels, A-labels or U-labels as RFC 8616 §5 allows, with a lookup form | [`signing_options.signing_domain_invalid`](SigningOptionsError::SigningDomainInvalid), with the place of the first entry that breaks it | ADS-002, RFC 6376 §3.5, ADR 0104 | API-220 |
+    /// | VAL-221 | `DkimSigning.selector` | Matches `selector` of RFC 6376 §3.1, with A-labels or U-labels as RFC 8616 §5 allows, and the key name `<selector>._domainkey.<domain>` fits ADS-004 | [`signing_options.selector_invalid`](SigningOptionsError::SelectorInvalid), with the place of the first entry that breaks it | DNS-008, RFC 6376 §3.1, ADR 0104 | API-221 |
     /// | VAL-222 | `DkimSigning.statement` | The algorithm is `RsaSha256` or `Ed25519Sha256` | `signing_options.algorithm_not_allowed`, with `unstable-dkim2` | DKS-001 | API-222 |
     /// | VAL-223 | `DkimSigning.statement` | The public key decodes for its algorithm: an RSAPublicKey or a SubjectPublicKeyInfo that holds one, or 32 octets of Ed25519 | [`signing_options.public_key_invalid`](SigningOptionsError::PublicKeyInvalid) | SGN-003, RFC 8463 §4.2 | API-223 |
     /// | VAL-224 | `DkimSigning.statement` | An RSA modulus has at least 1,024 bits | [`signing_options.rsa_key_too_small`](SigningOptionsError::RsaKeyTooSmall) | SGN-003, RFC 8301 §3.2 | SIGN-004 |
@@ -420,7 +422,7 @@ impl std::error::Error for SigningError {}
 #[cfg(test)]
 mod tests {
     use super::{
-        CanonAlgorithm, DkimCanonicalization, DkimSigning, Signing, SigningOptions,
+        CanonAlgorithm, DkimCanonicalization, DkimSigning, SignaturePlace, Signing, SigningOptions,
         SigningOptionsError,
     };
     use crate::crypto::rsa::tests::key;
@@ -506,6 +508,45 @@ mod tests {
             options.message_id = Some(message_id);
             assert!(Signing::new(options).is_ok());
         }
+    }
+
+    /// API-220, VAL-220 and RFC 6376 §3.5: `d=` is a `domain-name` of two or
+    /// more labels with a lookup form, and the error names the entry. VAL-220
+    /// reads every entry before VAL-221 reads the selector of the first.
+    #[test]
+    fn api_220_a_domain_is_a_domain_name_with_a_lookup_form() {
+        let long = format!("{}.void.test", "a".repeat(64));
+        for domain in ["[192.0.2.1]", long.as_str()] {
+            let error = refused(options(&[(domain, b"sel")]));
+            let place = SignaturePlace::Dkim { index: 0 };
+            assert_eq!(error, SigningOptionsError::SigningDomainInvalid { place });
+            assert_eq!(error.code(), "signing_options.signing_domain_invalid");
+            let message = "signing_options.signing_domain_invalid: dkim[0] ";
+            assert!(error.to_string().starts_with(message));
+        }
+        let error = refused(options(&[("void.test", b"a..b"), ("test", b"sel")]));
+        let place = SignaturePlace::Dkim { index: 1 };
+        assert_eq!(error, SigningOptionsError::SigningDomainInvalid { place });
+        let message = "signing_options.signing_domain_invalid: dkim[1] ";
+        assert!(error.to_string().starts_with(message));
+    }
+
+    /// API-221, VAL-221, RFC 6376 §3.1, RFC 8616 §5 and ADS-004: a selector
+    /// matches `selector`, in A-labels or U-labels, and its key name has a
+    /// lookup form.
+    #[test]
+    fn api_221_a_selector_makes_a_key_name() {
+        let long = "a".repeat(64);
+        for selector in [b"a..b".as_slice(), long.as_bytes(), b"a_b"] {
+            let error = refused(options(&[("void.test", selector)]));
+            let place = SignaturePlace::Dkim { index: 0 };
+            assert_eq!(error, SigningOptionsError::SelectorInvalid { place });
+            assert_eq!(error.code(), "signing_options.selector_invalid");
+            let message = "signing_options.selector_invalid: dkim[0] ";
+            assert!(error.to_string().starts_with(message));
+        }
+        let options = options(&[("ü.void.test", "ü".as_bytes())]);
+        assert!(Signing::new(options).is_ok());
     }
 
     /// SIGN-042, DKS-002 to DKS-004, SGN-006 and RFC 6376 §5.4.1: the

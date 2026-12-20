@@ -63,6 +63,31 @@ impl SigningOptions {
     }
 }
 
+/// Where in the options a signature sits whose value breaks a rule of
+/// [`Signing::new`] (CHK-006).
+///
+/// [`SigningOptionsError`] carries it for a rule about one signature, such as
+/// VAL-220.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SignaturePlace {
+    /// An entry of [`SigningOptions::dkim`] (DKS-002).
+    Dkim {
+        /// The entry's place in `dkim`, from 0.
+        index: usize,
+    },
+}
+
+impl core::fmt::Display for SignaturePlace {
+    /// Writes the place as the signing caller names it in the options, such
+    /// as `dkim[0]`.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            SignaturePlace::Dkim { index } => write!(f, "dkim[{index}]"),
+        }
+    }
+}
+
 /// The error of [`Signing::new`] (CHK-006, PAR-004).
 ///
 /// | Code | Variant | Given by | Rules | Requirements |
@@ -99,14 +124,18 @@ pub enum SigningOptionsError {
     /// `signing_options.message_id_invalid`: a message ID of 0 octets or over
     /// 256 (TRC-014).
     MessageIdInvalid,
-    /// `signing_options.signing_domain_invalid`: a `d=` or `nd=` domain with
-    /// no lookup form (ADS-002).
-    #[cfg(doc)]
-    SigningDomainInvalid,
+    /// `signing_options.signing_domain_invalid`: a `d=` or `nd=` domain that
+    /// isn't a domain name, or has no lookup form (ADS-002).
+    SigningDomainInvalid {
+        /// The signature whose domain breaks the rule.
+        place: SignaturePlace,
+    },
     /// `signing_options.selector_invalid`: a selector that breaks RFC 6376
     /// §3.1 or makes a key name too long (DNS-008).
-    #[cfg(doc)]
-    SelectorInvalid,
+    SelectorInvalid {
+        /// The signature whose selector breaks the rule.
+        place: SignaturePlace,
+    },
     /// `signing_options.selector_repeated`: one selector twice in a DKIM2
     /// signature (DK2-009). Available with the `unstable-dkim2` feature.
     #[cfg(all(doc, feature = "unstable-dkim2"))]
@@ -181,6 +210,10 @@ impl SigningOptionsError {
             SigningOptionsError::LimitsInvalid(_) => "signing_options.limits_invalid",
             SigningOptionsError::NoSignature => "signing_options.no_signature",
             SigningOptionsError::MessageIdInvalid => "signing_options.message_id_invalid",
+            SigningOptionsError::SigningDomainInvalid { .. } => {
+                "signing_options.signing_domain_invalid"
+            }
+            SigningOptionsError::SelectorInvalid { .. } => "signing_options.selector_invalid",
         }
     }
 }
@@ -196,6 +229,17 @@ impl core::fmt::Display for SigningOptionsError {
             SigningOptionsError::MessageIdInvalid => {
                 write!(f, "{code}: a message ID of 0 octets or over 256")
             }
+            SigningOptionsError::SigningDomainInvalid { place } => {
+                let text = "has a domain that isn't a domain name with a lookup form";
+                write!(f, "{code}: {place} {text}")
+            }
+            SigningOptionsError::SelectorInvalid { place } => {
+                let text = "or makes a key name with no lookup form";
+                write!(
+                    f,
+                    "{code}: {place} has a selector that breaks RFC 6376 §3.1 {text}"
+                )
+            }
         }
     }
 }
@@ -204,7 +248,10 @@ impl std::error::Error for SigningOptionsError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             SigningOptionsError::LimitsInvalid(error) => Some(error),
-            SigningOptionsError::NoSignature | SigningOptionsError::MessageIdInvalid => None,
+            SigningOptionsError::NoSignature
+            | SigningOptionsError::MessageIdInvalid
+            | SigningOptionsError::SigningDomainInvalid { .. }
+            | SigningOptionsError::SelectorInvalid { .. } => None,
         }
     }
 }
