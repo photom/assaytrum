@@ -17,7 +17,7 @@ use crate::idna::lookup::NoLookupForm;
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
 use crate::{Data, Domain, EventKind, Limit, ParseError, Position, Value};
-use exchanges::Exchanges;
+use exchanges::{Decided, Exchanges};
 use explanation::Explaining;
 use frames::{DOMAIN_INVALID, Frame, PARSE, RECORD_LOOKUP, RECORDS, Suspended};
 use lookups::{Pending, record_check_limit};
@@ -117,6 +117,22 @@ impl Spf {
         }
     }
 
+    /// The address questions whose answers the evaluation waits for the check to hand over,
+    /// as [`Evaluation::hand_over`] gives them.
+    pub(crate) fn hand_over(&self) -> Option<Vec<(QuestionType, &str)>> {
+        match self {
+            Spf::Envelope => None,
+            Spf::Running(evaluation) => evaluation.hand_over(),
+        }
+    }
+
+    /// Takes `lookups`, the answers to the questions of [`Spf::hand_over`] in that order.
+    pub(crate) fn answers(&mut self, lookups: &[Lookup<'_>], recorder: &mut Recorder) {
+        if let Spf::Running(evaluation) = self {
+            evaluation.answers(lookups, recorder);
+        }
+    }
+
     /// The result, once there is one.
     pub(crate) fn result(&self) -> Option<&SpfResult> {
         match self {
@@ -184,10 +200,20 @@ enum State {
     Validating(Validation),
     /// A `fail` waits for the TXT answer of its explanation (RFC 7208 §6.2).
     Explaining(Explaining),
+    /// The steps of the names of an `mx` or `ptr` term wait for the address
+    /// answers that the check hands over (DNS-007, ADR 0101).
+    Shown(Shown),
     /// The evaluation is taking an answer. No caller sees this state.
     Running,
     /// The result.
     Done(SpfResult),
+}
+
+/// What waits for the address answers that the check hands over, once the
+/// trace records, for the steps that show them.
+enum Shown {
+    /// An `mx` or `ptr` term that decided.
+    Term(Decided),
 }
 
 impl Evaluation {
@@ -256,7 +282,31 @@ impl Evaluation {
             State::Exchanges(_, exchanges) => exchanges.questions(),
             State::Validating(validation) => validation.questions(),
             State::Explaining(explaining) => vec![(QuestionType::Txt, explaining.name.as_str())],
-            State::Terms(_) | State::Running | State::Done(_) => Vec::new(),
+            State::Terms(_) | State::Shown(_) | State::Running | State::Done(_) => Vec::new(),
+        }
+    }
+
+    /// The address questions whose answers the steps of the names show, in the order of the
+    /// MX or PTR answer, once an `mx` or `ptr` term decided and the evaluation waits for the
+    /// check to hand those over (DNS-007, ADR 0101).
+    pub(crate) fn hand_over(&self) -> Option<Vec<(QuestionType, &str)>> {
+        match &self.state {
+            State::Shown(Shown::Term(decided)) => Some(decided.questions()),
+            _ => None,
+        }
+    }
+
+    /// Takes `lookups`, the answers to the questions of [`Evaluation::hand_over`] in that
+    /// order, records the steps that wait for them, and goes on.
+    pub(crate) fn answers(&mut self, lookups: &[Lookup<'_>], recorder: &mut Recorder) {
+        if !matches!(self.state, State::Shown(_)) {
+            return;
+        }
+        let State::Shown(shown) = core::mem::replace(&mut self.state, State::Running) else {
+            return;
+        };
+        match shown {
+            Shown::Term(decided) => self.term_decided(decided, lookups, recorder),
         }
     }
 
@@ -270,6 +320,7 @@ impl Evaluation {
             | State::Exchanges(..)
             | State::Validating(_)
             | State::Explaining(_)
+            | State::Shown(_)
             | State::Running => None,
         }
     }
@@ -295,7 +346,7 @@ impl Evaluation {
             State::Explaining(explaining) => {
                 record_type == QuestionType::Txt && explaining.name.eq_ignore_ascii_case(name)
             }
-            State::Terms(_) | State::Running | State::Done(_) => false,
+            State::Terms(_) | State::Shown(_) | State::Running | State::Done(_) => false,
         };
         if !waits {
             return;
@@ -1276,6 +1327,12 @@ mod tests {
             &mut recorder,
         );
         loop {
+            // The check hands over the address answers that the steps show.
+            if let Some(questions) = evaluation.hand_over() {
+                let lookups = handed(answers, &questions);
+                evaluation.answers(&lookups, &mut recorder);
+                continue;
+            }
             let questions = evaluation.questions();
             let next = if reverse {
                 questions.last()
@@ -1299,6 +1356,18 @@ mod tests {
             events.push((position, String::from_utf8(record.to_vec()).unwrap()));
         }
         (evaluation, events)
+    }
+
+    /// The answers in `answers` to `questions`, in that order.
+    fn handed<'a>(
+        answers: &'a [(&str, Answer)],
+        questions: &[(QuestionType, &str)],
+    ) -> Vec<Lookup<'a>> {
+        let mut lookups = Vec::new();
+        for (_, name) in questions {
+            lookups.push(Lookup::Answer(answer_for(answers, name).unwrap()));
+        }
+        lookups
     }
 
     /// The answer in `answers` for `name`.

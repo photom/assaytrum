@@ -103,6 +103,8 @@ stateDiagram-v2
 
 Each frame holds its domain, its parsed record and the index of the next term, and all frames share the counters. A frame that takes its result from a `redirect` passes on the record that gave the result, so the explanation comes from the target's `exp=` (RFC 7208 §6.2). A frame that waits for an answer holds no other state, so answers can arrive in any order (CHK-003).
 
+An `mx` or `ptr` term decides once each name before the one that decides has its answer. When the trace records, the evaluation then lists the address question of each name whose step shows its answer, in the order of the MX or PTR answer, and waits for the check to hand those answers over ([ADR 0101](../../adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md), [Modules](modules.md#inside-the-check)). It records the steps with them and goes on after that, so each step still goes out after the steps it ran.
+
 ## Counters and limits
 
 | Counter | Limit | Effect of reaching it | Requirements |
