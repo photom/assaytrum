@@ -176,8 +176,9 @@ pub enum SigningOptionsError {
     #[cfg(all(doc, feature = "unstable-dkim2"))]
     RsaExponentNot65537,
     /// `signing_options.header_name_invalid`: a name to sign that isn't a
-    /// field name, or that holds `;`, which `h=` can't hold (DKS-003,
-    /// RFC 6376 §3.2).
+    /// field name, that holds `;`, which `h=` can't hold (DKS-003,
+    /// RFC 6376 §3.2), or that has more than 994 octets, which would give a
+    /// line of `h=` over 998 octets (RFC 5322 §2.1.1).
     HeaderNameInvalid {
         /// The entry of [`SigningOptions::dkim`] that breaks the rule, from 0.
         index: usize,
