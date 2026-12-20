@@ -7,7 +7,9 @@
 //! `spf.target` step of a term or an explanation, or for the text of an
 //! explanation, after its `dns.txt` step.
 
-use super::exchanges::{Exchange, Stored, keep, ptr_names, questions_of, validates, waits, within};
+use super::exchanges::{
+    Exchange, Outcome, VALIDATES, keep, ptr_names, questions_of, waits, within,
+};
 use super::explanation::{EXPLANATION_TARGET, REFUSED, TEXT_P_LOOKUP, record_explanation};
 use super::lookups::{FIRST_P_LOOKUP, FROM_DNS, FROM_SENDER, record_check_limit, reverse_name};
 use super::terms::{TERM_TARGET, Terms, range, record_term};
@@ -117,7 +119,8 @@ impl Evaluation {
             }
             Phase::Names(record_type, names) => (record_type, names),
         };
-        keep(&mut names, name, lookup);
+        let client = self.subject.client.to_canonical();
+        keep(&mut names, (name, lookup), (client, &VALIDATES));
         if waits_for_any(&names) {
             validation.phase = Phase::Names(record_type, names);
             self.state = State::Validating(validation);
@@ -198,15 +201,14 @@ impl Evaluation {
     /// first below it, then the first, in the order of the PTR answer
     /// (RFC 7208 §7.3, REC-014).
     fn pick(&self, names: &[Exchange]) -> Option<String> {
-        let client = self.subject.client.to_canonical();
         let domain = self.domain();
         let mut below = None;
         let mut first = None;
         for exchange in names {
-            let Some(stored) = &exchange.answer else {
+            let Some(answered) = &exchange.answer else {
                 continue;
             };
-            if !validates(stored, client) {
+            if !matches!(answered.outcome, Outcome::Match) {
                 continue;
             }
             let name = exchange.name.as_bytes();
@@ -295,7 +297,9 @@ fn waits_for_any(names: &[Exchange]) -> bool {
 /// `dns_question_count` (SAF-002).
 fn refused_any(names: &[Exchange]) -> bool {
     for exchange in names {
-        if let Some(Stored::Limited(Limit::DnsQuestionCount)) = &exchange.answer {
+        if let Some(answered) = &exchange.answer
+            && matches!(answered.outcome, Outcome::Refused)
+        {
             return true;
         }
     }
@@ -312,10 +316,10 @@ fn record_name_steps(
     recorder: &mut Recorder,
 ) {
     for exchange in names {
-        let Some(stored) = &exchange.answer else {
+        let Some(answered) = &exchange.answer else {
             continue;
         };
-        if let Stored::Limited(Limit::DnsQuestionCount) = stored {
+        if let Outcome::Refused = answered.outcome {
             continue;
         }
         let j = exchange.index + 1;
@@ -324,7 +328,7 @@ fn record_name_steps(
             recorder,
             (parent, first + j),
             asked,
-            &stored.lookup(),
+            &answered.stored.lookup(),
             false,
         );
     }
