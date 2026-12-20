@@ -284,6 +284,10 @@ pub(crate) mod tests {
         "Message-ID: <20030712040037.46341.5F8J@football.example.com>\r\n",
     );
 
+    /// The body of RFC 8463 Appendix A.3, whose last line a blank line follows.
+    pub(crate) const RFC_8463_BODY: &str =
+        "Hi.\r\n\r\nWe lost the game.  Are you hungry yet?\r\n\r\nJoe.\r\n\r\n";
+
     /// The `b=` value of the RSA signature of RFC 8463 Appendix A.3.
     pub(crate) const RFC_8463_RSA_B: &str = concat!(
         "F45dVWDfMbQDGHJFlXUNB2HKfbCeLRyhDXgFpEL8GwpsRe0IeIixNTe3",

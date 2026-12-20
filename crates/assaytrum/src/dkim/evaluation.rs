@@ -505,7 +505,7 @@ fn reading(forms: &Forms, place_count: Option<usize>) -> Body {
 }
 
 /// Adds `output` to the hash of its form.
-fn hash(hashes: &mut [HashState], output: &Output<'_>) {
+pub(super) fn hash(hashes: &mut [HashState], output: &Output<'_>) {
     if let Some(state) = hashes.get_mut(output.form.place()) {
         state.update(output.bytes);
     }
@@ -681,7 +681,7 @@ fn failed(
 mod tests {
     use super::{Body, Evaluation, Key, Signature};
     use crate::crypto::{HashAlgorithm, HashState, rsa};
-    use crate::dkim::header_hash::tests::RFC_8463;
+    use crate::dkim::header_hash::tests::{RFC_8463, RFC_8463_BODY};
     use crate::dkim::key_lookup::LookupOutcome;
     use crate::dkim::lookup_steps::tests::{Events, at, holds, records, rsa_record};
     use crate::dns::codes::Lookup;
@@ -1030,10 +1030,6 @@ mod tests {
         }
         assert_eq!(digests, &expected);
     }
-
-    /// The body of RFC 8463 Appendix A.3, whose last line a blank line follows.
-    const RFC_8463_BODY: &str =
-        "Hi.\r\n\r\nWe lost the game.  Are you hungry yet?\r\n\r\nJoe.\r\n\r\n";
 
     /// Verifies the message of RFC 8463 Appendix A.3 at the full level, as [`rfc_8463_at`] does.
     fn rfc_8463(header: &str, body: &str, answers_first: bool) -> (Evaluation, Events) {
