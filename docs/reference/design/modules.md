@@ -95,7 +95,7 @@ flowchart TB
 | `write_once` | Kernel | | No | `WriteOnce<T>`, a slot that takes one value and keeps it ([ADR 0101](../../adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md)) | CHK-004, INV-003, INV-017 |
 | `trace` | Kernel | Trace | Yes | The recorder and the `Code` trait (crate-private), the `trace` codes, `Level`, `Event`, `EventKind`, `Version`, `Param`, `Value`, `Position`, `Data`, `Parties`, `Place`, `sort_trace`, `TraceError` | TRC-001 to TRC-014 |
 | `header` | Supporting | Message | Partly | Header section splitter, fields from a milter, the header section that a check or a signing keeps, `FieldForm`, `LineBreak`, `LeadingSpace`, `HeaderFieldOut`, `HeaderFieldError`, the `header` codes | HDR-001 to HDR-005, HDR-012, STR-002, STR-008, STR-009 |
-| `canonical` | Supporting | Message | No | The body state machine, the `l=` cut, places in the body, the `simple` and `relaxed` forms of a header field and its form in the DKIM2 signing input, a rebuild that applies copy and insert steps to the body as it streams, the `BodyPipeline` that passes each chunk once through every canonicalizer and rebuild that a check or a signing needs, and the `body` codes | HCN-001, HCN-002, HCN-005 to HCN-008, STR-001, STR-010, STR-011, TRC-010, DK2-006 |
+| `canonical` | Supporting | Message | No | The body state machine, the `l=` cut, places in the body, the `simple` and `relaxed` forms of a header field and its form in the DKIM2 signing input, a rebuild that applies copy and insert steps to the body as it streams, the `BodyPipeline` that passes each chunk once through every canonicalizer and rebuild that a DKIM or DKIM2 aggregate needs, and the `body` codes | HCN-001, HCN-002, HCN-005 to HCN-008, STR-001, STR-010, STR-011, TRC-010, DK2-006 |
 | `tags` | Supporting | Tag lists | No | Tag=value list parser and its value decoders | HDR-006, HDR-007, HDR-013 |
 | `address` | Supporting | Addresses and domain names | Partly | Header and envelope address parsers, `LocalPart`, `Mailbox` and `Path`, which stay crate-private, and the public `Domain` | ADS-001 to ADS-030 |
 | `idna` | Supporting | Addresses and domain names | No | Lookup form of domain names, Punycode, the generated tables, the rule keywords of domain names | ADS-002 |
@@ -129,7 +129,6 @@ flowchart TB
     check["Check: the input order"] --> inputs["Inputs: write-once slots"]
     check --> evaluations["Evaluations: fixed when the check is created"]
     check --> requests["Request tables: needs become requests"]
-    check --> pipeline["BodyPipeline, from canonical"]
     check --> identifiers["Identifiers: SPF and DKIM results become DMARC identifiers"]
     check --> recorder["Recorder, from trace"]
     evaluations -->|"read by shared reference"| inputs
@@ -199,7 +198,6 @@ flowchart TB
     signing["Signing: the input order"] --> inputs["SigningInputs: a write-once slot for the header section"]
     signing --> signings["Signings: fixed when the signing is created"]
     signing --> requests["Signing request table"]
-    signing --> pipeline["BodyPipeline, from canonical"]
     signing --> recorder["Recorder, from trace"]
     signings -->|"read by shared reference"| inputs
 ```
@@ -223,7 +221,7 @@ Each protocol context has a crate-private aggregate root for verification, and D
 |---|---|---|
 | The envelope, which SPF and DKIM2 each parse for themselves | SPF, DKIM2 | Questions, by type and lookup name |
 | The header section | DKIM, DKIM2, DMARC, DKIM and DKIM2 signing | Questions, and the body hashes it needs. In RFC 7489 mode, the author domain, whose public suffix DMARC needs |
-| The canonical body from the pipeline | DKIM and DKIM2 verification, and DKIM and DKIM2 signing, which hash it with `crypto` | Nothing, or for signing the data to sign |
+| The body, in chunks | DKIM and DKIM2 verification, and DKIM and DKIM2 signing. Each passes it through a `BodyPipeline` of `canonical` with the forms its own signatures need, and hashes the output with `crypto` | Nothing |
 | An answer, with its type and lookup name | The evaluations that asked for it | Questions that follow from it, such as an SPF `include` |
 | A public suffix answer | DMARC | Questions, such as the query at the organizational domain of RFC 7489 §6.6.3 step 3 |
 | The authenticated identifiers | DMARC | In RFC 7489 mode, the domains whose public suffix DMARC needs to align them, and otherwise nothing new. With an aligned identifier, the result no longer depends on the answer to the author domain question of REC-032 ([ADR 0076](../../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md)) |

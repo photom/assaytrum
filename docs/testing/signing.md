@@ -8,6 +8,7 @@ Keys in these scenarios are generated while the test runs, except the example ke
 
 - [Signers](#signers)
 - [Header fields to sign](#header-fields-to-sign)
+- [Body hash](#body-hash)
 - [Verification and key material](#verification-and-key-material)
 - [Changes that a Reviser describes](#changes-that-a-reviser-describes)
 
@@ -55,6 +56,13 @@ Keys in these scenarios are generated while the test runs, except the example ke
 | SIGN-044 | unit | A message with one From field and two Subject fields, and DKIM signing with the fields to sign `From`, `Subject` and `from` and no names to oversign | DKIM signing builds `h=` | `h=` names `from` once, then `subject` twice: a name listed twice counts once, at the place of its first listing, and a name comes in as often as the message has its field | [DKS-003](../reference/requirements.md#dkim-signing), [ADR 0105](../adr/0105-dkim-signing-oversigns-the-names-the-signing-caller-lists-and-signs-only-a-message-with-one-from-field.md), [RFC 6376 §5.4.2](https://www.rfc-editor.org/rfc/rfc6376.html#section-5.4.2) |
 | SIGN-045 | unit | A message with one From field and one X-Mixed field, and DKIM signing with the fields to sign `FROM` and `X-Mixed` and no names to oversign | DKIM signing builds `h=` | `h=` names `from`, then `x-mixed`: each name is in ASCII lowercase, whatever the case of the listing | [DKS-003](../reference/requirements.md#dkim-signing), [ADR 0105](../adr/0105-dkim-signing-oversigns-the-names-the-signing-caller-lists-and-signs-only-a-message-with-one-from-field.md), [RFC 6376 §3.5](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.5) |
 | SIGN-046 | unit | A message with one From field and no Reply-To or Subject field, and DKIM signing with the fields to sign From, Reply-To and Subject that oversigns From and Reply-To | DKIM signing builds `h=` | `h=` names `from` twice, then `reply-to` once, and doesn't name `subject`: an oversigned name that the message lacks still comes in once, so a Reply-To field added later breaks the signature, and a name that is neither in the message nor oversigned stays out | [DKS-003](../reference/requirements.md#dkim-signing), [ADR 0105](../adr/0105-dkim-signing-oversigns-the-names-the-signing-caller-lists-and-signs-only-a-message-with-one-from-field.md), [RFC 6376 §5.4](https://www.rfc-editor.org/rfc/rfc6376.html#section-5.4) |
+
+## Body hash
+
+| ID | Level | Given | When | Then | Spec |
+|----|-------|-------|------|------|------|
+| SIGN-047 | unit | DKIM signing with `relaxed/relaxed`, and the message of RFC 8463 Appendix A.3, given as a whole message, then as a raw header section and the body in chunks of one octet | the message ends | the body hash of the field to write is `2jUSOH9NhtVGCQWNr9BrIAPreKQjO6Sn7XIkfJVOzv8=`, the `bh=` of both signatures of RFC 8463 Appendix A.3, both times | [STR-001](../reference/requirements.md#streaming), [RFC 6376 §3.7](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.7), [RFC 8463 Appendix A](https://www.rfc-editor.org/rfc/rfc8463.html#appendix-A) |
+| SIGN-048 | unit | Three DKIM signings, with the body canonicalization `simple`, then `relaxed`, then `relaxed` again, and a message with an empty body | the message ends | the first body hash is `frcCV1k9oG9oKj3dpUqdJg1PxRT2RSN/XKdLCPjaYaY=` and the other two `47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=`, the values that RFC 6376 gives for an empty body. The second and third share one form of the pipeline | [STR-010](../reference/requirements.md#streaming), [RFC 6376 §3.4.3](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.4.3), [RFC 6376 §3.4.4](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.4.4) |
 
 ## Verification and key material
 

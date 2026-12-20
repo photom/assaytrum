@@ -59,7 +59,7 @@ The canonicalizer carries a small state from one chunk to the next instead of th
 | Empty lines | A count of line endings not yet hashed | Text follows: they are all hashed. The body ends: they are dropped. |
 | A line with bytes hashed and no line ending yet | One flag | A line ending follows: the flag clears. The body ends: a CRLF is hashed, because RFC 6376 §3.4.3 and §3.4.4 and draft-09 §6.1 add one to a body without a trailing CRLF. `simple` and the DKIM2 body hash also hash one for a body that has nothing else to hash. |
 
-The state stays the same size however large the message is. One body pipeline holds a canonicalizer for each distinct body form that the signatures need, so every chunk passes through each of them once, and the protocols hash what comes out. Tests feed each message split at every chunk size, from 1 byte to the whole message, and require the same hash every time (STR-005).
+The state stays the same size however large the message is. Each DKIM or DKIM2 aggregate holds one body pipeline, with a canonicalizer for each distinct body form that its signatures need, so every chunk passes through each of them once, and the protocol hashes what comes out. Tests feed each message split at every chunk size, from 1 byte to the whole message, and require the same hash every time (STR-005).
 
 Header fields arrive whole, so they need no carry-over. The core keeps all header fields of a message, because DKIM picks signed fields from the bottom up and DKIM2 header recipes rebuild earlier header sets. [External architecture](external-architecture.md#streaming) gives the streaming rules that a caller relies on.
 

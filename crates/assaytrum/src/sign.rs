@@ -11,12 +11,14 @@ mod inputs;
 mod options;
 #[cfg(doc)]
 mod results;
+mod signings;
 mod validation;
 
 use crate::header::input::{HeaderInput, body_inside, bounded, empty_line};
 use crate::header::section::split_within;
 use crate::limits::as_size;
 use inputs::SigningInputs;
+use signings::Signings;
 use validation::validate;
 
 pub use dkim_signing::{CanonAlgorithm, DkimCanonicalization, DkimSigning};
@@ -66,6 +68,8 @@ pub struct Signing {
     state: State,
     /// The header section, once complete (INV-017).
     inputs: SigningInputs,
+    /// The kinds of signing it runs, fixed when it is created (INV-016).
+    signings: Signings,
 }
 
 /// Where a signing stands in the order of its input
@@ -132,10 +136,12 @@ impl Signing {
     /// Requirements: CHK-006, PAR-004.
     pub fn new(options: SigningOptions) -> Result<Signing, SigningOptionsError> {
         validate(&options)?;
+        let signings = Signings::new(&options);
         Ok(Signing {
             options,
             state: State::Created,
             inputs: SigningInputs::new(),
+            signings,
         })
     }
 
@@ -250,14 +256,20 @@ impl Signing {
         if self.state != State::Created {
             return Err(SigningError::OutOfOrder);
         }
-        let mut header = message;
-        if let Some(start) = empty_line(message)
-            && let Some((before, _)) = message.split_at_checked(start + 2)
-        {
-            header = before;
-        }
+        let split = match empty_line(message) {
+            Some(start) => message.split_at_checked(start + 2),
+            None => None,
+        };
+        // RFC 5322 §2.1: an empty line ends the header section, and a message
+        // without one has no body.
+        let (header, body) = match split {
+            Some(parts) => parts,
+            None => (message, &[][..]),
+        };
         let kept = bounded(header, &self.options.limits).to_vec();
         self.finish_header(kept)?;
+        self.signings.body(body);
+        self.signings.end_body();
         self.state = State::Ended;
         Ok(())
     }
@@ -279,11 +291,11 @@ impl Signing {
     /// | VAL-175 | The call | The signing is in Body | [`signing.out_of_order`](SigningError::OutOfOrder) | CHK-004 | API-175 |
     ///
     /// Requirements: STR-001, STR-007.
-    #[expect(unused_variables, reason = "the DKIM body hash takes it next")]
     pub fn body_chunk(&mut self, chunk: &[u8]) -> Result<(), SigningError> {
         if self.state != State::Body {
             return Err(SigningError::OutOfOrder);
         }
+        self.signings.body(chunk);
         Ok(())
     }
 
@@ -303,6 +315,7 @@ impl Signing {
         if self.state != State::Body {
             return Err(SigningError::OutOfOrder);
         }
+        self.signings.end_body();
         self.state = State::Ended;
         Ok(())
     }
@@ -507,7 +520,9 @@ mod tests {
         CanonAlgorithm, DkimCanonicalization, DkimSigning, SignaturePlace, Signing, SigningError,
         SigningOptions, SigningOptionsError, State,
     };
+    use crate::base64;
     use crate::crypto::rsa::tests::key;
+    use crate::dkim::header_hash::tests::{RFC_8463, RFC_8463_BODY};
     use crate::{
         Algorithm, FieldForm, Level, Limit, Limits, LimitsError, SignerStatement, VerificationTime,
     };
@@ -1008,6 +1023,52 @@ mod tests {
             names.push((*name).to_owned());
         }
         names
+    }
+
+    /// SIGN-047, STR-001, RFC 6376 §3.7 and RFC 8463 Appendix A.3: the body
+    /// hash of the field to write, from a whole message and from chunks of
+    /// one octet, is the `bh=` of RFC 8463.
+    #[test]
+    fn sign_047_the_body_hash_of_rfc_8463() {
+        let bh = base64::decode(b"2jUSOH9NhtVGCQWNr9BrIAPreKQjO6Sn7XIkfJVOzv8=").unwrap();
+        let header = format!("{RFC_8463}\r\n");
+        let message = format!("{header}{RFC_8463_BODY}");
+        let mut whole = created();
+        whole.whole_message(message.as_bytes()).unwrap();
+        let mut chunked = created();
+        chunked.header_section(header.as_bytes()).unwrap();
+        for octet in RFC_8463_BODY.as_bytes() {
+            chunked.body_chunk(core::slice::from_ref(octet)).unwrap();
+        }
+        chunked.end_of_message().unwrap();
+        for signing in [whole, chunked] {
+            let dkim = signing.signings.dkim().unwrap();
+            assert_eq!(dkim.body_hash(0), Some(bh.as_slice()));
+        }
+    }
+
+    /// SIGN-048, RFC 6376 §3.4.3 and RFC 6376 §3.4.4: each DKIM signing of
+    /// the options hashes an empty body in its own body canonicalization.
+    #[test]
+    fn sign_048_each_dkim_signing_hashes_in_its_own_form() {
+        let mut options = options(&[]);
+        for body in [
+            CanonAlgorithm::Simple,
+            CanonAlgorithm::Relaxed,
+            CanonAlgorithm::Relaxed,
+        ] {
+            let mut entry = signing(rsa_2048());
+            entry.canonicalization.body = body;
+            options.dkim.push(entry);
+        }
+        let mut signing = Signing::new(options).unwrap();
+        signing.whole_message(b"From: a@void.test\r\n\r\n").unwrap();
+        let simple = base64::decode(b"frcCV1k9oG9oKj3dpUqdJg1PxRT2RSN/XKdLCPjaYaY=").unwrap();
+        let relaxed = base64::decode(b"47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=").unwrap();
+        let dkim = signing.signings.dkim().unwrap();
+        assert_eq!(dkim.body_hash(0), Some(simple.as_slice()));
+        assert_eq!(dkim.body_hash(1), Some(relaxed.as_slice()));
+        assert_eq!(dkim.body_hash(2), Some(relaxed.as_slice()));
     }
 
     /// SIGN-042, DKS-002 to DKS-004, SGN-006, RFC 6376 §5.4.1 and ADR 0105:

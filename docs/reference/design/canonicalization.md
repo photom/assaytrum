@@ -19,11 +19,12 @@ The steps that turn the body and the header fields into the bytes assaytrum hash
 
 ```mermaid
 flowchart LR
-    chunks["Body chunks"] --> fan["Body pipeline"]
-    fan --> c1["simple, no l="]
-    fan --> c2["relaxed, l=500"]
-    fan --> c3["DKIM2 body input"]
-    fan --> r["DKIM2 rebuilds from recipes"]
+    chunks["Body chunks"] --> dkim["DKIM pipeline"]
+    chunks --> dkim2["DKIM2 pipeline"]
+    dkim --> c1["simple, no l="]
+    dkim --> c2["relaxed, l=500"]
+    dkim2 --> c3["DKIM2 body input"]
+    dkim2 --> r["DKIM2 rebuilds from recipes"]
     c1 --> h1["SHA-256"]
     c2 --> h2["SHA-256"]
     c3 --> h3["SHA-256 and SHA-512"]
@@ -36,11 +37,11 @@ flowchart LR
 
 | Rule | Requirements |
 |---|---|
-| The pipeline has one canonicalizer for each distinct mode and `l=` that the signatures need, and hands out each one's canonical bytes. DKIM and DKIM2 keep one hash state for each hash algorithm on each output, because `canonical` doesn't use `crypto` ([ADR 0059](../../adr/0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md)) | STR-001, INV-005 |
-| Every chunk passes through every canonicalizer once, so no check reads the body twice | STR-010 |
+| Each DKIM or DKIM2 aggregate, for verification or for signing, holds a pipeline of its own. Within one aggregate, the pipeline has one canonicalizer for each distinct mode and `l=` that its signatures need, and hands out each one's canonical bytes, so a check that runs DKIM and DKIM2 can canonicalize the same form twice, once in each. DKIM and DKIM2 keep one hash state for each hash algorithm on each output, because `canonical` doesn't use `crypto` ([ADR 0059](../../adr/0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md)) | STR-001, INV-005 |
+| Every chunk passes through every canonicalizer of each pipeline once, so no check or signing reads the body twice | STR-010 |
 | When the trace records, each canonicalizer keeps the places of [Places in the body](#places-in-the-body), up to the limit `trace_place_count`, and the end of the body gives them for each form | TRC-005, TRC-010 |
 | DKIM2 rebuilds each earlier version that a recipe describes in the same pass | DK2-006 |
-| A check and a signing each hold a pipeline of the same code, which the `canonical` module provides, so signing hashes a body exactly as verification does | STR-001, [ADR 0062](../../adr/0062-verification-and-signing-have-separate-entry-types.md) |
+| Verification and signing build their pipelines from the same code, which the `canonical` module provides, so signing hashes a body exactly as verification does | STR-001, [ADR 0062](../../adr/0062-verification-and-signing-have-separate-entry-types.md) |
 
 ## Body rules
 

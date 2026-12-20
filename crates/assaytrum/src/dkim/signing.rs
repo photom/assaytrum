@@ -3,8 +3,110 @@
 
 use std::collections::BTreeSet;
 
+use super::evaluation::hash;
 use super::header_hash::fields_by_name;
+use crate::canonical::body::BodyMode;
+use crate::canonical::pipeline::{BodyPipeline, Form, FormId, Forms};
+use crate::crypto::{Digest, HashAlgorithm, HashState};
 use crate::header::section::HeaderLine;
+
+/// The DKIM signing of a message from its first state (ADR 0101). It hashes the body once for
+/// each distinct body canonicalization of the fields to write (STR-010).
+#[derive(Debug)]
+pub(crate) struct Signing {
+    /// The body form of each field to write, in the order of the entries of the options.
+    forms: Vec<FormId>,
+    /// The body.
+    body: Body,
+}
+
+/// The body of a DKIM signing, which hashes as it arrives.
+#[derive(Debug)]
+enum Body {
+    /// Chunks pass through the pipeline, and each form's output goes to its hash. The
+    /// pipeline holds its room for output, so it lives on the heap.
+    Reading {
+        pipeline: Box<BodyPipeline>,
+        /// One SHA-256 state for each form, by its place.
+        hashes: Vec<HashState>,
+    },
+    /// The body ended, with the digest of each form, by its place.
+    Ended(Vec<Digest>),
+    /// Only while the body moves from reading to ended.
+    Moving,
+}
+
+impl Signing {
+    /// DKIM signing of fields with the body canonicalizations `modes`, in order. A field has no
+    /// `l=` (DKS-004), so each form covers the whole body, and both algorithms of DKIM signing
+    /// hash with SHA-256 (RFC 6376 §3.3, RFC 8463 §3).
+    pub(crate) fn new(modes: &[BodyMode]) -> Signing {
+        let mut forms = Forms::new();
+        let mut ids = Vec::with_capacity(modes.len());
+        for mode in modes {
+            ids.push(forms.add(Form {
+                mode: *mode,
+                length: None,
+            }));
+        }
+        let mut hashes = Vec::with_capacity(forms.len());
+        for _ in 0..forms.len() {
+            hashes.push(HashState::new(HashAlgorithm::Sha256));
+        }
+        let pipeline = Box::new(BodyPipeline::new(&forms));
+        Signing {
+            forms: ids,
+            body: Body::Reading { pipeline, hashes },
+        }
+    }
+
+    /// Takes the next chunk of the body. The signing passes no chunk after the end of the body,
+    /// because the order of its input doesn't allow one.
+    pub(crate) fn body(&mut self, chunk: &[u8]) {
+        let Body::Reading { pipeline, hashes } = &mut self.body else {
+            return;
+        };
+        let mut pass = pipeline.pass(chunk);
+        while let Some(output) = pass.output() {
+            hash(hashes, &output);
+        }
+    }
+
+    /// Ends the body: each form's hash takes what the pipeline held back, and finishes.
+    pub(crate) fn end_body(&mut self) {
+        self.body = match core::mem::replace(&mut self.body, Body::Moving) {
+            Body::Reading {
+                pipeline,
+                mut hashes,
+            } => {
+                let mut end = pipeline.finish();
+                while let Some(output) = end.drain() {
+                    hash(&mut hashes, &output);
+                }
+                let mut digests = Vec::with_capacity(hashes.len());
+                for state in hashes {
+                    digests.push(state.finish());
+                }
+                Body::Ended(digests)
+            }
+            other => other,
+        };
+    }
+
+    /// The body hash of the field to write at `entry`, from 0, once the body has ended
+    /// (RFC 6376 §3.7).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the field writer reads it next")
+    )]
+    pub(crate) fn body_hash(&self, entry: usize) -> Option<&[u8]> {
+        let Body::Ended(digests) = &self.body else {
+            return None;
+        };
+        let form = self.forms.get(entry)?;
+        Some(digests.get(form.place())?.as_bytes())
+    }
+}
 
 /// What the header section gives `h=` of one DKIM-Signature field to write.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,7 +167,9 @@ pub(crate) fn header_names(
 
 #[cfg(test)]
 mod tests {
-    use super::{HeaderNames, header_names};
+    use super::{HeaderNames, Signing, header_names};
+    use crate::base64;
+    use crate::canonical::body::BodyMode;
     use crate::header::section::split;
 
     /// The names of `h=` for `listed` and `oversign` over the header section `header`.
@@ -148,5 +252,24 @@ mod tests {
         let listed = ["From", "Reply-To", "Subject"];
         let got = names(&listed, &["From", "reply-to"], header);
         assert_eq!(got, named(&["from", "from", "reply-to"]));
+    }
+
+    /// SIGN-048, STR-010, RFC 6376 §3.4.3 and RFC 6376 §3.4.4: an empty body hashes as one
+    /// CRLF in `simple` and as nothing in `relaxed`, and fields with one body canonicalization
+    /// share a form.
+    #[test]
+    fn sign_048_an_empty_body_in_each_form() {
+        let modes = [BodyMode::Simple, BodyMode::Relaxed, BodyMode::Relaxed];
+        let mut signing = Signing::new(&modes);
+        assert_eq!(signing.body_hash(0), None);
+        signing.end_body();
+        let simple = base64::decode(b"frcCV1k9oG9oKj3dpUqdJg1PxRT2RSN/XKdLCPjaYaY=").unwrap();
+        let relaxed = base64::decode(b"47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=").unwrap();
+        assert_eq!(signing.body_hash(0), Some(simple.as_slice()));
+        assert_eq!(signing.body_hash(1), Some(relaxed.as_slice()));
+        assert_eq!(signing.body_hash(2), Some(relaxed.as_slice()));
+        assert_eq!(signing.body_hash(3), None);
+        assert_eq!(signing.forms[1], signing.forms[2]);
+        assert_ne!(signing.forms[0], signing.forms[1]);
     }
 }
