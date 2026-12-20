@@ -7,19 +7,27 @@ use super::{Alignment, Compared, Finding, Kind, OrgDomain, Outcome, Rule, Status
 use crate::dmarc::codes::{DmarcCode, step};
 use crate::dmarc::discovery::organizational::sender_data;
 use crate::dmarc::record::Mode;
+use crate::dns::codes::Lookup;
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
 use crate::{EventKind, Position, Value};
 
 impl Compared {
     /// Records the `dmarc.org_domain` step of this domain at `position`, once
-    /// its organizational domain is known or known to be unknown.
-    fn record(&self, recorder: &mut Recorder, position: &[u64], decided: bool) {
+    /// its organizational domain is known or known to be unknown, with
+    /// `lookups`, the answers to the questions that its walk hands over.
+    fn record(
+        &self,
+        recorder: &mut Recorder,
+        position: &[u64],
+        decided: bool,
+        lookups: &[Lookup<'_>],
+    ) {
         match &self.finding {
             Finding::Walk {
                 walk,
                 ended: Some(ended),
-            } => walk.record(recorder, position, ended, decided),
+            } => walk.record(recorder, position, (ended, decided), lookups),
             Finding::Suffix(Some(org)) => org.record(recorder, position, decided),
             Finding::Walk { ended: None, .. } | Finding::Suffix(None) => {}
         }
@@ -29,18 +37,22 @@ impl Compared {
 impl Alignment {
     /// Records the steps of alignment at `position` once `outcome` gives one,
     /// and nothing before. `spf_failure` is the SPF result for MAIL FROM when
-    /// it gave `fail` or `softfail`, for the hint of DMC-009.
-    pub(crate) fn record(
+    /// it gave `fail` or `softfail`, for the hint of DMC-009. `lookups` begins
+    /// with the answers to the questions of [`Alignment::hand_over`] in that
+    /// order, and the lookups past them come back.
+    pub(crate) fn record<'a, 'b>(
         &self,
         recorder: &mut Recorder,
         position: &[u64],
         spf_failure: Option<&Position>,
-    ) {
+        lookups: &'a [Lookup<'b>],
+    ) -> &'a [Lookup<'b>] {
+        let (shares, rest) = self.shares(lookups);
         if !recorder.records() {
-            return;
+            return rest;
         }
         let (Some(comparisons), Some(outcome)) = (self.comparisons(), self.outcome()) else {
-            return;
+            return rest;
         };
         let mut statuses = Vec::new();
         for (status, _) in &comparisons {
@@ -66,19 +78,47 @@ impl Alignment {
             if compares && rule.is_none() {
                 let domain = without_dot(&identifier.domain);
                 let org = [child.as_slice(), &[IDENTIFIER_ORG_DOMAIN]].concat();
-                self.record_org_domain(recorder, &org, domain, (decided, unknown));
+                let found = (domain, shares.as_slice());
+                self.record_org_domain(recorder, &org, found, (decided, unknown));
             }
             self.record_identifier(recorder, &child, place, found, decided);
         }
         if author_compared {
             let child = [position, &[AUTHOR_ORG_DOMAIN]].concat();
             let decided = (author_decided, unknown);
-            self.record_org_domain(recorder, &child, &self.author, decided);
+            let found = (self.author.as_str(), shares.as_slice());
+            self.record_org_domain(recorder, &child, found, decided);
         }
         self.record_alignment(recorder, position, &outcome);
         if let (Some(spf), Outcome::AlignedPass { .. }) = (spf_failure, &outcome) {
             self.record_hint(recorder, position, (spf, &statuses));
         }
+        rest
+    }
+
+    /// The answers of each domain in `compared`, from `lookups`, which begins with the answers
+    /// to the questions of [`Alignment::hand_over`] in that order, and the lookups past them.
+    fn shares<'a, 'b>(
+        &self,
+        lookups: &'a [Lookup<'b>],
+    ) -> (Vec<&'a [Lookup<'b>]>, &'a [Lookup<'b>]) {
+        let mut shares = Vec::new();
+        let mut rest = lookups;
+        for compared in &self.compared {
+            let shown = match &compared.finding {
+                Finding::Walk { walk, .. } => walk.shown(),
+                Finding::Suffix(_) => 0,
+            };
+            let (share, past) = match rest.split_at_checked(shown) {
+                Some(parts) => parts,
+                // The check hands over a lookup for each question, so with fewer, the first
+                // questions take them all.
+                None => (rest, &[][..]),
+            };
+            shares.push(share);
+            rest = past;
+        }
+        (shares, rest)
     }
 
     /// Whether relaxed alignment compares the identifier at `place` with a
@@ -94,17 +134,19 @@ impl Alignment {
 
     /// Records the `dmarc.org_domain` step of `domain` at `position`, deciding
     /// with its identifier, but for `unknown` only when it is unknown itself.
+    /// `shares` holds the answers of each domain in `compared`.
     fn record_org_domain(
         &self,
         recorder: &mut Recorder,
         position: &[u64],
-        domain: &str,
+        (domain, shares): (&str, &[&[Lookup<'_>]]),
         (decided, unknown): (bool, bool),
     ) {
-        for compared in &self.compared {
+        for (compared, lookups) in self.compared.iter().zip(shares) {
             if compared.domain.eq_ignore_ascii_case(domain) {
                 let found = matches!(compared.org_domain(), Some(OrgDomain::Found(_)));
-                compared.record(recorder, position, decided && !(unknown && found));
+                let decided = decided && !(unknown && found);
+                compared.record(recorder, position, decided, lookups);
                 return;
             }
         }
@@ -262,7 +304,7 @@ mod tests {
     use crate::dns::codes::Lookup;
     use crate::trace::recorder::Recorder;
     use crate::trace::{event_position, split_records};
-    use crate::{Level, Position, SuffixAnswer};
+    use crate::{Level, Limit, Position, SuffixAnswer};
 
     /// The position of `dmarc.alignment` for the first author domain.
     const ALIGNMENT: [u64; 3] = [5, 2, 3];
@@ -321,7 +363,19 @@ mod tests {
                 alignment.answer_suffix(&domain, &SuffixLookup::Answer(&suffix), true);
             }
         }
-        alignment.record(&mut recorder, &ALIGNMENT, spf_failure);
+        // The check hands over the answers that the walks' steps show, and a lookup past them
+        // comes back.
+        let mut answers = Vec::new();
+        for (_, name) in alignment.hand_over() {
+            answers.push(answer_at(name, None));
+        }
+        let mut lookups = Vec::new();
+        for answer in &answers {
+            lookups.push(Lookup::Answer(answer));
+        }
+        lookups.push(Lookup::Limited(Limit::AnswerSize));
+        let rest = alignment.record(&mut recorder, &ALIGNMENT, spf_failure, &lookups);
+        assert!(matches!(rest, [Lookup::Limited(Limit::AnswerSize)]));
         recorder.finish();
         let mut buffer = vec![0_u8; 1 << 16];
         let length = recorder.read(&mut buffer);
