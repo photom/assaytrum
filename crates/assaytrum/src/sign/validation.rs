@@ -51,13 +51,16 @@ pub(super) fn validate(options: &SigningOptions) -> Result<Vec<EntryTags>, Signi
     check_headers(&options.dkim)?;
     let expirations = check_expirations(&options.dkim, options.time)?;
     check_oversign(&options.dkim)?;
-    Ok(entry_tags(&options.dkim, (algorithms, names, expirations)))
+    let checked = (algorithms, names, expirations);
+    Ok(entry_tags(&options.dkim, options.time, checked))
 }
 
 /// The tag values of each entry of `dkim`, in order, with the `a=` of `algorithms`, the `d=`
-/// and `s=` of `names` and the `x=` of `expirations` that the rules gave.
+/// and `s=` of `names` and the `x=` of `expirations` that the rules gave, and the signing time
+/// `time` as `t=`, from which the rules computed `x=`.
 fn entry_tags(
     dkim: &[DkimSigning],
+    time: VerificationTime,
     (algorithms, names, expirations): (Vec<SigningAlgorithm>, Vec<KeyNames>, Vec<Option<u64>>),
 ) -> Vec<EntryTags> {
     let mut all = Vec::with_capacity(dkim.len());
@@ -68,6 +71,7 @@ fn entry_tags(
             algorithm,
             canonicalization: (canon(canonicalization.header), canon(canonicalization.body)),
             names,
+            timestamp: time.unix_seconds(),
             expiration,
         });
     }

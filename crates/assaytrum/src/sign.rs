@@ -1053,9 +1053,10 @@ mod tests {
         }
     }
 
-    /// SIGN-060, VAL-220, VAL-221, VAL-228 and ADR 0104: `Signing::new`
-    /// keeps the tag values it checked for each entry, in order: `a=`, `c=`,
-    /// `d=` and `s=` as given and in lookup form, and `x=`.
+    /// SIGN-060, VAL-220, VAL-221, VAL-228, ADR 0104 and RFC 6376 §3.5:
+    /// `Signing::new` keeps the tag values it checked for each entry, in
+    /// order: `a=`, `c=`, `d=` and `s=` as given and in lookup form, `t=`,
+    /// and `x=`.
     #[test]
     fn sign_060_signing_keeps_the_checked_tag_values() {
         let statement = SignerStatement::new(Algorithm::Ed25519Sha256, TEST_1.to_vec());
@@ -1072,12 +1073,14 @@ mod tests {
             algorithm: SigningAlgorithm::Ed25519Sha256,
             canonicalization: (Canon::Relaxed, Canon::Relaxed),
             names: key_names(("ü.void.test", "ü"), ("xn--tda.void.test", "xn--tda")),
+            timestamp: 1_700_000_000,
             expiration: Some(1_700_003_600),
         };
         let second = EntryTags {
             algorithm: SigningAlgorithm::RsaSha256,
             canonicalization: (Canon::Simple, Canon::Relaxed),
             names: key_names(("void.test", "sel"), ("void.test", "sel")),
+            timestamp: 1_700_000_000,
             expiration: None,
         };
         let dkim = signing.signings.dkim().unwrap();

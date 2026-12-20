@@ -51,6 +51,17 @@ pub(crate) struct KeyNames {
     pub(crate) lookup: (String, String),
 }
 
+impl KeyNames {
+    /// `d=` and `s=` in `form`.
+    pub(crate) fn in_form(&self, form: NameForm) -> (&str, &str) {
+        let (domain, selector) = match form {
+            NameForm::Given => &self.given,
+            NameForm::ALabels => &self.lookup,
+        };
+        (domain, selector)
+    }
+}
+
 /// The tag values that one entry of the options fixes for its field, as `Signing::new` checked
 /// them (VAL-220 to VAL-228).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,7 +72,10 @@ pub(crate) struct EntryTags {
     pub(crate) canonicalization: (Algorithm, Algorithm),
     /// `d=` and `s=`.
     pub(crate) names: KeyNames,
-    /// `x=`, in seconds, when the field expires.
+    /// `t=`: the signing time, in seconds.
+    pub(crate) timestamp: u64,
+    /// `x=`, in seconds, when the field expires: `timestamp` plus an expiration of at least
+    /// one second, so greater than `timestamp`, as RFC 6376 §3.5 asks.
     pub(crate) expiration: Option<u64>,
 }
 
@@ -76,10 +90,6 @@ pub(crate) enum NameForm {
 
 /// The form of `d=` and `s=` for the header section `header`, which doesn't hold the field
 /// being written: any octet outside ASCII makes it an internationalized one.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "DKIM signing writes its fields with it next")
-)]
 pub(crate) fn name_form(header: &[u8]) -> NameForm {
     if header.is_ascii() {
         NameForm::ALabels
@@ -95,13 +105,6 @@ pub(crate) fn name_form(header: &[u8]) -> NameForm {
 /// so no name selects it: below a DKIM-Signature field that a `dkim-signature` name selects
 /// here, it would be selected itself at verification (ADR 0028). `None` only when a part of a
 /// field lies outside `input`, which one split of it doesn't give.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "DKIM signing asks for its signatures with it next"
-    )
-)]
 pub(crate) fn header_hash_input(
     tags: &FieldTags<'_>,
     (input, lines): (&[u8], &[HeaderLine]),
