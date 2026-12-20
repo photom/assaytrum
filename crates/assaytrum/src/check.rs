@@ -607,10 +607,11 @@ impl Check {
     /// wait for has an answer, each becomes a request: the DNS questions, then
     /// the public suffix questions. An evaluation moves on for every question
     /// it lists, so the loop ends. SPF takes again the address answers that its
-    /// trace steps show, once its `mx` or `ptr` term decides, and can then ask
-    /// more, so the loop goes on after that. DKIM2 takes its answers together,
-    /// once none of its names is open, and DMARC takes again the answers that
-    /// its trace steps show, once it has its result.
+    /// trace steps show, once its `mx` or `ptr` term decides or `%{p}` has every
+    /// answer, and can then ask more, so the loop goes on after that. DKIM2
+    /// takes its answers together, once none of its names is open, and DMARC
+    /// takes again the answers that its trace steps show, once it has its
+    /// result.
     fn ask(&mut self) {
         loop {
             let sources = (&self.options.dmarc_spf, &self.options.dmarc_dkim);

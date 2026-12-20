@@ -265,9 +265,9 @@ impl Evaluations {
     }
 
     /// Hands the first SPF evaluation that waits for a hand-over the address answers that its
-    /// trace steps show, once its `mx` or `ptr` term decided, and says whether it did (DNS-007,
-    /// ADR 0101). Each of those answers came before, so `requests` holds it, and the answers go
-    /// to the evaluation that listed their questions.
+    /// trace steps show, once its `mx` or `ptr` term decided or its lookups of `%{p}` have every
+    /// answer, and says whether it did (DNS-007, ADR 0101). Each of those answers came before,
+    /// so `requests` holds it, and the answers go to the evaluation that listed their questions.
     pub(super) fn hand_over_spf(&mut self, requests: &Requests, recorder: &mut Recorder) -> bool {
         for spf in [&mut self.spf_helo, &mut self.spf_mail_from]
             .into_iter()
@@ -1991,6 +1991,59 @@ mod tests {
             r#""pos":[2],"#,
         ];
         assert_order(&traces[0], &order);
+    }
+
+    /// TRC-004, DNS-007, REC-014, RFC 7208 §7.3, ADR 0101: the address step of a name of
+    /// `%{p}` shows the answer that the check hands back to SPF once every name has its answer,
+    /// after the PTR step and before the term's `spf.target` step (RUN-033).
+    #[test]
+    fn run_033_spf_shows_the_p_answer_handed_over() {
+        let ptr = Answer::Records(vec![Record::Ptr(b"e.void.test".to_vec())]);
+        let address = Answer::Records(vec![Record::A("192.0.2.1".parse().unwrap())]);
+        let exists = Answer::Records(vec![Record::A("127.0.0.2".parse().unwrap())]);
+        let record = txt_answer("v=spf1 exists:%{p}.void.test -all");
+        let answers = [
+            (QuestionType::Txt, "void.test", record),
+            (QuestionType::Ptr, "1.2.0.192.in-addr.arpa", ptr),
+            (QuestionType::A, "e.void.test", address),
+            (QuestionType::A, "e.void.test.void.test", exists),
+        ];
+        let traces = assert_spf_pass_at_both_levels(&answers, 5);
+        let shown = r#""pos":[2,1,5,1,2],"kind":"fact","code":"dns.a","outcome":"records","params":{"name":{"text":"e.void.test","from":["dns"]},"records":["192.0.2.1"]}"#;
+        assert!(traces[0].contains(shown), "{}", traces[0]);
+        let order = [
+            r#""pos":[2,1,5,1,1],"#,
+            r#""pos":[2,1,5,1,2],"#,
+            r#""pos":[2,1,5,1],"#,
+            r#""pos":[2,1,5],"#,
+        ];
+        assert_order(&traces[0], &order);
+    }
+
+    /// SAF-002, DNS-007, RFC 7208 §7.3, ADR 0101: when the check refuses the address question
+    /// of a `%{p}` name and answers a later one from its table, the later name's step shows its
+    /// own answer (RUN-034).
+    #[test]
+    fn run_034_spf_shows_a_p_answer_after_a_refused_name() {
+        let address = Answer::Records(vec![Record::A("192.0.2.9".parse().unwrap())]);
+        let record = "v=spf1 a:n2.void.test exists:%{p}.void.test -all";
+        let answers = [
+            (QuestionType::Txt, "void.test", txt_answer(record)),
+            (QuestionType::A, "n2.void.test", address),
+            ptr_answer(&["n1.void.test", "n2.void.test"]),
+        ];
+        let (result, trace) = refused_run(&answers, 3);
+        let limit = Limit::DnsQuestionCount;
+        let term = Some(Position {
+            path: vec![2, 1, 6],
+        });
+        assert_eq!(result.reason, SpfReason::CheckLimit { limit, term });
+        let shown = r#""pos":[2,1,6,1,3],"kind":"fact","code":"dns.a","outcome":"records","params":{"name":{"text":"n2.void.test","from":["dns"]},"records":["192.0.2.9"]}"#;
+        assert!(trace.contains(shown), "{trace}");
+        for event in trace.lines() {
+            let asked = event.contains(r#""code":"dns.a""#) && event.contains("n1.void.test");
+            assert!(!asked, "{event}");
+        }
     }
 
     /// Runs the SPF MAIL FROM check of `<x@void.test>` from 192.0.2.1 at the full and the off

@@ -23,7 +23,7 @@ use frames::{DOMAIN_INVALID, Frame, PARSE, RECORD_LOOKUP, RECORDS, Suspended};
 use lookups::{Pending, record_check_limit};
 use std::net::IpAddr;
 use terms::{Counters, Terms};
-use validation::Validation;
+use validation::{Validated, Validation};
 
 mod exchanges;
 mod explanation;
@@ -200,8 +200,8 @@ enum State {
     Validating(Validation),
     /// A `fail` waits for the TXT answer of its explanation (RFC 7208 §6.2).
     Explaining(Explaining),
-    /// The steps of the names of an `mx` or `ptr` term wait for the address
-    /// answers that the check hands over (DNS-007, ADR 0101).
+    /// The steps of the names of an `mx` or `ptr` term or of `%{p}` wait for
+    /// the address answers that the check hands over (DNS-007, ADR 0101).
     Shown(Shown),
     /// The evaluation is taking an answer. No caller sees this state.
     Running,
@@ -214,6 +214,8 @@ enum State {
 enum Shown {
     /// An `mx` or `ptr` term that decided.
     Term(Decided),
+    /// The lookups of `%{p}`, with every answer in.
+    Names(Validated),
 }
 
 impl Evaluation {
@@ -287,11 +289,12 @@ impl Evaluation {
     }
 
     /// The address questions whose answers the steps of the names show, in the order of the
-    /// MX or PTR answer, once an `mx` or `ptr` term decided and the evaluation waits for the
-    /// check to hand those over (DNS-007, ADR 0101).
+    /// MX or PTR answer, once an `mx` or `ptr` term decided or `%{p}` has every answer, and
+    /// the evaluation waits for the check to hand those over (DNS-007, ADR 0101).
     pub(crate) fn hand_over(&self) -> Option<Vec<(QuestionType, &str)>> {
         match &self.state {
             State::Shown(Shown::Term(decided)) => Some(decided.questions()),
+            State::Shown(Shown::Names(validated)) => Some(validated.questions()),
             _ => None,
         }
     }
@@ -307,6 +310,7 @@ impl Evaluation {
         };
         match shown {
             Shown::Term(decided) => self.term_decided(decided, lookups, recorder),
+            Shown::Names(validated) => self.names_answered(validated, lookups, recorder),
         }
     }
 
