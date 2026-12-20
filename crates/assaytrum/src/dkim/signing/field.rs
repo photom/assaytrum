@@ -1,9 +1,14 @@
 //! The value of a DKIM-Signature field that DKIM signing writes: its tags in a fixed order,
 //! folded at 78 characters
-//! ([ADR 0106](https://github.com/photom/assaytrum/blob/main/docs/adr/0106-a-dkim-signature-field-that-assaytrum-writes-has-a-fixed-tag-order-folds-at-78-characters-and-comes-out-in-the-order-of-the-signings.md)).
+//! ([ADR 0106](https://github.com/photom/assaytrum/blob/main/docs/adr/0106-a-dkim-signature-field-that-assaytrum-writes-has-a-fixed-tag-order-folds-at-78-characters-and-comes-out-in-the-order-of-the-signings.md)),
+//! the form of its `d=` and `s=`
+//! ([ADR 0104](https://github.com/photom/assaytrum/blob/main/docs/adr/0104-dkim-signing-writes-d-and-s-in-u-labels-only-when-the-header-section-already-holds-utf-8.md)),
+//! and its header hash input (HCN-003).
 
 use crate::base64::encode;
 use crate::dkim::field::SigningAlgorithm;
+use crate::dkim::header_hash::created_input;
+use crate::header::section::HeaderLine;
 use crate::tags::canon::Algorithm;
 use crate::{FieldForm, LeadingSpace, LineBreak};
 
@@ -34,6 +39,57 @@ pub(crate) struct FieldTags<'a> {
     /// The digest that `bh=` carries: both algorithms of DKIM signing hash with SHA-256
     /// (RFC 6376 §3.3, RFC 8463 §3).
     pub(crate) body_hash: &'a [u8; 32],
+}
+
+/// The form of `d=` and `s=` in the field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NameForm {
+    /// As the signing caller gave them (RFC 8616 §5).
+    Given,
+    /// In A-labels, their lookup form (RFC 6376 §3.5).
+    ALabels,
+}
+
+/// The form of `d=` and `s=` for the header section `header`, which doesn't hold the field
+/// being written: any octet outside ASCII makes it an internationalized one.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "DKIM signing writes its fields with it next")
+)]
+pub(crate) fn name_form(header: &[u8]) -> NameForm {
+    if header.is_ascii() {
+        NameForm::ALabels
+    } else {
+        NameForm::Given
+    }
+}
+
+/// The header hash input of the field that `tags` describe, over the header section `input`
+/// split into `lines`: the fields that its names select, then the field with `b=` empty as the
+/// message will hold it, `DKIM-Signature: ` and CRLF folds, whatever form the signing caller
+/// asks for (STR-008, HCN-003). The field goes above every field of `input` (RFC 6376 §3.5),
+/// so no name selects it: below a DKIM-Signature field that a `dkim-signature` name selects
+/// here, it would be selected itself at verification (ADR 0028). `None` only when a part of a
+/// field lies outside `input`, which one split of it doesn't give.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "DKIM signing asks for its signatures with it next"
+    )
+)]
+pub(crate) fn header_hash_input(
+    tags: &FieldTags<'_>,
+    (input, lines): (&[u8], &[HeaderLine]),
+) -> Option<Vec<u8>> {
+    let value = write_value(tags, &[], FieldForm::default());
+    let created = [b"DKIM-Signature:".as_slice(), &value, b"\r\n"].concat();
+    let mut names = Vec::with_capacity(tags.names.len());
+    for name in tags.names {
+        names.push(name.as_bytes());
+    }
+    let (header, _) = tags.canonicalization;
+    created_input((input, lines), &names, &created, header)
 }
 
 /// The value of the field that `tags` and `signature` give, in `form`, without the line
@@ -201,9 +257,12 @@ impl Lines {
 
 #[cfg(test)]
 mod tests {
-    use super::{FieldTags, write_value};
+    use super::{FieldTags, NameForm, header_hash_input, name_form, write_value};
     use crate::base64::decode;
     use crate::dkim::field::SigningAlgorithm;
+    use crate::dkim::header_hash::Pick;
+    use crate::dkim::header_hash::tests::run;
+    use crate::header::section::split;
     use crate::tags::canon::Algorithm;
     use crate::{FieldForm, LeadingSpace, LineBreak};
 
@@ -381,6 +440,42 @@ mod tests {
             let mut tags = tags(&names, &body_hash);
             tags.domain = domain;
             assert_eq!(written(&tags, &[]), *expected, "{list}");
+        }
+    }
+
+    /// SIGN-056: any octet outside ASCII in the header section keeps the form the signing
+    /// caller gave.
+    #[test]
+    fn sign_056_an_octet_outside_ascii_keeps_the_given_form() {
+        assert_eq!(name_form(b"From: a@void.test\r\n"), NameForm::ALabels);
+        let utf8 = "From: a@void.test\r\nSubject: ü\r\n";
+        assert_eq!(name_form(utf8.as_bytes()), NameForm::Given);
+        let lone = b"From: a@void.test\r\nX: \x80\r\n";
+        assert_eq!(name_form(lone), NameForm::Given);
+    }
+
+    /// SIGN-057: the header hash input of the field being written is the input that
+    /// verification builds from the field written, under both header canonicalizations.
+    #[test]
+    fn sign_057_signing_hashes_what_verification_hashes() {
+        let older =
+            "DKIM-Signature: v=1; a=ed25519-sha256; d=void.test; s=old; h=from; bh=; b=\r\n";
+        let header = format!("{older}From: a@void.test\r\nSubject: Hi\r\nSubject: Again\r\n");
+        let header = header.as_bytes();
+        let names = owned("from:subject:subject:subject:dkim-signature");
+        let body_hash = body_hash();
+        let signature: Vec<u8> = (0..=255).collect();
+        for mode in [Algorithm::Simple, Algorithm::Relaxed] {
+            let mut tags = tags(&names, &body_hash);
+            tags.canonicalization = (mode, Algorithm::Relaxed);
+            let section = split(header);
+            let signing = header_hash_input(&tags, (header, section.lines())).unwrap();
+            let written = write_value(&tags, &signature, FieldForm::default());
+            let message = [b"DKIM-Signature:".as_slice(), &written, b"\r\n", header].concat();
+            let mut verifying = Vec::new();
+            let picks = run(&message, 0, message.len(), &mut verifying).unwrap();
+            assert_eq!(signing, verifying, "{mode:?}");
+            assert_eq!(picks.last(), Some(&Pick::Field(1)));
         }
     }
 }

@@ -44,43 +44,85 @@ pub(crate) fn hash_input(
     signature: &Signature<'_>,
     output: &mut Vec<u8>,
 ) -> Option<Vec<Pick>> {
-    let mode = match signature.header {
-        Algorithm::Simple => HeaderMode::Simple,
-        Algorithm::Relaxed => HeaderMode::Relaxed,
-    };
+    let mode = header_mode(signature.header);
     // The input is built apart and appended at the end, so a failure appends nothing.
     let mut hashed = Vec::new();
+    let own = Some(signature.line);
+    let picks = write_selected((input, lines), (signature.names, own), mode, &mut hashed)?;
+    let emptied = emptied_field(input, lines.get(signature.line)?, signature.b_tag)?;
+    write_signature_field(&emptied, mode, &mut hashed)?;
+    output.extend_from_slice(&hashed);
+    Some(picks)
+}
+
+/// The header hash input of a DKIM-Signature field being created: the fields that `names`
+/// select in `input`, split into `lines`, then `created`, the raw field with `b=` empty and its
+/// CRLF, all in the canonicalization `header` (RFC 6376 §3.7). The field is in no line of
+/// `input`, so no name selects it. `None` when the input can't be built: the name or a part of
+/// a selected field lies outside `input`, or `created` starts with no header field.
+pub(crate) fn created_input(
+    (input, lines): (&[u8], &[HeaderLine]),
+    names: &[&[u8]],
+    created: &[u8],
+    header: Algorithm,
+) -> Option<Vec<u8>> {
+    let mode = header_mode(header);
+    let mut hashed = Vec::new();
+    write_selected((input, lines), (names, None), mode, &mut hashed)?;
+    write_signature_field(created, mode, &mut hashed)?;
+    Some(hashed)
+}
+
+/// The header canonicalization of `algorithm`.
+fn header_mode(algorithm: Algorithm) -> HeaderMode {
+    match algorithm {
+        Algorithm::Simple => HeaderMode::Simple,
+        Algorithm::Relaxed => HeaderMode::Relaxed,
+    }
+}
+
+/// Appends to `hashed` the fields that `names` select in `input`, split into `lines`, each in
+/// `mode`, and gives what each name selected. `own` is the line of the signature's own field,
+/// which a name can select (HCN-004), or `None` for a field being created.
+fn write_selected(
+    (input, lines): (&[u8], &[HeaderLine]),
+    (names, own): (&[&[u8]], Option<usize>),
+    mode: HeaderMode,
+    hashed: &mut Vec<u8>,
+) -> Option<Vec<Pick>> {
     let mut fields = fields_by_name(input, lines)?;
-    let mut picks = Vec::with_capacity(signature.names.len());
-    for name in signature.names {
+    let mut picks = Vec::with_capacity(names.len());
+    for name in names {
         // RFC 6376 §5.4: each name takes the lowest field of that name not yet taken.
         let lowest = match fields.get_mut(name.to_ascii_lowercase().as_slice()) {
             Some(indices) => indices.pop(),
             None => None,
         };
         let pick = match lowest {
-            Some(index) if index == signature.line => Pick::OwnField,
+            Some(index) if Some(index) == own => Pick::OwnField,
             Some(index) => Pick::Field(index),
             None => Pick::NoneLeft,
         };
-        if let Some(line) = picked_line(lines, signature.line, pick)
-            && !write_field(input, line, mode, &mut hashed)
+        if let Some(line) = picked_line(lines, own, pick)
+            && !write_field(input, line, mode, hashed)
         {
             return None;
         }
         picks.push(pick);
     }
-    let emptied = emptied_field(input, lines.get(signature.line)?, signature.b_tag)?;
-    let emptied_section = split(&emptied);
-    let emptied_lines = emptied_section.lines();
-    let mut signature_form = Vec::new();
-    if !write_field(&emptied, emptied_lines.first()?, mode, &mut signature_form) {
+    Some(picks)
+}
+
+/// Appends the signature field that starts `field`, raw with its CRLF, in `mode` and without
+/// the CRLF (RFC 6376 §3.7). `None` when `field` starts with no header field.
+fn write_signature_field(field: &[u8], mode: HeaderMode, hashed: &mut Vec<u8>) -> Option<()> {
+    let section = split(field);
+    let mut form = Vec::new();
+    if !write_field(field, section.lines().first()?, mode, &mut form) {
         return None;
     }
-    // RFC 6376 §3.7: the signature field goes in without a trailing CRLF.
-    hashed.extend_from_slice(signature_form.strip_suffix(b"\r\n")?);
-    output.extend_from_slice(&hashed);
-    Some(picks)
+    hashed.extend_from_slice(form.strip_suffix(b"\r\n")?);
+    Some(())
 }
 
 /// The lines of each field name, lowercased (HDR-002), in header order, so the last index of a
@@ -107,10 +149,10 @@ pub(super) fn fields_by_name(
 }
 
 /// The line that `pick` selected, the signature's own line being `own`.
-fn picked_line(lines: &[HeaderLine], own: usize, pick: Pick) -> Option<&HeaderLine> {
+fn picked_line(lines: &[HeaderLine], own: Option<usize>, pick: Pick) -> Option<&HeaderLine> {
     match pick {
         Pick::Field(index) => lines.get(index),
-        Pick::OwnField => lines.get(own),
+        Pick::OwnField => lines.get(own?),
         Pick::NoneLeft => None,
     }
 }
@@ -211,7 +253,12 @@ pub(crate) mod tests {
 
     /// Runs `hash_input` for the signature on line `own` of `input`, with the lines of `input`
     /// and only its first `cut` octets.
-    fn run(input: &[u8], own: usize, cut: usize, output: &mut Vec<u8>) -> Option<Vec<Pick>> {
+    pub(crate) fn run(
+        input: &[u8],
+        own: usize,
+        cut: usize,
+        output: &mut Vec<u8>,
+    ) -> Option<Vec<Pick>> {
         let section = split(input);
         let lines = section.lines();
         let LineKind::Field { value, .. } = &lines[own].kind else {
