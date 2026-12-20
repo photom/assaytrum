@@ -607,8 +607,8 @@ impl Check {
     /// wait for has an answer, each becomes a request: the DNS questions, then
     /// the public suffix questions. An evaluation moves on for every question
     /// it lists, so the loop ends. DKIM2 takes its answers together, once none
-    /// of its names is open, and DMARC takes again the answers that its last
-    /// trace steps show, once it has its result.
+    /// of its names is open, and DMARC takes again the answers that its trace
+    /// steps show, once it has its result.
     fn ask(&mut self) {
         loop {
             let sources = (&self.options.dmarc_spf, &self.options.dmarc_dkim);
@@ -663,7 +663,7 @@ impl Check {
     #[cfg(not(feature = "unstable-dkim2"))]
     fn hand_over_dkim2(&mut self) {}
 
-    /// Hands the DMARC evaluation the answers that its last trace steps show, once it has its
+    /// Hands the DMARC evaluation the answers that its trace steps show, once it has its
     /// result and waits for them (DNS-007, ADR 0101). DMARC has its result only after those
     /// answers came, so the table holds each of them. A name that it doesn't answer goes over
     /// as a lookup that reached `dns_question_count`, which shows no step (SAF-002).
