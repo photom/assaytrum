@@ -254,9 +254,9 @@ pub use sign::{
 };
 #[cfg(doc)]
 pub use sign::{SignatureError, SigningOutcome, SigningResults, SigningWaiting};
-pub use signing::{Algorithm, Signature, SignerFailure, SignerStatement};
-#[cfg(doc)]
-pub use signing::{RequestId, SigningKind, SigningRequest};
+pub use signing::{
+    Algorithm, RequestId, Signature, SignerFailure, SignerStatement, SigningKind, SigningRequest,
+};
 pub use snapshot::{DocumentError, PastedRecords, Snapshot, SnapshotResolver};
 pub use spf::{SpfIdentity, SpfOutcome, SpfReason, SpfResult};
 pub use suffix::{SuffixAnswer, SuffixQuestion};

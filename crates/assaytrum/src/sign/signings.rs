@@ -1,10 +1,11 @@
 //! The kinds of signing that a signing runs, fixed when it is created (INV-016,
 //! [ADR 0101](https://github.com/photom/assaytrum/blob/main/docs/adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md)).
 
-use crate::SigningOptions;
+use super::requests::Requests;
 use crate::dkim::signing::Signing;
 use crate::dkim::signing::field::EntryTags;
 use crate::header::input::HeaderInput;
+use crate::{SigningKind, SigningOptions};
 
 /// DKIM signing, and DKIM2 signing once it is in. `new` alone decides which
 /// fields hold a signing, and `None` means the signing caller didn't ask for
@@ -50,11 +51,27 @@ impl Signings {
         }
     }
 
+    /// Ends the message `header` for each kind of signing, and adds the
+    /// signatures it asks for to `requests`, in the order of the entries of
+    /// `options`.
+    pub(super) fn end_message(
+        &mut self,
+        header: &HeaderInput,
+        options: &SigningOptions,
+        requests: &mut Requests,
+    ) {
+        if let Some(dkim) = &mut self.dkim {
+            let split = (header.raw(), header.section());
+            let asks = dkim.end_message(split);
+            // DKIM signing asks once for each entry, in order, or not at all.
+            for (ask, entry) in asks.into_iter().zip(&options.dkim) {
+                requests.add(SigningKind::Dkim, entry.statement.clone(), ask);
+            }
+        }
+    }
+
     /// DKIM signing, when the signing caller asked for it.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the field writer reads it next")
-    )]
+    #[cfg_attr(not(test), expect(dead_code, reason = "the results read it next"))]
     pub(super) fn dkim(&self) -> Option<&Signing> {
         self.dkim.as_ref()
     }
