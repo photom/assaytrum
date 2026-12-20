@@ -655,18 +655,12 @@ impl Check {
     fn hand_over_dkim2(&mut self) {
         // DKIM2 waits for a hand-over only once it runs, after the header section, which the
         // check keeps from then on.
-        let (Some(names), Some(header)) =
+        let (Some(questions), Some(header)) =
             (self.evaluations.dkim2_hand_over(), self.inputs.header())
         else {
             return;
         };
-        let mut lookups = Vec::new();
-        for name in names {
-            match self.requests.answered(QuestionType::Txt, name) {
-                Some(lookup) => lookups.push(lookup),
-                None => lookups.push(Lookup::Limited(Limit::DnsQuestionCount)),
-            }
-        }
+        let lookups = handed_over(&self.requests, questions);
         let limits = &self.options.limits;
         let evaluations = &mut self.evaluations;
         evaluations.dkim2_answers((header, &lookups), limits, &mut self.recorder);

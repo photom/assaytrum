@@ -282,11 +282,17 @@ impl Evaluations {
         false
     }
 
-    /// The names whose answers the DKIM2 evaluation waits for together, in the order it asked
-    /// them, once each has its answer in the table or the table refused it.
+    /// The TXT questions whose answers the DKIM2 evaluation waits for together, in the order it
+    /// asked them, once each has its answer in the table or the table refused it.
     #[cfg(feature = "unstable-dkim2")]
-    pub(super) fn dkim2_hand_over(&self) -> Option<Vec<&str>> {
-        self.dkim2.as_ref()?.hand_over()
+    pub(super) fn dkim2_hand_over(&self) -> Option<Vec<(QuestionType, &str)>> {
+        let names = self.dkim2.as_ref()?.hand_over()?;
+        let mut questions = Vec::new();
+        // draft-09 §14.5, §14.8: DKIM2 keys and Domain Policy Records are TXT records.
+        for name in names {
+            questions.push((QuestionType::Txt, name));
+        }
+        Some(questions)
     }
 
     /// Hands `lookups`, the answers to the names of [`Evaluations::dkim2_hand_over`] in that
