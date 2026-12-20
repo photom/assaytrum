@@ -2,13 +2,13 @@
 
 - Status: Accepted
 - Date: 2026-12-20
-- Affects: the value of each DKIM-Signature field that a signing writes, and the order of the fields in `SigningOutcome::Written`
+- Affects: the value of each DKIM-Signature field that a signing writes, the order of the fields in `SigningOutcome::Written`, and VAL-226 of `Signing::new`
 
 ## Context
 
 RFC 6376 §3.5 makes `v=`, `a=`, `b=`, `bh=`, `d=`, `h=` and `s=` required. `c=` defaults to `simple/simple`, `i=` to `@` followed by the domain of `d=`, and `q=` to `dns/txt`. DKS-004 already settles three more tags: `t=` always, `x=` only with an expiration, and never `l=`. The tag list of RFC 6376 §3.2 takes the tags in any order, with FWS around each tag and each value.
 
-RFC 5322 §2.1.1 says that a line SHOULD hold at most 78 characters, and RFC 6532 §3.4 counts them in characters, not octets. RFC 6376 §3.5 lets a signer insert FWS anywhere in the values of `b=` and `bh=`, and on either side of each colon of `h=`.
+RFC 5322 §2.1.1 says that a line SHOULD hold at most 78 characters and MUST hold at most 998. RFC 6532 §3.4 counts the 78 in characters and the 998 in octets. A signer may insert FWS anywhere in the values of `b=` and `bh=`, and on either side of each colon of `h=` (RFC 6376 §3.5).
 
 A signature covers its own field with the value of `b=` empty (RFC 6376 §3.7). With `simple` header canonicalization, the field that is hashed and the field that is written must hold the same octets up to `b=`, folds included. The signature value doesn't exist yet when the field is hashed.
 
@@ -46,6 +46,7 @@ The folding:
 - The first line counts the name, the colon and one space, `DKIM-Signature: `, whether or not the value holds the leading space (STR-009). Each character counts once, a U-label character and the tab of a fold too (RFC 6532 §3.4).
 - A tag goes on the current line after one space when it fits there whole, with its `;`. Otherwise a fold comes before it.
 - A tag that doesn't fit on a line of its own breaks. Only `h=` can be that long, and it breaks after a colon. `bh=` holds a SHA-256 digest, 44 characters of base64, so with its tag and `;` it always fits on a line of its own. A name in `h=`, `d=` or `s=` never breaks, so a name longer than a line stays whole.
+- VAL-226 refuses a name to sign that is longer than 994 octets. A name too long for a line goes on a line of the fold's tab, `h=`, the name, and `:` or `;`, so no line of `h=` passes 998 octets. A field name in a valid message has at most 997 octets, since the first line of its field holds the name and the colon, so the limit refuses only the names of 995 to 997 octets that a message could still carry. The maintainer chose 994 over 997.
 - `b=` comes last. It starts on the current line when ` b=` fits there, and after a fold otherwise. Its value fills each line and goes on after a fold. Its place depends only on the tags before it, so the field hashed with `b=` empty holds the same octets before `b=` as the field written.
 
 The order: `Written` lists the field of `dkim[0]` first. A signing caller who inserts the list as one block above the first header field gets the fields in the order of `dkim`.
@@ -55,7 +56,7 @@ The order: `Written` lists the field of `dkim[0]` first. A signing caller who in
 Positive:
 
 - The field holds no tag whose default it would repeat.
-- No line passes 78 characters unless a single name is longer than a line.
+- No line passes 78 characters unless a single name is longer than a line, and no line passes 998 octets.
 - The field hashed and the field written agree before `b=` under both header canonicalizations, whatever the size of the signature.
 
 Negative:
