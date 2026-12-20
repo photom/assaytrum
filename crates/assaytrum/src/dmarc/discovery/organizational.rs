@@ -170,7 +170,8 @@ impl OrgWalk {
             // The name at `place`, counted from 0, is the j-th asked, with j = place + 1.
             let j = crate::trace::wide(place) + 1;
             let child = [position, &[QUERY_BASE + j]].concat();
-            let query = (domain.as_str(), asked);
+            let name = format!("_dmarc.{domain}");
+            let query = (name.as_str(), &asked.lookup(), asked.outcome);
             let decides = deciding == Some(place);
             record_query(recorder, &child, query, decides, &RFC_9989_CITES);
         }

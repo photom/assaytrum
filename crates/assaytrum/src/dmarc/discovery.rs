@@ -49,6 +49,16 @@ pub(super) struct Asked {
     pub(super) outcome: Query,
 }
 
+impl Asked {
+    /// The answer, as the check gave it.
+    pub(super) fn lookup(&self) -> Lookup<'_> {
+        match &self.answer {
+            Stored::Answer(answer) => Lookup::Answer(answer),
+            Stored::Limited(limit) => Lookup::Limited(*limit),
+        }
+    }
+}
+
 /// The answer to a TXT question, kept until the walk ends.
 pub(super) enum Stored {
     /// The resolver's answer.
@@ -83,6 +93,12 @@ impl Query {
             Query::Tempfail => "tempfail",
         }
     }
+}
+
+/// The outcome and the parameters of a `dmarc.discovery` step.
+pub(super) struct DiscoveryStep {
+    outcome: &'static str,
+    params: Vec<(&'static str, Value)>,
 }
 
 /// The one DMARC record at a name the walk asked.
@@ -248,16 +264,14 @@ impl TreeWalk {
             // The name at `place`, counted from 0, is the j-th asked, with j = place + 1.
             let j = crate::trace::wide(place) + 1;
             let position = self.at(&[QUERY_BASE + j]);
-            let deciding = deciding(domain, asked, ended);
-            record_query(
-                recorder,
-                &position,
-                (domain, asked),
-                deciding,
-                &RFC_9989_CITES,
-            );
+            let deciding = deciding(domain, asked.outcome, ended);
+            let name = format!("_dmarc.{domain}");
+            let query = (name.as_str(), &asked.lookup(), asked.outcome);
+            record_query(recorder, &position, query, deciding, &RFC_9989_CITES);
         }
-        record_discovery(recorder, self.position, ended, RFC_9989_CITES.discovery);
+        let discovery = discovery_step(ended);
+        let cite = RFC_9989_CITES.discovery;
+        record_discovery(recorder, self.position, &discovery, cite);
     }
 }
 
@@ -309,11 +323,10 @@ pub(super) fn remember(
     queries.push(Asked { answer, outcome });
 }
 
-/// Whether the name `domain` asked, with its outcome in `asked`, decided
-/// how discovery `ended`: it holds the record that applies, or it ended
-/// discovery.
-pub(super) fn deciding(domain: &str, asked: &Asked, ended: &Discovered) -> bool {
-    match (asked.outcome, ended) {
+/// Whether the name `domain` asked, with `outcome`, decided how discovery
+/// `ended`: it holds the record that applies, or it ended discovery.
+pub(super) fn deciding(domain: &str, outcome: Query, ended: &Discovered) -> bool {
+    match (outcome, ended) {
         (Query::Tempfail | Query::Several, _) => true,
         (Query::Found(_), Discovered::Found { at, .. }) => at == domain,
         _ => false,
@@ -335,35 +348,32 @@ const QUERY_LOOKUP: u64 = 1;
 /// from 1 in the order of the answer ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
 const TXT_RECORD_BASE: u64 = 1;
 
-/// Records the steps of the name `domain` asked, with its answer and outcome
-/// in `asked`, at `position`: its `dns.txt`, a `dmarc.txt_record` for each
-/// TXT record, and its `dmarc.query`, on the decided path when `deciding`.
+/// Records the steps of the name asked, `_dmarc.` and a domain, with its
+/// answer in `lookup` and its outcome, at `position`: its `dns.txt`, a
+/// `dmarc.txt_record` for each TXT record, and its `dmarc.query`, on the
+/// decided path when `deciding`.
 pub(super) fn record_query(
     recorder: &mut Recorder,
     position: &[u64],
-    (domain, asked): (&str, &Asked),
+    (name, lookup, outcome): (&str, &Lookup<'_>, Query),
     deciding: bool,
     cites: &Cites,
 ) {
     let name = Data {
-        bytes: format!("_dmarc.{domain}").into_bytes(),
+        bytes: name.as_bytes().to_vec(),
         from: FROM_SENDER,
     };
-    let lookup = match &asked.answer {
-        Stored::Answer(answer) => Lookup::Answer(answer),
-        Stored::Limited(limit) => Lookup::Limited(*limit),
-    };
     let txt = (QuestionType::Txt, name.bytes.as_slice(), FROM_SENDER);
-    record_lookup(recorder, (position, QUERY_LOOKUP), txt, &lookup, deciding);
-    if let Stored::Answer(Answer::Records(records)) = &asked.answer {
+    record_lookup(recorder, (position, QUERY_LOOKUP), txt, lookup, deciding);
+    if let Lookup::Answer(Answer::Records(records)) = lookup {
         record_txt_records(recorder, position, records, deciding, cites.txt);
     }
     let mut params = vec![("name", Value::Data(name))];
-    if let Query::Found(Some(psd)) = asked.outcome {
+    if let Query::Found(Some(psd)) = outcome {
         params.push(("psd", Value::Keyword(psd.to_owned())));
     }
     let cite = [cites.query];
-    let text = asked.outcome.text();
+    let text = outcome.text();
     recorder.record(&step(
         position,
         &DmarcCode::Query,
@@ -374,13 +384,8 @@ pub(super) fn record_query(
     ));
 }
 
-/// Records the `dmarc.discovery` step at `position` for how discovery ended.
-pub(super) fn record_discovery(
-    recorder: &mut Recorder,
-    position: &[u64],
-    ended: &Discovered,
-    cite: &'static str,
-) {
+/// The `dmarc.discovery` step for how discovery `ended`.
+pub(super) fn discovery_step(ended: &Discovered) -> DiscoveryStep {
     let mut params = Vec::new();
     let outcome = match ended {
         Discovered::Found { at, .. } => {
@@ -408,12 +413,22 @@ pub(super) fn record_discovery(
         Discovered::SeveralRecords => "several_records",
         Discovered::SuffixUnavailable(_) => "suffix_unavailable",
     };
+    DiscoveryStep { outcome, params }
+}
+
+/// Records `discovery`, the `dmarc.discovery` step, at `position`.
+pub(super) fn record_discovery(
+    recorder: &mut Recorder,
+    position: &[u64],
+    discovery: &DiscoveryStep,
+    cite: &'static str,
+) {
     let cite = [cite];
     recorder.record(&step(
         position,
         &DmarcCode::Discovery,
-        outcome,
-        &params,
+        discovery.outcome,
+        &discovery.params,
         &cite,
         true,
     ));
