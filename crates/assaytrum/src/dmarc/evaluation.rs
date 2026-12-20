@@ -6,7 +6,7 @@
 use super::alignment::{Alignment, Identifier};
 use super::author::Author;
 use super::discovery::rfc7489::{self, SuffixLookup};
-use super::discovery::{Discovered, Failure, TreeWalk};
+use super::discovery::{Discovered, Failure, TreeWalk, WalkSteps};
 use super::policy::{Decision, Pending, Prepared, policy_steps, prepare};
 use super::record::{Mode, Record, record_steps};
 use super::result::{
@@ -41,6 +41,17 @@ struct Applying {
     lookup: String,
     text: Vec<u8>,
     record: Record,
+    discovery: DiscoverySteps,
+}
+
+/// The steps of policy discovery, once it has ended.
+enum DiscoverySteps {
+    /// Recorded as discovery ended, as in RFC 7489 mode, or none, for a check that doesn't
+    /// record (TRC-004).
+    Recorded,
+    /// The steps of the tree walk, which wait for the TXT answers that the check hands over
+    /// once the evaluation has its result (DNS-007, ADR 0101).
+    Waiting(WalkSteps),
 }
 
 /// The policy of the record that applies (REC-032, ADR 0076).
@@ -72,6 +83,36 @@ struct Concluded {
     spf_failure: TraceOnly<Option<Position>>,
     decision: Decision,
     result: DmarcResult,
+    /// Whether the A question at the author domain went out, so that the `dns.a` step shows
+    /// its answer.
+    asked: bool,
+}
+
+/// A result whose steps wait for the answers that the check hands over (DNS-007, ADR 0101).
+enum Awaiting {
+    /// Discovery gave the result, with the steps of the tree walk.
+    Discovered(WalkSteps, Box<DmarcResult>),
+    /// A record applies.
+    Concluded(Box<Concluded>),
+}
+
+impl Awaiting {
+    /// The questions whose answers the steps show, in the order of the steps: the TXT
+    /// questions of the tree walk, then the A question at the author domain when it went out.
+    fn questions(&self) -> Vec<(QuestionType, &str)> {
+        let concluded = match self {
+            Awaiting::Discovered(steps, _) => return steps.questions(),
+            Awaiting::Concluded(concluded) => concluded,
+        };
+        let mut questions = match &concluded.applying.discovery {
+            DiscoverySteps::Waiting(steps) => steps.questions(),
+            DiscoverySteps::Recorded => Vec::new(),
+        };
+        if concluded.asked {
+            questions.push((QuestionType::A, concluded.applying.lookup.as_str()));
+        }
+        questions
+    }
 }
 
 /// Where the evaluation stands.
@@ -92,9 +133,9 @@ enum State {
         alignment: Alignment,
         spf_failure: TraceOnly<Option<Position>>,
     },
-    /// The result, whose steps wait for the A answer that the check hands over, when the
-    /// trace records (DNS-007, ADR 0101).
-    AwaitingHandOver(Box<Concluded>),
+    /// The result, whose steps wait for the answers that the check hands over, when the trace
+    /// records (DNS-007, ADR 0101).
+    AwaitingHandOver(Awaiting),
     /// The result, with its steps recorded.
     Done(DmarcResult),
     /// Only while the evaluation moves from one state to the next.
@@ -328,13 +369,29 @@ impl Evaluation {
         if !matches!(self.state, State::Discovering { .. }) {
             return;
         }
-        let State::Discovering { domain, lookup, .. } =
-            core::mem::replace(&mut self.state, State::Moving)
+        let State::Discovering {
+            domain,
+            lookup,
+            discovery,
+        } = core::mem::replace(&mut self.state, State::Moving)
         else {
             return;
         };
+        let steps = match discovery {
+            Discovery::Walk(walk) if recorder.records() => {
+                DiscoverySteps::Waiting(walk.steps(&ended))
+            }
+            // RFC 7489 mode records its steps as discovery ends, and a check that doesn't
+            // record has none (TRC-004).
+            Discovery::Walk(_) | Discovery::Rfc7489(_) => DiscoverySteps::Recorded,
+        };
         self.state = match from_discovery(&domain, ended, &result_position()) {
-            AfterDiscovery::Result(result) => finish(recorder, self.mode, *result),
+            AfterDiscovery::Result(result) => match steps {
+                DiscoverySteps::Waiting(steps) => {
+                    State::AwaitingHandOver(Awaiting::Discovered(steps, result))
+                }
+                DiscoverySteps::Recorded => finish(recorder, self.mode, *result),
+            },
             AfterDiscovery::Found { at, text, record } => {
                 let at_author = at.eq_ignore_ascii_case(without_dot(&lookup));
                 let policy = match prepare(&record, at_author, self.mode) {
@@ -346,6 +403,7 @@ impl Evaluation {
                     lookup,
                     text,
                     record,
+                    discovery: steps,
                 };
                 State::Found(applying, policy)
             }
@@ -436,63 +494,61 @@ impl Evaluation {
             spf_failure,
             decision,
             result,
+            asked: matches!(policy, Tags::Answered(..)),
         };
-        self.ended(concluded, &policy, recorder)
+        self.ended(concluded, recorder)
     }
 
-    /// Ends the evaluation with the steps of `concluded`, or, when the A question of `policy`
-    /// had an answer and the trace records, waits for the check to hand that answer over for
-    /// the `dns.a` step (DNS-007, ADR 0101). The limit that an answer went over, or past which
-    /// the check refused the question, is all that its step shows, so it needs no hand-over.
-    fn ended(&self, concluded: Concluded, policy: &Tags, recorder: &mut Recorder) -> State {
-        let lookup = match policy {
-            Tags::Answered(_, AuthorExistence::Failed(Failure::Limited(limit))) => {
-                Lookup::Limited(*limit)
-            }
-            Tags::Answered(..) if recorder.records() => {
-                return State::AwaitingHandOver(Box::new(concluded));
-            }
-            // No A question went out, or no step shows its answer.
-            Tags::Answered(..) | Tags::Decided(_) | Tags::Asking(_) => {
-                return State::Done(self.conclude(concluded, None, recorder));
-            }
-        };
-        State::Done(self.conclude(concluded, Some(&lookup), recorder))
+    /// Ends the evaluation with the steps of `concluded`, or, when the trace records and some
+    /// of them show answers, waits for the check to hand those over: the TXT answers of the
+    /// tree walk, and the A answer when the question went out (DNS-007, ADR 0101).
+    fn ended(&self, concluded: Concluded, recorder: &mut Recorder) -> State {
+        let walked = matches!(concluded.applying.discovery, DiscoverySteps::Waiting(_));
+        if (concluded.asked || walked) && recorder.records() {
+            return State::AwaitingHandOver(Awaiting::Concluded(Box::new(concluded)));
+        }
+        State::Done(self.conclude(concluded, &[], recorder))
     }
 
-    /// The questions whose answers the last steps of the evaluation show, once it has its
-    /// result and waits for the check to hand them over: the A question at the author domain
-    /// (DNS-007, ADR 0101).
+    /// The questions whose answers the steps of the evaluation show, once it has its result
+    /// and waits for the check to hand them over (DNS-007, ADR 0101).
     pub(crate) fn hand_over(&self) -> Option<Vec<(QuestionType, &str)>> {
         match &self.state {
-            State::AwaitingHandOver(concluded) => {
-                Some(vec![(QuestionType::A, concluded.applying.lookup.as_str())])
-            }
+            State::AwaitingHandOver(awaiting) => Some(awaiting.questions()),
             _ => None,
         }
     }
 
     /// Takes `lookups`, the answers to the questions of [`Evaluation::hand_over`] in that
-    /// order, records the last steps with them, and ends with the result.
+    /// order, records the steps that wait for them, and ends with the result.
     pub(crate) fn answers(&mut self, lookups: &[Lookup<'_>], recorder: &mut Recorder) {
         if !matches!(self.state, State::AwaitingHandOver(_)) {
             return;
         }
-        let State::AwaitingHandOver(concluded) = core::mem::replace(&mut self.state, State::Moving)
+        let State::AwaitingHandOver(awaiting) = core::mem::replace(&mut self.state, State::Moving)
         else {
             return;
         };
-        self.state = State::Done(self.conclude(*concluded, lookups.first(), recorder));
+        let result = match awaiting {
+            Awaiting::Discovered(steps, result) => {
+                steps.record(lookups, recorder);
+                record_result(recorder, self.mode, &result);
+                *result
+            }
+            Awaiting::Concluded(concluded) => self.conclude(*concluded, lookups, recorder),
+        };
+        self.state = State::Done(result);
     }
 
-    /// Records the steps of a record that applies and its result, and gives the result:
-    /// `dmarc.record`, `dmarc.alignment` when alignment ran, with the SPF failure for its hint,
-    /// `dmarc.policy` with the A question when it went out and `asked`, its answer, and
-    /// `dmarc.result` (DMC-005, DMC-006, DMC-009, REC-032).
+    /// Records the steps of a record that applies and its result, and gives the result: the
+    /// steps of the tree walk when they wait, `dmarc.record`, `dmarc.alignment` when alignment
+    /// ran, with the SPF failure for its hint, `dmarc.policy` with the A question when it went
+    /// out, and `dmarc.result` (DMC-005, DMC-006, DMC-009, REC-032). `lookups` holds the
+    /// answers that the steps show, in the order of [`Evaluation::hand_over`].
     fn conclude(
         &self,
         concluded: Concluded,
-        asked: Option<&Lookup<'_>>,
+        lookups: &[Lookup<'_>],
         recorder: &mut Recorder,
     ) -> DmarcResult {
         let Concluded {
@@ -501,7 +557,13 @@ impl Evaluation {
             spf_failure,
             decision,
             result,
+            asked,
         } = concluded;
+        let rest = match &applying.discovery {
+            DiscoverySteps::Waiting(steps) => steps.record(lookups, recorder),
+            DiscoverySteps::Recorded => lookups,
+        };
+        let answer = if asked { rest.first() } else { None };
         let parts = (applying.text.as_slice(), &applying.record);
         record_steps(recorder, &[SLOT, RESULT, RECORD], parts, self.mode);
         // DMARC doesn't apply (RFC 9989 §4.10.1), so alignment didn't run.
@@ -509,7 +571,7 @@ impl Evaluation {
             alignment.record(recorder, &[SLOT, RESULT, ALIGNMENT], spf_failure.kept());
         }
         let parts = (applying.text.as_slice(), &applying.record, self.mode);
-        let question = (applying.lookup.as_str(), asked);
+        let question = (applying.lookup.as_str(), answer);
         policy_steps(recorder, &[SLOT, RESULT, POLICY], parts, decision, question);
         record_result(recorder, self.mode, &result);
         result

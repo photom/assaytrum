@@ -38,9 +38,30 @@ pub(crate) struct TreeWalk {
     /// The position of the `dmarc.discovery` step, fixed for the evaluation, so a check that
     /// doesn't record builds nothing for it (TRC-004).
     position: &'static [u64],
-    /// Each name asked so far, with its answer and outcome, which the walk
-    /// records when it ends, once it knows which record applies.
-    queries: Vec<Asked>,
+    /// The outcome of each name asked so far, in walk order, kept only when the recorder
+    /// records. The walk keeps no answer (ADR 0101).
+    queries: Vec<Query>,
+}
+
+/// The steps of a tree walk that has ended, which the DMARC evaluation records once it has
+/// its result, from the TXT answers that the check hands over (DNS-007, ADR 0101): a
+/// `dmarc.query` for each name asked, with its `dns.txt` and a `dmarc.txt_record` for each TXT
+/// record, then `dmarc.discovery`.
+pub(crate) struct WalkSteps {
+    /// The position of `dmarc.discovery`.
+    position: &'static [u64],
+    /// Each name asked whose answer the check hands over, in walk order.
+    queries: Vec<Queried>,
+    discovery: DiscoveryStep,
+}
+
+/// A name that a walk asked, as its `dmarc.query` step shows it.
+struct Queried {
+    /// `_dmarc.` and the domain.
+    name: String,
+    outcome: Query,
+    /// Whether the name decided how the walk ended, which puts its steps on the decided path.
+    deciding: bool,
 }
 
 /// A name the walk asked.
@@ -171,19 +192,36 @@ impl TreeWalk {
     pub(crate) fn answer(
         &mut self,
         lookup: &Lookup<'_>,
-        recorder: &mut Recorder,
+        recorder: &Recorder,
     ) -> Option<Discovered> {
         let ended = self.step(lookup, recorder)?;
         self.next = self.names.len();
-        self.record_end(&ended, recorder);
         Some(ended)
     }
 
+    /// The steps of the walk that `ended` so, which wait for the TXT answers that the check
+    /// hands over (ADR 0101).
+    pub(crate) fn steps(self, ended: &Discovered) -> WalkSteps {
+        let mut queries = Vec::new();
+        for (domain, outcome) in self.names.iter().zip(self.queries) {
+            queries.push(Queried {
+                name: format!("_dmarc.{domain}"),
+                outcome,
+                deciding: deciding(domain, outcome, ended),
+            });
+        }
+        WalkSteps {
+            position: self.position,
+            queries,
+            discovery: discovery_step(ended),
+        }
+    }
+
     /// One step of the walk, for the answer at the name asked now.
-    fn step(&mut self, lookup: &Lookup<'_>, recorder: &mut Recorder) -> Option<Discovered> {
+    fn step(&mut self, lookup: &Lookup<'_>, recorder: &Recorder) -> Option<Discovered> {
         let domain = self.names.get(self.next)?.clone();
         if let Some(cause) = failure(lookup) {
-            remember(&mut self.queries, lookup, Query::Tempfail, recorder);
+            self.note(lookup, Query::Tempfail, recorder);
             let name = format!("_dmarc.{domain}");
             return Some(Discovered::Tempfail { name, cause });
         }
@@ -200,7 +238,7 @@ impl TreeWalk {
                 (false, Psd::No) => Some("n"),
                 _ => None,
             };
-            remember(&mut self.queries, lookup, Query::Found(psd), recorder);
+            self.note(lookup, Query::Found(psd), recorder);
             return self.keep(at_author, domain, text, record);
         }
         let outcome = if count > 1 {
@@ -208,11 +246,21 @@ impl TreeWalk {
         } else {
             Query::Nothing
         };
-        remember(&mut self.queries, lookup, outcome, recorder);
+        self.note(lookup, outcome, recorder);
         if self.next >= self.names.len() {
             return Some(select(core::mem::take(&mut self.found)));
         }
         None
+    }
+
+    /// Keeps `outcome`, of the name asked now, for its `dmarc.query` step when the recorder
+    /// records, so that a check without a trace keeps nothing (TRC-004). A question that the
+    /// check refused has no step (SAF-002).
+    fn note(&mut self, lookup: &Lookup<'_>, outcome: Query, recorder: &Recorder) {
+        let refused = matches!(lookup, Lookup::Limited(Limit::DnsQuestionCount));
+        if recorder.records() && !refused {
+            self.queries.push(outcome);
+        }
     }
 
     /// Keeps the one DMARC record at `domain`, and gives how discovery ended
@@ -245,33 +293,40 @@ impl TreeWalk {
     }
 }
 
-impl TreeWalk {
-    /// The position `tail` below the `dmarc.discovery` step.
-    fn at(&self, tail: &[u64]) -> Vec<u64> {
-        [self.position, tail].concat()
+impl WalkSteps {
+    /// The TXT questions whose answers the steps show, in walk order.
+    pub(crate) fn questions(&self) -> Vec<(QuestionType, &str)> {
+        let mut questions = Vec::new();
+        for queried in &self.queries {
+            questions.push((QuestionType::Txt, queried.name.as_str()));
+        }
+        questions
     }
 
-    /// Records the steps of each name asked, now that the walk knows which
-    /// record applies, then the `dmarc.discovery` step.
-    fn record_end(&self, ended: &Discovered, recorder: &mut Recorder) {
-        if !recorder.records() {
-            return;
-        }
-        for (place, asked) in self.queries.iter().enumerate() {
-            let Some(domain) = self.names.get(place) else {
-                continue;
-            };
+    /// Records the steps with `lookups`, whose first answers are those to the questions of
+    /// [`WalkSteps::questions`] in that order, and gives the lookups past them.
+    pub(crate) fn record<'a, 'b>(
+        &self,
+        lookups: &'a [Lookup<'b>],
+        recorder: &mut Recorder,
+    ) -> &'a [Lookup<'b>] {
+        let (own, rest) = match lookups.split_at_checked(self.queries.len()) {
+            Some(parts) => parts,
+            // The check hands over a lookup for each question, so with fewer, the first
+            // questions take them all.
+            None => (lookups, &[][..]),
+        };
+        for (place, (queried, lookup)) in self.queries.iter().zip(own).enumerate() {
             // The name at `place`, counted from 0, is the j-th asked, with j = place + 1.
             let j = crate::trace::wide(place) + 1;
-            let position = self.at(&[QUERY_BASE + j]);
-            let deciding = deciding(domain, asked.outcome, ended);
-            let name = format!("_dmarc.{domain}");
-            let query = (name.as_str(), &asked.lookup(), asked.outcome);
+            let position = [self.position, &[QUERY_BASE + j]].concat();
+            let query = (queried.name.as_str(), lookup, queried.outcome);
+            let deciding = queried.deciding;
             record_query(recorder, &position, query, deciding, &RFC_9989_CITES);
         }
-        let discovery = discovery_step(ended);
         let cite = RFC_9989_CITES.discovery;
-        record_discovery(recorder, self.position, &discovery, cite);
+        record_discovery(recorder, self.position, &self.discovery, cite);
+        rest
     }
 }
 
@@ -588,7 +643,7 @@ mod tests {
     use crate::Level;
     use crate::dmarc::record::{Policy, Request};
     use crate::dns::codes::Lookup;
-    use crate::dns::{Answer, Record};
+    use crate::dns::{Answer, QuestionType, Record};
     use crate::trace::recorder::Recorder;
     use crate::trace::{event_position, split_records};
 
@@ -616,20 +671,32 @@ mod tests {
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
         let mut walk = TreeWalk::start(author, &DISCOVERY);
         let mut asked = Vec::new();
+        let mut answers = Vec::new();
         let ended = loop {
             let name = walk.question().unwrap();
             let found = txt_at(records, &name);
-            asked.push(name);
             let answer = match (failure, found.is_empty()) {
                 (Some(failure), _) => failure.clone(),
                 (None, true) => Answer::NoRecords,
                 (None, false) => Answer::Records(found),
             };
-            if let Some(ended) = walk.answer(&Lookup::Answer(&answer), &mut recorder) {
+            let ended = walk.answer(&Lookup::Answer(&answer), &recorder);
+            asked.push(name);
+            answers.push(answer);
+            if let Some(ended) = ended {
                 break ended;
             }
         };
         assert_eq!(walk.question(), None);
+        // The check hands over the answer to each question that the steps list.
+        let steps = walk.steps(&ended);
+        let mut lookups = Vec::new();
+        for (record_type, name) in steps.questions() {
+            assert_eq!(record_type, QuestionType::Txt);
+            lookups.push(Lookup::Answer(answer_to(&asked, &answers, name)));
+        }
+        assert_eq!(lookups.len(), asked.len());
+        assert!(steps.record(&lookups, &mut recorder).is_empty());
         recorder.finish();
         let mut buffer = vec![0_u8; 1 << 16];
         let length = recorder.read(&mut buffer);
@@ -639,6 +706,16 @@ mod tests {
             events.push((position, String::from_utf8(record.to_vec()).unwrap()));
         }
         (asked, ended, events)
+    }
+
+    /// The answer among `answers` to the question at `name`, of the questions `asked`.
+    fn answer_to<'a>(asked: &[String], answers: &'a [Answer], name: &str) -> &'a Answer {
+        for (at, answer) in asked.iter().zip(answers) {
+            if at == name {
+                return answer;
+            }
+        }
+        panic!("{name} wasn't asked");
     }
 
     /// The event at `position` below `dmarc.discovery`.

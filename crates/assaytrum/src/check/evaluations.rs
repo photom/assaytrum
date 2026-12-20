@@ -1759,6 +1759,68 @@ mod tests {
         assert!(traces[1].is_empty());
     }
 
+    /// TRC-004, TRC-008, DNS-007, RFC 9989 §4.10.1, ADR 0101: the steps of the tree walk show
+    /// the TXT answers that the check hands over to DMARC once it has its result, each name's
+    /// steps before `dmarc.discovery` and that before `dmarc.result` (RUN-028).
+    #[test]
+    fn run_028_dmarc_shows_the_txt_answers_that_the_check_hands_over() {
+        let record = txt_answer("v=DMARC1; p=reject");
+        let answers = [(QuestionType::Txt, "_dmarc.void.test", record)];
+        let runs = [
+            (Level::Full, answers.as_slice()),
+            (Level::Off, answers.as_slice()),
+            (Level::Full, &[][..]),
+        ];
+        let mut results = Vec::new();
+        let mut traces = Vec::new();
+        for (level, given) in runs {
+            let time = VerificationTime::from_unix_seconds(0).unwrap();
+            let mut options = CheckOptions::new(vec![Kind::Dmarc], time);
+            options.trace_level = level;
+            options.dmarc_spf = SpfSource::Absent;
+            options.dmarc_dkim = DkimSource::Absent;
+            let mut check = ended(options, "From: a@mail.void.test\r\n\r\n");
+            answer_typed(&mut check, given);
+            results.push(check.take_results().unwrap().dmarc.unwrap());
+            traces.push(read_all(&mut check));
+        }
+        assert_eq!(results[0].outcome, DmarcOutcome::Fail);
+        assert_eq!(results[0], results[1]);
+        assert!(traces[1].is_empty());
+        assert_eq!(results[2].outcome, DmarcOutcome::None);
+        assert_eq!(results[2].reason, DmarcReason::NoRecord);
+        let shown = r#""pos":[5,2,1,3,1],"kind":"fact","code":"dns.txt","outcome":"records","params":{"name":{"text":"_dmarc.void.test","from":["sender"]},"records":[[{"text":"v=DMARC1; p=reject","from":["dns"]}]]}"#;
+        assert!(traces[0].contains(shown), "{}", traces[0]);
+        let order = [
+            r#""pos":[5,2,1,2,1],"#,
+            r#""pos":[5,2,1,2],"#,
+            r#""pos":[5,2,1,3,1],"#,
+            r#""pos":[5,2,1,3],"#,
+            r#""pos":[5,2,1,4,1],"#,
+            r#""pos":[5,2,1,4],"#,
+            r#""pos":[5,2,1],"#,
+            r#""pos":[5,2],"#,
+        ];
+        for trace in [&traces[0], &traces[2]] {
+            let mut last = None;
+            for position in order {
+                let place = line_of(trace, position);
+                assert!(last < Some(place), "{position}: {trace}");
+                last = Some(place);
+            }
+        }
+    }
+
+    /// The place of the line of `trace` that holds `text`, counted from 0.
+    fn line_of(trace: &str, text: &str) -> usize {
+        for (place, event) in trace.lines().enumerate() {
+            if event.contains(text) {
+                return place;
+            }
+        }
+        panic!("{text}: {trace}");
+    }
+
     /// The tags of a DKIM-Signature with `c=` set to `canon` and the
     /// `extra` tags, whose `bh=` matches no body.
     fn signature(canon: &str, extra: &str) -> String {
