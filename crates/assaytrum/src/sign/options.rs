@@ -175,11 +175,12 @@ pub enum SigningOptionsError {
     #[cfg(all(doc, feature = "unstable-dkim2"))]
     RsaExponentNot65537,
     /// `signing_options.header_name_invalid`: a name to sign that isn't a
-    /// field name (DKS-003).
+    /// field name, or that holds `;`, which `h=` can't hold (DKS-003,
+    /// RFC 6376 §3.2).
     HeaderNameInvalid {
         /// The entry of [`SigningOptions::dkim`] that breaks the rule, from 0.
         index: usize,
-        /// The first name in the entry's list that isn't a field name.
+        /// The first name in the entry's list that breaks the rule.
         name: String,
     },
     /// `signing_options.from_not_signed`: a list of fields to sign without
@@ -293,7 +294,7 @@ impl core::fmt::Display for SigningOptionsError {
                 write!(f, "{code}: {place} states an RSA key of {bits} {text}")
             }
             SigningOptionsError::HeaderNameInvalid { index, name } => {
-                let text = "to sign, which isn't a field name";
+                let text = "to sign, which isn't a field name that h= can hold";
                 write!(f, "{code}: dkim[{index}] names {name:?} {text}")
             }
             SigningOptionsError::FromNotSigned { index } => {

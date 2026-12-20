@@ -147,12 +147,14 @@ fn check_rsa_key_sizes(
 }
 
 /// Checks the names to sign of each entry of `dkim`: first that each is a
-/// `field-name` of RFC 5322 §3.6.8 (VAL-226), then that each entry names
-/// From, in any case (VAL-227, RFC 6376 §5.4).
+/// `field-name` of RFC 5322 §3.6.8 with no `;` (VAL-226), then that each
+/// entry names From, in any case (VAL-227, RFC 6376 §5.4).
 fn check_headers(dkim: &[DkimSigning]) -> Result<(), SigningOptionsError> {
     for (index, signing) in dkim.iter().enumerate() {
         for name in &signing.headers {
-            if !is_field_name(name) {
+            // RFC 6376 §3.2: `ftext` allows `;`, but a tag value such as `h=`
+            // can't hold it.
+            if !is_field_name(name) || name.contains(';') {
                 let name = name.clone();
                 return Err(SigningOptionsError::HeaderNameInvalid { index, name });
             }

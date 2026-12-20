@@ -88,7 +88,7 @@ impl Signing {
     /// | VAL-223 | `DkimSigning.statement` | The public key decodes for its algorithm: an RSAPublicKey or a SubjectPublicKeyInfo that holds one, or 32 octets of Ed25519 | [`signing_options.public_key_invalid`](SigningOptionsError::PublicKeyInvalid), with the place of the first entry that breaks it | SGN-003, RFC 8463 §4.2 | API-223 |
     /// | VAL-224 | `DkimSigning.statement` | An RSA modulus has at least 1,024 bits | [`signing_options.rsa_key_too_small`](SigningOptionsError::RsaKeyTooSmall), with the place of the first entry that breaks it and the bits of its modulus | SGN-003, RFC 8301 §3.2 | SIGN-004 |
     /// | VAL-225 | `DkimSigning.statement` | An RSA modulus has at most `rsa_key_bits` bits | [`signing_options.rsa_key_too_large`](SigningOptionsError::RsaKeyTooLarge), with the place of the first entry that breaks it and the bits of its modulus | SAF-002 | API-225 |
-    /// | VAL-226 | `DkimSigning.headers` | Each name matches `field-name` of RFC 5322 §3.6.8 | [`signing_options.header_name_invalid`](SigningOptionsError::HeaderNameInvalid), with the place of the first entry that breaks it and its first name that isn't a field name | DKS-003 | API-226 |
+    /// | VAL-226 | `DkimSigning.headers` | Each name matches `field-name` of RFC 5322 §3.6.8 and holds no `;`, which RFC 6376 §3.2 keeps out of a tag value such as `h=` | [`signing_options.header_name_invalid`](SigningOptionsError::HeaderNameInvalid), with the place of the first entry that breaks it and its first name that breaks it | DKS-003, RFC 6376 §3.2 | API-226 |
     /// | VAL-227 | `DkimSigning.headers` | Holds From, in any case | [`signing_options.from_not_signed`](SigningOptionsError::FromNotSigned), with the place of the first entry that breaks it | DKS-003, RFC 6376 §5.4 | API-227 |
     /// | VAL-228 | `DkimSigning.expiration` | At least 1, and `time` plus it at most 999,999,999,999 | [`signing_options.expiration_invalid`](SigningOptionsError::ExpirationInvalid), with the place of the first entry that breaks it | DKS-004, RFC 6376 §3.5 | API-228 |
     /// | VAL-230 | `Dkim2Signing.domain` | A domain name with a lookup form | [`signing_options.signing_domain_invalid`](SigningOptionsError::SigningDomainInvalid) | ADS-002, draft-09 §10.8 | API-230 |
@@ -659,8 +659,9 @@ mod tests {
         assert_eq!(refused(options), too_small);
     }
 
-    /// API-226, VAL-226 and RFC 5322 §3.6.8: each name to sign is a field
-    /// name, and the error names the first that isn't.
+    /// API-226, VAL-226, RFC 5322 §3.6.8 and RFC 6376 §3.2: each name to
+    /// sign is a field name with no `;`, and the error names the first that
+    /// isn't.
     #[test]
     fn api_226_each_name_to_sign_is_a_field_name() {
         let mut signing_with_names = signing(rsa_2048());
@@ -683,6 +684,13 @@ mod tests {
         let index = 1;
         let header_name_invalid = SigningOptionsError::HeaderNameInvalid { index, name };
         assert_eq!(refused(options), header_name_invalid);
+        // RFC 6376 §3.2: no `;` in a tag value, though `ftext` allows it.
+        let mut semicolon = signing(rsa_2048());
+        semicolon.headers = vec!["From".to_owned(), "X;Y".to_owned()];
+        let name = "X;Y".to_owned();
+        let index = 0;
+        let header_name_invalid = SigningOptionsError::HeaderNameInvalid { index, name };
+        assert_eq!(refused(with(semicolon)), header_name_invalid);
     }
 
     /// API-227, VAL-227 and RFC 6376 §5.4: the names to sign hold From, in
