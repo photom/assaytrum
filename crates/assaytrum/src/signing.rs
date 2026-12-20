@@ -62,7 +62,6 @@ impl SignerStatement {
 ///
 /// `Dkim2` exists only with the `unstable-dkim2` feature, so the enum is
 /// `#[non_exhaustive]`.
-#[cfg(doc)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SigningKind {
@@ -90,7 +89,6 @@ pub enum SigningKind {
 /// | `RsaSha256` | The SHA-256 hash, for RSASSA-PKCS1-v1_5 | The modulus size in octets | SGN-002, RFC 8017 §8.2.1 |
 /// | `Ed25519Sha256` | The SHA-256 hash, which Ed25519 takes as its message | 64 octets | SGN-002, RFC 8032 §5.1.6 |
 /// | `Mldsa44` | The whole signing input, unhashed, signed with the context string `DKIM2` | 2,420 octets | SGN-002, draft-09 §3.4 |
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SigningRequest {
@@ -102,7 +100,7 @@ pub struct SigningRequest {
     pub statement: SignerStatement,
     /// `d=`, in lookup form (SGN-002).
     pub domain: String,
-    /// `s=` (SGN-002).
+    /// `s=`, in lookup form (SGN-002).
     pub selector: Vec<u8>,
     /// What the signer signs, which depends on the algorithm (SGN-002).
     pub data: Vec<u8>,
@@ -112,9 +110,16 @@ pub struct SigningRequest {
 ///
 /// The signing caller gets IDs only from requests: the type has no public
 /// field or constructor.
-#[cfg(doc)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RequestId(u64);
+
+impl RequestId {
+    /// The ID of the request at `number` in the order the requests of its
+    /// signing appeared, from 0.
+    pub(crate) fn of(number: u64) -> RequestId {
+        RequestId(number)
+    }
+}
 
 /// A signature that a signer made, for [`Signing::answer`], which checks it
 /// (VAL-140 to VAL-143, SGN-004).

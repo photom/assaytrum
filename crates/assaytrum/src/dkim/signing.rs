@@ -184,10 +184,6 @@ impl Signing {
     /// signature of each field to write, in order (SGN-002), unless DKIM signing has stopped. A step that no input fails, such as a body
     /// hash missing, stops DKIM signing as at the limit of the section, so the signing still
     /// finishes (ADR 0004).
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the signing makes its requests with it next")
-    )]
     pub(crate) fn end_message(&mut self, (input, section): (&[u8], &HeaderSection)) -> Vec<Ask> {
         let asks = match &self.header {
             Header::Named(names) => self.asks(names, (input, section.lines())),
@@ -317,7 +313,7 @@ pub(crate) fn header_names(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::field::{EntryTags, FieldTags, KeyNames, write_value};
     use super::{Ask, Header, HeaderNames, Signing, Stop, header_names};
     use crate::base64;
@@ -333,7 +329,7 @@ mod tests {
 
     /// The SHA-256 hash of the header hash input that verification builds for the field with
     /// `tags`, written with a signature and put on top of `header` (RFC 6376 §3.7).
-    fn verified_hash(tags: &FieldTags<'_>, header: &[u8]) -> [u8; 32] {
+    pub(crate) fn verified_hash(tags: &FieldTags<'_>, header: &[u8]) -> [u8; 32] {
         let written = write_value(tags, &[7; 64], FieldForm::default());
         let message = [b"DKIM-Signature:".as_slice(), &written, b"\r\n", header].concat();
         let mut input = Vec::new();

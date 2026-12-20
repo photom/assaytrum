@@ -122,10 +122,6 @@ pub(crate) fn header_hash_input(
 /// The value of the field that `tags` and `signature` give, in `form`, without the line
 /// break that ends the field. An empty `signature` gives the field that the header hash
 /// takes, with `b=` empty (RFC 6376 §3.7).
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "DKIM signing writes its fields with it next")
-)]
 pub(crate) fn write_value(tags: &FieldTags<'_>, signature: &[u8], form: FieldForm) -> Vec<u8> {
     let mut lines = Lines::new(form);
     lines.push(b"v=1;");

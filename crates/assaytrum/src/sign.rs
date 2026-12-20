@@ -1,14 +1,16 @@
 //! The `Signing` aggregate: its input, its signing requests, its options and
 //! its results.
 
+use crate::SigningRequest;
 #[cfg(doc)]
-use crate::{Check, ExpectedInput, RequestId, Signature, SignerFailure, SigningRequest, TraceRead};
+use crate::{Check, ExpectedInput, RequestId, Signature, SignerFailure, TraceRead};
 
 #[cfg(all(doc, feature = "unstable-dkim2"))]
 mod dkim2_signing;
 mod dkim_signing;
 mod inputs;
 mod options;
+mod requests;
 #[cfg(doc)]
 mod results;
 mod signings;
@@ -18,6 +20,7 @@ use crate::header::input::{HeaderInput, body_inside, bounded, empty_line};
 use crate::header::section::split_within;
 use crate::limits::as_size;
 use inputs::SigningInputs;
+use requests::Requests;
 use signings::Signings;
 use validation::validate;
 
@@ -70,6 +73,8 @@ pub struct Signing {
     inputs: SigningInputs,
     /// The kinds of signing it runs, fixed when it is created (INV-016).
     signings: Signings,
+    /// The signing requests, in the order they appeared (SGN-002).
+    requests: Requests,
 }
 
 /// Where a signing stands in the order of its input
@@ -142,6 +147,7 @@ impl Signing {
             state: State::Created,
             inputs: SigningInputs::new(),
             signings,
+            requests: Requests::new(),
         })
     }
 
@@ -273,8 +279,7 @@ impl Signing {
         let kept = bounded(header, &self.options.limits).to_vec();
         self.finish_header(kept)?;
         self.signings.body(body);
-        self.signings.end_body();
-        self.state = State::Ended;
+        self.end_message();
         Ok(())
     }
 
@@ -319,9 +324,19 @@ impl Signing {
         if self.state != State::Body {
             return Err(SigningError::OutOfOrder);
         }
-        self.signings.end_body();
-        self.state = State::Ended;
+        self.end_message();
         Ok(())
+    }
+
+    /// Ends the body and the message for each kind of signing, keeps the
+    /// signing requests they make, and moves the signing to Ended.
+    fn end_message(&mut self) {
+        self.signings.end_body();
+        if let Some(header) = self.inputs.header() {
+            let requests = &mut self.requests;
+            self.signings.end_message(header, &self.options, requests);
+        }
+        self.state = State::Ended;
     }
 
     /// Gives the signing requests that appeared since the last call, in the
@@ -334,9 +349,8 @@ impl Signing {
     /// input, so it has no rule to check (SIGN-001).
     ///
     /// Requirements: SGN-002, CHK-006.
-    #[cfg(doc)]
     pub fn take_requests(&mut self) -> Vec<SigningRequest> {
-        unimplemented!()
+        self.requests.take()
     }
 
     /// Takes the signer's answer to a signing request.
@@ -528,12 +542,13 @@ mod tests {
     use crate::crypto::rsa::tests::key;
     use crate::dkim::field::SigningAlgorithm;
     use crate::dkim::header_hash::tests::{RFC_8463, RFC_8463_BODY};
-    use crate::dkim::signing::field::{EntryTags, KeyNames};
+    use crate::dkim::signing::field::{EntryTags, FieldTags, KeyNames};
+    use crate::dkim::signing::tests::verified_hash;
     use crate::dkim::signing::{Header, Stop};
     use crate::tags::canon::Algorithm as Canon;
     use crate::{
-        Algorithm, FieldForm, HeaderLimit, Level, Limit, Limits, LimitsError, SignerStatement,
-        VerificationTime,
+        Algorithm, FieldForm, HeaderLimit, Level, Limit, Limits, LimitsError, RequestId,
+        SignerStatement, SigningKind, SigningRequest, VerificationTime,
     };
     use std::error::Error;
 
@@ -1103,6 +1118,8 @@ mod tests {
         signing.header_section(header).unwrap();
         let stop = Stop::HeaderLimit(HeaderLimit::HeaderFieldCount);
         assert_eq!(dkim_header(&signing), &Header::Stopped(stop));
+        signing.end_of_message().unwrap();
+        assert_eq!(signing.take_requests(), []);
     }
 
     /// SIGN-043, RFC 5322 §3.6 and ADR 0105: a whole message with no From
@@ -1116,7 +1133,93 @@ mod tests {
             signing.whole_message(message.as_bytes()).unwrap();
             let stop = Stop::FromCount(count);
             assert_eq!(dkim_header(&signing), &Header::Stopped(stop));
+            assert_eq!(signing.take_requests(), []);
         }
+    }
+
+    /// The header section of SIGN-001 and SIGN-002.
+    const HEADER: &[u8] = b"From: a@void.test\r\nSubject: Hi\r\n";
+
+    /// SIGN-001 and SIGN-002: `signing`, at the end of a message with [`HEADER`] and an empty
+    /// body, for `void.test` and `sel` with the defaults and `statement`, hands out one
+    /// request with the SHA-256 hash that verification checks for its field, then none.
+    fn one_request(mut signing: Signing, statement: &SignerStatement, algorithm: SigningAlgorithm) {
+        let requests = signing.take_requests();
+        let names = names(&["from", "from", "reply-to", "subject", "subject", "to", "cc"]);
+        let empty = b"47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
+        let body_hash: [u8; 32] = base64::decode(empty).unwrap().try_into().unwrap();
+        let tags = FieldTags {
+            algorithm,
+            canonicalization: (Canon::Relaxed, Canon::Relaxed),
+            domain: "void.test",
+            selector: "sel",
+            timestamp: 0,
+            expiration: None,
+            names: &names,
+            body_hash: &body_hash,
+        };
+        let expected = SigningRequest {
+            id: RequestId::of(0),
+            kind: SigningKind::Dkim,
+            statement: statement.clone(),
+            domain: "void.test".to_owned(),
+            selector: b"sel".to_vec(),
+            data: verified_hash(&tags, HEADER).to_vec(),
+        };
+        assert_eq!(requests, [expected]);
+        assert_eq!(signing.take_requests(), []);
+    }
+
+    /// SIGN-001, SGN-002 and RFC 6376 §3.3.2: DKIM signing with `rsa-sha256`,
+    /// through the header fields one at a time, hands out nothing before the
+    /// end of the message, then one request for the hash of its field.
+    #[test]
+    fn sign_001_rsa_sha256_asks_for_one_hash() {
+        let mut signing = created();
+        assert_eq!(signing.take_requests(), []);
+        signing.header_field(b"From", b" a@void.test").unwrap();
+        signing.header_field(b"Subject", b" Hi").unwrap();
+        signing.end_of_header_fields().unwrap();
+        assert_eq!(signing.take_requests(), []);
+        signing.end_of_message().unwrap();
+        one_request(signing, &rsa_2048(), SigningAlgorithm::RsaSha256);
+    }
+
+    /// SIGN-002, SGN-002 and RFC 8463 §3: DKIM signing with `ed25519-sha256`,
+    /// from a whole message, hands out one request for the 32-octet hash, which
+    /// the signer signs as its Ed25519 message.
+    #[test]
+    fn sign_002_ed25519_sha256_asks_for_one_hash() {
+        let statement = SignerStatement::new(Algorithm::Ed25519Sha256, TEST_1.to_vec());
+        let mut ed25519 = Signing::new(with(signing(statement.clone()))).unwrap();
+        ed25519.whole_message(&[HEADER, b"\r\n"].concat()).unwrap();
+        one_request(ed25519, &statement, SigningAlgorithm::Ed25519Sha256);
+    }
+
+    /// SIGN-061, SGN-002 and CHK-004: each field gets its request, in the
+    /// order of the entries and numbered from 0, with the statement of its
+    /// entry and the names in lookup form.
+    #[test]
+    fn sign_061_each_field_gets_its_request_in_order() {
+        let ed25519 = SignerStatement::new(Algorithm::Ed25519Sha256, TEST_1.to_vec());
+        let selector = "ü".as_bytes().to_vec();
+        let first = DkimSigning::new("ü.void.test".to_owned(), selector, ed25519.clone());
+        let mut options = with(first);
+        options.dkim.push(signing(rsa_2048()));
+        let mut two = Signing::new(options).unwrap();
+        two.whole_message(b"From: a@void.test\r\n\r\n").unwrap();
+        let mut got = Vec::new();
+        for request in two.take_requests() {
+            let names = (request.domain, request.selector);
+            got.push((request.id, request.kind, request.statement, names));
+        }
+        let first = ("xn--tda.void.test".to_owned(), b"xn--tda".to_vec());
+        let second = ("void.test".to_owned(), b"sel".to_vec());
+        let expected = [
+            (RequestId::of(0), SigningKind::Dkim, ed25519, first),
+            (RequestId::of(1), SigningKind::Dkim, rsa_2048(), second),
+        ];
+        assert_eq!(got, expected);
     }
 
     /// SIGN-059, DKS-002, DKS-003 and ADR 0105: at the end of the header
