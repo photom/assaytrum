@@ -56,7 +56,9 @@ pub struct DkimSigning {
     /// Default From, Reply-To, Subject, Date, To, Cc, Resent-Date,
     /// Resent-From, Resent-To, Resent-Cc, In-Reply-To, References, List-Id,
     /// List-Help, List-Unsubscribe, List-Subscribe, List-Post, List-Owner and
-    /// List-Archive.
+    /// List-Archive. A list that leaves out a name of `oversign` makes
+    /// [`Signing::new`] refuse the entry (VAL-229), so a signing caller who
+    /// narrows this list sets `oversign` with it.
     pub headers: Vec<String>,
     /// The names of the fields to oversign: `h=` names each such field once
     /// more than the message has it, even when the message has none, so a
