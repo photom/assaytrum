@@ -3,6 +3,7 @@
 
 use crate::canonical::body::BodyMode;
 use crate::dkim::signing::Signing;
+use crate::header::input::HeaderInput;
 use crate::{CanonAlgorithm, SigningOptions};
 
 /// DKIM signing, and DKIM2 signing once it is in. `new` alone decides which
@@ -30,6 +31,15 @@ impl Signings {
         }
         Signings {
             dkim: Some(Signing::new(&modes)),
+        }
+    }
+
+    /// Ends the header section `header` for each kind of signing, with the entries of
+    /// `options`.
+    pub(super) fn header(&mut self, header: &HeaderInput, options: &SigningOptions) {
+        if let Some(dkim) = &mut self.dkim {
+            let split = (header.raw(), header.section());
+            dkim.end_header(split, header.limit(), &options.dkim);
         }
     }
 

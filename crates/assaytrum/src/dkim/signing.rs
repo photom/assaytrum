@@ -12,7 +12,8 @@ use super::header_hash::fields_by_name;
 use crate::canonical::body::BodyMode;
 use crate::canonical::pipeline::{BodyPipeline, Form, FormId, Forms};
 use crate::crypto::{Digest, HashAlgorithm, HashState};
-use crate::header::section::HeaderLine;
+use crate::header::section::{HeaderLine, HeaderSection};
+use crate::{DkimSigning, HeaderLimit};
 
 /// The DKIM signing of a message from its first state (ADR 0101). It hashes the body once for
 /// each distinct body canonicalization of the fields to write (STR-010).
@@ -22,6 +23,28 @@ pub(crate) struct Signing {
     forms: Vec<FormId>,
     /// The body.
     body: Body,
+    /// What the end of the header section gave.
+    header: Header,
+}
+
+/// Why DKIM signing writes no field (SGN-004).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stop {
+    /// The header section reached this header limit (SAF-002).
+    HeaderLimit(HeaderLimit),
+    /// The header section holds this many From fields, not one (RFC 5322 §3.6, ADR 0105).
+    FromCount(usize),
+}
+
+/// What the end of the header section gave DKIM signing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Header {
+    /// The header section hasn't ended.
+    Open,
+    /// The names of `h=` of each field to write, in the order of the entries of the options.
+    Named(Vec<Vec<String>>),
+    /// DKIM signing writes no field.
+    Stopped(Stop),
 }
 
 /// The body of a DKIM signing, which hashes as it arrives.
@@ -61,7 +84,36 @@ impl Signing {
         Signing {
             forms: ids,
             body: Body::Reading { pipeline, hashes },
+            header: Header::Open,
         }
+    }
+
+    /// Ends the header section `input`, split into `section`, which reached the header limit
+    /// `limit` if one is given, for the fields of `entries`, in order. Each field gets the names
+    /// of `h=` (DKS-003, ADR 0105), unless DKIM signing stops at the limit (SAF-002) or at a
+    /// From count other than one (RFC 5322 §3.6).
+    pub(crate) fn end_header(
+        &mut self,
+        (input, section): (&[u8], &HeaderSection),
+        limit: Option<HeaderLimit>,
+        entries: &[DkimSigning],
+    ) {
+        self.header = match names_of((input, section), limit, entries) {
+            Ok(names) => Header::Named(names),
+            Err(stop) => Header::Stopped(stop),
+        };
+    }
+
+    /// What the end of the header section gave.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "DKIM signing asks for its signatures with it next"
+        )
+    )]
+    pub(crate) fn header(&self) -> &Header {
+        &self.header
     }
 
     /// Takes the next chunk of the body. The signing passes no chunk after the end of the body,
@@ -112,6 +164,30 @@ impl Signing {
     }
 }
 
+/// The names of `h=` of each field of `entries`, in order, over the header section `input`
+/// split into `section`, or why DKIM signing stops: the header limit `limit`, or a From count
+/// other than one.
+fn names_of(
+    (input, section): (&[u8], &HeaderSection),
+    limit: Option<HeaderLimit>,
+    entries: &[DkimSigning],
+) -> Result<Vec<Vec<String>>, Stop> {
+    if let Some(limit) = limit {
+        return Err(Stop::HeaderLimit(limit));
+    }
+    let mut all = Vec::with_capacity(entries.len());
+    for entry in entries {
+        match header_names(&entry.headers, &entry.oversign, (input, section.lines())) {
+            Some(HeaderNames::Named(names)) => all.push(names),
+            Some(HeaderNames::FromCount(count)) => return Err(Stop::FromCount(count)),
+            // No input gets here: the lines come from one split of the section. DKIM signing
+            // stops as at the limit of the section, so the signing still finishes (ADR 0004).
+            None => return Err(Stop::HeaderLimit(HeaderLimit::HeaderSectionSize)),
+        }
+    }
+    Ok(all)
+}
+
 /// What the header section gives `h=` of one DKIM-Signature field to write.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum HeaderNames {
@@ -128,10 +204,6 @@ pub(crate) enum HeaderNames {
 /// `oversign` holds it. VAL-229 keeps DKIM-Signature off `oversign`, so no name reaches the new
 /// field (DKS-006). Names compare without regard to ASCII case (RFC 6376 §3.5). `None` only
 /// when a field name lies outside `input`, which one split of it doesn't give.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "DKIM signing builds h= with it next")
-)]
 pub(crate) fn header_names(
     listed: &[String],
     oversign: &[String],
@@ -171,10 +243,11 @@ pub(crate) fn header_names(
 
 #[cfg(test)]
 mod tests {
-    use super::{HeaderNames, Signing, header_names};
+    use super::{Header, HeaderNames, Signing, Stop, header_names};
     use crate::base64;
     use crate::canonical::body::BodyMode;
     use crate::header::section::split;
+    use crate::{Algorithm, DkimSigning, HeaderLimit, SignerStatement};
 
     /// The names of `h=` for `listed` and `oversign` over the header section `header`.
     fn names(listed: &[&str], oversign: &[&str], header: &str) -> HeaderNames {
@@ -275,5 +348,20 @@ mod tests {
         assert_eq!(signing.body_hash(3), None);
         assert_eq!(signing.forms[1], signing.forms[2]);
         assert_ne!(signing.forms[0], signing.forms[1]);
+    }
+
+    /// SIGN-058, SAF-002 and ADR 0004: a header section whose lines reach past its octets,
+    /// which no split gives, stops DKIM signing as at `header_section_size`, so the signing
+    /// still finishes.
+    #[test]
+    fn sign_058_a_line_outside_the_header_section_stops_dkim_signing() {
+        let header = b"From: a@void.test\r\nSubject: Hi\r\n";
+        let section = split(header);
+        let statement = SignerStatement::new(Algorithm::Ed25519Sha256, vec![0; 32]);
+        let entry = DkimSigning::new("void.test".to_owned(), b"sel".to_vec(), statement);
+        let mut signing = Signing::new(&[BodyMode::Relaxed]);
+        signing.end_header((&header[..10], &section), None, &[entry]);
+        let stop = Stop::HeaderLimit(HeaderLimit::HeaderSectionSize);
+        assert_eq!(signing.header(), &Header::Stopped(stop));
     }
 }

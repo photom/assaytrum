@@ -226,11 +226,15 @@ impl Signing {
     }
 
     /// Takes the complete header section `raw`: splits it within the header
-    /// limits, keeps it, and moves the signing to Body (HDR-001, SAF-002).
+    /// limits, keeps it, ends it for each kind of signing, and moves the
+    /// signing to Body (HDR-001, SAF-002).
     fn finish_header(&mut self, raw: Vec<u8>) -> Result<(), SigningError> {
         let (section, limit) = split_within(&raw, &self.options.limits);
         self.inputs
             .set_header(HeaderInput::new(raw, section, limit))?;
+        if let Some(header) = self.inputs.header() {
+            self.signings.header(header, &self.options);
+        }
         self.state = State::Body;
         Ok(())
     }
@@ -523,8 +527,10 @@ mod tests {
     use crate::base64;
     use crate::crypto::rsa::tests::key;
     use crate::dkim::header_hash::tests::{RFC_8463, RFC_8463_BODY};
+    use crate::dkim::signing::{Header, Stop};
     use crate::{
-        Algorithm, FieldForm, Level, Limit, Limits, LimitsError, SignerStatement, VerificationTime,
+        Algorithm, FieldForm, HeaderLimit, Level, Limit, Limits, LimitsError, SignerStatement,
+        VerificationTime,
     };
     use std::error::Error;
 
@@ -1033,6 +1039,56 @@ mod tests {
             names.push((*name).to_owned());
         }
         names
+    }
+
+    /// What the end of the header section gave DKIM signing in `signing`.
+    fn dkim_header(signing: &Signing) -> &Header {
+        signing.signings.dkim().unwrap().header()
+    }
+
+    /// SIGN-027 and SAF-002: a header section over `header_field_count` stops
+    /// DKIM signing at its end, with that limit.
+    #[test]
+    fn sign_027_a_header_limit_stops_dkim_signing() {
+        let mut options = options(&[("void.test", b"sel")]);
+        options.limits.header_field_count = 2;
+        let mut signing = Signing::new(options).unwrap();
+        let header = b"From: a@void.test\r\nSubject: Hi\r\nTo: b@void.test\r\n";
+        signing.header_section(header).unwrap();
+        let stop = Stop::HeaderLimit(HeaderLimit::HeaderFieldCount);
+        assert_eq!(dkim_header(&signing), &Header::Stopped(stop));
+    }
+
+    /// SIGN-043, RFC 5322 §3.6 and ADR 0105: a whole message with no From
+    /// field, or with two, stops DKIM signing at the end of its header
+    /// section with the count.
+    #[test]
+    fn sign_043_a_message_without_one_from_stops_dkim_signing() {
+        let two = "From: a@void.test\r\nFrom: b@void.test\r\n\r\nHello\r\n";
+        for (message, count) in [("Subject: Hi\r\n\r\nHello\r\n", 0), (two, 2)] {
+            let mut signing = created();
+            signing.whole_message(message.as_bytes()).unwrap();
+            let stop = Stop::FromCount(count);
+            assert_eq!(dkim_header(&signing), &Header::Stopped(stop));
+        }
+    }
+
+    /// SIGN-059, DKS-002, DKS-003 and ADR 0105: at the end of the header
+    /// fields, each field to write gets the names of `h=` of its own entry.
+    #[test]
+    fn sign_059_each_field_gets_the_names_of_its_entry() {
+        let mut narrowed = signing(rsa_2048());
+        narrowed.headers = names(&["From", "Subject"]);
+        narrowed.oversign = Vec::new();
+        let mut options = with(signing(rsa_2048()));
+        options.dkim.push(narrowed);
+        let mut two = Signing::new(options).unwrap();
+        two.header_field(b"From", b" a@void.test").unwrap();
+        two.header_field(b"Subject", b" Hi").unwrap();
+        two.end_of_header_fields().unwrap();
+        let first = ["from", "from", "reply-to", "subject", "subject", "to", "cc"];
+        let named = Header::Named(vec![names(&first), names(&["from", "subject"])]);
+        assert_eq!(dkim_header(&two), &named);
     }
 
     /// SIGN-047, STR-001, RFC 6376 §3.7 and RFC 8463 Appendix A.3: the body
