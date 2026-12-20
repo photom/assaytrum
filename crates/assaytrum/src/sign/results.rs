@@ -20,7 +20,10 @@ pub struct SigningResults {
 /// The outcome of DKIM signing or of DKIM2 signing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SigningOutcome {
-    /// The header fields to add, in the order to add them (DKS-005, STR-009).
+    /// The header fields to add, in the order they stand at the top of the
+    /// header section: for DKIM, the field of the first entry of
+    /// [`SigningOptions::dkim`] first (DKS-005, STR-009,
+    /// [ADR 0106](https://github.com/photom/assaytrum/blob/main/docs/adr/0106-a-dkim-signature-field-that-assaytrum-writes-has-a-fixed-tag-order-folds-at-78-characters-and-comes-out-in-the-order-of-the-signings.md)).
     Written(Vec<HeaderFieldOut>),
     /// The error that stopped signing (SGN-004).
     Stopped(SignatureError),

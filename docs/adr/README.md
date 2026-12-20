@@ -109,6 +109,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0103](0103-a-dkim2-result-other-than-pass-carries-a-text-in-the-drafts-words-where-it-has-them-and-in-assaytrums-own-otherwise.md) | A DKIM2 result other than PASS carries a text, in the draft's words where it has them and in assaytrum's own otherwise | Accepted |
 | [0104](0104-dkim-signing-writes-d-and-s-in-u-labels-only-when-the-header-section-already-holds-utf-8.md) | DKIM signing writes `d=` and `s=` in U-labels only when the header section already holds UTF-8 | Accepted |
 | [0105](0105-dkim-signing-oversigns-the-names-the-signing-caller-lists-and-signs-only-a-message-with-one-from-field.md) | DKIM signing oversigns the names the signing caller lists, and signs only a message with one From field | Accepted |
+| [0106](0106-a-dkim-signature-field-that-assaytrum-writes-has-a-fixed-tag-order-folds-at-78-characters-and-comes-out-in-the-order-of-the-signings.md) | A DKIM-Signature field that assaytrum writes has a fixed tag order, folds at 78 characters, and comes out in the order of the signings | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

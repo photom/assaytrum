@@ -152,11 +152,14 @@ sequenceDiagram
 | DKIM signing stops with `signature.from_count` unless the header section holds exactly one From field, which RFC 5322 §3.6 requires and DMARC needs | DKS-003, [ADR 0105](../../adr/0105-dkim-signing-oversigns-the-names-the-signing-caller-lists-and-signs-only-a-message-with-one-from-field.md) |
 | `h=` names `dkim-signature` once for each such field at signing time, and never for the new one | DKS-006 |
 | No name in `h=` holds `;`. RFC 5322 allows it in a field name, but RFC 6376 §3.2 keeps it out of a tag value, so `Signing::new` refuses such a name (VAL-226) | DKS-003, RFC 6376 §3.2 |
-| `t=` comes from the signing time of the signing options, `x=` from the expiration, and no `l=` is written | DKS-004 |
+| `t=` is the signing time of the signing options, and `x=` is `t=` plus the expiration, both in decimal seconds. No `l=` is written | DKS-004 |
+| The field holds `v=1`, `a=`, `c=`, `d=`, `s=`, `t=`, `x=` when there is an expiration, `h=`, `bh=` and `b=`, in that order. `c=` names both algorithms, and `i=`, `q=` and `z=` stay out because their defaults hold | DKS-004, [ADR 0106](../../adr/0106-a-dkim-signature-field-that-assaytrum-writes-has-a-fixed-tag-order-folds-at-78-characters-and-comes-out-in-the-order-of-the-signings.md) |
+| Lines hold at most 78 characters, counted from `DKIM-Signature: ` and in characters (RFC 6532 §3.4). A tag that doesn't fit on its line after one space comes after a fold: the line break of `FieldForm` and one tab. Only `h=` can be longer than a line, and it breaks after a colon. A name never breaks | STR-009, [ADR 0106](../../adr/0106-a-dkim-signature-field-that-assaytrum-writes-has-a-fixed-tag-order-folds-at-78-characters-and-comes-out-in-the-order-of-the-signings.md) |
+| `b=` comes last. It starts on the current line when ` b=` fits there, and its value fills each line, so the field hashed with `b=` empty (RFC 6376 §3.7) holds the octets of the field written up to `b=` | HCN-003, [ADR 0106](../../adr/0106-a-dkim-signature-field-that-assaytrum-writes-has-a-fixed-tag-order-folds-at-78-characters-and-comes-out-in-the-order-of-the-signings.md) |
 | Each `DkimSigning` gives one field, so RSA and Ed25519 can sign together | DKS-002 |
 | DKIM signing holds a pipeline with one form for each distinct body canonicalization of its fields, with no `l=`, and one SHA-256 state for each form, so fields that share a body canonicalization share one body hash | STR-010, DKS-004 |
 | `d=` and `s=` keep the form the signing caller gave when the header section holds an octet outside ASCII, the new field not counted, and are in A-labels otherwise | ADS-008, [ADR 0104](../../adr/0104-dkim-signing-writes-d-and-s-in-u-labels-only-when-the-header-section-already-holds-utf-8.md) |
-| Only the header fields to add come back | DKS-005 |
+| Only the header fields to add come back, top to bottom: the field of `dkim[0]` first | DKS-005, [ADR 0106](../../adr/0106-a-dkim-signature-field-that-assaytrum-writes-has-a-fixed-tag-order-folds-at-78-characters-and-comes-out-in-the-order-of-the-signings.md) |
 
 ## Trace
 

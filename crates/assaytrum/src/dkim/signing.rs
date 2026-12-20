@@ -1,5 +1,9 @@
-//! DKIM signing: the names of `h=` for each DKIM-Signature field to write (DKS-003, DKS-006,
-//! [ADR 0105](https://github.com/photom/assaytrum/blob/main/docs/adr/0105-dkim-signing-oversigns-the-names-the-signing-caller-lists-and-signs-only-a-message-with-one-from-field.md)).
+//! DKIM signing: the body hash and the names of `h=` for each DKIM-Signature field to write
+//! (DKS-003, DKS-006,
+//! [ADR 0105](https://github.com/photom/assaytrum/blob/main/docs/adr/0105-dkim-signing-oversigns-the-names-the-signing-caller-lists-and-signs-only-a-message-with-one-from-field.md)),
+//! and in [`field`] the value of the field.
+
+pub(crate) mod field;
 
 use std::collections::BTreeSet;
 
