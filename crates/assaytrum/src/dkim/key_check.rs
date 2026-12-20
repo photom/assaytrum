@@ -9,8 +9,9 @@ use crate::crypto::ed25519;
 use crate::crypto::rsa::{self, KeyForm};
 use crate::{DkimKeyCheck, Limits};
 
-/// The fewest bits of an RSA modulus that verifies (RFC 8301 §3.2, DKV-003).
-const RSA_FEWEST_BITS: u64 = 1024;
+/// The fewest bits of an RSA modulus that verifies or signs (RFC 8301 §3.2,
+/// DKV-003, VAL-224).
+pub(crate) const RSA_FEWEST_BITS: u64 = 1024;
 
 /// A key that passed the key checks, ready to verify the signature.
 #[derive(Debug, Clone, PartialEq, Eq)]
