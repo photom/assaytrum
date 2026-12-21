@@ -102,15 +102,15 @@ impl Requests {
         true
     }
 
-    /// The answers to the requests of `kind` that have one, in the order the
-    /// requests appeared.
-    pub(super) fn answers(&self, kind: SigningKind) -> Vec<&Answer> {
+    /// The requests of `kind` that have an answer, each with its answer, in
+    /// the order the requests appeared.
+    pub(super) fn answers(&self, kind: SigningKind) -> Vec<(&SigningRequest, &Answer)> {
         let mut answers = Vec::new();
         for entry in &self.requests {
             if entry.request.kind == kind
                 && let Some(answer) = entry.answer.get()
             {
-                answers.push(answer);
+                answers.push((&entry.request, answer));
             }
         }
         answers

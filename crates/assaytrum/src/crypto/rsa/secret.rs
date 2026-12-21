@@ -460,7 +460,6 @@ pub(crate) mod tests {
 
     /// A key of `bits` generated from a counter that starts at `seed`, with the RSAPublicKey of
     /// its modulus and public exponent, for the tests of verification.
-    #[cfg(feature = "unstable-dkim2")]
     pub(crate) fn signer(bits: usize, seed: u64) -> (SecretKey, Vec<u8>) {
         let der = generate(bits, seed);
         let parts = parts(&der);

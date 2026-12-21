@@ -8,14 +8,17 @@ pub(crate) mod field;
 use std::collections::BTreeSet;
 
 use super::evaluation::hash;
+use super::field::SigningAlgorithm;
 use super::header_hash::fields_by_name;
 use crate::canonical::body::BodyMode;
 use crate::canonical::pipeline::{BodyPipeline, Form, FormId, Forms};
-use crate::crypto::{Digest, HashAlgorithm, HashState, sha256};
+use crate::crypto::rsa::{self, KeyData};
+use crate::crypto::{Digest, HashAlgorithm, HashState, ed25519, sha256};
 use crate::header::section::{HeaderLine, HeaderSection};
 use crate::tags::canon::Algorithm;
 use crate::{
     DkimSigning, FieldForm, HeaderFieldOut, HeaderLimit, Signature, SignatureError, SignerFailure,
+    SigningRequest,
 };
 use field::{EntryTags, FieldTags, NameForm, header_hash_input, name_form, write_value};
 
@@ -218,16 +221,16 @@ impl Signing {
     }
 
     /// The DKIM-Signature field of each entry, in order, with the signature of each in
-    /// `answers`, in the form `form` (SGN-004, STR-009), and with the tag values that its
-    /// request hashed. Otherwise the error of the lowest entry that stopped: a signer failure
-    /// or a signature of the wrong size, which names the signer in lookup form, as its request
-    /// does. A header section that stopped DKIM signing gives its error. A count of answers
-    /// other than the count of fields, or a step that no input fails, gives the error of the
-    /// limit of the section (ADR 0004). It doesn't check a signature with the stated key
-    /// (VAL-143).
+    /// `answers`, which pairs each request with its answer, in the form `form` (SGN-004,
+    /// STR-009), and with the tag values that its request hashed. Otherwise the error of the
+    /// lowest entry that stopped: a signer failure, a signature of the wrong size, or, with
+    /// `verify` on, one that doesn't verify with the stated key (VAL-143), which names the
+    /// signer in lookup form, as its request does. A header section that stopped DKIM signing
+    /// gives its error. A count of answers other than the count of fields, or a step that no
+    /// input fails, gives the error of the limit of the section (ADR 0004).
     pub(crate) fn outcome(
         &self,
-        answers: &[&Result<Signature, SignerFailure>],
+        answers: &[(&SigningRequest, &Result<Signature, SignerFailure>)],
         form: FieldForm,
     ) -> Result<Vec<HeaderFieldOut>, SignatureError> {
         let section_size = SignatureError::HeaderLimit(HeaderLimit::HeaderSectionSize);
@@ -246,7 +249,7 @@ impl Signing {
         }
         let mut fields = Vec::with_capacity(self.tags.len());
         for (entry, (tags, answer)) in self.tags.iter().zip(answers).enumerate() {
-            let signature = signature_of(tags, answer)?;
+            let signature = signature_of(tags, *answer)?;
             let Some(field) = self.field_tags(entry) else {
                 return Err(section_size);
             };
@@ -279,28 +282,64 @@ impl Signing {
     }
 }
 
-/// The signature in `answer` for the field with the tag values `tags`, or the error that
-/// stops DKIM signing: the signer's failure, or a signature of another size than the stated
-/// key gives (SGN-004, RFC 8017 §8.2.1, RFC 8032 §5.1.6). The error names the signer by
-/// `d=` and `s=` in lookup form.
+/// The signature in `answer` to `request` for the field with the tag values `tags`, or the
+/// error that stops DKIM signing: the signer's failure, a signature of another size than the
+/// stated key gives (SGN-004, RFC 8017 §8.2.1, RFC 8032 §5.1.6), or, with `verify` on, one
+/// that doesn't verify (VAL-143). The error names the signer by `d=` and `s=` in lookup form.
 fn signature_of<'a>(
     tags: &EntryTags,
-    answer: &'a Result<Signature, SignerFailure>,
+    (request, answer): (&SigningRequest, &'a Result<Signature, SignerFailure>),
 ) -> Result<&'a Signature, SignatureError> {
     let (domain, selector) = &tags.names.lookup;
     match answer {
-        Ok(signature) if signature.bytes.len() == tags.signature_size => Ok(signature),
-        Ok(signature) => Err(SignatureError::WrongSize {
-            domain: domain.clone(),
-            selector: selector.as_bytes().to_vec(),
-            expected: tags.signature_size,
-            actual: signature.bytes.len(),
-        }),
+        Ok(signature) if signature.bytes.len() != tags.signature_size => {
+            Err(SignatureError::WrongSize {
+                domain: domain.clone(),
+                selector: selector.as_bytes().to_vec(),
+                expected: tags.signature_size,
+                actual: signature.bytes.len(),
+            })
+        }
+        Ok(signature) if tags.verify && !verifies(tags.algorithm, request, &signature.bytes) => {
+            Err(SignatureError::NotVerified {
+                domain: domain.clone(),
+                selector: selector.as_bytes().to_vec(),
+            })
+        }
+        Ok(signature) => Ok(signature),
         Err(failure) => Err(SignatureError::SignerFailed {
             domain: domain.clone(),
             selector: selector.as_bytes().to_vec(),
             description: failure.description.clone(),
         }),
+    }
+}
+
+/// Whether `signature` verifies with the public key that `request` states for `algorithm`,
+/// over the request's data, the SHA-256 hash of the header hash input: RSASSA-PKCS1-v1_5 for
+/// `rsa-sha256` (RFC 6376 §3.3.1, RFC 8017 §8.2.2), and Ed25519 with the hash as the message
+/// for `ed25519-sha256` (RFC 8463 §3). `Signing::new` decoded the key and checked the size of
+/// an RSA modulus (VAL-223 to VAL-225), so a key that doesn't decode here, which no input
+/// gives, verifies nothing.
+fn verifies(algorithm: SigningAlgorithm, request: &SigningRequest, signature: &[u8]) -> bool {
+    let public_key = request.statement.public_key.as_slice();
+    match algorithm {
+        SigningAlgorithm::RsaSha256 => {
+            let Ok(digest) = <&[u8; 32]>::try_from(request.data.as_slice()) else {
+                return false;
+            };
+            let Ok(data) = KeyData::decode(public_key) else {
+                return false;
+            };
+            match rsa::PublicKey::new(&data) {
+                Some(key) => key.verify_sha256(digest, signature),
+                None => false,
+            }
+        }
+        SigningAlgorithm::Ed25519Sha256 => match ed25519::PublicKey::from_bytes(public_key) {
+            Ok(key) => key.verify(&request.data, signature),
+            Err(_) => false,
+        },
     }
 }
 
@@ -393,7 +432,8 @@ pub(crate) mod tests {
     use crate::tags::canon::Algorithm as Canon;
     use crate::{
         Algorithm, DkimSigning, FieldForm, HeaderFieldOut, HeaderLimit, LeadingSpace, LineBreak,
-        Signature, SignatureError, SignerFailure, SignerStatement,
+        RequestId, Signature, SignatureError, SignerFailure, SignerStatement, SigningKind,
+        SigningRequest,
     };
 
     /// The signing time of SIGN-061 to SIGN-063, in seconds.
@@ -422,6 +462,7 @@ pub(crate) mod tests {
             timestamp: TIME,
             expiration: None,
             signature_size: 64,
+            verify: false,
         };
         let second = EntryTags {
             algorithm: SigningAlgorithm::RsaSha256,
@@ -433,6 +474,7 @@ pub(crate) mod tests {
             timestamp: TIME,
             expiration: Some(1_700_003_600),
             signature_size: 256,
+            verify: false,
         };
         vec![first, second]
     }
@@ -510,6 +552,7 @@ pub(crate) mod tests {
                 timestamp: TIME,
                 expiration: None,
                 signature_size: 64,
+                verify: false,
             });
         }
         all
@@ -682,8 +725,9 @@ pub(crate) mod tests {
         assert_eq!(cut.outcome(&[], form), limit);
         let (named, _) = to_the_end(header);
         let [first, second] = signatures();
-        assert_eq!(named.outcome(&[&first], form), limit);
-        let more = [&first, &second, &second];
+        let request = request();
+        assert_eq!(named.outcome(&paired(&request, &[&first]), form), limit);
+        let more = paired(&request, &[&first, &second, &second]);
         assert_eq!(named.outcome(&more, form), limit);
     }
 
@@ -716,6 +760,31 @@ pub(crate) mod tests {
         assert_eq!(outcome, Err(error));
     }
 
+    /// A request for the entries with `verify` off, which read only the answer.
+    fn request() -> SigningRequest {
+        let statement = SignerStatement::new(Algorithm::Ed25519Sha256, vec![0; 32]);
+        SigningRequest {
+            id: RequestId::of(0),
+            kind: SigningKind::Dkim,
+            statement,
+            domain: String::new(),
+            selector: Vec::new(),
+            data: Vec::new(),
+        }
+    }
+
+    /// Each of `answers`, in order, paired with `request`.
+    fn paired<'a>(
+        request: &'a SigningRequest,
+        answers: &[&'a Result<Signature, SignerFailure>],
+    ) -> Vec<(&'a SigningRequest, &'a Result<Signature, SignerFailure>)> {
+        let mut pairs = Vec::with_capacity(answers.len());
+        for answer in answers {
+            pairs.push((request, *answer));
+        }
+        pairs
+    }
+
     /// The signatures of SIGN-064: 64 octets for the `ed25519-sha256` entry
     /// and 256 for the `rsa-sha256` entry.
     fn signatures() -> [Result<Signature, SignerFailure>; 2] {
@@ -732,13 +801,15 @@ pub(crate) mod tests {
         let (signing, asks) = to_the_end(header);
         let [first, second] = signatures();
         let answers = [&first, &second];
+        let request = request();
+        let pairs = paired(&request, &answers);
         let default = FieldForm::default();
-        let fields = signing.outcome(&answers, default).unwrap();
+        let fields = signing.outcome(&pairs, default).unwrap();
         let lf = FieldForm {
             folds: LineBreak::Lf,
             leading_space: LeadingSpace::Removed,
         };
-        let lf_fields = signing.outcome(&answers, lf).unwrap();
+        let lf_fields = signing.outcome(&pairs, lf).unwrap();
         assert_eq!((fields.len(), lf_fields.len()), (2, 2));
         for (entry, field) in fields.iter().enumerate() {
             assert_eq!(field.name(), "DKIM-Signature");
@@ -801,22 +872,23 @@ pub(crate) mod tests {
         let short_rsa = Ok(Signature::new(vec![9; 255]));
         let [right, rsa_right] = signatures();
         let form = FieldForm::default();
+        let request = request();
         let wrong = wrong_size(("xn--tda.void.test", "xn--tda"), (64, 63));
-        let both = signing.outcome(&[&short, &failed], form);
+        let both = signing.outcome(&paired(&request, &[&short, &failed]), form);
         assert_eq!(both, Err(wrong));
         let failure = SignatureError::SignerFailed {
             domain: "void.test".to_owned(),
             selector: b"sel".to_vec(),
             description: "HSM offline".to_owned(),
         };
-        let second = signing.outcome(&[&right, &failed], form);
+        let second = signing.outcome(&paired(&request, &[&right, &failed]), form);
         assert_eq!(second, Err(failure));
         let rsa = wrong_size(("void.test", "sel"), (256, 255));
-        let short_second = signing.outcome(&[&right, &short_rsa], form);
+        let short_second = signing.outcome(&paired(&request, &[&right, &short_rsa]), form);
         assert_eq!(short_second, Err(rsa));
         let long = Ok(Signature::new(vec![7; 65]));
         let longer = wrong_size(("xn--tda.void.test", "xn--tda"), (64, 65));
-        let long_first = signing.outcome(&[&long, &rsa_right], form);
+        let long_first = signing.outcome(&paired(&request, &[&long, &rsa_right]), form);
         assert_eq!(long_first, Err(longer));
     }
 }

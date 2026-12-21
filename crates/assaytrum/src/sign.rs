@@ -578,6 +578,9 @@ mod tests {
         SigningWaiting, State,
     };
     use crate::base64;
+    use crate::crypto::ed25519;
+    use crate::crypto::rsa::secret::SecretKey as RsaKey;
+    use crate::crypto::rsa::secret::tests::{Counter, signer as rsa_signer};
     use crate::crypto::rsa::tests::key;
     use crate::dkim::field::SigningAlgorithm;
     use crate::dkim::header_hash::tests::{RFC_8463, RFC_8463_BODY};
@@ -824,6 +827,141 @@ mod tests {
                 dkim: Some(at_once)
             }
         );
+    }
+
+    /// A key that the test signer signs with.
+    enum TestKey {
+        Ed25519(ed25519::SecretKey),
+        Rsa(RsaKey),
+    }
+
+    impl TestKey {
+        /// The signature of the request `data`: Ed25519 with the data as the
+        /// message (RFC 8463 §3), or RSASSA-PKCS1-v1_5 with the data as the
+        /// SHA-256 digest (RFC 6376 §3.3.1).
+        fn sign(&self, data: &[u8]) -> Signature {
+            match self {
+                TestKey::Ed25519(key) => Signature::new(key.sign(data).to_vec()),
+                TestKey::Rsa(key) => {
+                    let mut random = Counter::new(0);
+                    let signed = key.sign_sha256(data.try_into().unwrap(), &mut random);
+                    Signature::new(signed.unwrap())
+                }
+            }
+        }
+    }
+
+    /// The Ed25519 key whose 32 octets are `seed`, and the statement of its
+    /// public key.
+    fn ed25519_key(seed: u8) -> (TestKey, SignerStatement) {
+        let key = ed25519::SecretKey::from_bytes(&[seed; 32]);
+        let public_key = key.public_key().to_bytes().to_vec();
+        let statement = SignerStatement::new(Algorithm::Ed25519Sha256, public_key);
+        (TestKey::Ed25519(key), statement)
+    }
+
+    /// A 1,024-bit RSA key from a counter that starts at `seed`, and the
+    /// statement of its public key.
+    fn rsa_key(seed: u64) -> (TestKey, SignerStatement) {
+        let (key, public_key) = rsa_signer(1024, seed);
+        let statement = SignerStatement::new(Algorithm::RsaSha256, public_key);
+        (TestKey::Rsa(key), statement)
+    }
+
+    /// The DKIM outcome of a whole message signed with `options`, once the
+    /// test signer answers each request with the key of `keys` at its place.
+    fn signed(options: SigningOptions, keys: &[&TestKey]) -> SigningOutcome {
+        let mut signing = Signing::new(options).unwrap();
+        signing.whole_message(b"From: a@void.test\r\n\r\n").unwrap();
+        let requests = signing.take_requests();
+        assert_eq!(requests.len(), keys.len());
+        for (request, key) in requests.iter().zip(keys) {
+            let answer = Ok(key.sign(&request.data));
+            signing.answer(request.id, answer).unwrap();
+        }
+        signing.take_results().unwrap().dkim.unwrap()
+    }
+
+    /// DKIM signing for `void.test` and `sel` with `statement`, and `verify`
+    /// set to `verify`.
+    fn verifying(statement: SignerStatement, verify: bool) -> SigningOptions {
+        let mut entry = signing(statement);
+        entry.verify = verify;
+        with(entry)
+    }
+
+    /// The error of a signature that doesn't verify for `domain` and
+    /// `selector`.
+    fn not_verified(domain: &str, selector: &[u8]) -> SigningOutcome {
+        SigningOutcome::Stopped(SignatureError::NotVerified {
+            domain: domain.to_owned(),
+            selector: selector.to_vec(),
+        })
+    }
+
+    /// SIGN-016, SGN-006, VAL-143 and ADR 0071: with `verify` on, a
+    /// signature from another key than the stated one stops DKIM signing,
+    /// and one of the wrong size fails the size check first (VAL-142).
+    #[test]
+    fn sign_016_a_signature_from_another_key_stops_signing() {
+        let (_, statement) = ed25519_key(1);
+        let (other, _) = ed25519_key(2);
+        let outcome = signed(verifying(statement.clone(), true), &[&other]);
+        assert_eq!(outcome, not_verified("void.test", b"sel"));
+        let signing = Signing::new(verifying(statement, true)).unwrap();
+        let short = answered(signing, Ok(Signature::new(vec![7; 63])));
+        let SigningOutcome::Stopped(SignatureError::WrongSize { actual, .. }) = short else {
+            panic!("the wrong size: {short:?}");
+        };
+        assert_eq!(actual, 63);
+    }
+
+    /// SIGN-017, SGN-006 and SGN-004: by default the signing checks only
+    /// the size of the signature.
+    #[test]
+    fn sign_017_by_default_only_the_size_is_checked() {
+        let (_, statement) = ed25519_key(1);
+        let (other, _) = ed25519_key(2);
+        let entry = signing(statement);
+        assert!(!entry.verify);
+        let SigningOutcome::Written(fields) = signed(with(entry), &[&other]) else {
+            panic!("a field");
+        };
+        assert_eq!(fields.len(), 1);
+    }
+
+    /// SIGN-018, SGN-006 and ADR 0071: `verify` holds for the signing whose
+    /// options turn it on, and for no other.
+    #[test]
+    fn sign_018_verify_holds_for_its_own_signing() {
+        let (_, statement) = ed25519_key(1);
+        let (other, _) = ed25519_key(2);
+        let off = signed(verifying(statement.clone(), false), &[&other]);
+        assert!(matches!(off, SigningOutcome::Written(_)), "{off:?}");
+        let on = signed(verifying(statement, true), &[&other]);
+        assert_eq!(on, not_verified("void.test", b"sel"));
+    }
+
+    /// SIGN-068, SGN-006, RFC 8017 §8.2.2 and RFC 8463 §3: with `verify` on,
+    /// signatures from the stated keys give their fields, and an RSA
+    /// signature from another key of the same size stops DKIM signing with
+    /// the signer in lookup form.
+    #[test]
+    fn sign_068_signatures_from_the_stated_keys_verify() {
+        let (ed25519, ed25519_statement) = ed25519_key(3);
+        let (rsa, rsa_statement) = rsa_key(7);
+        let (other_rsa, _) = rsa_key(8);
+        let mut options = verifying(ed25519_statement, true);
+        let mut second = DkimSigning::new("ü.void.test".to_owned(), b"rsa".to_vec(), rsa_statement);
+        second.verify = true;
+        options.dkim.push(second);
+        let both = signed(options.clone(), &[&ed25519, &rsa]);
+        let SigningOutcome::Written(fields) = both else {
+            panic!("two fields: {both:?}");
+        };
+        assert_eq!(fields.len(), 2);
+        let outcome = signed(options, &[&ed25519, &other_rsa]);
+        assert_eq!(outcome, not_verified("xn--tda.void.test", b"rsa"));
     }
 
     /// API-171, VAL-171 and CHK-004: a second end of the header fields is out
@@ -1302,6 +1440,7 @@ mod tests {
             timestamp: 1_700_000_000,
             expiration: Some(1_700_003_600),
             signature_size: 64,
+            verify: false,
         };
         let second = EntryTags {
             algorithm: SigningAlgorithm::RsaSha256,
@@ -1310,6 +1449,7 @@ mod tests {
             timestamp: 1_700_000_000,
             expiration: None,
             signature_size: 256,
+            verify: false,
         };
         let third = EntryTags {
             algorithm: SigningAlgorithm::RsaSha256,
@@ -1318,6 +1458,7 @@ mod tests {
             timestamp: 1_700_000_000,
             expiration: None,
             signature_size: 128,
+            verify: false,
         };
         let dkim = signing.signings.dkim().unwrap();
         assert_eq!(dkim.tags(), [first, second, third]);
