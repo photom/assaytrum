@@ -61,6 +61,8 @@ pub(crate) enum DkimCode {
     Sign,
     /// `dkim.sign.signature`: the signature of one `DkimSigning`.
     SignSignature,
+    /// `dkim.sign.h`: the names in `h=`.
+    SignH,
     /// `dkim.sign.request`: the hash that the signer gets, and whether it answered.
     SignRequest,
     /// `dkim.sign.check`: the size of the signature, and whether it verifies.
@@ -98,6 +100,7 @@ impl Code for DkimCode {
             DkimCode::BodyChanged => "dkim.hint.body_changed",
             DkimCode::Sign => "dkim.sign",
             DkimCode::SignSignature => "dkim.sign.signature",
+            DkimCode::SignH => "dkim.sign.h",
             DkimCode::SignRequest => "dkim.sign.request",
             DkimCode::SignCheck => "dkim.sign.check",
             DkimCode::SignField => "dkim.sign.field",

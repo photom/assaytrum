@@ -53,18 +53,18 @@ impl Signings {
         }
     }
 
-    /// Ends the message `header` for each kind of signing, and adds the
+    /// Ends the message `header` for each kind of signing, adds the
     /// signatures it asks for to `requests`, in the order of the entries of
-    /// `options`.
+    /// `options`, and records the steps of each header hash in `recorder`.
     pub(super) fn end_message(
         &mut self,
         header: &HeaderInput,
         options: &SigningOptions,
-        requests: &mut Requests,
+        (requests, recorder): (&mut Requests, &mut Recorder),
     ) {
         if let Some(dkim) = &mut self.dkim {
             let split = (header.raw(), header.section());
-            let asks = dkim.end_message(split);
+            let asks = dkim.end_message(split, recorder);
             // DKIM signing asks once for each entry, in order, or not at all.
             for (ask, entry) in asks.into_iter().zip(&options.dkim) {
                 requests.add(SigningKind::Dkim, entry.statement.clone(), ask);

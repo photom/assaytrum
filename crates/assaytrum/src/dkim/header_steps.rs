@@ -3,10 +3,11 @@
 //! the caution `dkim.caution.own_field` under a name that selected the signature's own field,
 //! and `dkim.signature_field`. A signature that passed gets the caution
 //! `dkim.caution.from_not_oversigned` when its `h=` names `from` and every `from` selected a
-//! field (DKV-010). These are the steps of verification, with data from the sender. Signing
-//! puts `dkim.header_hash` at child 3 of its signature, with data from the caller.
+//! field (DKV-010). In verification, the names and the signature field are data from the
+//! sender. Signing puts `dkim.header_hash` at child 3 of its signature, with the names and the
+//! signature field from the caller. The selected fields come from the sender in both.
 
-use super::codes::{DkimCode, sender_data};
+use super::codes::{DkimCode, FROM_SENDER, sender_data};
 use super::header_hash::{Pick, Signature};
 use super::steps::{count, keyword, step};
 use crate::canonical::header::{HeaderMode, write_field};
@@ -15,7 +16,7 @@ use crate::tags::canon::Algorithm;
 use crate::trace::recorder::Recorder;
 use crate::trace::wide;
 use crate::trace::writer::Step;
-use crate::{EventKind, Value};
+use crate::{Data, EventKind, Parties, Value};
 
 /// The first `dkim.h_name` under `dkim.header_hash`, one for each name in `h=`, in order: the
 /// name at index i, counted from 0, is at this child plus i ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
@@ -47,16 +48,44 @@ const OWN_FIELD_CITES: &[&str] = &["RFC 6376 §3.5", "RFC 6376 §3.7", "RFC 6376
 /// The cites of `dkim.caution.from_not_oversigned`.
 const FROM_CITES: &[&str] = &["RFC 6376 §5.4", "RFC 6376 §8.15"];
 
+/// The header hash of one signature, as its steps show it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Hashed<'a> {
+    /// The names of `h=`, in order.
+    pub(crate) names: &'a [&'a [u8]],
+    /// The header canonicalization of `c=` (RFC 6376 §3.4).
+    pub(crate) header: Algorithm,
+    /// The line of the signature's own field, which a name can select (HCN-004), in
+    /// verification, and `None` for a field being written.
+    pub(crate) own: Option<usize>,
+    /// Who controls the names and the signature field: the sender in verification, the caller
+    /// in signing.
+    pub(crate) from: Parties,
+}
+
+impl Hashed<'_> {
+    /// The header hash of the field `signed` in verification.
+    pub(crate) fn verifying<'a>(signed: &Signature<'a>) -> Hashed<'a> {
+        Hashed {
+            names: signed.names,
+            header: signed.header,
+            own: Some(signed.line),
+            from: FROM_SENDER,
+        }
+    }
+}
+
 /// Records the steps of the header hash at child `child` of `signature`, the
-/// position of its `dkim.header_hash` step: `signed` is its field, `picks` what each name in its `h=` selected, `hashed` the header hash input that
-/// `hash_input` built from `input` and its `lines`, and `digest` the SHA-256 hash of it.
-/// Records nothing more once the inputs disagree with what `hash_input` gave: `picks` of
-/// another length than the names, or a selected field that doesn't write.
+/// position of its `dkim.header_hash` step: `signed` is what it hashed, `picks` what each name
+/// in its `h=` selected, `hashed` the header hash input built from `input` and its `lines`,
+/// and `digest` the SHA-256 hash of it. Records nothing more once the inputs disagree with
+/// what built the input: `picks` of another length than the names, or a selected field that
+/// doesn't write.
 pub(crate) fn record_header_hash(
     recorder: &mut Recorder,
     (signature, child): (&[u64], u64),
     (input, lines): (&[u8], &[HeaderLine]),
-    (signed, picks): (&Signature<'_>, &[Pick]),
+    (signed, picks): (Hashed<'_>, &[Pick]),
     (hashed, digest): (&[u8], &[u8; 32]),
 ) {
     if !recorder.records() || signed.names.len() != picks.len() {
@@ -77,11 +106,11 @@ pub(crate) fn record_header_hash(
         position.truncate(header_hash.len());
         position.push(FIRST_H_NAME + wide(index));
         params.clear();
-        params.push(("name", sender_data(name)));
-        let line = match pick {
-            Pick::Field(line) => lines.get(*line),
-            Pick::OwnField => lines.get(signed.line),
-            Pick::NoneLeft => None,
+        params.push(("name", data(name, signed.from)));
+        let line = match (pick, signed.own) {
+            (Pick::Field(line), _) => lines.get(*line),
+            (Pick::OwnField, Some(own)) => lines.get(own),
+            (Pick::OwnField, None) | (Pick::NoneLeft, _) => None,
         };
         if let Some(line) = line {
             form.clear();
@@ -110,7 +139,7 @@ pub(crate) fn record_header_hash(
     position.truncate(header_hash.len());
     position.push(SIGNATURE_FIELD_BASE + wide(signed.names.len()));
     if let Some(field) = hashed.get(taken..) {
-        let params = [("field", sender_data(field))];
+        let params = [("field", data(field, signed.from))];
         let code = &DkimCode::SignatureField;
         recorder.record(&step(&position, code, None, &params, HASH_CITES, false));
     }
@@ -120,6 +149,14 @@ pub(crate) fn record_header_hash(
     ];
     let code = &DkimCode::HeaderHash;
     recorder.record(&step(header_hash, code, None, &params, HASH_CITES, false));
+}
+
+/// The bytes `bytes`, which `from` control, as a data value.
+fn data(bytes: &[u8], from: Parties) -> Value {
+    Value::Data(Data {
+        bytes: bytes.to_vec(),
+        from,
+    })
 }
 
 /// Records `dkim.caution.from_not_oversigned` under the `dkim.header_hash` step at child
@@ -186,7 +223,7 @@ fn record_caution(
 
 #[cfg(test)]
 mod tests {
-    use super::{record_from_not_oversigned, record_header_hash};
+    use super::{Hashed, record_from_not_oversigned, record_header_hash};
     use crate::Level;
     use crate::crypto::{HashAlgorithm, HashState};
     use crate::dkim::header_hash::{Signature, hash_input};
@@ -262,7 +299,7 @@ mod tests {
             &mut recorder,
             (&HEADER_HASH_STEP[..2], HEADER_HASH_STEP[2]),
             (input, lines),
-            (&signed, &picks),
+            (Hashed::verifying(&signed), &picks),
             built,
         );
         if passed {

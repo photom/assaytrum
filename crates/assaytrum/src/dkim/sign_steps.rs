@@ -3,11 +3,14 @@
 //! (TRC-002,
 //! [Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#dkim-signing)).
 
-use super::codes::{DkimCode, caller_data};
+use super::codes::{DkimCode, FROM_CALLER, caller_data};
 use super::field::SigningAlgorithm;
-use super::signing::field::EntryTags;
+use super::header_hash::Pick;
+use super::header_steps::{Hashed, record_header_hash};
+use super::signing::field::{EntryTags, FieldTags};
 use super::signing::{Answered, Entry};
 use super::steps::{count, keyword, step};
+use crate::header::section::HeaderLine;
 use crate::trace::recorder::Recorder;
 use crate::{HeaderFieldOut, SignatureError, Value};
 
@@ -17,9 +20,11 @@ const SLOT: u64 = 6;
 /// The section that `dkim.sign` and `dkim.sign.signature` cite.
 const SIGN_CITES: &[&str] = &["RFC 6376 §5"];
 
-/// The child of `dkim.sign.signature` that `dkim.sign.request` takes, then `dkim.sign.check`
-/// and `dkim.sign.field`
+/// The children of `dkim.sign.signature`: `dkim.sign.h`, `dkim.header_hash`, then
+/// `dkim.sign.request`, `dkim.sign.check` and `dkim.sign.field`
 /// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-signing-tree)).
+const H_TAG: u64 = 1;
+const HEADER_HASH: u64 = 3;
 const REQUEST: u64 = 4;
 const CHECK: u64 = 5;
 const FIELD: u64 = 6;
@@ -189,4 +194,63 @@ fn record_answer(
             true,
         ));
     }
+}
+
+/// Records the steps of the header hash input of the signature at `place`, from 1, whose field
+/// has the tag values `field`, over the header section `input` split into `lines`: the input
+/// `hashed`, what each name of `h=` selected in `picks`, and its SHA-256 hash `digest`.
+/// `dkim.sign.h` lists the names, and `oversigned` counts those that selected no field, which
+/// an oversigned name finds (RFC 6376 §5.4). `dkim.header_hash` follows, with the names and the
+/// signature field from the caller (HCN-009).
+pub(crate) fn record_hashes(
+    recorder: &mut Recorder,
+    place: u64,
+    (field, (input, lines)): (&FieldTags<'_>, (&[u8], &[HeaderLine])),
+    (hashed, picks, digest): (&[u8], &[Pick], &[u8; 32]),
+) {
+    if !recorder.records() {
+        return;
+    }
+    let mut names = Vec::with_capacity(field.names.len());
+    let mut listed = Vec::with_capacity(field.names.len());
+    for name in field.names {
+        names.push(name.as_bytes());
+        listed.push(caller_data(name.as_bytes()));
+    }
+    let mut oversigned = 0;
+    for pick in picks {
+        if *pick == Pick::NoneLeft {
+            oversigned += 1;
+        }
+    }
+    let params = [
+        ("names", Value::List(listed)),
+        ("oversigned", count(oversigned)),
+    ];
+    let signature = [SLOT, place];
+    let position = [SLOT, place, H_TAG];
+    let code = &DkimCode::SignH;
+    recorder.record(&step(
+        &position,
+        code,
+        None,
+        &params,
+        &["RFC 6376 §5.4"],
+        false,
+    ));
+    let (header, _) = field.canonicalization;
+    let signed = Hashed {
+        names: &names,
+        header,
+        own: None,
+        from: FROM_CALLER,
+    };
+    let at = (signature.as_slice(), HEADER_HASH);
+    record_header_hash(
+        recorder,
+        at,
+        (input, lines),
+        (signed, picks),
+        (hashed, digest),
+    );
 }

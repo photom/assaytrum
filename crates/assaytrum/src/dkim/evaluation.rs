@@ -7,7 +7,7 @@ use super::body_steps::{record_body_hash, record_l_tag};
 use super::codes::DkimCode;
 use super::field::{Field, check_field};
 use super::header_hash::{Signature as Signed, hash_input};
-use super::header_steps::{record_from_not_oversigned, record_header_hash};
+use super::header_steps::{Hashed, record_from_not_oversigned, record_header_hash};
 use super::key_lookup::{Checked, KeyLookup, look_up_key};
 use super::key_steps::Unverified;
 use super::lookup_steps::record_key_lookup;
@@ -559,7 +559,7 @@ fn check(
         recorder,
         header_hash,
         lines,
-        (&signed, &picks),
+        (Hashed::verifying(&signed), &picks),
         (&hashed, &digest),
     );
     if let Some(facts) = end.facts(pending.form) {
