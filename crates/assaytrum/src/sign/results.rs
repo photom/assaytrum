@@ -1,11 +1,14 @@
 //! The results of a signing.
 
-use crate::{HeaderFieldOut, HeaderLimit, SignerFailure, Signing, SigningOptions};
+use crate::HeaderLimit;
+#[cfg(doc)]
+use crate::{HeaderFieldOut, SignerFailure, Signing, SigningOptions, SigningRequest};
 
 /// The results of a signing: one outcome for DKIM and one for DKIM2.
 ///
 /// [`Signing::take_results`] gives them. Results are output, and reading a
 /// field takes no input, so they have no rule to check (ARH-008).
+#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SigningResults {
@@ -18,6 +21,7 @@ pub struct SigningResults {
 }
 
 /// The outcome of DKIM signing or of DKIM2 signing.
+#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SigningOutcome {
     /// The header fields to add, in the order they stand at the top of the
@@ -29,7 +33,9 @@ pub enum SigningOutcome {
     /// a DKIM field would select itself at verification and fail
     /// ([ADR 0028](https://github.com/photom/assaytrum/blob/main/docs/adr/0028-dkim-h-selection-counts-the-signatures-own-dkim-signature-field.md)).
     Written(Vec<HeaderFieldOut>),
-    /// The error that stopped signing (SGN-004).
+    /// The error that stopped signing: for DKIM, the error of the lowest
+    /// entry of [`SigningOptions::dkim`] that stopped, whatever the order of
+    /// the answers (SGN-004, CHK-003).
     Stopped(SignatureError),
 }
 
@@ -37,7 +43,8 @@ pub enum SigningOutcome {
 /// [`SigningOutcome::Stopped`] (SGN-004).
 ///
 /// The other kind of signing still finishes, and no header field of the
-/// stopped kind comes out. A signer is named by its domain and selector.
+/// stopped kind comes out. A signer is named by the domain and the selector
+/// of its [`SigningRequest`], in lookup form.
 ///
 /// | Code | Variant | Raised at | Rules | Requirements | Scenario |
 /// |---|---|---|---|---|---|
@@ -54,9 +61,9 @@ pub enum SignatureError {
     /// `signature.signer_failed`: the signer answered with a
     /// [`SignerFailure`]. Keeps its description.
     SignerFailed {
-        /// The signer's domain.
+        /// The signer's domain, in lookup form.
         domain: String,
-        /// The signer's selector.
+        /// The signer's selector, in lookup form.
         selector: Vec<u8>,
         /// The description from the [`SignerFailure`].
         description: String,
@@ -64,9 +71,9 @@ pub enum SignatureError {
     /// `signature.wrong_size`: the signature doesn't have the size its
     /// algorithm and key give.
     WrongSize {
-        /// The signer's domain.
+        /// The signer's domain, in lookup form.
         domain: String,
-        /// The signer's selector.
+        /// The signer's selector, in lookup form.
         selector: Vec<u8>,
         /// The size the algorithm and key give, in octets.
         expected: usize,
@@ -76,9 +83,9 @@ pub enum SignatureError {
     /// `signature.not_verified`: the signature doesn't verify with the stated
     /// key.
     NotVerified {
-        /// The signer's domain.
+        /// The signer's domain, in lookup form.
         domain: String,
-        /// The signer's selector.
+        /// The signer's selector, in lookup form.
         selector: Vec<u8>,
     },
     /// `signature.header_limit`: the header section reached a header limit.
@@ -101,14 +108,159 @@ pub enum SignatureError {
 impl SignatureError {
     /// The error's code, such as `signature.signer_failed` (STB-001).
     pub fn code(&self) -> &'static str {
-        unimplemented!()
+        match self {
+            SignatureError::SignerFailed { .. } => "signature.signer_failed",
+            SignatureError::WrongSize { .. } => "signature.wrong_size",
+            SignatureError::NotVerified { .. } => "signature.not_verified",
+            SignatureError::HeaderLimit(_) => "signature.header_limit",
+            SignatureError::FromCount { .. } => "signature.from_count",
+            SignatureError::ExplodedFirstSignature => "signature.exploded_first_signature",
+            SignatureError::RevisionMismatch => "signature.revision_mismatch",
+        }
     }
 }
 
+/// The message names a signer by its domain and its selector, and escapes
+/// each octet of the selector outside printable ASCII. It holds the domain
+/// and a signer's description as given, so the signing caller escapes them
+/// for its log, as for the values of the trace (TRC-013).
 impl core::fmt::Display for SignatureError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        unimplemented!()
+        write!(f, "{}: ", self.code())?;
+        match self {
+            SignatureError::SignerFailed {
+                domain,
+                selector,
+                description,
+            } => {
+                let selector = selector.escape_ascii();
+                write!(
+                    f,
+                    "the signer of {domain} and {selector} failed: {description}"
+                )
+            }
+            SignatureError::WrongSize {
+                domain,
+                selector,
+                expected,
+                actual,
+            } => {
+                let selector = selector.escape_ascii();
+                write!(f, "the signer of {domain} and {selector} gave ")?;
+                write!(f, "{actual} octets, not {expected}")
+            }
+            SignatureError::NotVerified { domain, selector } => {
+                let selector = selector.escape_ascii();
+                write!(f, "the signature of the signer of {domain} and {selector} ")?;
+                f.write_str("doesn't verify with the stated key")
+            }
+            SignatureError::HeaderLimit(limit) => {
+                write!(f, "the header section reached {}", limit.name())
+            }
+            SignatureError::FromCount { count } => {
+                write!(f, "the header section holds {count} From fields, not one")
+            }
+            SignatureError::ExplodedFirstSignature => {
+                f.write_str("the exploded flag on a message with no DKIM2-Signature field")
+            }
+            SignatureError::RevisionMismatch => {
+                let message = "the rebuilt earlier version has other hashes than";
+                write!(f, "{message} the highest Message-Instance")
+            }
+        }
     }
 }
 
+/// No variant carries another error, so [`Error::source`](std::error::Error::source)
+/// gives `None` (ADR 0065).
 impl std::error::Error for SignatureError {}
+
+#[cfg(test)]
+mod tests {
+    use super::SignatureError;
+    use crate::HeaderLimit;
+    use std::error::Error;
+
+    /// The signer of SIGN-066 in an error: its domain and its selector.
+    fn named() -> (String, Vec<u8>) {
+        ("void.test".to_owned(), b"sel".to_vec())
+    }
+
+    /// SIGN-066 and SGN-004: each variant gives the code of its table and a
+    /// message that starts with the code.
+    #[test]
+    fn sign_066_each_signature_error_has_its_code_and_message() {
+        let (domain, selector) = named();
+        let failed = SignatureError::SignerFailed {
+            domain,
+            selector,
+            description: "HSM offline".to_owned(),
+        };
+        let (domain, selector) = named();
+        let wrong = SignatureError::WrongSize {
+            domain,
+            selector,
+            expected: 64,
+            actual: 63,
+        };
+        let (domain, selector) = named();
+        let not_verified = SignatureError::NotVerified { domain, selector };
+        let limit = SignatureError::HeaderLimit(HeaderLimit::HeaderFieldCount);
+        let cases = [
+            (
+                failed,
+                "signature.signer_failed",
+                "the signer of void.test and sel failed: HSM offline",
+            ),
+            (
+                wrong,
+                "signature.wrong_size",
+                "the signer of void.test and sel gave 63 octets, not 64",
+            ),
+            (
+                not_verified,
+                "signature.not_verified",
+                "the signature of the signer of void.test and sel doesn't verify with the stated key",
+            ),
+            (
+                limit,
+                "signature.header_limit",
+                "the header section reached header_field_count",
+            ),
+            (
+                SignatureError::FromCount { count: 2 },
+                "signature.from_count",
+                "the header section holds 2 From fields, not one",
+            ),
+            (
+                SignatureError::ExplodedFirstSignature,
+                "signature.exploded_first_signature",
+                "the exploded flag on a message with no DKIM2-Signature field",
+            ),
+            (
+                SignatureError::RevisionMismatch,
+                "signature.revision_mismatch",
+                "the rebuilt earlier version has other hashes than the highest Message-Instance",
+            ),
+        ];
+        for (error, code, message) in &cases {
+            assert_eq!(error.code(), *code);
+            assert_eq!(error.to_string(), format!("{code}: {message}"));
+            assert!(error.source().is_none());
+        }
+    }
+
+    /// SIGN-066 and TRC-013: the message escapes each octet of the selector
+    /// outside printable ASCII, and holds the domain and the description as
+    /// given.
+    #[test]
+    fn sign_066_the_message_holds_the_description_as_given() {
+        let failed = SignatureError::SignerFailed {
+            domain: "void.test".to_owned(),
+            selector: b"s\r\xff".to_vec(),
+            description: "HSM\r\noffline é".to_owned(),
+        };
+        let message = "signature.signer_failed: the signer of void.test and s\\r\\xff failed: HSM\r\noffline é";
+        assert_eq!(failed.to_string(), message);
+    }
+}
