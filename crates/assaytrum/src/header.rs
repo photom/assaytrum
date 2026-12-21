@@ -104,10 +104,7 @@ impl HeaderFieldOut {
     pub fn value(&self) -> &[u8] {
         &self.value
     }
-}
 
-#[cfg(doc)]
-impl HeaderFieldOut {
     /// Writes the bytes of the value from `offset` into `buffer`, as many as
     /// fit, and gives how many it wrote. It gives 0 when `offset` is the
     /// length of the value.
@@ -126,7 +123,18 @@ impl HeaderFieldOut {
     ///
     /// Requirements: STR-002.
     pub fn read_value(&self, offset: usize, buffer: &mut [u8]) -> Result<usize, HeaderFieldError> {
-        unimplemented!()
+        if buffer.is_empty() {
+            return Err(HeaderFieldError::BufferEmpty);
+        }
+        let Some(rest) = self.value.get(offset..) else {
+            return Err(HeaderFieldError::OffsetOutOfRange);
+        };
+        let mut written = 0;
+        for (to, from) in buffer.iter_mut().zip(rest) {
+            *to = *from;
+            written += 1;
+        }
+        Ok(written)
     }
 }
 
@@ -136,7 +144,6 @@ impl HeaderFieldOut {
 /// |---|---|---|---|---|
 /// | `header_field.buffer_empty` | [`BufferEmpty`](Self::BufferEmpty) | [`HeaderFieldOut::read_value`] | VAL-301 | STR-002 |
 /// | `header_field.offset_out_of_range` | [`OffsetOutOfRange`](Self::OffsetOutOfRange) | [`HeaderFieldOut::read_value`] | VAL-302 | STR-002 |
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum HeaderFieldError {
@@ -147,20 +154,28 @@ pub enum HeaderFieldError {
     OffsetOutOfRange,
 }
 
-#[cfg(doc)]
 impl HeaderFieldError {
     /// The error's code, such as `header_field.buffer_empty` (STB-001).
     pub fn code(&self) -> &'static str {
-        unimplemented!()
+        match self {
+            HeaderFieldError::BufferEmpty => "header_field.buffer_empty",
+            HeaderFieldError::OffsetOutOfRange => "header_field.offset_out_of_range",
+        }
     }
 }
 
-#[cfg(doc)]
 impl core::fmt::Display for HeaderFieldError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        unimplemented!()
+        let code = self.code();
+        match self {
+            HeaderFieldError::BufferEmpty => write!(f, "{code}: a buffer of 0 bytes"),
+            HeaderFieldError::OffsetOutOfRange => {
+                write!(f, "{code}: an offset past the end of the value")
+            }
+        }
     }
 }
 
-#[cfg(doc)]
+/// No variant carries another error, so [`Error::source`](std::error::Error::source)
+/// gives `None` (ADR 0065).
 impl std::error::Error for HeaderFieldError {}
