@@ -1425,11 +1425,13 @@ The steps of DKIM signing (RFC 6376 §5), as [DKIM](design/dkim.md#signing) desc
 |---|---|
 | Kind | `fact` |
 | Position | Child k of `dkim.sign`, for the k-th `DkimSigning` |
-| Parameters | `domain`: data, from the caller, `d=`; `selector`: data, from the caller, `s=`; `algorithm`: keyword, `rsa-sha256` or `ed25519-sha256` |
+| Parameters | `domain`: data, from the caller, `DkimSigning.domain` as given; `selector`: data, from the caller, `DkimSigning.selector` as given; `algorithm`: keyword, `rsa-sha256` or `ed25519-sha256`; `error`: keyword, when the outcome is `stopped`, the code of the `SignatureError` that stopped this signature, such as `signature.wrong_size` |
 | Outcomes | `written`, `stopped` |
 | Cites | `RFC 6376 §5` |
 | English | "The signature by {domain} with the selector {selector}: {outcome}." |
 | Requirement | DKS-001, DKS-002 |
+
+Each stopped signature keeps the code of its own error, so the trace holds the reason of every entry, while `SigningResults.dkim` and `dkim.sign` hold the error of the lowest entry that stopped. A header section that stops DKIM signing, at a header limit or without exactly one From field, stops every signature with that error, and no signature then has children. When `dkim.sign` is `written`, every signature is on the decided path. When it is `stopped`, only the lowest entry that stopped is on it, as that entry gives the error.
 
 ### `dkim.sign.h`
 

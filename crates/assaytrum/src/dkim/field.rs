@@ -26,6 +26,16 @@ pub(crate) enum SigningAlgorithm {
     Ed25519Sha256,
 }
 
+impl SigningAlgorithm {
+    /// The algorithm's name in `a=`, such as `rsa-sha256` (RFC 6376 §3.5).
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            SigningAlgorithm::RsaSha256 => "rsa-sha256",
+            SigningAlgorithm::Ed25519Sha256 => "ed25519-sha256",
+        }
+    }
+}
+
 /// A DKIM-Signature field that passed the field checks, with the values the later steps read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Field {

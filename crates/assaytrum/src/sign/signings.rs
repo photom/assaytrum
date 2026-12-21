@@ -2,9 +2,11 @@
 //! [ADR 0101](https://github.com/photom/assaytrum/blob/main/docs/adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md)).
 
 use super::requests::Requests;
+use crate::dkim::sign_steps::record_signing;
 use crate::dkim::signing::field::EntryTags;
 use crate::dkim::signing::{Signing, first_error};
 use crate::header::input::HeaderInput;
+use crate::trace::recorder::Recorder;
 use crate::{FieldForm, SigningKind, SigningOptions, SigningOutcome};
 
 /// DKIM signing, and DKIM2 signing once it is in. `new` alone decides which
@@ -72,15 +74,19 @@ impl Signings {
 
     /// The outcome of DKIM signing, when the signing caller asked for it, with
     /// the answers of its requests in `requests` and its fields in the form
-    /// `form` (DKS-005, STR-009).
+    /// `form` (DKS-005, STR-009). It records `dkim.sign` and each signature in
+    /// `recorder` (TRC-002).
     pub(super) fn dkim_outcome(
         &self,
         requests: &Requests,
         form: FieldForm,
+        recorder: &mut Recorder,
     ) -> Option<SigningOutcome> {
         let dkim = self.dkim.as_ref()?;
         let answers = requests.answers(SigningKind::Dkim);
-        match first_error(dkim.entries(&answers, form)) {
+        let entries = dkim.entries(&answers, form);
+        record_signing(recorder, dkim.tags(), &entries);
+        match first_error(entries) {
             Ok(fields) => Some(SigningOutcome::Written(fields)),
             Err(error) => Some(SigningOutcome::Stopped(error)),
         }
