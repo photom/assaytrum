@@ -32,6 +32,20 @@ const LINE_CITES: &[&str] = &["RFC 5322 §2.2"];
 /// The cites of `header.bare_cr_lf` in a check.
 const BARE_CITES: &[&str] = &["RFC 5322 §2.2", "RFC 5321 §2.3.8"];
 
+/// The cites of `header.bare_cr_lf` in a call that runs DKIM signing, which signs the message as
+/// the verifier will receive it (RFC 6376 §5.3).
+const SIGNING_BARE_CITES: &[&str] = &["RFC 5322 §2.2", "RFC 5321 §2.3.8", "RFC 6376 §5.3"];
+
+/// What reads the header section in the call, which picks the cites of `header.bare_cr_lf`
+/// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#headerbare_cr_lf)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reader {
+    /// A check.
+    Check,
+    /// A signing, which runs DKIM signing.
+    Signing,
+}
+
 /// The parties of the header section: the sender (TRC-013).
 const FROM_SENDER: Parties = Parties {
     caller: false,
@@ -79,13 +93,13 @@ pub(crate) enum Given {
 }
 
 /// Records the steps of the header section that `section` splits `input`
-/// into, as `given` gave it, with the limit that stopped the splitter, if one
-/// did, and at most `place_count` places of bare CR and LF. A line is a line
-/// of RFC 5322 §2.2, which a CRLF ends, counted from 1.
+/// into, as `given` gave it to `reader`, with the limit that stopped the
+/// splitter, if one did, and at most `place_count` places of bare CR and LF.
+/// A line is a line of RFC 5322 §2.2, which a CRLF ends, counted from 1.
 pub(crate) fn record(
     recorder: &mut Recorder,
     (input, section): (&[u8], &HeaderSection),
-    given: Given,
+    (given, reader): (Given, Reader),
     limit: Option<HeaderLimit>,
     place_count: usize,
 ) {
@@ -134,7 +148,7 @@ pub(crate) fn record(
         return;
     }
     let lines = Lines::of(input);
-    record_bare(recorder, (input, &lines, section), place_count);
+    record_bare(recorder, (input, &lines, section), reader, place_count);
     if let Some(last) = section.lines().last()
         && !last.line_ending
     {
@@ -228,6 +242,7 @@ pub(super) fn bare_offsets(input: &[u8], section: &HeaderSection) -> Vec<usize> 
 fn record_bare(
     recorder: &mut Recorder,
     (input, lines, section): (&[u8], &Lines, &HeaderSection),
+    reader: Reader,
     place_count: usize,
 ) {
     let offsets = bare_offsets(input, section);
@@ -258,6 +273,10 @@ fn record_bare(
         ("places", Value::List(places)),
         ("cut_short", Value::Boolean(cut_short)),
     ];
+    let cites = match reader {
+        Reader::Check => BARE_CITES,
+        Reader::Signing => SIGNING_BARE_CITES,
+    };
     let step = Step {
         kind: EventKind::Caution,
         ..fact(
@@ -265,7 +284,7 @@ fn record_bare(
             &HeaderCode::BareCrLf,
             None,
             &params,
-            BARE_CITES,
+            cites,
         )
     };
     recorder.record(&step);
@@ -321,7 +340,7 @@ fn fact<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{Given, record};
+    use super::{Given, Reader, record};
     use crate::header::rebuild::Rebuilt;
     use crate::header::section::split;
     use crate::trace::recorder::Recorder;
@@ -336,7 +355,7 @@ mod tests {
         record(
             &mut recorder,
             (input.as_bytes(), &section),
-            given,
+            (given, Reader::Check),
             limit,
             16,
         );
@@ -479,7 +498,7 @@ mod tests {
         record(
             &mut recorder,
             (input, &section),
-            Given::HeaderSection,
+            (Given::HeaderSection, Reader::Check),
             None,
             8,
         );

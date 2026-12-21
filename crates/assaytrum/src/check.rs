@@ -4,7 +4,7 @@
 use crate::dns::codes::Lookup;
 use crate::header::input::{HeaderInput, body_inside, bounded, empty_line};
 use crate::header::section::split_within;
-use crate::header::steps::{self, Given};
+use crate::header::steps::{self, Given, Reader};
 use crate::idna::lookup::lookup_form;
 use crate::limits::as_size;
 use crate::trace::recorder::{MESSAGE_ID_SIZE, Recorder};
@@ -397,7 +397,7 @@ impl Check {
                 steps::record(
                     &mut self.recorder,
                     split,
-                    given,
+                    (given, Reader::Check),
                     header.limit(),
                     place_count,
                 );

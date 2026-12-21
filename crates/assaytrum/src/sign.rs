@@ -2,8 +2,8 @@
 //! its results.
 
 #[cfg(doc)]
-use crate::{Check, TraceRead};
-use crate::{ExpectedInput, RequestId, Signature, SignerFailure, SigningRequest};
+use crate::Check;
+use crate::{ExpectedInput, RequestId, Signature, SignerFailure, SigningRequest, TraceRead};
 
 #[cfg(all(doc, feature = "unstable-dkim2"))]
 mod dkim2_signing;
@@ -17,7 +17,9 @@ mod validation;
 
 use crate::header::input::{HeaderInput, body_inside, bounded, empty_line};
 use crate::header::section::split_within;
+use crate::header::steps::{self, Given, Reader};
 use crate::limits::as_size;
+use crate::trace::recorder::Recorder;
 use inputs::SigningInputs;
 use requests::Requests;
 use signings::Signings;
@@ -61,7 +63,6 @@ pub use results::{SignatureError, SigningOutcome, SigningResults};
 /// | A method that returns an error changes nothing in the signing, and the signing caller can go on | CHK-004, INV-003 |
 /// | An error of the signing caller never becomes a signing outcome, and an outcome never comes back as an error | INV-010 |
 /// | A rule whose error code reads "Not an error" never stops the call. The signing takes the input and applies the rule named | CHK-004 |
-#[derive(Debug)]
 pub struct Signing {
     /// The options, unchanged (INV-015).
     options: SigningOptions,
@@ -73,8 +74,25 @@ pub struct Signing {
     signings: Signings,
     /// The signing requests, in the order they appeared (SGN-002).
     requests: Requests,
+    /// The trace (TRC-001).
+    recorder: Recorder,
     /// Whether the signing caller has taken the results (VAL-179).
     taken: bool,
+}
+
+impl core::fmt::Debug for Signing {
+    /// The options, the state, the inputs, the kinds of signing and the
+    /// request table. The trace stays out, as its steps go to the trace
+    /// (TRC-001).
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Signing")
+            .field("options", &self.options)
+            .field("state", &self.state)
+            .field("inputs", &self.inputs)
+            .field("signings", &self.signings)
+            .field("requests", &self.requests)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Where a signing stands in the order of its input
@@ -144,12 +162,18 @@ impl Signing {
     pub fn new(options: SigningOptions) -> Result<Signing, SigningOptionsError> {
         let tags = validate(&options)?;
         let signings = Signings::new(tags);
+        let recorder = Recorder::new(
+            options.trace_level,
+            options.message_id.as_deref(),
+            options.limits.trace_size,
+        );
         Ok(Signing {
             options,
             state: State::Created,
             inputs: SigningInputs::new(),
             signings,
             requests: Requests::new(),
+            recorder,
             taken: false,
         })
     }
@@ -201,8 +225,9 @@ impl Signing {
         if !matches!(self.state, State::Created | State::Headers) {
             return Err(SigningError::OutOfOrder);
         }
-        let raw = self.inputs.take_fields();
-        self.finish_header(raw)
+        let (raw, assumed) = self.inputs.take_fields();
+        let form = self.options.field_form;
+        self.finish_header(raw, Given::HeaderField { form, assumed })
     }
 
     /// Takes the raw header section in one piece.
@@ -231,17 +256,21 @@ impl Signing {
             return Err(SigningError::BodyInHeaderSection);
         }
         let kept = bounded(raw, &self.options.limits).to_vec();
-        self.finish_header(kept)
+        self.finish_header(kept, Given::HeaderSection)
     }
 
-    /// Takes the complete header section `raw`: splits it within the header
-    /// limits, keeps it, ends it for each kind of signing, and moves the
-    /// signing to Body (HDR-001, SAF-002).
-    fn finish_header(&mut self, raw: Vec<u8>) -> Result<(), SigningError> {
+    /// Takes the complete header section `raw`, which `given` gave: splits it
+    /// within the header limits, keeps it, records its steps, ends it for each
+    /// kind of signing, and moves the signing to Body (HDR-001, SAF-002).
+    fn finish_header(&mut self, raw: Vec<u8>, given: Given) -> Result<(), SigningError> {
         let (section, limit) = split_within(&raw, &self.options.limits);
         self.inputs
             .set_header(HeaderInput::new(raw, section, limit))?;
         if let Some(header) = self.inputs.header() {
+            let place_count = as_size(self.options.limits.trace_place_count);
+            let split = (header.raw(), header.section());
+            let read = (given, Reader::Signing);
+            steps::record(&mut self.recorder, split, read, header.limit(), place_count);
             self.signings.header(header, &self.options);
         }
         self.state = State::Body;
@@ -281,7 +310,7 @@ impl Signing {
             None => (message, &[][..]),
         };
         let kept = bounded(header, &self.options.limits).to_vec();
-        self.finish_header(kept)?;
+        self.finish_header(kept, Given::WholeMessage)?;
         self.signings.body(body);
         self.end_message();
         Ok(())
@@ -347,10 +376,11 @@ impl Signing {
     }
 
     /// Moves the signing from Ended to Finished once every signing request has
-    /// its answer.
+    /// its answer, and ends the trace.
     fn settle(&mut self) {
         if self.state == State::Ended && self.requests.all_answered() {
             self.state = State::Finished;
+            self.recorder.finish();
         }
     }
 
@@ -419,9 +449,13 @@ impl Signing {
     /// | VAL-177 | `buffer` | Holds at least 1 byte | [`signing.buffer_empty`](SigningError::BufferEmpty) | STR-002 | API-177 |
     ///
     /// Requirements: TRC-004, STR-002.
-    #[cfg(doc)]
     pub fn read_trace(&mut self, buffer: &mut [u8]) -> Result<TraceRead, SigningError> {
-        unimplemented!()
+        if buffer.is_empty() {
+            return Err(SigningError::BufferEmpty);
+        }
+        let written = self.recorder.read(buffer);
+        let complete = self.state == State::Finished && self.recorder.complete();
+        Ok(TraceRead { written, complete })
     }
 
     /// Gives the input the signing still expects and the IDs of its open
@@ -523,7 +557,6 @@ pub enum SigningError {
     /// `signing.already_answered`: the request has its answer.
     AlreadyAnswered,
     /// `signing.buffer_empty`: a buffer of 0 bytes.
-    #[cfg(doc)]
     BufferEmpty,
     /// `signing.not_finished`: the signing isn't Finished. Carries what it
     /// waits for.
@@ -540,6 +573,7 @@ impl SigningError {
             SigningError::BodyInHeaderSection => "signing.body_in_header_section",
             SigningError::UnknownRequest => "signing.unknown_request",
             SigningError::AlreadyAnswered => "signing.already_answered",
+            SigningError::BufferEmpty => "signing.buffer_empty",
             SigningError::NotFinished(_) => "signing.not_finished",
             SigningError::ResultsTaken => "signing.results_taken",
         }
@@ -560,6 +594,7 @@ impl core::fmt::Display for SigningError {
                 write!(f, "{code}: no signing request with that ID was handed out")
             }
             SigningError::AlreadyAnswered => write!(f, "{code}: the request has its answer"),
+            SigningError::BufferEmpty => write!(f, "{code}: a buffer of 0 bytes"),
             SigningError::NotFinished(_) => write!(f, "{code}: the signing isn't Finished"),
             SigningError::ResultsTaken => write!(f, "{code}: the results were taken before"),
         }
@@ -588,6 +623,7 @@ mod tests {
     use crate::dkim::signing::tests::verified_hash;
     use crate::dkim::signing::{Header, Stop};
     use crate::tags::canon::Algorithm as Canon;
+    use crate::trace::{event_position, split_records};
     use crate::{
         Algorithm, ExpectedInput, FieldForm, HeaderFieldError, HeaderFieldOut, HeaderLimit,
         LeadingSpace, Level, Limit, Limits, LimitsError, LineBreak, RequestId, Signature,
@@ -747,10 +783,13 @@ mod tests {
         );
     }
 
-    /// API-179, VAL-179 and CHK-002: the results come out once.
+    /// API-179, VAL-179 and CHK-002: the results come out once, and the trace
+    /// stays readable and is complete once the signing is Finished.
     #[test]
     fn api_179_results_come_out_once() {
         let (mut signing, id) = asked();
+        let (_, complete) = read_all(&mut signing);
+        assert!(!complete);
         signing
             .answer(id, Ok(Signature::new(vec![1; 256])))
             .unwrap();
@@ -761,6 +800,133 @@ mod tests {
         assert_eq!(error.code(), "signing.results_taken");
         let message = "signing.results_taken: the results were taken before";
         assert_eq!(error.to_string(), message);
+        let (trace, complete) = read_all(&mut signing);
+        assert!(complete);
+        assert!(trace.contains(r#""code":"trace""#), "{trace}");
+    }
+
+    /// Every trace byte that `signing` has for the signing caller, read with
+    /// `read_trace` in chunks of 64 bytes, and whether the last read gave the
+    /// trace as complete.
+    fn read_all(signing: &mut Signing) -> (String, bool) {
+        let mut trace = Vec::new();
+        let mut buffer = [0_u8; 64];
+        loop {
+            let read = signing.read_trace(&mut buffer).unwrap();
+            trace.extend_from_slice(&buffer[..read.written]);
+            if read.written == 0 {
+                return (String::from_utf8(trace).unwrap(), read.complete);
+            }
+        }
+    }
+
+    /// The events of `trace`, each with its position.
+    fn events(trace: &str) -> Vec<(Vec<u64>, String)> {
+        let mut found = Vec::new();
+        for (offset, event) in split_records(trace.as_bytes()).unwrap() {
+            let position = event_position(event, offset, 16).unwrap().path;
+            found.push((position, String::from_utf8(event.to_vec()).unwrap()));
+        }
+        found
+    }
+
+    /// The event of `trace` at `position`.
+    fn event_at(trace: &str, position: &[u64]) -> String {
+        for (found, text) in events(trace) {
+            if found == position {
+                return text;
+            }
+        }
+        panic!("no event at {position:?} in {trace}");
+    }
+
+    /// A signing at the full level with one DKIM signing for `void.test` and
+    /// `sel`.
+    fn full() -> Signing {
+        let mut options = options(&[("void.test", b"sel")]);
+        options.trace_level = Level::Full;
+        Signing::new(options).unwrap()
+    }
+
+    /// API-177, VAL-177 and STR-002: a buffer of 0 bytes is refused, and a
+    /// buffer of 1,024 bytes gets the first trace bytes.
+    #[test]
+    fn api_177_a_trace_buffer_holds_at_least_one_byte() {
+        let mut signing = full();
+        signing.whole_message(b"From: a@void.test\r\n\r\n").unwrap();
+        let [request] = signing.take_requests().try_into().unwrap();
+        signing
+            .answer(request.id, Ok(Signature::new(vec![1; 256])))
+            .unwrap();
+        let error = signing.read_trace(&mut []).unwrap_err();
+        assert_eq!(error, SigningError::BufferEmpty);
+        assert_eq!(error.code(), "signing.buffer_empty");
+        assert_eq!(
+            error.to_string(),
+            "signing.buffer_empty: a buffer of 0 bytes"
+        );
+        let mut buffer = [0_u8; 1024];
+        let read = signing.read_trace(&mut buffer).unwrap();
+        assert!(read.written > 0);
+        assert_eq!(buffer[0], 0x1E);
+    }
+
+    /// SIGN-028, HDR-012, ADR 0051 and RFC 6376 §5.3: a bare CR in a signed
+    /// field is an octet that the signature covers, and the trace cautions
+    /// about it with the cites of a signing.
+    #[test]
+    fn sign_028_a_bare_cr_in_a_signed_field_gets_a_caution() {
+        let mut bare = full();
+        bare.whole_message(b"From: a@void.test\r\nSubject: a\rb\r\n\r\n")
+            .unwrap();
+        let mut plain = full();
+        plain
+            .whole_message(b"From: a@void.test\r\nSubject: ab\r\n\r\n")
+            .unwrap();
+        let [bare_request] = bare.take_requests().try_into().unwrap();
+        let [plain_request] = plain.take_requests().try_into().unwrap();
+        assert_ne!(bare_request.data, plain_request.data);
+        let (trace, _) = read_all(&mut bare);
+        let caution = event_at(&trace, &[8, 1]);
+        assert!(caution.contains(r#""kind":"caution""#), "{caution}");
+        let cites = r#""cite":["RFC 5322 §2.2","RFC 5321 §2.3.8","RFC 6376 §5.3"]"#;
+        assert!(caution.contains(cites), "{caution}");
+    }
+
+    /// STEP-128, HDR-005 and STR-008: fields that come one at a time give the
+    /// signing the header steps that a check records for them, and each
+    /// input names the call that gave the header section.
+    #[test]
+    fn step_128_fields_one_at_a_time_in_the_signing_trace() {
+        let mut options = options(&[("void.test", b"sel")]);
+        options.trace_level = Level::Full;
+        options.field_form.leading_space = LeadingSpace::Removed;
+        let mut signing = Signing::new(options).unwrap();
+        signing.header_field(b"From", b"a@void.test").unwrap();
+        signing.header_field(b"Subject", b"Hi").unwrap();
+        signing.end_of_header_fields().unwrap();
+        let (trace, complete) = read_all(&mut signing);
+        assert!(!complete);
+        let section = event_at(&trace, &[8]);
+        let split =
+            r#""outcome":"split","params":{"input":"header_field","fields":2,"malformed":0}"#;
+        assert!(section.contains(split), "{section}");
+        let rebuilt = event_at(&trace, &[8, 3]);
+        let params = r#""params":{"folds":"crlf","leading_space":"removed","assumed":2}"#;
+        assert!(rebuilt.contains(params), "{rebuilt}");
+        let raw = b"From: a@void.test\r\nSubject: Hi\r\n";
+        let mut section = full();
+        section.header_section(raw).unwrap();
+        let mut whole = full();
+        whole
+            .whole_message(&[raw.as_slice(), b"\r\n"].concat())
+            .unwrap();
+        for (mut signing, input) in [(section, "header_section"), (whole, "whole_message")] {
+            let (trace, _) = read_all(&mut signing);
+            let given = format!(r#""params":{{"input":"{input}","fields":2,"malformed":0}}"#);
+            let event = event_at(&trace, &[8]);
+            assert!(event.contains(&given), "{event}");
+        }
     }
 
     /// The DKIM outcome of `signing` once its one request gets `answer`.

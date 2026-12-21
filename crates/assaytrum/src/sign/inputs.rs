@@ -39,9 +39,12 @@ impl SigningInputs {
         self.fields.add(name, value, form, section_size);
     }
 
-    /// The raw header section of the fields that came one at a time.
-    pub(super) fn take_fields(&mut self) -> Vec<u8> {
-        core::mem::replace(&mut self.fields, Rebuilt::new()).into_raw()
+    /// The raw header section of the fields that came one at a time, and how
+    /// many got one SP after the colon.
+    pub(super) fn take_fields(&mut self) -> (Vec<u8>, u64) {
+        let fields = core::mem::replace(&mut self.fields, Rebuilt::new());
+        let assumed = fields.assumed();
+        (fields.into_raw(), assumed)
     }
 
     /// Keeps the header section. A second one is the slot's error, which the
