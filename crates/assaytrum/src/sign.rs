@@ -76,8 +76,19 @@ pub struct Signing {
     requests: Requests,
     /// The trace (TRC-001).
     recorder: Recorder,
-    /// Whether the signing caller has taken the results (VAL-179).
-    taken: bool,
+    /// The results, once the signing is Finished (VAL-179).
+    results: Results,
+}
+
+/// The results of a signing, which it gives once.
+#[derive(Debug)]
+enum Results {
+    /// The signing isn't Finished.
+    Pending,
+    /// The signing is Finished, and the signing caller hasn't taken them.
+    Ready(SigningResults),
+    /// The signing caller has taken them.
+    Taken,
 }
 
 impl core::fmt::Debug for Signing {
@@ -91,6 +102,7 @@ impl core::fmt::Debug for Signing {
             .field("inputs", &self.inputs)
             .field("signings", &self.signings)
             .field("requests", &self.requests)
+            .field("results", &self.results)
             .finish_non_exhaustive()
     }
 }
@@ -174,7 +186,7 @@ impl Signing {
             signings,
             requests: Requests::new(),
             recorder,
-            taken: false,
+            results: Results::Pending,
         })
     }
 
@@ -376,10 +388,14 @@ impl Signing {
     }
 
     /// Moves the signing from Ended to Finished once every signing request has
-    /// its answer, and ends the trace.
+    /// its answer, keeps the results, and ends the trace.
     fn settle(&mut self) {
         if self.state == State::Ended && self.requests.all_answered() {
             self.state = State::Finished;
+            let form = self.options.field_form;
+            self.results = Results::Ready(SigningResults {
+                dkim: self.signings.dkim_outcome(&self.requests, form),
+            });
             self.recorder.finish();
         }
     }
@@ -491,17 +507,14 @@ impl Signing {
     ///
     /// Requirements: CHK-002.
     pub fn take_results(&mut self) -> Result<SigningResults, SigningError> {
-        if self.state != State::Finished {
-            return Err(SigningError::NotFinished(self.waiting()));
+        match core::mem::replace(&mut self.results, Results::Taken) {
+            Results::Ready(results) => Ok(results),
+            Results::Taken => Err(SigningError::ResultsTaken),
+            Results::Pending => {
+                self.results = Results::Pending;
+                Err(SigningError::NotFinished(self.waiting()))
+            }
         }
-        if self.taken {
-            return Err(SigningError::ResultsTaken);
-        }
-        self.taken = true;
-        let form = self.options.field_form;
-        Ok(SigningResults {
-            dkim: self.signings.dkim_outcome(&self.requests, form),
-        })
     }
 
     /// Gives the options the signing was created with.

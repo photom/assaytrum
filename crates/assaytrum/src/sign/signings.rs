@@ -2,8 +2,8 @@
 //! [ADR 0101](https://github.com/photom/assaytrum/blob/main/docs/adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md)).
 
 use super::requests::Requests;
-use crate::dkim::signing::Signing;
 use crate::dkim::signing::field::EntryTags;
+use crate::dkim::signing::{Signing, first_error};
 use crate::header::input::HeaderInput;
 use crate::{FieldForm, SigningKind, SigningOptions, SigningOutcome};
 
@@ -80,7 +80,7 @@ impl Signings {
     ) -> Option<SigningOutcome> {
         let dkim = self.dkim.as_ref()?;
         let answers = requests.answers(SigningKind::Dkim);
-        match dkim.outcome(&answers, form) {
+        match first_error(dkim.entries(&answers, form)) {
             Ok(fields) => Some(SigningOutcome::Written(fields)),
             Err(error) => Some(SigningOutcome::Stopped(error)),
         }

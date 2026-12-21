@@ -220,43 +220,61 @@ impl Signing {
         Some(asks)
     }
 
-    /// The DKIM-Signature field of each entry, in order, with the signature of each in
+    /// What each entry gives, in order: its DKIM-Signature field, with its signature in
     /// `answers`, which pairs each request with its answer, in the form `form` (SGN-004,
-    /// STR-009), and with the tag values that its request hashed. Otherwise the error of the
-    /// lowest entry that stopped: a signer failure, a signature of the wrong size, or, with
-    /// `verify` on, one that doesn't verify with the stated key (VAL-143), which names the
-    /// signer in lookup form, as its request does. A header section that stopped DKIM signing
-    /// gives its error. A count of answers other than the count of fields, or a step that no
-    /// input fails, gives the error of the limit of the section (ADR 0004).
+    /// STR-009), and with the tag values that its request hashed, or the error that stopped
+    /// it: a signer failure, a signature of the wrong size, or, with `verify` on, one that
+    /// doesn't verify with the stated key (VAL-143), which names the signer in lookup form, as
+    /// its request does. A header section that stopped DKIM signing stops every entry with its
+    /// error. A count of answers other than the count of fields, or a step that no input fails,
+    /// gives the error of the limit of the section (ADR 0004).
+    pub(crate) fn entries(
+        &self,
+        answers: &[(&SigningRequest, &Result<Signature, SignerFailure>)],
+        form: FieldForm,
+    ) -> Vec<Result<HeaderFieldOut, SignatureError>> {
+        let section_size = SignatureError::HeaderLimit(HeaderLimit::HeaderSectionSize);
+        let stop = match self.header {
+            Header::Named(..) if answers.len() == self.tags.len() => None,
+            Header::Named(..) | Header::Open => Some(section_size),
+            Header::Stopped(Stop::HeaderLimit(limit)) => Some(SignatureError::HeaderLimit(limit)),
+            Header::Stopped(Stop::FromCount(count)) => Some(SignatureError::FromCount { count }),
+        };
+        if let Some(error) = stop {
+            return vec![Err(error); self.tags.len()];
+        }
+        let mut entries = Vec::with_capacity(self.tags.len());
+        for (entry, (tags, answer)) in self.tags.iter().zip(answers).enumerate() {
+            entries.push(self.entry((entry, tags), *answer, form));
+        }
+        entries
+    }
+
+    /// The DKIM-Signature field of the entry at `entry`, from 0, with the tag values `tags`,
+    /// in `form`, with the signature in `answer`, or the error that stopped it.
+    fn entry(
+        &self,
+        (entry, tags): (usize, &EntryTags),
+        answer: (&SigningRequest, &Result<Signature, SignerFailure>),
+        form: FieldForm,
+    ) -> Result<HeaderFieldOut, SignatureError> {
+        let signature = signature_of(tags, answer)?;
+        let Some(field) = self.field_tags(entry) else {
+            return Err(SignatureError::HeaderLimit(HeaderLimit::HeaderSectionSize));
+        };
+        let value = write_value(&field, &signature.bytes, form);
+        Ok(HeaderFieldOut::new("DKIM-Signature".to_owned(), value))
+    }
+
+    /// The fields that [`Signing::entries`] gives, or the error of the lowest entry that
+    /// stopped.
+    #[cfg(test)]
     pub(crate) fn outcome(
         &self,
         answers: &[(&SigningRequest, &Result<Signature, SignerFailure>)],
         form: FieldForm,
     ) -> Result<Vec<HeaderFieldOut>, SignatureError> {
-        let section_size = SignatureError::HeaderLimit(HeaderLimit::HeaderSectionSize);
-        match self.header {
-            Header::Named(..) => {}
-            Header::Stopped(Stop::HeaderLimit(limit)) => {
-                return Err(SignatureError::HeaderLimit(limit));
-            }
-            Header::Stopped(Stop::FromCount(count)) => {
-                return Err(SignatureError::FromCount { count });
-            }
-            Header::Open => return Err(section_size),
-        }
-        if answers.len() != self.tags.len() {
-            return Err(section_size);
-        }
-        let mut fields = Vec::with_capacity(self.tags.len());
-        for (entry, (tags, answer)) in self.tags.iter().zip(answers).enumerate() {
-            let signature = signature_of(tags, *answer)?;
-            let Some(field) = self.field_tags(entry) else {
-                return Err(section_size);
-            };
-            let value = write_value(&field, &signature.bytes, form);
-            fields.push(HeaderFieldOut::new("DKIM-Signature".to_owned(), value));
-        }
-        Ok(fields)
+        first_error(self.entries(answers, form))
     }
 
     /// The tag values of the field to write at `entry`, from 0, with `d=` and `s=` in the form
@@ -280,6 +298,14 @@ impl Signing {
             body_hash,
         })
     }
+}
+
+/// The fields of `entries`, in order, when every entry gave one, or the error of the lowest
+/// entry that stopped (SGN-004).
+pub(crate) fn first_error(
+    entries: Vec<Result<HeaderFieldOut, SignatureError>>,
+) -> Result<Vec<HeaderFieldOut>, SignatureError> {
+    entries.into_iter().collect()
 }
 
 /// The signature in `answer` to `request` for the field with the tag values `tags`, or the
