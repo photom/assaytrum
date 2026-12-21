@@ -12,7 +12,8 @@ use super::field::SigningAlgorithm;
 use super::header_hash::fields_by_name;
 use super::sign_steps::record_hashes;
 use crate::canonical::body::BodyMode;
-use crate::canonical::pipeline::{BodyPipeline, Form, FormId, Forms};
+use crate::canonical::pipeline::{BodyPipeline, Form, FormId, Forms, PipelineEnd};
+use crate::canonical::places::BodyFacts;
 use crate::crypto::rsa::{self, KeyData};
 use crate::crypto::{Digest, HashAlgorithm, HashState, ed25519, sha256};
 use crate::header::section::{HeaderLine, HeaderSection};
@@ -94,8 +95,9 @@ enum Body {
         /// One SHA-256 state for each form, by its place.
         hashes: Vec<HashState>,
     },
-    /// The body ended, with the digest of each form, by its place.
-    Ended(Vec<Digest>),
+    /// The body ended, with the digest of each form, by its place, and the end of the pipeline,
+    /// which holds the canonical length of each form and what canonicalization did to it.
+    Ended(Vec<Digest>, Box<PipelineEnd>),
     /// Only while the body moves from reading to ended.
     Moving,
 }
@@ -103,8 +105,9 @@ enum Body {
 impl Signing {
     /// DKIM signing of fields with the tag values `tags`, in order. A field has no `l=`
     /// (DKS-004), so each body form covers the whole body, and both algorithms of DKIM signing
-    /// hash with SHA-256 (RFC 6376 §3.3, RFC 8463 §3).
-    pub(crate) fn new(tags: Vec<EntryTags>) -> Signing {
+    /// hash with SHA-256 (RFC 6376 §3.3, RFC 8463 §3). The body keeps the first `place_count`
+    /// places of each kind of change for the trace when it is given (TRC-010).
+    pub(crate) fn new(tags: Vec<EntryTags>, place_count: Option<usize>) -> Signing {
         let mut forms = Forms::new();
         let mut ids = Vec::with_capacity(tags.len());
         for entry in &tags {
@@ -118,7 +121,11 @@ impl Signing {
         for _ in 0..forms.len() {
             hashes.push(HashState::new(HashAlgorithm::Sha256));
         }
-        let pipeline = Box::new(BodyPipeline::new(&forms));
+        let pipeline = match place_count {
+            Some(count) => BodyPipeline::with_place_count(&forms, count),
+            None => BodyPipeline::new(&forms),
+        };
+        let pipeline = Box::new(pipeline);
         Signing {
             tags,
             forms: ids,
@@ -181,7 +188,7 @@ impl Signing {
                 for state in hashes {
                     digests.push(state.finish());
                 }
-                Body::Ended(digests)
+                Body::Ended(digests, Box::new(end))
             }
             other => other,
         };
@@ -190,11 +197,21 @@ impl Signing {
     /// The body hash of the field to write at `entry`, from 0, once the body has ended
     /// (RFC 6376 §3.7).
     pub(crate) fn body_hash(&self, entry: usize) -> Option<&[u8]> {
-        let Body::Ended(digests) = &self.body else {
+        let Body::Ended(digests, _) = &self.body else {
             return None;
         };
         let form = self.forms.get(entry)?;
         Some(digests.get(form.place())?.as_bytes())
+    }
+
+    /// The canonical octets of the body form of the field to write at `entry`, from 0, and
+    /// what canonicalization did to it when the body kept places, once the body has ended.
+    fn body_read(&self, entry: usize) -> Option<(u64, Option<&BodyFacts>)> {
+        let Body::Ended(_, end) = &self.body else {
+            return None;
+        };
+        let form = *self.forms.get(entry)?;
+        Some((end.canonical_len(form)?, end.facts(form)))
     }
 
     /// Ends the message, whose header section `input` is split into `section`: asks for the
@@ -233,15 +250,17 @@ impl Signing {
         for entry in 0..self.tags.len() {
             let field = self.field_tags(entry)?;
             let (hashed, picks) = header_hash_input(&field, (input, lines))?;
-            built.push((field, hashed, picks));
+            let body = self.body_read(entry)?;
+            built.push((field, hashed, picks, body));
         }
         let mut asks = Vec::with_capacity(self.tags.len());
         let mut place = 0;
-        for (tags, (field, hashed, picks)) in self.tags.iter().zip(&built) {
+        for (tags, (field, hashed, picks, body)) in self.tags.iter().zip(&built) {
             place += 1;
             let data = sha256(hashed);
             let header = (input, lines);
-            record_hashes(recorder, place, (field, header), (hashed, picks, &data));
+            let hashes = (hashed.as_slice(), picks.as_slice(), &data);
+            record_hashes(recorder, place, (field, header), hashes, *body);
             let (domain, selector) = &tags.names.lookup;
             asks.push(Ask {
                 domain: domain.clone(),
@@ -564,7 +583,7 @@ pub(crate) mod tests {
     /// canonicalizations hash apart, to the end of the message.
     fn to_the_end(header: &[u8]) -> (Signing, Vec<Ask>) {
         let section = split(header);
-        let mut signing = Signing::new(sign_061_tags());
+        let mut signing = Signing::new(sign_061_tags(), None);
         signing.end_header((header, &section), None, &sign_061_entries());
         signing.body(b"Hi \r\n");
         signing.end_body();
@@ -715,7 +734,7 @@ pub(crate) mod tests {
     #[test]
     fn sign_048_an_empty_body_in_each_form() {
         let bodies = [Canon::Simple, Canon::Relaxed, Canon::Relaxed];
-        let mut signing = Signing::new(entry_tags(&bodies));
+        let mut signing = Signing::new(entry_tags(&bodies), None);
         assert_eq!(signing.body_hash(0), None);
         signing.end_body();
         let simple = base64::decode(b"frcCV1k9oG9oKj3dpUqdJg1PxRT2RSN/XKdLCPjaYaY=").unwrap();
@@ -737,7 +756,7 @@ pub(crate) mod tests {
         let section = split(header);
         let statement = SignerStatement::new(Algorithm::Ed25519Sha256, vec![0; 32]);
         let entry = DkimSigning::new("void.test".to_owned(), b"sel".to_vec(), statement);
-        let mut signing = Signing::new(entry_tags(&[Canon::Relaxed]));
+        let mut signing = Signing::new(entry_tags(&[Canon::Relaxed]), None);
         signing.end_header((&header[..10], &section), None, &[entry]);
         let stop = Stop::HeaderLimit(HeaderLimit::HeaderSectionSize);
         assert_eq!(signing.header(), &Header::Stopped(stop));
@@ -775,18 +794,18 @@ pub(crate) mod tests {
         let header = b"From: a@void.test\r\nSubject: Hi\r\n";
         let section = split(header);
         let stop = Header::Stopped(Stop::HeaderLimit(HeaderLimit::HeaderSectionSize));
-        let mut cut = Signing::new(sign_061_tags());
+        let mut cut = Signing::new(sign_061_tags(), None);
         cut.end_header((header, &section), None, &sign_061_entries());
         cut.end_body();
         assert_eq!(cut.end_message((&header[..10], &section), &mut off()), []);
         assert_eq!(cut.header(), &stop);
-        let mut open_body = Signing::new(sign_061_tags());
+        let mut open_body = Signing::new(sign_061_tags(), None);
         open_body.end_header((header, &section), None, &sign_061_entries());
         assert_eq!(open_body.end_message((header, &section), &mut off()), []);
         assert_eq!(open_body.header(), &stop);
         let limit = Err(SignatureError::HeaderLimit(HeaderLimit::HeaderSectionSize));
         let form = FieldForm::default();
-        let mut open_header = Signing::new(sign_061_tags());
+        let mut open_header = Signing::new(sign_061_tags(), None);
         open_header.end_body();
         assert_eq!(open_header.outcome(&[], form), limit);
         assert_eq!(open_header.end_message((header, &section), &mut off()), []);
@@ -806,7 +825,7 @@ pub(crate) mod tests {
     fn sign_043_stopped_dkim_signing_asks_for_nothing() {
         let header = b"Subject: Hi\r\n";
         let section = split(header);
-        let mut signing = Signing::new(sign_061_tags());
+        let mut signing = Signing::new(sign_061_tags(), None);
         signing.end_header((header, &section), None, &sign_061_entries());
         signing.end_body();
         assert_eq!(signing.end_message((header, &section), &mut off()), []);
@@ -821,7 +840,7 @@ pub(crate) mod tests {
     fn sign_027_a_header_limit_gives_its_error() {
         let header = b"From: a@void.test\r\nSubject: Hi\r\n";
         let section = split(header);
-        let mut signing = Signing::new(sign_061_tags());
+        let mut signing = Signing::new(sign_061_tags(), None);
         let limit = Some(HeaderLimit::HeaderFieldCount);
         signing.end_header((header, &section), limit, &sign_061_entries());
         let outcome = signing.outcome(&[], FieldForm::default());

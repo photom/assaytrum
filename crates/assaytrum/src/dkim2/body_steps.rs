@@ -30,7 +30,7 @@ pub(crate) fn record_body_hash(
     }
     let body_hash = [instance, &[BODY_HASH]].concat();
     if let Some(facts) = facts {
-        record_body_facts(recorder, (&body_hash, &HASH_CITES), facts);
+        record_body_facts(recorder, (&body_hash, &HASH_CITES, &[]), facts);
     }
     let sha256 = Value::Hash(computed.sha256.body.as_bytes().to_vec());
     let sha512 = Value::Hash(computed.sha512.body.as_bytes().to_vec());

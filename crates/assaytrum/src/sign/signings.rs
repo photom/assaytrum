@@ -20,13 +20,14 @@ pub(super) struct Signings {
 
 impl Signings {
     /// The kinds of signing that the options ask for, with `tags`, the tag values that
-    /// `Signing::new` checked for each entry of [`SigningOptions::dkim`].
-    pub(super) fn new(tags: Vec<EntryTags>) -> Signings {
+    /// `Signing::new` checked for each entry of [`SigningOptions::dkim`], keeping
+    /// `place_count` places of each kind of body change for the trace when it is given.
+    pub(super) fn new(tags: Vec<EntryTags>, place_count: Option<usize>) -> Signings {
         if tags.is_empty() {
             return Signings { dkim: None };
         }
         Signings {
-            dkim: Some(Signing::new(tags)),
+            dkim: Some(Signing::new(tags, place_count)),
         }
     }
 
