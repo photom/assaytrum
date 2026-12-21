@@ -77,20 +77,25 @@ pub enum LeadingSpace {
 /// [`value`](Self::value) gives the value at once, and
 /// [`read_value`](Self::read_value) gives it in chunks of the caller's size
 /// (STR-002).
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeaderFieldOut {
     name: String,
     value: Vec<u8>,
 }
 
-#[cfg(doc)]
 impl HeaderFieldOut {
+    /// The field named `name` with the whole value `value`, without the line
+    /// ending that ends the field.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the results hold it next"))]
+    pub(crate) fn new(name: String, value: Vec<u8>) -> HeaderFieldOut {
+        HeaderFieldOut { name, value }
+    }
+
     /// The field name, such as `DKIM-Signature`.
     ///
     /// Requirements: STR-009.
     pub fn name(&self) -> &str {
-        unimplemented!()
+        &self.name
     }
 
     /// The whole value in the form of the options that made it, without the
@@ -98,9 +103,12 @@ impl HeaderFieldOut {
     ///
     /// Requirements: STR-009.
     pub fn value(&self) -> &[u8] {
-        unimplemented!()
+        &self.value
     }
+}
 
+#[cfg(doc)]
+impl HeaderFieldOut {
     /// Writes the bytes of the value from `offset` into `buffer`, as many as
     /// fit, and gives how many it wrote. It gives 0 when `offset` is the
     /// length of the value.

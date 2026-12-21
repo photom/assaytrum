@@ -14,8 +14,10 @@ use crate::canonical::pipeline::{BodyPipeline, Form, FormId, Forms};
 use crate::crypto::{Digest, HashAlgorithm, HashState, sha256};
 use crate::header::section::{HeaderLine, HeaderSection};
 use crate::tags::canon::Algorithm;
-use crate::{DkimSigning, HeaderLimit};
-use field::{EntryTags, FieldTags, header_hash_input, name_form};
+use crate::{
+    DkimSigning, FieldForm, HeaderFieldOut, HeaderLimit, Signature, SignatureError, SignerFailure,
+};
+use field::{EntryTags, FieldTags, NameForm, header_hash_input, name_form, write_value};
 
 /// The DKIM signing of a message from its first state (ADR 0101). It hashes the body once for
 /// each distinct body canonicalization of the fields to write (STR-010).
@@ -45,8 +47,9 @@ pub(crate) enum Stop {
 pub(crate) enum Header {
     /// The header section hasn't ended.
     Open,
-    /// The names of `h=` of each field to write, in the order of the entries of the options.
-    Named(Vec<Vec<String>>),
+    /// The names of `h=` of each field to write, in the order of the entries of the options,
+    /// and the form that the header section gives `d=` and `s=` (ADR 0104).
+    Named(Vec<Vec<String>>, NameForm),
     /// DKIM signing writes no field.
     Stopped(Stop),
 }
@@ -117,22 +120,19 @@ impl Signing {
         entries: &[DkimSigning],
     ) {
         self.header = match names_of((input, section), limit, entries) {
-            Ok(names) => Header::Named(names),
+            Ok(names) => Header::Named(names, name_form(input)),
             Err(stop) => Header::Stopped(stop),
         };
     }
 
     /// The tag values of each field to write, in the order of the entries.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "DKIM signing builds its fields with it next")
-    )]
+    #[cfg(test)]
     pub(crate) fn tags(&self) -> &[EntryTags] {
         &self.tags
     }
 
     /// What the end of the header section gave.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the results read it next"))]
+    #[cfg(test)]
     pub(crate) fn header(&self) -> &Header {
         &self.header
     }
@@ -181,12 +181,12 @@ impl Signing {
     }
 
     /// Ends the message, whose header section `input` is split into `section`: asks for the
-    /// signature of each field to write, in order (SGN-002), unless DKIM signing has stopped. A step that no input fails, such as a body
-    /// hash missing, stops DKIM signing as at the limit of the section, so the signing still
-    /// finishes (ADR 0004).
+    /// signature of each field to write, in order (SGN-002), unless DKIM signing has stopped.
+    /// A step that no input fails, such as a body hash missing, stops DKIM signing as at the
+    /// limit of the section, so the signing still finishes (ADR 0004).
     pub(crate) fn end_message(&mut self, (input, section): (&[u8], &HeaderSection)) -> Vec<Ask> {
         let asks = match &self.header {
-            Header::Named(names) => self.asks(names, (input, section.lines())),
+            Header::Named(..) => self.asks((input, section.lines())),
             Header::Stopped(_) => return Vec::new(),
             Header::Open => None,
         };
@@ -200,29 +200,12 @@ impl Signing {
         }
     }
 
-    /// What each field to write, with the names of `h=` of `names`, asks for over the header
-    /// section `input` split into `lines`. `d=` and `s=` take the form that the header section
-    /// gives them (ADR 0104). `None` when a step fails that no input fails.
-    fn asks(
-        &self,
-        names: &[Vec<String>],
-        (input, lines): (&[u8], &[HeaderLine]),
-    ) -> Option<Vec<Ask>> {
-        let form = name_form(input);
+    /// What each field to write asks for over the header section `input` split into `lines`.
+    /// `None` when a step fails that no input fails.
+    fn asks(&self, (input, lines): (&[u8], &[HeaderLine])) -> Option<Vec<Ask>> {
         let mut asks = Vec::with_capacity(self.tags.len());
         for (entry, tags) in self.tags.iter().enumerate() {
-            let body_hash = <&[u8; 32]>::try_from(self.body_hash(entry)?).ok()?;
-            let (domain, selector) = tags.names.in_form(form);
-            let field = FieldTags {
-                algorithm: tags.algorithm,
-                canonicalization: tags.canonicalization,
-                domain,
-                selector,
-                timestamp: tags.timestamp,
-                expiration: tags.expiration,
-                names: names.get(entry)?,
-                body_hash,
-            };
+            let field = self.field_tags(entry)?;
             let hashed = header_hash_input(&field, (input, lines))?;
             let (domain, selector) = &tags.names.lookup;
             asks.push(Ask {
@@ -232,6 +215,93 @@ impl Signing {
             });
         }
         Some(asks)
+    }
+
+    /// The DKIM-Signature field of each entry, in order, with the signature of each in
+    /// `answers`, in the form `form` (SGN-004, STR-009), and with the tag values that its
+    /// request hashed. Otherwise the error of the lowest entry that stopped: a signer failure
+    /// or a signature of the wrong size, which names the signer in lookup form, as its request
+    /// does. A header section that stopped DKIM signing gives its error. A count of answers
+    /// other than the count of fields, or a step that no input fails, gives the error of the
+    /// limit of the section (ADR 0004). It doesn't check a signature with the stated key
+    /// (VAL-143).
+    #[cfg_attr(not(test), expect(dead_code, reason = "the results read it next"))]
+    pub(crate) fn outcome(
+        &self,
+        answers: &[&Result<Signature, SignerFailure>],
+        form: FieldForm,
+    ) -> Result<Vec<HeaderFieldOut>, SignatureError> {
+        let section_size = SignatureError::HeaderLimit(HeaderLimit::HeaderSectionSize);
+        match self.header {
+            Header::Named(..) => {}
+            Header::Stopped(Stop::HeaderLimit(limit)) => {
+                return Err(SignatureError::HeaderLimit(limit));
+            }
+            Header::Stopped(Stop::FromCount(count)) => {
+                return Err(SignatureError::FromCount { count });
+            }
+            Header::Open => return Err(section_size),
+        }
+        if answers.len() != self.tags.len() {
+            return Err(section_size);
+        }
+        let mut fields = Vec::with_capacity(self.tags.len());
+        for (entry, (tags, answer)) in self.tags.iter().zip(answers).enumerate() {
+            let signature = signature_of(tags, answer)?;
+            let Some(field) = self.field_tags(entry) else {
+                return Err(section_size);
+            };
+            let value = write_value(&field, &signature.bytes, form);
+            fields.push(HeaderFieldOut::new("DKIM-Signature".to_owned(), value));
+        }
+        Ok(fields)
+    }
+
+    /// The tag values of the field to write at `entry`, from 0, with `d=` and `s=` in the form
+    /// that the header section gives them (ADR 0104), once the body and the header section
+    /// have ended. `None` when a step fails that no input fails.
+    fn field_tags(&self, entry: usize) -> Option<FieldTags<'_>> {
+        let Header::Named(names, form) = &self.header else {
+            return None;
+        };
+        let tags = self.tags.get(entry)?;
+        let body_hash = <&[u8; 32]>::try_from(self.body_hash(entry)?).ok()?;
+        let (domain, selector) = tags.names.in_form(*form);
+        Some(FieldTags {
+            algorithm: tags.algorithm,
+            canonicalization: tags.canonicalization,
+            domain,
+            selector,
+            timestamp: tags.timestamp,
+            expiration: tags.expiration,
+            names: names.get(entry)?,
+            body_hash,
+        })
+    }
+}
+
+/// The signature in `answer` for the field with the tag values `tags`, or the error that
+/// stops DKIM signing: the signer's failure, or a signature of another size than the stated
+/// key gives (SGN-004, RFC 8017 §8.2.1, RFC 8032 §5.1.6). The error names the signer by
+/// `d=` and `s=` in lookup form.
+fn signature_of<'a>(
+    tags: &EntryTags,
+    answer: &'a Result<Signature, SignerFailure>,
+) -> Result<&'a Signature, SignatureError> {
+    let (domain, selector) = &tags.names.lookup;
+    match answer {
+        Ok(signature) if signature.bytes.len() == tags.signature_size => Ok(signature),
+        Ok(signature) => Err(SignatureError::WrongSize {
+            domain: domain.clone(),
+            selector: selector.as_bytes().to_vec(),
+            expected: tags.signature_size,
+            actual: signature.bytes.len(),
+        }),
+        Err(failure) => Err(SignatureError::SignerFailed {
+            domain: domain.clone(),
+            selector: selector.as_bytes().to_vec(),
+            description: failure.description.clone(),
+        }),
     }
 }
 
@@ -322,7 +392,10 @@ pub(crate) mod tests {
     use crate::dkim::header_hash::tests::run;
     use crate::header::section::split;
     use crate::tags::canon::Algorithm as Canon;
-    use crate::{Algorithm, DkimSigning, FieldForm, HeaderLimit, SignerStatement};
+    use crate::{
+        Algorithm, DkimSigning, FieldForm, HeaderFieldOut, HeaderLimit, LeadingSpace, LineBreak,
+        Signature, SignatureError, SignerFailure, SignerStatement,
+    };
 
     /// The signing time of SIGN-061 to SIGN-063, in seconds.
     const TIME: u64 = 1_700_000_000;
@@ -349,6 +422,7 @@ pub(crate) mod tests {
             names: KeyNames { given, lookup },
             timestamp: TIME,
             expiration: None,
+            signature_size: 64,
         };
         let second = EntryTags {
             algorithm: SigningAlgorithm::RsaSha256,
@@ -359,6 +433,7 @@ pub(crate) mod tests {
             },
             timestamp: TIME,
             expiration: Some(1_700_003_600),
+            signature_size: 256,
         };
         vec![first, second]
     }
@@ -391,7 +466,7 @@ pub(crate) mod tests {
     /// `first`: the hash that verification checks for each field, with the names in lookup
     /// form.
     fn expected_asks(signing: &Signing, header: &[u8], first: (&str, &str)) -> Vec<Ask> {
-        let Header::Named(names) = signing.header() else {
+        let Header::Named(names, _) = signing.header() else {
             panic!("the header section gave no names");
         };
         let written = [first, ("void.test", "sel")];
@@ -435,6 +510,7 @@ pub(crate) mod tests {
                 },
                 timestamp: TIME,
                 expiration: None,
+                signature_size: 64,
             });
         }
         all
@@ -597,10 +673,19 @@ pub(crate) mod tests {
         open_body.end_header((header, &section), None, &sign_061_entries());
         assert_eq!(open_body.end_message((header, &section)), []);
         assert_eq!(open_body.header(), &stop);
+        let limit = Err(SignatureError::HeaderLimit(HeaderLimit::HeaderSectionSize));
+        let form = FieldForm::default();
         let mut open_header = Signing::new(sign_061_tags());
         open_header.end_body();
+        assert_eq!(open_header.outcome(&[], form), limit);
         assert_eq!(open_header.end_message((header, &section)), []);
         assert_eq!(open_header.header(), &stop);
+        assert_eq!(cut.outcome(&[], form), limit);
+        let (named, _) = to_the_end(header);
+        let [first, second] = signatures();
+        assert_eq!(named.outcome(&[&first], form), limit);
+        let more = [&first, &second, &second];
+        assert_eq!(named.outcome(&more, form), limit);
     }
 
     /// SIGN-043 and ADR 0105: DKIM signing that stopped at the end of the header section asks
@@ -614,5 +699,125 @@ pub(crate) mod tests {
         signing.end_body();
         assert_eq!(signing.end_message((header, &section)), []);
         assert_eq!(signing.header(), &Header::Stopped(Stop::FromCount(0)));
+        let outcome = signing.outcome(&[], FieldForm::default());
+        assert_eq!(outcome, Err(SignatureError::FromCount { count: 0 }));
+    }
+
+    /// SIGN-027 and SAF-002: DKIM signing that stopped at a header limit gives
+    /// `signature.header_limit` with that limit.
+    #[test]
+    fn sign_027_a_header_limit_gives_its_error() {
+        let header = b"From: a@void.test\r\nSubject: Hi\r\n";
+        let section = split(header);
+        let mut signing = Signing::new(sign_061_tags());
+        let limit = Some(HeaderLimit::HeaderFieldCount);
+        signing.end_header((header, &section), limit, &sign_061_entries());
+        let outcome = signing.outcome(&[], FieldForm::default());
+        let error = SignatureError::HeaderLimit(HeaderLimit::HeaderFieldCount);
+        assert_eq!(outcome, Err(error));
+    }
+
+    /// The signatures of SIGN-064: 64 octets for the `ed25519-sha256` entry
+    /// and 256 for the `rsa-sha256` entry.
+    fn signatures() -> [Result<Signature, SignerFailure>; 2] {
+        [
+            Ok(Signature::new(vec![7; 64])),
+            Ok(Signature::new(vec![9; 256])),
+        ]
+    }
+
+    /// The fields that DKIM signing writes over `header` with the signatures of SIGN-064, once
+    /// they are checked: each holds its signature in `b=` and hashes, at verification, to what
+    /// its request asked the signer to sign, in the form asked for.
+    fn written_fields(header: &[u8]) -> Vec<HeaderFieldOut> {
+        let (signing, asks) = to_the_end(header);
+        let [first, second] = signatures();
+        let answers = [&first, &second];
+        let default = FieldForm::default();
+        let fields = signing.outcome(&answers, default).unwrap();
+        let lf = FieldForm {
+            folds: LineBreak::Lf,
+            leading_space: LeadingSpace::Removed,
+        };
+        let lf_fields = signing.outcome(&answers, lf).unwrap();
+        assert_eq!((fields.len(), lf_fields.len()), (2, 2));
+        for (entry, field) in fields.iter().enumerate() {
+            assert_eq!(field.name(), "DKIM-Signature");
+            let written = field.value();
+            let message = [b"DKIM-Signature:".as_slice(), written, b"\r\n", header].concat();
+            let mut input = Vec::new();
+            run(&message, 0, message.len(), &mut input).unwrap();
+            assert_eq!(sha256(&input), asks[entry].data);
+            let Ok(signature) = answers[entry] else {
+                panic!("a signature");
+            };
+            let mut b_tag = b"b=".to_vec();
+            base64::encode(&signature.bytes, &mut b_tag);
+            let value = String::from_utf8(written.to_vec()).unwrap();
+            let unfolded = value.replace("\r\n\t", "");
+            assert!(
+                unfolded.ends_with(&String::from_utf8(b_tag).unwrap()),
+                "{unfolded}"
+            );
+            let lf_value = value.strip_prefix(' ').unwrap().replace("\r\n", "\n");
+            assert_eq!(lf_fields[entry].value(), lf_value.as_bytes());
+        }
+        fields
+    }
+
+    /// SIGN-064, SGN-004, STR-009, DKS-005, ADR 0104 and RFC 6376 §3.7: each field holds its
+    /// signature and hashes to what its request asked for, with `d=` and `s=` in the form
+    /// that its request hashed.
+    #[test]
+    fn sign_064_each_field_holds_its_signature() {
+        let ascii = written_fields(b"From: a@void.test\r\nSubject: Hi\r\n");
+        let utf8 = written_fields("From: a@void.test\r\nSubject: ü\r\n".as_bytes());
+        for (fields, domain) in [(ascii, "d=xn--tda.void.test;"), (utf8, "d=ü.void.test;")] {
+            let value = String::from_utf8(fields[0].value().to_vec()).unwrap();
+            assert!(value.contains(domain), "{value}");
+        }
+    }
+
+    /// `signature.wrong_size` for the signer of the domain and the selector `names`, with the
+    /// expected and the actual size of `sizes`.
+    fn wrong_size(names: (&str, &str), sizes: (usize, usize)) -> SignatureError {
+        let ((domain, selector), (expected, actual)) = (names, sizes);
+        SignatureError::WrongSize {
+            domain: domain.to_owned(),
+            selector: selector.as_bytes().to_vec(),
+            expected,
+            actual,
+        }
+    }
+
+    /// SIGN-065, SGN-004, CHK-003 and RFC 8032 §5.1.6: a signature of the
+    /// wrong size or a signer failure stops DKIM signing with the error of the
+    /// lowest entry that stopped, which names the signer in lookup form.
+    #[test]
+    fn sign_065_the_lowest_entry_that_stopped_gives_the_error() {
+        let header = b"From: a@void.test\r\nSubject: Hi\r\n";
+        let (signing, _) = to_the_end(header);
+        let short = Ok(Signature::new(vec![7; 63]));
+        let failed = Err(SignerFailure::new("HSM offline".to_owned()));
+        let short_rsa = Ok(Signature::new(vec![9; 255]));
+        let [right, rsa_right] = signatures();
+        let form = FieldForm::default();
+        let wrong = wrong_size(("xn--tda.void.test", "xn--tda"), (64, 63));
+        let both = signing.outcome(&[&short, &failed], form);
+        assert_eq!(both, Err(wrong));
+        let failure = SignatureError::SignerFailed {
+            domain: "void.test".to_owned(),
+            selector: b"sel".to_vec(),
+            description: "HSM offline".to_owned(),
+        };
+        let second = signing.outcome(&[&right, &failed], form);
+        assert_eq!(second, Err(failure));
+        let rsa = wrong_size(("void.test", "sel"), (256, 255));
+        let short_second = signing.outcome(&[&right, &short_rsa], form);
+        assert_eq!(short_second, Err(rsa));
+        let long = Ok(Signature::new(vec![7; 65]));
+        let longer = wrong_size(("xn--tda.void.test", "xn--tda"), (64, 65));
+        let long_first = signing.outcome(&[&long, &rsa_right], form);
+        assert_eq!(long_first, Err(longer));
     }
 }

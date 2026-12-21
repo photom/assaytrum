@@ -122,6 +122,12 @@ impl<'a> KeyData<'a> {
         self.modulus_bits
     }
 
+    /// The octets of the modulus, k of RFC 8017 §8.2.1: the size of each signature that the key
+    /// gives. Its first octet isn't 0.
+    pub(crate) fn modulus_octets(&self) -> usize {
+        self.modulus.len()
+    }
+
     /// The bits of the public exponent, which ADR 0043 limits for DKIM.
     pub(crate) fn exponent_bits(&self) -> u64 {
         self.exponent_bits
