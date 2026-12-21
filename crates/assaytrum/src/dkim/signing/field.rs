@@ -7,7 +7,7 @@
 
 use crate::base64::encode;
 use crate::dkim::field::SigningAlgorithm;
-use crate::dkim::header_hash::created_input;
+use crate::dkim::header_hash::{Pick, created_input};
 use crate::header::section::HeaderLine;
 use crate::tags::canon::Algorithm;
 use crate::{FieldForm, LeadingSpace, LineBreak};
@@ -107,14 +107,14 @@ pub(crate) fn name_form(header: &[u8]) -> NameForm {
 /// The header hash input of the field that `tags` describe, over the header section `input`
 /// split into `lines`: the fields that its names select, then the field with `b=` empty as the
 /// message will hold it, `DKIM-Signature: ` and CRLF folds, whatever form the signing caller
-/// asks for (STR-008, HCN-003). The field goes above every field of `input` (RFC 6376 §3.5),
-/// so no name selects it: below a DKIM-Signature field that a `dkim-signature` name selects
-/// here, it would be selected itself at verification (ADR 0028). `None` only when a part of a
-/// field lies outside `input`, which one split of it doesn't give.
+/// asks for (STR-008, HCN-003), with what each name selected. The field goes above every
+/// field of `input` (RFC 6376 §3.5), so no name selects it: below a DKIM-Signature field that a
+/// `dkim-signature` name selects here, it would be selected itself at verification (ADR 0028).
+/// `None` only when a part of a field lies outside `input`, which one split of it doesn't give.
 pub(crate) fn header_hash_input(
     tags: &FieldTags<'_>,
     (input, lines): (&[u8], &[HeaderLine]),
-) -> Option<Vec<u8>> {
+) -> Option<(Vec<u8>, Vec<Pick>)> {
     let value = write_value(tags, &[], FieldForm::default());
     let created = [b"DKIM-Signature:".as_slice(), &value, b"\r\n"].concat();
     let mut names = Vec::with_capacity(tags.names.len());
@@ -494,7 +494,7 @@ mod tests {
             let mut tags = tags(&names, &body_hash);
             tags.canonicalization = (mode, Algorithm::Relaxed);
             let section = split(header);
-            let signing = header_hash_input(&tags, (header, section.lines())).unwrap();
+            let (signing, _) = header_hash_input(&tags, (header, section.lines())).unwrap();
             let written = write_value(&tags, &signature, FieldForm::default());
             let message = [b"DKIM-Signature:".as_slice(), &written, b"\r\n", header].concat();
             let mut verifying = Vec::new();

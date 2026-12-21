@@ -380,7 +380,7 @@ impl Signing {
     fn end_message(&mut self) {
         self.signings.end_body();
         if let Some(header) = self.inputs.header() {
-            let requests = &mut self.requests;
+            let requests = (&mut self.requests, &mut self.recorder);
             self.signings.end_message(header, &self.options, requests);
         }
         self.state = State::Ended;
@@ -1023,8 +1023,23 @@ mod tests {
     #[test]
     fn step_123_the_steps_of_a_written_signature() {
         let answer = Ok(Signature::new(vec![5; 64]));
-        summary_keeps(answer.clone(), &[6, 1, 6], &[&[6, 1, 4], &[6, 1, 5]]);
+        let left: [&[u64]; 4] = [&[6, 1, 1], &[6, 1, 3], &[6, 1, 4], &[6, 1, 5]];
+        summary_keeps(answer.clone(), &[6, 1, 6], &left);
         let trace = ed25519_traced(answer, Level::Full);
+        let h_tag = event_at(&trace, &[6, 1, 1]);
+        let names = r#""code":"dkim.sign.h","params":{"names":[{"text":"from","from":["caller"]},"#;
+        assert!(h_tag.contains(names), "{h_tag}");
+        let header_hash = event_at(&trace, &[6, 1, 3]);
+        let mut hash = Vec::new();
+        crate::base64::encode(&ed25519_request_data(), &mut hash);
+        let hash = String::from_utf8(hash).unwrap();
+        let hashed = format!(
+            r#""code":"dkim.header_hash","params":{{"canonicalization":"relaxed","hash":"{hash}"}}"#
+        );
+        assert!(header_hash.contains(&hashed), "{header_hash}");
+        let from = event_at(&trace, &[6, 1, 3, 1]);
+        let selected = r#""outcome":"selected","params":{"name":{"text":"from","from":["caller"]},"instance":1,"field":{"text":"from:a@void.test\r\n","from":["sender"]}}"#;
+        assert!(from.contains(selected), "{from}");
         let sign = event_at(&trace, &[6]);
         let written = r#""outcome":"written","params":{"signatures":1}"#;
         assert!(sign.contains(written), "{sign}");
@@ -1051,6 +1066,24 @@ mod tests {
         let text = r#""code":"dkim.sign.field","params":{"field":{"text":"DKIM-Signature: v=1;"#;
         assert!(field.contains(text), "{field}");
         assert!(field.contains(r#""from":["caller"]}}"#), "{field}");
+    }
+
+    /// STEP-127, DKS-003, DKS-006 and RFC 6376 §5.4: `dkim.sign.h` lists the
+    /// names of `h=`, with an oversigned From counted once.
+    #[test]
+    fn step_127_the_names_of_h_with_an_oversigned_from() {
+        let (_, ed25519) = ed25519_key(1);
+        let mut entry = signing(ed25519);
+        entry.headers = vec!["From".to_owned(), "DKIM-Signature".to_owned()];
+        entry.oversign = vec!["From".to_owned()];
+        let message = b"DKIM-Signature: v=1; d=void.test\r\nFrom: a@void.test\r\n\r\n";
+        let answers = vec![Ok(Signature::new(vec![5; 64]))];
+        let trace = traced((with(entry), Level::Full), message, answers);
+        let h_tag = event_at(&trace, &[6, 1, 1]);
+        let from = r#"{"text":"from","from":["caller"]}"#;
+        let dkim = r#"{"text":"dkim-signature","from":["caller"]}"#;
+        let listed = format!(r#""params":{{"names":[{from},{from},{dkim}],"oversigned":1}}"#);
+        assert!(h_tag.contains(&listed), "{h_tag}");
     }
 
     /// STEP-124, SGN-004 and SEC-002: a signer failure ends the signature at

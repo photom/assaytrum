@@ -10,12 +10,14 @@ use std::collections::BTreeSet;
 use super::evaluation::hash;
 use super::field::SigningAlgorithm;
 use super::header_hash::fields_by_name;
+use super::sign_steps::record_hashes;
 use crate::canonical::body::BodyMode;
 use crate::canonical::pipeline::{BodyPipeline, Form, FormId, Forms};
 use crate::crypto::rsa::{self, KeyData};
 use crate::crypto::{Digest, HashAlgorithm, HashState, ed25519, sha256};
 use crate::header::section::{HeaderLine, HeaderSection};
 use crate::tags::canon::Algorithm;
+use crate::trace::recorder::Recorder;
 use crate::{
     DkimSigning, FieldForm, HeaderFieldOut, HeaderLimit, Signature, SignatureError, SignerFailure,
     SigningRequest,
@@ -199,9 +201,13 @@ impl Signing {
     /// signature of each field to write, in order (SGN-002), unless DKIM signing has stopped.
     /// A step that no input fails, such as a body hash missing, stops DKIM signing as at the
     /// limit of the section, so the signing still finishes (ADR 0004).
-    pub(crate) fn end_message(&mut self, (input, section): (&[u8], &HeaderSection)) -> Vec<Ask> {
+    pub(crate) fn end_message(
+        &mut self,
+        (input, section): (&[u8], &HeaderSection),
+        recorder: &mut Recorder,
+    ) -> Vec<Ask> {
         let asks = match &self.header {
-            Header::Named(..) => self.asks((input, section.lines())),
+            Header::Named(..) => self.asks((input, section.lines()), recorder),
             Header::Stopped(_) => return Vec::new(),
             Header::Open => None,
         };
@@ -215,18 +221,32 @@ impl Signing {
         }
     }
 
-    /// What each field to write asks for over the header section `input` split into `lines`.
-    /// `None` when a step fails that no input fails.
-    fn asks(&self, (input, lines): (&[u8], &[HeaderLine])) -> Option<Vec<Ask>> {
-        let mut asks = Vec::with_capacity(self.tags.len());
-        for (entry, tags) in self.tags.iter().enumerate() {
+    /// What each field to write asks for over the header section `input` split into `lines`,
+    /// once every field has its header hash input, with the steps of each in `recorder`.
+    /// `None`, and no step, when a step fails that no input fails.
+    fn asks(
+        &self,
+        (input, lines): (&[u8], &[HeaderLine]),
+        recorder: &mut Recorder,
+    ) -> Option<Vec<Ask>> {
+        let mut built = Vec::with_capacity(self.tags.len());
+        for entry in 0..self.tags.len() {
             let field = self.field_tags(entry)?;
-            let hashed = header_hash_input(&field, (input, lines))?;
+            let (hashed, picks) = header_hash_input(&field, (input, lines))?;
+            built.push((field, hashed, picks));
+        }
+        let mut asks = Vec::with_capacity(self.tags.len());
+        let mut place = 0;
+        for (tags, (field, hashed, picks)) in self.tags.iter().zip(&built) {
+            place += 1;
+            let data = sha256(hashed);
+            let header = (input, lines);
+            record_hashes(recorder, place, (field, header), (hashed, picks, &data));
             let (domain, selector) = &tags.names.lookup;
             asks.push(Ask {
                 domain: domain.clone(),
                 selector: selector.clone(),
-                data: sha256(&hashed),
+                data,
             });
         }
         Some(asks)
@@ -473,14 +493,20 @@ pub(crate) mod tests {
     use crate::dkim::header_hash::tests::run;
     use crate::header::section::split;
     use crate::tags::canon::Algorithm as Canon;
+    use crate::trace::recorder::Recorder;
     use crate::{
-        Algorithm, DkimSigning, FieldForm, HeaderFieldOut, HeaderLimit, LeadingSpace, LineBreak,
-        RequestId, Signature, SignatureError, SignerFailure, SignerStatement, SigningKind,
-        SigningRequest,
+        Algorithm, DkimSigning, FieldForm, HeaderFieldOut, HeaderLimit, LeadingSpace, Level,
+        LineBreak, RequestId, Signature, SignatureError, SignerFailure, SignerStatement,
+        SigningKind, SigningRequest,
     };
 
     /// The signing time of SIGN-061 to SIGN-063, in seconds.
     const TIME: u64 = 1_700_000_000;
+
+    /// A recorder that records nothing.
+    fn off() -> Recorder {
+        Recorder::new(Level::Off, None, 0)
+    }
 
     /// The SHA-256 hash of the header hash input that verification builds for the field with
     /// `tags`, written with a signature and put on top of `header` (RFC 6376 §3.7).
@@ -542,7 +568,7 @@ pub(crate) mod tests {
         signing.end_header((header, &section), None, &sign_061_entries());
         signing.body(b"Hi \r\n");
         signing.end_body();
-        let asks = signing.end_message((header, &section));
+        let asks = signing.end_message((header, &section), &mut off());
         (signing, asks)
     }
 
@@ -752,18 +778,18 @@ pub(crate) mod tests {
         let mut cut = Signing::new(sign_061_tags());
         cut.end_header((header, &section), None, &sign_061_entries());
         cut.end_body();
-        assert_eq!(cut.end_message((&header[..10], &section)), []);
+        assert_eq!(cut.end_message((&header[..10], &section), &mut off()), []);
         assert_eq!(cut.header(), &stop);
         let mut open_body = Signing::new(sign_061_tags());
         open_body.end_header((header, &section), None, &sign_061_entries());
-        assert_eq!(open_body.end_message((header, &section)), []);
+        assert_eq!(open_body.end_message((header, &section), &mut off()), []);
         assert_eq!(open_body.header(), &stop);
         let limit = Err(SignatureError::HeaderLimit(HeaderLimit::HeaderSectionSize));
         let form = FieldForm::default();
         let mut open_header = Signing::new(sign_061_tags());
         open_header.end_body();
         assert_eq!(open_header.outcome(&[], form), limit);
-        assert_eq!(open_header.end_message((header, &section)), []);
+        assert_eq!(open_header.end_message((header, &section), &mut off()), []);
         assert_eq!(open_header.header(), &stop);
         assert_eq!(cut.outcome(&[], form), limit);
         let (named, _) = to_the_end(header);
@@ -783,7 +809,7 @@ pub(crate) mod tests {
         let mut signing = Signing::new(sign_061_tags());
         signing.end_header((header, &section), None, &sign_061_entries());
         signing.end_body();
-        assert_eq!(signing.end_message((header, &section)), []);
+        assert_eq!(signing.end_message((header, &section), &mut off()), []);
         assert_eq!(signing.header(), &Header::Stopped(Stop::FromCount(0)));
         let outcome = signing.outcome(&[], FieldForm::default());
         assert_eq!(outcome, Err(SignatureError::FromCount { count: 0 }));

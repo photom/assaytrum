@@ -57,20 +57,21 @@ pub(crate) fn hash_input(
 
 /// The header hash input of a DKIM-Signature field being created: the fields that `names`
 /// select in `input`, split into `lines`, then `created`, the raw field with `b=` empty and its
-/// CRLF, all in the canonicalization `header` (RFC 6376 §3.7). The field is in no line of
-/// `input`, so no name selects it. `None` when the input can't be built: the name or a part of
-/// a selected field lies outside `input`, or `created` starts with no header field.
+/// CRLF, all in the canonicalization `header` (RFC 6376 §3.7), with what each name selected,
+/// in order. The field is in no line of `input`, so no name selects it. `None` when the input
+/// can't be built: the name or a part of a selected field lies outside `input`, or `created`
+/// starts with no header field.
 pub(crate) fn created_input(
     (input, lines): (&[u8], &[HeaderLine]),
     names: &[&[u8]],
     created: &[u8],
     header: Algorithm,
-) -> Option<Vec<u8>> {
+) -> Option<(Vec<u8>, Vec<Pick>)> {
     let mode = header_mode(header);
     let mut hashed = Vec::new();
-    write_selected((input, lines), (names, None), mode, &mut hashed)?;
+    let picks = write_selected((input, lines), (names, None), mode, &mut hashed)?;
     write_signature_field(created, mode, &mut hashed)?;
-    Some(hashed)
+    Some((hashed, picks))
 }
 
 /// The header canonicalization of `algorithm`.
