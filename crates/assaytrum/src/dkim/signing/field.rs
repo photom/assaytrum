@@ -131,11 +131,7 @@ pub(crate) fn header_hash_input(
 pub(crate) fn write_value(tags: &FieldTags<'_>, signature: &[u8], form: FieldForm) -> Vec<u8> {
     let mut lines = Lines::new(form);
     lines.push(b"v=1;");
-    let algorithm: &[u8] = match tags.algorithm {
-        SigningAlgorithm::RsaSha256 => b"rsa-sha256",
-        SigningAlgorithm::Ed25519Sha256 => b"ed25519-sha256",
-    };
-    lines.tag(&[b"a=", algorithm, b";"]);
+    lines.tag(&[b"a=", tags.algorithm.name().as_bytes(), b";"]);
     let (header, body) = tags.canonicalization;
     let (header, body) = (canonicalization(header), canonicalization(body));
     lines.tag(&[b"c=", header, b"/", body, b";"]);

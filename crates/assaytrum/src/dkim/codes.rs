@@ -57,6 +57,10 @@ pub(crate) enum DkimCode {
     LTag,
     /// `dkim.hint.body_changed`: a mediator may have changed the body.
     BodyChanged,
+    /// `dkim.sign`: DKIM signing, with each signature it makes as a child.
+    Sign,
+    /// `dkim.sign.signature`: the signature of one `DkimSigning`.
+    SignSignature,
 }
 
 impl Code for DkimCode {
@@ -86,6 +90,8 @@ impl Code for DkimCode {
             DkimCode::LExceeds => "dkim.l_exceeds",
             DkimCode::LTag => "dkim.caution.l_tag",
             DkimCode::BodyChanged => "dkim.hint.body_changed",
+            DkimCode::Sign => "dkim.sign",
+            DkimCode::SignSignature => "dkim.sign.signature",
         }
     }
 }
@@ -96,6 +102,21 @@ pub(super) const FROM_SENDER: Parties = Parties {
     dns: false,
     sender: true,
 };
+
+/// The parties of a value that the signing caller gave.
+pub(super) const FROM_CALLER: Parties = Parties {
+    caller: true,
+    dns: false,
+    sender: false,
+};
+
+/// Bytes that the signing caller gave, such as `DkimSigning.domain`, as a data value.
+pub(super) fn caller_data(bytes: &[u8]) -> Value {
+    Value::Data(Data {
+        bytes: bytes.to_vec(),
+        from: FROM_CALLER,
+    })
+}
 
 /// Bytes that the sender controls, as a data value.
 pub(super) fn sender_data(bytes: &[u8]) -> Value {

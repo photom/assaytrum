@@ -129,7 +129,6 @@ impl Signing {
     }
 
     /// The tag values of each field to write, in the order of the entries.
-    #[cfg(test)]
     pub(crate) fn tags(&self) -> &[EntryTags] {
         &self.tags
     }

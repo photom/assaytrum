@@ -388,13 +388,15 @@ impl Signing {
     }
 
     /// Moves the signing from Ended to Finished once every signing request has
-    /// its answer, keeps the results, and ends the trace.
+    /// its answer, keeps the results with their steps in the trace, and ends
+    /// the trace.
     fn settle(&mut self) {
         if self.state == State::Ended && self.requests.all_answered() {
             self.state = State::Finished;
             let form = self.options.field_form;
+            let recorder = &mut self.recorder;
             self.results = Results::Ready(SigningResults {
-                dkim: self.signings.dkim_outcome(&self.requests, form),
+                dkim: self.signings.dkim_outcome(&self.requests, form, recorder),
             });
             self.recorder.finish();
         }
@@ -859,6 +861,133 @@ mod tests {
         let mut options = options(&[("void.test", b"sel")]);
         options.trace_level = Level::Full;
         Signing::new(options).unwrap()
+    }
+
+    /// The trace of a signing with `options` at `level`, read to its end,
+    /// once the request at each place has the answer of `answers` at that
+    /// place, for the whole message `message`.
+    fn traced(
+        (mut options, level): (SigningOptions, Level),
+        message: &[u8],
+        answers: Vec<Result<Signature, SignerFailure>>,
+    ) -> String {
+        options.trace_level = level;
+        let mut signing = Signing::new(options).unwrap();
+        signing.whole_message(message).unwrap();
+        let requests = signing.take_requests();
+        assert_eq!(requests.len(), answers.len());
+        for (request, answer) in requests.iter().zip(answers) {
+            signing.answer(request.id, answer).unwrap();
+        }
+        let (trace, complete) = read_all(&mut signing);
+        assert!(complete);
+        trace
+    }
+
+    /// Whether `trace` has an event at `position`.
+    fn has_event(trace: &str, position: &[u64]) -> bool {
+        for (found, _) in events(trace) {
+            if found == position {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether `trace` has an event below `position`.
+    fn has_child(trace: &str, position: &[u64]) -> bool {
+        for (found, _) in events(trace) {
+            if found.len() > position.len() && found.starts_with(position) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// STEP-126, DKS-002, RFC 8463 §6 and ADR 0104: each `DkimSigning` gives
+    /// its `dkim.sign.signature`, in the order of the options, under
+    /// `dkim.sign`, with the names as given.
+    #[test]
+    fn step_126_each_signature_in_the_order_of_the_options() {
+        let mut options = options(&[("void.test", b"rsa")]);
+        let (_, ed25519) = ed25519_key(1);
+        let selector = "ü".as_bytes().to_vec();
+        let entry = DkimSigning::new("ü.void.test".to_owned(), selector, ed25519);
+        options.dkim.push(entry);
+        let answers = vec![
+            Ok(Signature::new(vec![1; 256])),
+            Ok(Signature::new(vec![2; 64])),
+        ];
+        let message = b"From: a@void.test\r\n\r\n";
+        let summary = (options.clone(), Level::Summary);
+        let trace = traced(summary, message, answers.clone());
+        assert!(has_event(&trace, &[6, 1]), "{trace}");
+        assert!(has_event(&trace, &[6, 2]), "{trace}");
+        let trace = traced((options, Level::Full), message, answers);
+        let sign = event_at(&trace, &[6]);
+        let written = r#""outcome":"written","params":{"signatures":2}"#;
+        assert!(sign.contains(written), "{sign}");
+        let first = event_at(&trace, &[6, 1]);
+        let rsa = concat!(
+            r#""outcome":"written","params":{"domain":{"text":"void.test","from":["caller"]},"#,
+            r#""selector":{"text":"rsa","from":["caller"]},"algorithm":"rsa-sha256"}"#,
+        );
+        assert!(first.contains(rsa), "{first}");
+        let second = event_at(&trace, &[6, 2]);
+        let ed = concat!(
+            r#""params":{"domain":{"text":"ü.void.test","from":["caller"]},"#,
+            r#""selector":{"text":"ü","from":["caller"]},"algorithm":"ed25519-sha256"}"#,
+        );
+        assert!(second.contains(ed), "{second}");
+    }
+
+    /// STEP-129, SGN-004, CHK-003 and DKS-003: each stopped signature keeps
+    /// the code of its own error, `dkim.sign` the error of the lowest entry,
+    /// and a header section that stops signing stops every signature.
+    #[test]
+    fn step_129_each_stopped_signature_keeps_its_own_error() {
+        let (_, ed25519) = ed25519_key(1);
+        let mut options = with(DkimSigning::new(
+            "void.test".to_owned(),
+            b"ed".to_vec(),
+            ed25519,
+        ));
+        let rsa_entry = DkimSigning::new("void.test".to_owned(), b"rsa".to_vec(), rsa_2048());
+        options.dkim.push(rsa_entry);
+        let failure = Err(SignerFailure::new("HSM offline".to_owned()));
+        let answers = vec![Ok(Signature::new(vec![7; 63])), failure];
+        let message = b"From: a@void.test\r\n\r\n";
+        let summary = (options.clone(), Level::Summary);
+        let trace = traced(summary, message, answers.clone());
+        assert!(has_event(&trace, &[6, 1]), "{trace}");
+        assert!(!has_event(&trace, &[6, 2]), "{trace}");
+        let trace = traced((options.clone(), Level::Full), message, answers);
+        let sign = event_at(&trace, &[6]);
+        let lowest =
+            r#""outcome":"stopped","params":{"signatures":2,"error":"signature.wrong_size"}"#;
+        assert!(sign.contains(lowest), "{sign}");
+        let first = event_at(&trace, &[6, 1]);
+        assert!(first.contains(r#""outcome":"stopped","#), "{first}");
+        assert!(
+            first.contains(r#""error":"signature.wrong_size"}"#),
+            "{first}"
+        );
+        let second = event_at(&trace, &[6, 2]);
+        assert!(
+            second.contains(r#""error":"signature.signer_failed"}"#),
+            "{second}"
+        );
+        assert!(!trace.contains("HSM offline"), "{trace}");
+        let two_from = b"From: a@void.test\r\nFrom: b@void.test\r\n\r\n";
+        let trace = traced((options, Level::Full), two_from, Vec::new());
+        for position in [&[6][..], &[6, 1], &[6, 2]] {
+            let event = event_at(&trace, position);
+            assert!(
+                event.contains(r#""error":"signature.from_count""#),
+                "{event}"
+            );
+        }
+        assert!(!has_child(&trace, &[6, 1]) && !has_child(&trace, &[6, 2]));
     }
 
     /// API-177, VAL-177 and STR-002: a buffer of 0 bytes is refused, and a
@@ -1705,6 +1834,7 @@ mod tests {
     fn sign_027_a_header_limit_stops_dkim_signing() {
         let mut options = options(&[("void.test", b"sel")]);
         options.limits.header_field_count = 2;
+        options.trace_level = Level::Full;
         let mut signing = Signing::new(options).unwrap();
         let header = b"From: a@void.test\r\nSubject: Hi\r\nTo: b@void.test\r\n";
         signing.header_section(header).unwrap();
@@ -1715,6 +1845,10 @@ mod tests {
         let dkim = signing.take_results().unwrap().dkim;
         let error = SignatureError::HeaderLimit(HeaderLimit::HeaderFieldCount);
         assert_eq!(dkim, Some(SigningOutcome::Stopped(error)));
+        let (trace, _) = read_all(&mut signing);
+        let sign = event_at(&trace, &[6]);
+        let stopped = r#""outcome":"stopped","params":{"signatures":1,"error":"signature.header_limit","limit":"header_field_count"}"#;
+        assert!(sign.contains(stopped), "{sign}");
     }
 
     /// SIGN-043, RFC 5322 §3.6 and ADR 0105: a whole message with no From
