@@ -67,8 +67,8 @@ struct StatedKey {
 }
 
 /// The tag values of each entry of `dkim`, in order, with the `a=` and the signature size of
-/// `keys`, the `d=` and `s=` of `names` and the `x=` of `expirations` that the rules gave, and
-/// the signing time `time` as `t=`, from which the rules computed `x=`.
+/// `keys`, the `d=` and `s=` of `names` and the `x=` of `expirations` that the rules gave, the
+/// signing time `time` as `t=`, from which the rules computed `x=`, and the entry's `verify`.
 fn entry_tags(
     dkim: &[DkimSigning],
     time: VerificationTime,
@@ -85,6 +85,7 @@ fn entry_tags(
             timestamp: time.unix_seconds(),
             expiration,
             signature_size: key.signature_size,
+            verify: signing.verify,
         });
     }
     all

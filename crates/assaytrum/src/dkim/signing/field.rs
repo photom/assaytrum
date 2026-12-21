@@ -80,6 +80,9 @@ pub(crate) struct EntryTags {
     /// The size of each signature that the stated key gives, in octets: the octets of the
     /// RSA modulus (RFC 8017 §8.2.1), or 64 for Ed25519 (RFC 8032 §5.1.6).
     pub(crate) signature_size: usize,
+    /// Whether each signature has to verify with the stated key before its field is written
+    /// (VAL-143, SGN-006).
+    pub(crate) verify: bool,
 }
 
 /// The form of `d=` and `s=` in the field.
