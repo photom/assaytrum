@@ -250,10 +250,9 @@ pub use limits::{DocumentLimits, HeaderLimit, Limit, Limits, LimitsError};
 pub use parse::ParseError;
 pub use sign::{
     CanonAlgorithm, DkimCanonicalization, DkimSigning, SignatureError, SignaturePlace, Signing,
-    SigningError, SigningOptions, SigningOptionsError,
+    SigningError, SigningOptions, SigningOptionsError, SigningOutcome, SigningResults,
+    SigningWaiting,
 };
-#[cfg(doc)]
-pub use sign::{SigningOutcome, SigningResults, SigningWaiting};
 pub use signing::{
     Algorithm, RequestId, Signature, SignerFailure, SignerStatement, SigningKind, SigningRequest,
 };

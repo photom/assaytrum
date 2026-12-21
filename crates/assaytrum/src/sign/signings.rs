@@ -5,7 +5,7 @@ use super::requests::Requests;
 use crate::dkim::signing::Signing;
 use crate::dkim::signing::field::EntryTags;
 use crate::header::input::HeaderInput;
-use crate::{SigningKind, SigningOptions};
+use crate::{FieldForm, SigningKind, SigningOptions, SigningOutcome};
 
 /// DKIM signing, and DKIM2 signing once it is in. `new` alone decides which
 /// fields hold a signing, and `None` means the signing caller didn't ask for
@@ -70,8 +70,24 @@ impl Signings {
         }
     }
 
+    /// The outcome of DKIM signing, when the signing caller asked for it, with
+    /// the answers of its requests in `requests` and its fields in the form
+    /// `form` (DKS-005, STR-009).
+    pub(super) fn dkim_outcome(
+        &self,
+        requests: &Requests,
+        form: FieldForm,
+    ) -> Option<SigningOutcome> {
+        let dkim = self.dkim.as_ref()?;
+        let answers = requests.answers(SigningKind::Dkim);
+        match dkim.outcome(&answers, form) {
+            Ok(fields) => Some(SigningOutcome::Written(fields)),
+            Err(error) => Some(SigningOutcome::Stopped(error)),
+        }
+    }
+
     /// DKIM signing, when the signing caller asked for it.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the results read it next"))]
+    #[cfg(test)]
     pub(super) fn dkim(&self) -> Option<&Signing> {
         self.dkim.as_ref()
     }
