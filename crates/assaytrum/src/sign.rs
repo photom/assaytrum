@@ -545,7 +545,7 @@ mod tests {
     use crate::crypto::rsa::tests::key;
     use crate::dkim::field::SigningAlgorithm;
     use crate::dkim::header_hash::tests::{RFC_8463, RFC_8463_BODY};
-    use crate::dkim::signing::field::{EntryTags, FieldTags, KeyNames};
+    use crate::dkim::signing::field::{EntryTags, FieldTags, KeyNames, NameForm};
     use crate::dkim::signing::tests::verified_hash;
     use crate::dkim::signing::{Header, Stop};
     use crate::tags::canon::Algorithm as Canon;
@@ -1124,7 +1124,8 @@ mod tests {
     /// SIGN-060, VAL-220, VAL-221, VAL-228, ADR 0104 and RFC 6376 §3.5:
     /// `Signing::new` keeps the tag values it checked for each entry, in
     /// order: `a=`, `c=`, `d=` and `s=` as given and in lookup form, `t=`,
-    /// and `x=`.
+    /// `x=`, and the size of a signature from the stated key (RFC 8017 §8.2.1,
+    /// RFC 8032 §5.1.6).
     #[test]
     fn sign_060_signing_keeps_the_checked_tag_values() {
         let statement = SignerStatement::new(Algorithm::Ed25519Sha256, TEST_1.to_vec());
@@ -1133,8 +1134,14 @@ mod tests {
         first.expiration = Some(3_600);
         let mut second = signing(rsa_2048());
         second.canonicalization.header = CanonAlgorithm::Simple;
+        let third = DkimSigning::new(
+            "void.test".to_owned(),
+            b"old".to_vec(),
+            rsa(128, &[1, 0, 1]),
+        );
         let mut options = with(first);
         options.dkim.push(second);
+        options.dkim.push(third);
         options.time = VerificationTime::from_unix_seconds(1_700_000_000).unwrap();
         let signing = Signing::new(options).unwrap();
         let first = EntryTags {
@@ -1143,6 +1150,7 @@ mod tests {
             names: key_names(("ü.void.test", "ü"), ("xn--tda.void.test", "xn--tda")),
             timestamp: 1_700_000_000,
             expiration: Some(1_700_003_600),
+            signature_size: 64,
         };
         let second = EntryTags {
             algorithm: SigningAlgorithm::RsaSha256,
@@ -1150,9 +1158,18 @@ mod tests {
             names: key_names(("void.test", "sel"), ("void.test", "sel")),
             timestamp: 1_700_000_000,
             expiration: None,
+            signature_size: 256,
+        };
+        let third = EntryTags {
+            algorithm: SigningAlgorithm::RsaSha256,
+            canonicalization: (Canon::Relaxed, Canon::Relaxed),
+            names: key_names(("void.test", "old"), ("void.test", "old")),
+            timestamp: 1_700_000_000,
+            expiration: None,
+            signature_size: 128,
         };
         let dkim = signing.signings.dkim().unwrap();
-        assert_eq!(dkim.tags(), [first, second]);
+        assert_eq!(dkim.tags(), [first, second, third]);
     }
 
     /// What the end of the header section gave DKIM signing in `signing`.
@@ -1289,7 +1306,8 @@ mod tests {
         two.header_field(b"Subject", b" Hi").unwrap();
         two.end_of_header_fields().unwrap();
         let first = ["from", "from", "reply-to", "subject", "subject", "to", "cc"];
-        let named = Header::Named(vec![names(&first), names(&["from", "subject"])]);
+        let all = vec![names(&first), names(&["from", "subject"])];
+        let named = Header::Named(all, NameForm::ALabels);
         assert_eq!(dkim_header(&two), &named);
     }
 

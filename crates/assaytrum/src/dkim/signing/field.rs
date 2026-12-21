@@ -77,6 +77,9 @@ pub(crate) struct EntryTags {
     /// `x=`, in seconds, when the field expires: `timestamp` plus an expiration of at least
     /// one second, so greater than `timestamp`, as RFC 6376 §3.5 asks.
     pub(crate) expiration: Option<u64>,
+    /// The size of each signature that the stated key gives, in octets: the octets of the
+    /// RSA modulus (RFC 8017 §8.2.1), or 64 for Ed25519 (RFC 8032 §5.1.6).
+    pub(crate) signature_size: usize,
 }
 
 /// The form of `d=` and `s=` in the field.

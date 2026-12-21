@@ -40,39 +40,51 @@ pub(super) fn validate(options: &SigningOptions) -> Result<Vec<EntryTags>, Signi
     let names = check_selectors(&options.dkim, domains)?;
     #[cfg(feature = "unstable-dkim2")]
     check_algorithms(&options.dkim)?;
-    let mut algorithms = Vec::with_capacity(options.dkim.len());
+    let mut keys = Vec::with_capacity(options.dkim.len());
     let mut all_bits = Vec::with_capacity(options.dkim.len());
     for (index, signing) in options.dkim.iter().enumerate() {
-        let (algorithm, bits) = stated_key(&signing.statement, index)?;
-        algorithms.push(algorithm);
-        all_bits.push(bits);
+        let key = stated_key(&signing.statement, index)?;
+        all_bits.push(key.bits);
+        keys.push(key);
     }
     check_rsa_key_sizes(&all_bits, options.limits.rsa_key_bits)?;
     check_headers(&options.dkim)?;
     let expirations = check_expirations(&options.dkim, options.time)?;
     check_oversign(&options.dkim)?;
-    let checked = (algorithms, names, expirations);
+    let checked = (keys, names, expirations);
     Ok(entry_tags(&options.dkim, options.time, checked))
 }
 
-/// The tag values of each entry of `dkim`, in order, with the `a=` of `algorithms`, the `d=`
-/// and `s=` of `names` and the `x=` of `expirations` that the rules gave, and the signing time
-/// `time` as `t=`, from which the rules computed `x=`.
+/// What the rules learn from the public key that an entry states.
+#[derive(Debug)]
+struct StatedKey {
+    /// The `a=` that the entry signs with.
+    algorithm: SigningAlgorithm,
+    /// The bits of the RSA modulus, or `None` for an Ed25519 key.
+    bits: Option<u64>,
+    /// The size of each signature that the key gives, in octets.
+    signature_size: usize,
+}
+
+/// The tag values of each entry of `dkim`, in order, with the `a=` and the signature size of
+/// `keys`, the `d=` and `s=` of `names` and the `x=` of `expirations` that the rules gave, and
+/// the signing time `time` as `t=`, from which the rules computed `x=`.
 fn entry_tags(
     dkim: &[DkimSigning],
     time: VerificationTime,
-    (algorithms, names, expirations): (Vec<SigningAlgorithm>, Vec<KeyNames>, Vec<Option<u64>>),
+    (keys, names, expirations): (Vec<StatedKey>, Vec<KeyNames>, Vec<Option<u64>>),
 ) -> Vec<EntryTags> {
     let mut all = Vec::with_capacity(dkim.len());
-    let checked = dkim.iter().zip(algorithms).zip(names).zip(expirations);
-    for (((signing, algorithm), names), expiration) in checked {
+    let checked = dkim.iter().zip(keys).zip(names).zip(expirations);
+    for (((signing, key), names), expiration) in checked {
         let canonicalization = &signing.canonicalization;
         all.push(EntryTags {
-            algorithm,
+            algorithm: key.algorithm,
             canonicalization: (canon(canonicalization.header), canon(canonicalization.body)),
             names,
             timestamp: time.unix_seconds(),
             expiration,
+            signature_size: key.signature_size,
         });
     }
     all
@@ -151,22 +163,28 @@ fn check_algorithms(dkim: &[DkimSigning]) -> Result<(), SigningOptionsError> {
     Ok(())
 }
 
-/// The `a=` that `statement`, of the entry at `index`, signs with, and the
-/// bits of the RSA modulus it states, or `None` for an Ed25519 key, or the
-/// error when its public key doesn't decode for its algorithm (VAL-223,
-/// RFC 8463 §4.2, ADR 0026).
-fn stated_key(
-    statement: &SignerStatement,
-    index: usize,
-) -> Result<(SigningAlgorithm, Option<u64>), SigningOptionsError> {
+/// What the rules learn from the public key that `statement`, of the entry
+/// at `index`, states, or the error when it doesn't decode for its algorithm
+/// (VAL-223, RFC 8463 §4.2, ADR 0026). An RSA signature has the octets of
+/// the modulus (RFC 8017 §8.2.1), and an Ed25519 signature 64 octets
+/// (RFC 8032 §5.1.6).
+fn stated_key(statement: &SignerStatement, index: usize) -> Result<StatedKey, SigningOptionsError> {
     let place = SignaturePlace::Dkim { index };
     match statement.algorithm {
         Algorithm::RsaSha256 => match KeyData::decode(&statement.public_key) {
-            Ok(data) => Ok((SigningAlgorithm::RsaSha256, Some(data.modulus_bits()))),
+            Ok(data) => Ok(StatedKey {
+                algorithm: SigningAlgorithm::RsaSha256,
+                bits: Some(data.modulus_bits()),
+                signature_size: data.modulus_octets(),
+            }),
             Err(_) => Err(SigningOptionsError::PublicKeyInvalid { place }),
         },
         Algorithm::Ed25519Sha256 => match ed25519::PublicKey::from_bytes(&statement.public_key) {
-            Ok(_) => Ok((SigningAlgorithm::Ed25519Sha256, None)),
+            Ok(_) => Ok(StatedKey {
+                algorithm: SigningAlgorithm::Ed25519Sha256,
+                bits: None,
+                signature_size: ed25519::SIGNATURE_LEN,
+            }),
             Err(_) => Err(SigningOptionsError::PublicKeyInvalid { place }),
         },
         // VAL-222 has refused it already.
