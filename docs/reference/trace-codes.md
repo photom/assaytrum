@@ -1391,7 +1391,7 @@ A snapshot takes its suffix answers from these steps ([Trace format](trace-forma
 
 ## DKIM signing
 
-The steps of DKIM signing (RFC 6376 §5), as [DKIM](design/dkim.md#signing) describes them. Scenarios STEP-066, STEP-123 to STEP-127 and the signing scenarios check them. No step holds a byte of a private key (SEC-002, SIGN-019).
+The steps of DKIM signing (RFC 6376 §5), as [DKIM](design/dkim.md#signing) describes them. Scenarios STEP-066, STEP-123 to STEP-127, STEP-129, STEP-257 and the signing scenarios check them. No step holds a byte of a private key (SEC-002, SIGN-019).
 
 ### The signing tree
 
@@ -1432,6 +1432,8 @@ The steps of DKIM signing (RFC 6376 §5), as [DKIM](design/dkim.md#signing) desc
 | Requirement | DKS-001, DKS-002 |
 
 Each stopped signature keeps the code of its own error, so the trace holds the reason of every entry, while `SigningResults.dkim` and `dkim.sign` hold the error of the lowest entry that stopped. A header section that stops DKIM signing, at a header limit or without exactly one From field, stops every signature with that error, and no signature then has children. When `dkim.sign` is `written`, every signature is on the decided path. When it is `stopped`, only the lowest entry that stopped is on it, as that entry gives the error.
+
+Below a signature, the step that gave its outcome is on the decided path: `dkim.sign.field` when the signature is written, `dkim.sign.request` when the signer failed, and `dkim.sign.check` when the signature has the wrong size or doesn't verify.
 
 ### `dkim.sign.h`
 
@@ -1477,7 +1479,7 @@ The trace leaves out the signer's description of a failure, which only the `Sign
 |---|---|
 | Kind | `fact` |
 | Position | Child 5 of `dkim.sign.signature`, when the signer answered with a signature |
-| Parameters | `size`: count, the octets of the signature; `expected`: count, the octets its algorithm and key give; `verified`: boolean, present when `verify` is on in the signing options |
+| Parameters | `size`: count, the octets of the signature; `expected`: count, the octets its algorithm and key give; `verified`: boolean, present when `verify` is on in the signing options and the signature has the expected size, as verification runs only then |
 | Outcomes | `passed`, `wrong_size`, `not_verified` |
 | Cites | none |
 | English | "The signature has {size} octets, as {expected} are expected: {outcome}." |
