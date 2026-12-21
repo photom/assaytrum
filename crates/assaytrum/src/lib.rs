@@ -249,11 +249,11 @@ pub use keys::{KeyError, MemorySigner, RandomFailure, RandomSource, RsaPrimeWidt
 pub use limits::{DocumentLimits, HeaderLimit, Limit, Limits, LimitsError};
 pub use parse::ParseError;
 pub use sign::{
-    CanonAlgorithm, DkimCanonicalization, DkimSigning, SignaturePlace, Signing, SigningError,
-    SigningOptions, SigningOptionsError,
+    CanonAlgorithm, DkimCanonicalization, DkimSigning, SignatureError, SignaturePlace, Signing,
+    SigningError, SigningOptions, SigningOptionsError,
 };
 #[cfg(doc)]
-pub use sign::{SignatureError, SigningOutcome, SigningResults, SigningWaiting};
+pub use sign::{SigningOutcome, SigningResults, SigningWaiting};
 pub use signing::{
     Algorithm, RequestId, Signature, SignerFailure, SignerStatement, SigningKind, SigningRequest,
 };

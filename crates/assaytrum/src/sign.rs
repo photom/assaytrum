@@ -11,7 +11,6 @@ mod dkim_signing;
 mod inputs;
 mod options;
 mod requests;
-#[cfg(doc)]
 mod results;
 mod signings;
 mod validation;
@@ -30,8 +29,9 @@ pub use dkim2_signing::{
     BodyRevision, Dkim2Flags, Dkim2Signer, Dkim2Signing, EarlierLines, FieldRevision, Revision,
 };
 pub use options::{SignaturePlace, SigningOptions, SigningOptionsError};
+pub use results::SignatureError;
 #[cfg(doc)]
-pub use results::{SignatureError, SigningOutcome, SigningResults};
+pub use results::{SigningOutcome, SigningResults};
 
 /// One run of DKIM signing, DKIM2 signing or both on one message: the type
 /// that a signing caller creates and feeds
