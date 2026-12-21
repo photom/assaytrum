@@ -1,14 +1,13 @@
 //! The results of a signing.
 
-use crate::HeaderLimit;
+use crate::{HeaderFieldOut, HeaderLimit};
 #[cfg(doc)]
-use crate::{HeaderFieldOut, SignerFailure, Signing, SigningOptions, SigningRequest};
+use crate::{SignerFailure, Signing, SigningOptions, SigningRequest};
 
 /// The results of a signing: one outcome for DKIM and one for DKIM2.
 ///
 /// [`Signing::take_results`] gives them. Results are output, and reading a
 /// field takes no input, so they have no rule to check (ARH-008).
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SigningResults {
@@ -16,12 +15,11 @@ pub struct SigningResults {
     pub dkim: Option<SigningOutcome>,
     /// Present when [`SigningOptions::dkim2`] is `Some` (DK2-014). Available
     /// with the `unstable-dkim2` feature.
-    #[cfg(feature = "unstable-dkim2")]
+    #[cfg(all(doc, feature = "unstable-dkim2"))]
     pub dkim2: Option<SigningOutcome>,
 }
 
 /// The outcome of DKIM signing or of DKIM2 signing.
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SigningOutcome {
     /// The header fields to add, in the order they stand at the top of the

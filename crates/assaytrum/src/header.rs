@@ -86,7 +86,6 @@ pub struct HeaderFieldOut {
 impl HeaderFieldOut {
     /// The field named `name` with the whole value `value`, without the line
     /// ending that ends the field.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the results hold it next"))]
     pub(crate) fn new(name: String, value: Vec<u8>) -> HeaderFieldOut {
         HeaderFieldOut { name, value }
     }

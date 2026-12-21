@@ -80,8 +80,44 @@ impl Requests {
         }
     }
 
+    /// The IDs of the requests without an answer, waiting or taken, in order
+    /// (CHK-002).
+    pub(super) fn open(&self) -> Vec<RequestId> {
+        let mut open = Vec::new();
+        for entry in &self.requests {
+            if entry.answer.get().is_none() {
+                open.push(entry.request.id);
+            }
+        }
+        open
+    }
+
+    /// Whether every request has its answer.
+    pub(super) fn all_answered(&self) -> bool {
+        for entry in &self.requests {
+            if entry.answer.get().is_none() {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The answers to the requests of `kind` that have one, in the order the
+    /// requests appeared.
+    pub(super) fn answers(&self, kind: SigningKind) -> Vec<&Answer> {
+        let mut answers = Vec::new();
+        for entry in &self.requests {
+            if entry.request.kind == kind
+                && let Some(answer) = entry.answer.get()
+            {
+                answers.push(answer);
+            }
+        }
+        answers
+    }
+
     /// The answer of the request `id`, once it has one.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the results read it next"))]
+    #[cfg(test)]
     pub(super) fn answered(&self, id: RequestId) -> Option<&Answer> {
         let place = usize::try_from(id.number()).ok()?;
         self.requests.get(place)?.answer.get()

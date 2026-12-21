@@ -225,7 +225,6 @@ impl Signing {
     /// other than the count of fields, or a step that no input fails, gives the error of the
     /// limit of the section (ADR 0004). It doesn't check a signature with the stated key
     /// (VAL-143).
-    #[cfg_attr(not(test), expect(dead_code, reason = "the results read it next"))]
     pub(crate) fn outcome(
         &self,
         answers: &[&Result<Signature, SignerFailure>],

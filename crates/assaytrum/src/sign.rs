@@ -2,8 +2,8 @@
 //! its results.
 
 #[cfg(doc)]
-use crate::{Check, ExpectedInput, TraceRead};
-use crate::{RequestId, Signature, SignerFailure, SigningRequest};
+use crate::{Check, TraceRead};
+use crate::{ExpectedInput, RequestId, Signature, SignerFailure, SigningRequest};
 
 #[cfg(all(doc, feature = "unstable-dkim2"))]
 mod dkim2_signing;
@@ -29,9 +29,7 @@ pub use dkim2_signing::{
     BodyRevision, Dkim2Flags, Dkim2Signer, Dkim2Signing, EarlierLines, FieldRevision, Revision,
 };
 pub use options::{SignaturePlace, SigningOptions, SigningOptionsError};
-pub use results::SignatureError;
-#[cfg(doc)]
-pub use results::{SigningOutcome, SigningResults};
+pub use results::{SignatureError, SigningOutcome, SigningResults};
 
 /// One run of DKIM signing, DKIM2 signing or both on one message: the type
 /// that a signing caller creates and feeds
@@ -75,6 +73,8 @@ pub struct Signing {
     signings: Signings,
     /// The signing requests, in the order they appeared (SGN-002).
     requests: Requests,
+    /// Whether the signing caller has taken the results (VAL-179).
+    taken: bool,
 }
 
 /// Where a signing stands in the order of its input
@@ -87,8 +87,10 @@ enum State {
     Headers,
     /// The header section is complete, and the body arrives.
     Body,
-    /// The input is complete.
+    /// The input is complete, and signing requests wait for their answers.
     Ended,
+    /// The input is complete, and every signing request has its answer.
+    Finished,
 }
 
 impl Signing {
@@ -148,6 +150,7 @@ impl Signing {
             inputs: SigningInputs::new(),
             signings,
             requests: Requests::new(),
+            taken: false,
         })
     }
 
@@ -249,7 +252,8 @@ impl Signing {
     /// line and the body, then the end of the message.
     ///
     /// Accepted in Created. The signing splits `message` at the first empty
-    /// line (HDR-001).
+    /// line (HDR-001). It moves to Ended, or to Finished when it makes no
+    /// signing request.
     ///
     /// # Parameters
     ///
@@ -311,7 +315,8 @@ impl Signing {
     /// Ends the message. Only this call tells the signing that the body is
     /// complete.
     ///
-    /// Accepted in Body. The signing moves to Ended.
+    /// Accepted in Body. The signing moves to Ended, or to Finished when it
+    /// makes no signing request.
     ///
     /// # Validation
     ///
@@ -329,7 +334,8 @@ impl Signing {
     }
 
     /// Ends the body and the message for each kind of signing, keeps the
-    /// signing requests they make, and moves the signing to Ended.
+    /// signing requests they make, and moves the signing to Ended, or on to
+    /// Finished.
     fn end_message(&mut self) {
         self.signings.end_body();
         if let Some(header) = self.inputs.header() {
@@ -337,6 +343,15 @@ impl Signing {
             self.signings.end_message(header, &self.options, requests);
         }
         self.state = State::Ended;
+        self.settle();
+    }
+
+    /// Moves the signing from Ended to Finished once every signing request has
+    /// its answer.
+    fn settle(&mut self) {
+        if self.state == State::Ended && self.requests.all_answered() {
+            self.state = State::Finished;
+        }
     }
 
     /// Gives the signing requests that appeared since the last call, in the
@@ -381,7 +396,9 @@ impl Signing {
         id: RequestId,
         answer: Result<Signature, SignerFailure>,
     ) -> Result<(), SigningError> {
-        self.requests.answer(id, answer)
+        self.requests.answer(id, answer)?;
+        self.settle();
+        Ok(())
     }
 
     /// Writes the next trace bytes into `buffer`.
@@ -414,9 +431,17 @@ impl Signing {
     /// to check (API-178).
     ///
     /// Requirements: CHK-002.
-    #[cfg(doc)]
     pub fn waiting(&self) -> SigningWaiting {
-        unimplemented!()
+        let input = match self.state {
+            State::Created => Some(ExpectedInput::Header),
+            State::Headers => Some(ExpectedInput::MoreHeaderFields),
+            State::Body => Some(ExpectedInput::Body),
+            State::Ended | State::Finished => None,
+        };
+        SigningWaiting {
+            input,
+            requests: self.requests.open(),
+        }
     }
 
     /// Gives the results.
@@ -431,9 +456,18 @@ impl Signing {
     /// | VAL-179 | The call | The results haven't been taken | [`signing.results_taken`](SigningError::ResultsTaken) | CHK-002 | API-179 |
     ///
     /// Requirements: CHK-002.
-    #[cfg(doc)]
     pub fn take_results(&mut self) -> Result<SigningResults, SigningError> {
-        unimplemented!()
+        if self.state != State::Finished {
+            return Err(SigningError::NotFinished(self.waiting()));
+        }
+        if self.taken {
+            return Err(SigningError::ResultsTaken);
+        }
+        self.taken = true;
+        let form = self.options.field_form;
+        Ok(SigningResults {
+            dkim: self.signings.dkim_outcome(&self.requests, form),
+        })
     }
 
     /// Gives the options the signing was created with.
@@ -451,7 +485,6 @@ impl Signing {
 ///
 /// [`Signing::waiting`] gives it, and [`SigningError::NotFinished`] carries
 /// it.
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SigningWaiting {
@@ -494,10 +527,8 @@ pub enum SigningError {
     BufferEmpty,
     /// `signing.not_finished`: the signing isn't Finished. Carries what it
     /// waits for.
-    #[cfg(doc)]
     NotFinished(SigningWaiting),
     /// `signing.results_taken`: the results were taken before.
-    #[cfg(doc)]
     ResultsTaken,
 }
 
@@ -509,6 +540,8 @@ impl SigningError {
             SigningError::BodyInHeaderSection => "signing.body_in_header_section",
             SigningError::UnknownRequest => "signing.unknown_request",
             SigningError::AlreadyAnswered => "signing.already_answered",
+            SigningError::NotFinished(_) => "signing.not_finished",
+            SigningError::ResultsTaken => "signing.results_taken",
         }
     }
 }
@@ -527,6 +560,8 @@ impl core::fmt::Display for SigningError {
                 write!(f, "{code}: no signing request with that ID was handed out")
             }
             SigningError::AlreadyAnswered => write!(f, "{code}: the request has its answer"),
+            SigningError::NotFinished(_) => write!(f, "{code}: the signing isn't Finished"),
+            SigningError::ResultsTaken => write!(f, "{code}: the results were taken before"),
         }
     }
 }
@@ -538,8 +573,9 @@ impl std::error::Error for SigningError {}
 #[cfg(test)]
 mod tests {
     use super::{
-        CanonAlgorithm, DkimCanonicalization, DkimSigning, SignaturePlace, Signing, SigningError,
-        SigningOptions, SigningOptionsError, State,
+        CanonAlgorithm, DkimCanonicalization, DkimSigning, SignatureError, SignaturePlace, Signing,
+        SigningError, SigningOptions, SigningOptionsError, SigningOutcome, SigningResults,
+        SigningWaiting, State,
     };
     use crate::base64;
     use crate::crypto::rsa::tests::key;
@@ -550,8 +586,9 @@ mod tests {
     use crate::dkim::signing::{Header, Stop};
     use crate::tags::canon::Algorithm as Canon;
     use crate::{
-        Algorithm, FieldForm, HeaderLimit, Level, Limit, Limits, LimitsError, RequestId, Signature,
-        SignerFailure, SignerStatement, SigningKind, SigningRequest, VerificationTime,
+        Algorithm, ExpectedInput, FieldForm, HeaderLimit, LeadingSpace, Level, Limit, Limits,
+        LimitsError, LineBreak, RequestId, Signature, SignerFailure, SignerStatement, SigningKind,
+        SigningRequest, VerificationTime,
     };
     use std::error::Error;
 
@@ -673,6 +710,120 @@ mod tests {
         let message = "signing.already_answered: the request has its answer";
         assert_eq!(error.to_string(), message);
         assert_eq!(signing.requests.answered(id), Some(&Ok(first)));
+    }
+
+    /// What `signing` waits for: the message input `input` and the requests
+    /// `requests`.
+    fn waits(signing: &Signing, input: Option<ExpectedInput>, requests: Vec<RequestId>) {
+        let waiting = SigningWaiting { input, requests };
+        assert_eq!(signing.waiting(), waiting);
+    }
+
+    /// API-178, VAL-178 and CHK-002: the signing names what it waits for in
+    /// each state, and gives no results before it is Finished.
+    #[test]
+    fn api_178_results_wait_for_every_answer() {
+        let mut signing = created();
+        waits(&signing, Some(ExpectedInput::Header), Vec::new());
+        signing.header_field(b"From", b" a@void.test").unwrap();
+        waits(&signing, Some(ExpectedInput::MoreHeaderFields), Vec::new());
+        signing.end_of_header_fields().unwrap();
+        waits(&signing, Some(ExpectedInput::Body), Vec::new());
+        let (mut signing, id) = asked();
+        let error = signing.take_results().unwrap_err();
+        let waiting = SigningWaiting {
+            input: None,
+            requests: vec![id],
+        };
+        assert_eq!(error, SigningError::NotFinished(waiting.clone()));
+        assert_eq!(signing.waiting(), waiting);
+        assert_eq!(error.code(), "signing.not_finished");
+        assert_eq!(
+            error.to_string(),
+            "signing.not_finished: the signing isn't Finished"
+        );
+    }
+
+    /// API-179, VAL-179 and CHK-002: the results come out once.
+    #[test]
+    fn api_179_results_come_out_once() {
+        let (mut signing, id) = asked();
+        signing
+            .answer(id, Ok(Signature::new(vec![1; 256])))
+            .unwrap();
+        waits(&signing, None, Vec::new());
+        signing.take_results().unwrap();
+        let error = signing.take_results().unwrap_err();
+        assert_eq!(error, SigningError::ResultsTaken);
+        assert_eq!(error.code(), "signing.results_taken");
+        let message = "signing.results_taken: the results were taken before";
+        assert_eq!(error.to_string(), message);
+    }
+
+    /// The DKIM outcome of `signing` once its one request gets `answer`.
+    fn answered(mut signing: Signing, answer: Result<Signature, SignerFailure>) -> SigningOutcome {
+        signing.whole_message(b"From: a@void.test\r\n\r\n").unwrap();
+        let [request] = signing.take_requests().try_into().unwrap();
+        signing.answer(request.id, answer).unwrap();
+        signing.take_results().unwrap().dkim.unwrap()
+    }
+
+    /// SIGN-007, SGN-004 and RFC 8032 §5.1.6: 63 octets for `ed25519-sha256`
+    /// stop DKIM signing with the signer and the sizes.
+    #[test]
+    fn sign_007_a_signature_of_the_wrong_size_stops_signing() {
+        let statement = SignerStatement::new(Algorithm::Ed25519Sha256, TEST_1.to_vec());
+        let signing = Signing::new(with(signing(statement))).unwrap();
+        let outcome = answered(signing, Ok(Signature::new(vec![7; 63])));
+        let error = SignatureError::WrongSize {
+            domain: "void.test".to_owned(),
+            selector: b"sel".to_vec(),
+            expected: 64,
+            actual: 63,
+        };
+        assert_eq!(outcome, SigningOutcome::Stopped(error));
+    }
+
+    /// SIGN-008 and SGN-004: a signer failure stops DKIM signing with the
+    /// signer and the failure's description.
+    #[test]
+    fn sign_008_a_signer_failure_stops_signing() {
+        let failure = SignerFailure::new("HSM offline".to_owned());
+        let outcome = answered(created(), Err(failure));
+        let error = SignatureError::SignerFailed {
+            domain: "void.test".to_owned(),
+            selector: b"sel".to_vec(),
+            description: "HSM offline".to_owned(),
+        };
+        assert_eq!(outcome, SigningOutcome::Stopped(error));
+    }
+
+    /// SIGN-009, SGN-001 and CHK-003: a signer that answers after other calls
+    /// gives the same field as one that answers at once.
+    #[test]
+    fn sign_009_a_late_answer_gives_the_same_field() {
+        let signature = Signature::new(vec![1; 256]);
+        let at_once = answered(created(), Ok(signature.clone()));
+        let SigningOutcome::Written(fields) = &at_once else {
+            panic!("a field");
+        };
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].name(), "DKIM-Signature");
+        let (mut late, id) = asked();
+        assert!(late.take_results().is_err());
+        assert_eq!(late.take_requests(), []);
+        assert!(
+            late.answer(RequestId::of(1), Ok(signature.clone()))
+                .is_err()
+        );
+        late.answer(id, Ok(signature)).unwrap();
+        let results = late.take_results().unwrap();
+        assert_eq!(
+            results,
+            SigningResults {
+                dkim: Some(at_once)
+            }
+        );
     }
 
     /// API-171, VAL-171 and CHK-004: a second end of the header fields is out
@@ -1190,6 +1341,9 @@ mod tests {
         assert_eq!(dkim_header(&signing), &Header::Stopped(stop));
         signing.end_of_message().unwrap();
         assert_eq!(signing.take_requests(), []);
+        let dkim = signing.take_results().unwrap().dkim;
+        let error = SignatureError::HeaderLimit(HeaderLimit::HeaderFieldCount);
+        assert_eq!(dkim, Some(SigningOutcome::Stopped(error)));
     }
 
     /// SIGN-043, RFC 5322 §3.6 and ADR 0105: a whole message with no From
@@ -1204,6 +1358,9 @@ mod tests {
             let stop = Stop::FromCount(count);
             assert_eq!(dkim_header(&signing), &Header::Stopped(stop));
             assert_eq!(signing.take_requests(), []);
+            let dkim = signing.take_results().unwrap().dkim;
+            let error = SignatureError::FromCount { count };
+            assert_eq!(dkim, Some(SigningOutcome::Stopped(error)));
         }
     }
 
@@ -1290,6 +1447,42 @@ mod tests {
             (RequestId::of(1), SigningKind::Dkim, rsa_2048(), second),
         ];
         assert_eq!(got, expected);
+    }
+
+    /// SIGN-067, SGN-004, DKS-005, STR-009 and CHK-003: answers in any order
+    /// give the fields in the order of the entries, each with its own
+    /// signature, in the form of the options.
+    #[test]
+    fn sign_067_the_fields_follow_the_entries() {
+        let ed25519 = SignerStatement::new(Algorithm::Ed25519Sha256, TEST_1.to_vec());
+        let mut options = with(signing(ed25519));
+        options.dkim.push(signing(rsa_2048()));
+        options.field_form = FieldForm {
+            folds: LineBreak::Lf,
+            leading_space: LeadingSpace::Removed,
+        };
+        let mut two = Signing::new(options).unwrap();
+        two.whole_message(b"From: a@void.test\r\n\r\n").unwrap();
+        let [first, second] = two.take_requests().try_into().unwrap();
+        two.answer(second.id, Ok(Signature::new(vec![9; 256])))
+            .unwrap();
+        two.answer(first.id, Ok(Signature::new(vec![7; 64])))
+            .unwrap();
+        let Some(SigningOutcome::Written(fields)) = two.take_results().unwrap().dkim else {
+            panic!("two fields");
+        };
+        assert_eq!(fields.len(), 2);
+        for (field, signature) in fields.iter().zip([vec![7; 64], vec![9; 256]]) {
+            let value = String::from_utf8(field.value().to_vec()).unwrap();
+            assert!(!value.starts_with(' ') && !value.contains('\r'), "{value}");
+            let mut b_tag = b"b=".to_vec();
+            base64::encode(&signature, &mut b_tag);
+            let unfolded = value.replace("\n\t", "");
+            assert!(
+                unfolded.ends_with(&String::from_utf8(b_tag).unwrap()),
+                "{unfolded}"
+            );
+        }
     }
 
     /// SIGN-059, DKS-002, DKS-003 and ADR 0105: at the end of the header
