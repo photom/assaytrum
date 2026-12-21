@@ -146,16 +146,13 @@ impl core::fmt::Display for SignatureError {
                 actual,
             } => {
                 let selector = selector.escape_ascii();
-                let size = format_args!("{actual} octets, not {expected}");
-                write!(f, "the signer of {domain} and {selector} gave {size}")
+                write!(f, "the signer of {domain} and {selector} gave ")?;
+                write!(f, "{actual} octets, not {expected}")
             }
             SignatureError::NotVerified { domain, selector } => {
                 let selector = selector.escape_ascii();
-                let signer = format_args!("the signer of {domain} and {selector}");
-                write!(
-                    f,
-                    "the signature of {signer} doesn't verify with the stated key"
-                )
+                write!(f, "the signature of the signer of {domain} and {selector} ")?;
+                f.write_str("doesn't verify with the stated key")
             }
             SignatureError::HeaderLimit(limit) => {
                 write!(f, "the header section reached {}", limit.name())
