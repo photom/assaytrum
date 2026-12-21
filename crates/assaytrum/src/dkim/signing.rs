@@ -69,6 +69,19 @@ pub(crate) struct Ask {
     pub(crate) data: [u8; 32],
 }
 
+/// The request of a field to write, with the signer's answer.
+pub(crate) type Answered<'a> = (&'a SigningRequest, &'a Result<Signature, SignerFailure>);
+
+/// What one entry of the options gave DKIM signing.
+#[derive(Debug, Clone)]
+pub(crate) struct Entry<'a> {
+    /// The entry's request with the signer's answer, unless the header section stopped DKIM
+    /// signing before it asked.
+    pub(crate) answered: Option<Answered<'a>>,
+    /// The field, or the error that stopped the entry.
+    pub(crate) result: Result<HeaderFieldOut, SignatureError>,
+}
+
 /// The body of a DKIM signing, which hashes as it arrives.
 #[derive(Debug)]
 enum Body {
@@ -227,11 +240,7 @@ impl Signing {
     /// its request does. A header section that stopped DKIM signing stops every entry with its
     /// error. A count of answers other than the count of fields, or a step that no input fails,
     /// gives the error of the limit of the section (ADR 0004).
-    pub(crate) fn entries(
-        &self,
-        answers: &[(&SigningRequest, &Result<Signature, SignerFailure>)],
-        form: FieldForm,
-    ) -> Vec<Result<HeaderFieldOut, SignatureError>> {
+    pub(crate) fn entries<'a>(&self, answers: &[Answered<'a>], form: FieldForm) -> Vec<Entry<'a>> {
         let section_size = SignatureError::HeaderLimit(HeaderLimit::HeaderSectionSize);
         let stop = match self.header {
             Header::Named(..) if answers.len() == self.tags.len() => None,
@@ -240,11 +249,18 @@ impl Signing {
             Header::Stopped(Stop::FromCount(count)) => Some(SignatureError::FromCount { count }),
         };
         if let Some(error) = stop {
-            return vec![Err(error); self.tags.len()];
+            let stopped = Entry {
+                answered: None,
+                result: Err(error),
+            };
+            return vec![stopped; self.tags.len()];
         }
         let mut entries = Vec::with_capacity(self.tags.len());
         for (entry, (tags, answer)) in self.tags.iter().zip(answers).enumerate() {
-            entries.push(self.entry((entry, tags), *answer, form));
+            entries.push(Entry {
+                answered: Some(*answer),
+                result: self.entry((entry, tags), *answer, form),
+            });
         }
         entries
     }
@@ -254,7 +270,7 @@ impl Signing {
     fn entry(
         &self,
         (entry, tags): (usize, &EntryTags),
-        answer: (&SigningRequest, &Result<Signature, SignerFailure>),
+        answer: Answered<'_>,
         form: FieldForm,
     ) -> Result<HeaderFieldOut, SignatureError> {
         let signature = signature_of(tags, answer)?;
@@ -270,7 +286,7 @@ impl Signing {
     #[cfg(test)]
     pub(crate) fn outcome(
         &self,
-        answers: &[(&SigningRequest, &Result<Signature, SignerFailure>)],
+        answers: &[Answered<'_>],
         form: FieldForm,
     ) -> Result<Vec<HeaderFieldOut>, SignatureError> {
         first_error(self.entries(answers, form))
@@ -301,10 +317,12 @@ impl Signing {
 
 /// The fields of `entries`, in order, when every entry gave one, or the error of the lowest
 /// entry that stopped (SGN-004).
-pub(crate) fn first_error(
-    entries: Vec<Result<HeaderFieldOut, SignatureError>>,
-) -> Result<Vec<HeaderFieldOut>, SignatureError> {
-    entries.into_iter().collect()
+pub(crate) fn first_error(entries: Vec<Entry<'_>>) -> Result<Vec<HeaderFieldOut>, SignatureError> {
+    let mut fields = Vec::with_capacity(entries.len());
+    for entry in entries {
+        fields.push(entry.result?);
+    }
+    Ok(fields)
 }
 
 /// The signature in `answer` to `request` for the field with the tag values `tags`, or the

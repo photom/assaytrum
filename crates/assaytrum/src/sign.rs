@@ -990,6 +990,157 @@ mod tests {
         assert!(!has_child(&trace, &[6, 1]) && !has_child(&trace, &[6, 2]));
     }
 
+    /// The trace at `level` of a signing for `void.test` and `sel` with an
+    /// Ed25519 key, whose signer gives `answer`.
+    fn ed25519_traced(answer: Result<Signature, SignerFailure>, level: Level) -> String {
+        let (_, ed25519) = ed25519_key(1);
+        let options = (with(signing(ed25519)), level);
+        traced(options, b"From: a@void.test\r\n\r\n", vec![answer])
+    }
+
+    /// The data of the request of the signing of `ed25519_traced`, which
+    /// depends only on the options and the message.
+    fn ed25519_request_data() -> Vec<u8> {
+        let (_, ed25519) = ed25519_key(1);
+        let mut signing = Signing::new(with(signing(ed25519))).unwrap();
+        signing.whole_message(b"From: a@void.test\r\n\r\n").unwrap();
+        signing.take_requests().remove(0).data
+    }
+
+    /// Whether the summary trace of the signing of `ed25519_traced` with
+    /// `answer` has an event at each of `kept` and none at each of `left`.
+    fn summary_keeps(answer: Result<Signature, SignerFailure>, kept: &[u64], left: &[&[u64]]) {
+        let trace = ed25519_traced(answer, Level::Summary);
+        assert!(has_event(&trace, kept), "{trace}");
+        for position in left {
+            assert!(!has_event(&trace, position), "{trace}");
+        }
+    }
+
+    /// STEP-123 (its steps of the answer; 8c adds children 1 to 3), DKS-005
+    /// and TRC-013: an answered signature gives its request, its check and
+    /// its field, each marked with its source.
+    #[test]
+    fn step_123_the_steps_of_a_written_signature() {
+        let answer = Ok(Signature::new(vec![5; 64]));
+        summary_keeps(answer.clone(), &[6, 1, 6], &[&[6, 1, 4], &[6, 1, 5]]);
+        let trace = ed25519_traced(answer, Level::Full);
+        let sign = event_at(&trace, &[6]);
+        let written = r#""outcome":"written","params":{"signatures":1}"#;
+        assert!(sign.contains(written), "{sign}");
+        let signature = event_at(&trace, &[6, 1]);
+        let names = concat!(
+            r#""outcome":"written","params":{"domain":{"text":"void.test","from":["caller"]},"#,
+            r#""selector":{"text":"sel","from":["caller"]},"algorithm":"ed25519-sha256"}"#,
+        );
+        assert!(signature.contains(names), "{signature}");
+        let request = event_at(&trace, &[6, 1, 4]);
+        let answered = r#""code":"dkim.sign.request","outcome":"answered","params":{"algorithm":"ed25519-sha256","hash":""#;
+        assert!(request.contains(answered), "{request}");
+        let mut hash = Vec::new();
+        crate::base64::encode(&ed25519_request_data(), &mut hash);
+        let hash = format!(r#""hash":"{}"}}"#, String::from_utf8(hash).unwrap());
+        assert!(request.contains(&hash), "{request}");
+        let cites = r#""cite":["RFC 6376 §3.3","RFC 8463 §3"]"#;
+        assert!(request.contains(cites), "{request}");
+        let check = event_at(&trace, &[6, 1, 5]);
+        let passed =
+            r#""code":"dkim.sign.check","outcome":"passed","params":{"size":64,"expected":64}"#;
+        assert!(check.contains(passed), "{check}");
+        let field = event_at(&trace, &[6, 1, 6]);
+        let text = r#""code":"dkim.sign.field","params":{"field":{"text":"DKIM-Signature: v=1;"#;
+        assert!(field.contains(text), "{field}");
+        assert!(field.contains(r#""from":["caller"]}}"#), "{field}");
+    }
+
+    /// STEP-124, SGN-004 and SEC-002: a signer failure ends the signature at
+    /// its request, and its description stays out of the trace.
+    #[test]
+    fn step_124_a_signer_failure_in_the_trace() {
+        let failure = SignerFailure::new("HSM offline".to_owned());
+        summary_keeps(Err(failure.clone()), &[6, 1, 4], &[]);
+        let trace = ed25519_traced(Err(failure), Level::Full);
+        let sign = event_at(&trace, &[6]);
+        assert!(
+            sign.contains(r#""error":"signature.signer_failed""#),
+            "{sign}"
+        );
+        let request = event_at(&trace, &[6, 1, 4]);
+        assert!(request.contains(r#""outcome":"failed""#), "{request}");
+        assert!(!has_event(&trace, &[6, 1, 5]) && !has_event(&trace, &[6, 1, 6]));
+        assert!(!trace.contains("HSM offline"), "{trace}");
+    }
+
+    /// STEP-125 and SGN-004: a signature of the wrong size ends at its check,
+    /// with no field.
+    #[test]
+    fn step_125_a_signature_of_the_wrong_size_in_the_trace() {
+        let answer = Ok(Signature::new(vec![5; 63]));
+        summary_keeps(answer.clone(), &[6, 1, 5], &[&[6, 1, 4]]);
+        let trace = ed25519_traced(answer, Level::Full);
+        let check = event_at(&trace, &[6, 1, 5]);
+        let wrong = r#""outcome":"wrong_size","params":{"size":63,"expected":64}"#;
+        assert!(check.contains(wrong), "{check}");
+        let sign = event_at(&trace, &[6]);
+        assert!(sign.contains(r#""error":"signature.wrong_size""#), "{sign}");
+        assert!(!has_event(&trace, &[6, 1, 6]), "{trace}");
+    }
+
+    /// How the test signer answers.
+    #[derive(Clone, Copy)]
+    enum Answering<'a> {
+        /// With the signature of this key.
+        Key(&'a TestKey),
+        /// With this many octets.
+        Octets(usize),
+    }
+
+    /// The `[6,1,5]` event of the trace at `level` of a signing for
+    /// `void.test` and `sel` with the Ed25519 key of seed 1 and `verify`,
+    /// whose signer answers as `answering` says, or `None` when the trace has
+    /// no such event.
+    fn check_event(verify: bool, answering: Answering<'_>, level: Level) -> Option<String> {
+        let (_, statement) = ed25519_key(1);
+        let mut options = verifying(statement, verify);
+        options.trace_level = level;
+        let mut signing = Signing::new(options).unwrap();
+        signing.whole_message(b"From: a@void.test\r\n\r\n").unwrap();
+        let requests = signing.take_requests();
+        let signature = match answering {
+            Answering::Key(key) => key.sign(&requests[0].data),
+            Answering::Octets(size) => Signature::new(vec![5; size]),
+        };
+        signing.answer(requests[0].id, Ok(signature)).unwrap();
+        let (trace, _) = read_all(&mut signing);
+        match has_event(&trace, &[6, 1, 5]) {
+            true => Some(event_at(&trace, &[6, 1, 5])),
+            false => None,
+        }
+    }
+
+    /// STEP-257, SGN-006 and RFC 8463 §3: with `verify` on, the check says
+    /// whether the signature verified, unless its size stopped it first.
+    #[test]
+    fn step_257_verified_in_the_check() {
+        let (own, _) = ed25519_key(1);
+        let (other, _) = ed25519_key(2);
+        let passed = check_event(true, Answering::Key(&own), Level::Full).unwrap();
+        let verified = r#""outcome":"passed","params":{"size":64,"expected":64,"verified":true}"#;
+        assert!(passed.contains(verified), "{passed}");
+        let failed = check_event(true, Answering::Key(&other), Level::Full).unwrap();
+        let not_verified =
+            r#""outcome":"not_verified","params":{"size":64,"expected":64,"verified":false}"#;
+        assert!(failed.contains(not_verified), "{failed}");
+        let summary = check_event(true, Answering::Key(&other), Level::Summary);
+        assert!(summary.is_some());
+        let wrong = check_event(true, Answering::Octets(63), Level::Full).unwrap();
+        let no_verified = r#""outcome":"wrong_size","params":{"size":63,"expected":64}"#;
+        assert!(wrong.contains(no_verified), "{wrong}");
+        let off = check_event(false, Answering::Key(&own), Level::Full).unwrap();
+        let unchecked = r#""outcome":"passed","params":{"size":64,"expected":64}"#;
+        assert!(off.contains(unchecked), "{off}");
+    }
+
     /// API-177, VAL-177 and STR-002: a buffer of 0 bytes is refused, and a
     /// buffer of 1,024 bytes gets the first trace bytes.
     #[test]
