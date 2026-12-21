@@ -589,9 +589,9 @@ mod tests {
     use crate::dkim::signing::{Header, Stop};
     use crate::tags::canon::Algorithm as Canon;
     use crate::{
-        Algorithm, ExpectedInput, FieldForm, HeaderLimit, LeadingSpace, Level, Limit, Limits,
-        LimitsError, LineBreak, RequestId, Signature, SignerFailure, SignerStatement, SigningKind,
-        SigningRequest, VerificationTime,
+        Algorithm, ExpectedInput, FieldForm, HeaderFieldError, HeaderFieldOut, HeaderLimit,
+        LeadingSpace, Level, Limit, Limits, LimitsError, LineBreak, RequestId, Signature,
+        SignerFailure, SignerStatement, SigningKind, SigningRequest, VerificationTime,
     };
     use std::error::Error;
 
@@ -962,6 +962,57 @@ mod tests {
         assert_eq!(fields.len(), 2);
         let outcome = signed(options, &[&ed25519, &other_rsa]);
         assert_eq!(outcome, not_verified("xn--tda.void.test", b"rsa"));
+    }
+
+    /// The DKIM-Signature field that the signing of `created` writes with a
+    /// signature of 256 octets.
+    fn written_field() -> HeaderFieldOut {
+        let outcome = answered(created(), Ok(Signature::new(vec![1; 256])));
+        let SigningOutcome::Written(fields) = outcome else {
+            panic!("a field: {outcome:?}");
+        };
+        let [field] = fields.try_into().unwrap();
+        field
+    }
+
+    /// API-301, VAL-301 and STR-002: a buffer of 0 bytes is refused, even at
+    /// an offset past the end of the value.
+    #[test]
+    fn api_301_read_value_refuses_an_empty_buffer() {
+        let field = written_field();
+        let past = field.value().len() + 1;
+        for offset in [0, past] {
+            let error = field.read_value(offset, &mut []).unwrap_err();
+            assert_eq!(error, HeaderFieldError::BufferEmpty);
+            assert_eq!(error.code(), "header_field.buffer_empty");
+            let message = "header_field.buffer_empty: a buffer of 0 bytes";
+            assert_eq!(error.to_string(), message);
+            assert!(error.source().is_none());
+        }
+    }
+
+    /// API-302, VAL-302 and STR-002: chunks of 1 byte join to the value, the
+    /// end of the value gives 0 bytes, and an offset past it is refused.
+    #[test]
+    fn api_302_read_value_gives_the_value_in_chunks() {
+        let field = written_field();
+        let length = field.value().len();
+        let mut joined = Vec::new();
+        let mut byte = [0];
+        for offset in 0..length {
+            assert_eq!(field.read_value(offset, &mut byte), Ok(1));
+            joined.push(byte[0]);
+        }
+        assert_eq!(joined, field.value());
+        let mut buffer = vec![0; length + 8];
+        assert_eq!(field.read_value(0, &mut buffer), Ok(length));
+        assert_eq!(&buffer[..length], field.value());
+        assert_eq!(field.read_value(length, &mut byte), Ok(0));
+        let error = field.read_value(length + 1, &mut byte).unwrap_err();
+        assert_eq!(error, HeaderFieldError::OffsetOutOfRange);
+        assert_eq!(error.code(), "header_field.offset_out_of_range");
+        let message = "header_field.offset_out_of_range: an offset past the end of the value";
+        assert_eq!(error.to_string(), message);
     }
 
     /// API-171, VAL-171 and CHK-004: a second end of the header fields is out

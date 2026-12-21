@@ -241,9 +241,7 @@ pub use dns::{Answer, Question, QuestionId, QuestionType, Record};
 pub use driver::{
     DriveError, NoSuffixSource, Resolver, Signer, SuffixSource, drive_check, drive_signing,
 };
-#[cfg(doc)]
-pub use header::HeaderFieldError;
-pub use header::{FieldForm, HeaderFieldOut, LeadingSpace, LineBreak};
+pub use header::{FieldForm, HeaderFieldError, HeaderFieldOut, LeadingSpace, LineBreak};
 #[cfg(doc)]
 pub use keys::{KeyError, MemorySigner, RandomFailure, RandomSource, RsaPrimeWidth};
 pub use limits::{DocumentLimits, HeaderLimit, Limit, Limits, LimitsError};

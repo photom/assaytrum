@@ -106,8 +106,8 @@ Scenarios for the validation rules of the [API reference](https://photom.github.
 
 | ID | Level | Given | When | Then | Spec |
 |----|-------|-------|------|------|------|
-| API-301 | unit | A DKIM-Signature field that DKIM signing wrote | `read_value` runs with a buffer of 0 bytes | `header_field.buffer_empty` | [STR-002](../reference/requirements.md#streaming), [VAL-301](https://photom.github.io/assaytrum/api/assaytrum/struct.HeaderFieldOut.html#method.read_value) |
-| API-302 | unit | The field of API-301, whose value holds n octets | `read_value` runs in chunks of 1 byte from offset 0, then at offset n, then at offset n + 1 | the chunks join to the bytes of `value`, offset n gives 0 bytes, and offset n + 1 gives `header_field.offset_out_of_range` | [STR-002](../reference/requirements.md#streaming), [VAL-302](https://photom.github.io/assaytrum/api/assaytrum/struct.HeaderFieldOut.html#method.read_value) |
+| API-301 | unit | A DKIM-Signature field that DKIM signing wrote | `read_value` runs with a buffer of 0 bytes at offset 0, then past the end of the value | `header_field.buffer_empty` both times, since VAL-301 comes before VAL-302 | [STR-002](../reference/requirements.md#streaming), [VAL-301](https://photom.github.io/assaytrum/api/assaytrum/struct.HeaderFieldOut.html#method.read_value) |
+| API-302 | unit | The field of API-301, whose value holds n octets | `read_value` runs in chunks of 1 byte from offset 0, then with a buffer of n + 8 bytes from offset 0, then at offset n, then at offset n + 1 | the chunks join to the bytes of `value`, the large buffer gets all n octets, offset n gives 0 bytes, and offset n + 1 gives `header_field.offset_out_of_range` | [STR-002](../reference/requirements.md#streaming), [VAL-302](https://photom.github.io/assaytrum/api/assaytrum/struct.HeaderFieldOut.html#method.read_value) |
 
 ## Memory signer
 
