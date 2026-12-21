@@ -173,12 +173,17 @@ impl Signing {
     /// Requirements: CHK-006, PAR-004.
     pub fn new(options: SigningOptions) -> Result<Signing, SigningOptionsError> {
         let tags = validate(&options)?;
-        let signings = Signings::new(tags);
         let recorder = Recorder::new(
             options.trace_level,
             options.message_id.as_deref(),
             options.limits.trace_size,
         );
+        // The body steps need the places only when the trace records (TRC-010).
+        let place_count = match recorder.records() {
+            true => Some(as_size(options.limits.trace_place_count)),
+            false => None,
+        };
+        let signings = Signings::new(tags, place_count);
         Ok(Signing {
             options,
             state: State::Created,
@@ -628,10 +633,10 @@ mod tests {
         SigningWaiting, State,
     };
     use crate::base64;
-    use crate::crypto::ed25519;
     use crate::crypto::rsa::secret::SecretKey as RsaKey;
     use crate::crypto::rsa::secret::tests::{Counter, signer as rsa_signer};
     use crate::crypto::rsa::tests::key;
+    use crate::crypto::{ed25519, sha256};
     use crate::dkim::field::SigningAlgorithm;
     use crate::dkim::header_hash::tests::{RFC_8463, RFC_8463_BODY};
     use crate::dkim::signing::field::{EntryTags, FieldTags, KeyNames, NameForm};
@@ -1023,7 +1028,7 @@ mod tests {
     #[test]
     fn step_123_the_steps_of_a_written_signature() {
         let answer = Ok(Signature::new(vec![5; 64]));
-        let left: [&[u64]; 4] = [&[6, 1, 1], &[6, 1, 3], &[6, 1, 4], &[6, 1, 5]];
+        let left: [&[u64]; 5] = [&[6, 1, 1], &[6, 1, 2], &[6, 1, 3], &[6, 1, 4], &[6, 1, 5]];
         summary_keeps(answer.clone(), &[6, 1, 6], &left);
         let trace = ed25519_traced(answer, Level::Full);
         let h_tag = event_at(&trace, &[6, 1, 1]);
@@ -1037,6 +1042,10 @@ mod tests {
             r#""code":"dkim.header_hash","params":{{"canonicalization":"relaxed","hash":"{hash}"}}"#
         );
         assert!(header_hash.contains(&hashed), "{header_hash}");
+        let body_hash = event_at(&trace, &[6, 1, 2]);
+        // RFC 6376 §3.4.4: the SHA-256 hash of an empty body in relaxed form.
+        let empty = r#""code":"dkim.sign.body_hash","params":{"canonicalization":"relaxed","hash":"47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=","octets":0}"#;
+        assert!(body_hash.contains(empty), "{body_hash}");
         let from = event_at(&trace, &[6, 1, 3, 1]);
         let selected = r#""outcome":"selected","params":{"name":{"text":"from","from":["caller"]},"instance":1,"field":{"text":"from:a@void.test\r\n","from":["sender"]}}"#;
         assert!(from.contains(selected), "{from}");
@@ -1066,6 +1075,32 @@ mod tests {
         let text = r#""code":"dkim.sign.field","params":{"field":{"text":"DKIM-Signature: v=1;"#;
         assert!(field.contains(text), "{field}");
         assert!(field.contains(r#""from":["caller"]}}"#), "{field}");
+    }
+
+    /// STEP-066, STR-011, CAN-066 and RFC 6376 §5.3: a bare CR in the body is
+    /// an octet of the body hash, and the signing's body hash step holds the
+    /// caution for it, citing RFC 6376 §5.3 too.
+    #[test]
+    fn step_066_a_bare_cr_in_the_body_of_a_signing() {
+        let answers = vec![Ok(Signature::new(vec![5; 64]))];
+        let (_, ed25519) = ed25519_key(1);
+        let mut entry = signing(ed25519);
+        entry.canonicalization.body = CanonAlgorithm::Simple;
+        let options = (with(entry), Level::Full);
+        let trace = traced(options, b"From: a@void.test\r\n\r\nA\rB\r\n", answers);
+        let body_hash = event_at(&trace, &[6, 1, 2]);
+        // RFC 6376 §3.4.3: the simple body keeps the bare CR, so 5 octets.
+        let digest = sha256(b"A\rB\r\n");
+        let mut hash = Vec::new();
+        base64::encode(&digest, &mut hash);
+        let hash = String::from_utf8(hash).unwrap();
+        let hashed = format!(r#""canonicalization":"simple","hash":"{hash}","octets":5}}"#);
+        assert!(body_hash.contains(&hashed), "{body_hash}");
+        let bare = event_at(&trace, &[6, 1, 2, 6]);
+        let caution = r#""kind":"caution","code":"body.bare_cr_lf","params":{"cr":1,"lf":0,"places":[{"offset":1,"line":1}],"#;
+        assert!(bare.contains(caution), "{bare}");
+        let cites = r#""cite":["RFC 5322 §2.3","RFC 5321 §2.3.8","RFC 6376 §5.3"]"#;
+        assert!(bare.contains(cites), "{bare}");
     }
 
     /// STEP-127, DKS-003, DKS-006 and RFC 6376 §5.4: `dkim.sign.h` lists the

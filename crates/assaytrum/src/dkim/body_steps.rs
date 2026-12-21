@@ -54,7 +54,7 @@ pub(crate) fn record_body_hash(
         return;
     }
     let body_hash = [signature, &[BODY_HASH]].concat();
-    record_body_facts(recorder, (&body_hash, &[]), facts);
+    record_body_facts(recorder, (&body_hash, &[], &[]), facts);
     let canonicalization = match field.canonicalization.body {
         Algorithm::Simple => "simple",
         Algorithm::Relaxed => "relaxed",

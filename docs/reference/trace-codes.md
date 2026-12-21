@@ -1628,7 +1628,7 @@ The steps that describe a body under a body hash step (TRC-010, [ADR 0041](../ad
 | Position | Child 6 of a body hash step, when the body holds a bare CR or LF |
 | Parameters | `cr`: count; `lf`: count; `places`: list of places, the first ones; `cut_short`: boolean |
 | Outcomes | none |
-| Cites | `RFC 5322 §2.3`, `RFC 5321 §2.3.8`, and also `draft-ietf-dkim-dkim2-spec-09 §6.1` under `dkim2.body_hash` |
+| Cites | `RFC 5322 §2.3`, `RFC 5321 §2.3.8`, and also `draft-ietf-dkim-dkim2-spec-09 §6.1` under `dkim2.body_hash` and `RFC 6376 §5.3` under `dkim.sign.body_hash` |
 | English | "The body holds {cr} bare CR and {lf} bare LF octets, which canonicalization keeps as octets." |
 | Requirement | STR-011, [ADR 0037](../adr/0037-the-core-takes-crlf-line-endings-only-and-a-bare-cr-or-lf-in-the-body-is-an-octet.md) |
 
