@@ -1,6 +1,6 @@
 # ADR 0108: assaytrum zeroes its own copies of a private key, and documents what the cryptography crates leave
 
-- Status: Accepted
+- Status: Superseded by ADR 0109
 - Date: 2026-12-22
 - Affects: SEC-001, `MemorySigner`, and the private key types in `crypto`
 

@@ -457,7 +457,7 @@ flowchart LR
 
 | ID | Requirement |
 |---|---|
-| SEC-001 | Private key types neither print nor format their contents. assaytrum zeroes its own copies of a key before their memory is freed. The cryptography crates zero most of what they hold, but can leave copies of a key, or values that they computed from it, in memory ([ADR 0108](../adr/0108-assaytrum-zeroes-its-own-copies-of-a-private-key-and-documents-what-the-cryptography-crates-leave.md)). |
+| SEC-001 | Private key types neither print nor format their contents. assaytrum zeroes its own copies of a key before their memory is freed. It also zeroes the stack after each call in which a cryptography crate works with an Ed25519 or ML-DSA-44 key, as far as the compiler allows. `rsa` zeroes most of what it holds, but can leave parts of an RSA key in memory that it has freed ([ADR 0109](../adr/0109-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-or-ml-dsa-44-key.md)). |
 | SEC-002 | Private keys never appear in traces, errors, logs, snapshots or saved demo cases (DEM-004). |
 | SEC-003 | Signing must not leak the private key through timing. If a chosen crate has a known timing advisory, an ADR records the decision and its limits. |
 
