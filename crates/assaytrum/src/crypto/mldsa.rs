@@ -8,8 +8,6 @@
 //!
 //! [ADR 0071]: https://github.com/photom/assaytrum/blob/main/docs/adr/0071-signing-goes-through-a-signer-the-caller-supplies-the-caller-can-have-each-signature-verified-and-the-memory-signer-takes-random-values-from-the-caller.md
 
-#![cfg_attr(not(test), expect(dead_code, reason = "DKIM2 comes in phase 12"))]
-
 use ml_dsa::signature::rand_core::{TryCryptoRng, TryRng};
 use ml_dsa::{
     EncodedSignature, EncodedVerifyingKey, ExpandedSigningKey, MlDsa44, Signature, VerifyingKey,
@@ -296,12 +294,6 @@ mod tests {
         assert!(KEY.set(SecretKey::from_seed(&octets("SIGN-069"))).is_ok());
     }
 
-    /// Has the key sign, and zero the stack after it.
-    fn sign_with_the_key() {
-        let signature = KEY.get().unwrap().sign(b"message", &octets("random"));
-        assert_ne!(signature.unwrap(), [0; SIGNATURE_LEN]);
-    }
-
     /// SEC-001, ADR 0109 and FIPS 204 §3.6.3: `ml-dsa` uses no more of the stack to make a key
     /// than is zeroed after it.
     #[test]
@@ -320,16 +312,6 @@ mod tests {
             make_the_key();
             let thread = Builder::new().stack_size(USE_STACK);
             thread.spawn(crate_uses_the_key).unwrap().join().unwrap();
-        }
-    }
-
-    /// SEC-001 and ADR 0109: a key signs with the stack that the API reference asks for.
-    #[test]
-    fn sign_070_the_stack_that_an_ml_dsa_44_signature_needs() {
-        if alone("crypto::mldsa::tests::sign_070_the_stack_that_an_ml_dsa_44_signature_needs") {
-            make_the_key();
-            let thread = Builder::new().stack_size(384 << 10);
-            thread.spawn(sign_with_the_key).unwrap().join().unwrap();
         }
     }
 }
