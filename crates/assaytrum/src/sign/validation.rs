@@ -1,5 +1,8 @@
 //! The rules of the signing options that [`Signing::new`] checks.
 
+#[cfg(feature = "unstable-dkim2")]
+mod dkim2;
+
 #[cfg(doc)]
 use crate::Signing;
 use crate::address::dkim::{selector, signing_domain};
@@ -28,7 +31,7 @@ pub(super) fn validate(options: &SigningOptions) -> Result<Vec<EntryTags>, Signi
     if let Err(error) = options.limits.validate() {
         return Err(SigningOptionsError::LimitsInvalid(error));
     }
-    if options.dkim.is_empty() {
+    if no_signature(options) {
         return Err(SigningOptionsError::NoSignature);
     }
     if let Some(message_id) = &options.message_id
@@ -51,8 +54,21 @@ pub(super) fn validate(options: &SigningOptions) -> Result<Vec<EntryTags>, Signi
     check_headers(&options.dkim)?;
     let expirations = check_expirations(&options.dkim, options.time)?;
     check_oversign(&options.dkim)?;
+    #[cfg(feature = "unstable-dkim2")]
+    if let Some(signing) = &options.dkim2 {
+        dkim2::validate(signing)?;
+    }
     let checked = (keys, names, expirations);
     Ok(entry_tags(&options.dkim, options.time, checked))
+}
+
+/// Whether `options` ask for neither a DKIM nor a DKIM2 signature (VAL-250).
+fn no_signature(options: &SigningOptions) -> bool {
+    #[cfg(feature = "unstable-dkim2")]
+    if options.dkim2.is_some() {
+        return false;
+    }
+    options.dkim.is_empty()
 }
 
 /// What the rules learn from the public key that an entry states.

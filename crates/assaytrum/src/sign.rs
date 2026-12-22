@@ -5,7 +5,7 @@
 use crate::Check;
 use crate::{ExpectedInput, RequestId, Signature, SignerFailure, SigningRequest, TraceRead};
 
-#[cfg(all(doc, feature = "unstable-dkim2"))]
+#[cfg(feature = "unstable-dkim2")]
 mod dkim2_signing;
 mod dkim_signing;
 mod inputs;
@@ -130,10 +130,11 @@ impl Signing {
     /// of the table below, and gives the code of the first one broken. A rule
     /// about [`SigningOptions::dkim`] reads every entry, from the first, before
     /// the next rule, and its error carries the [`SignaturePlace`] of the entry
-    /// that broke it. Rules that depend on the message, such as an `exploded`
-    /// flag on the first DKIM2-Signature (draft-09 §12.5) or a revision that
-    /// misses a body change (SIGN-022), stop that kind of signing with a
-    /// [`SignatureError`] in the results.
+    /// that broke it. A rule about the signers of the DKIM2 signature reads
+    /// them the same way, group by group. Rules that depend on the message,
+    /// such as an `exploded` flag on the first DKIM2-Signature (draft-09
+    /// §12.5) or a revision that misses a body change (SIGN-022), stop that
+    /// kind of signing with a [`SignatureError`] in the results.
     ///
     /// # Parameters
     ///
@@ -156,10 +157,10 @@ impl Signing {
     /// | VAL-227 | `DkimSigning.headers` | Holds From, in any case | [`signing_options.from_not_signed`](SigningOptionsError::FromNotSigned), with the place of the first entry that breaks it | DKS-003, RFC 6376 §5.4 | API-227 |
     /// | VAL-228 | `DkimSigning.expiration` | At least 1, and `time` plus it at most 999,999,999,999 | [`signing_options.expiration_invalid`](SigningOptionsError::ExpirationInvalid), with the place of the first entry that breaks it | DKS-004, RFC 6376 §3.5 | API-228 |
     /// | VAL-229 | `DkimSigning.oversign` | Each name is a name of `headers`, in any case, and isn't DKIM-Signature | [`signing_options.oversign_invalid`](SigningOptionsError::OversignInvalid), with the place of the first entry that breaks it and its first name that breaks it | DKS-003, DKS-006, ADR 0105 | API-229 |
-    /// | VAL-230 | `Dkim2Signing.domain` | A domain name with a lookup form | [`signing_options.signing_domain_invalid`](SigningOptionsError::SigningDomainInvalid) | ADS-002, draft-09 §10.8 | API-230 |
-    /// | VAL-231 | `Dkim2Signing.groups` | At least one group, and at least one signer in each | `signing_options.no_signer`, with `unstable-dkim2` | draft-09 §10.9 | API-231 |
-    /// | VAL-232 | `Dkim2Signing.groups` | Each selector matches `selector` of RFC 6376 §3.1 and fits ADS-004 in its key name | [`signing_options.selector_invalid`](SigningOptionsError::SelectorInvalid) | dns-03 §3 | API-232 |
-    /// | VAL-233 | `Dkim2Signing.groups` | No selector appears twice | `signing_options.selector_repeated`, with `unstable-dkim2` | draft-09 §10.9 | API-233 |
+    /// | VAL-230 | `Dkim2Signing.domain` | An RFC 5321 Domain, which may have one label, in A-labels or U-labels, with a lookup form | [`signing_options.signing_domain_invalid`](SigningOptionsError::SigningDomainInvalid) | ADS-002, ADS-008, draft-09 §2.13, §10.8 | API-230 |
+    /// | VAL-231 | `Dkim2Signing.groups` | At least one group, and at least one signer in each | `signing_options.no_signer`, with `unstable-dkim2`, which carries the place of the first empty group | draft-09 §10.9 | API-231 |
+    /// | VAL-232 | `Dkim2Signing.groups` | Each selector matches `selector` of dns-03 §3, in A-labels or U-labels, and the key name `<selector>._domainkey.<domain>` fits ADS-004 | [`signing_options.selector_invalid`](SigningOptionsError::SelectorInvalid), with the place of the first signer that breaks it | DNS-008, dns-03 §3 | API-232 |
+    /// | VAL-233 | `Dkim2Signing.groups` | No selector appears twice, in one group or in two. Selectors compare in lookup form, without regard to ASCII case | `signing_options.selector_repeated`, with `unstable-dkim2`, which carries the place of the first signer whose selector an earlier signer has | ADS-002, ADS-003, draft-09 §10.9 | API-233 |
     /// | VAL-234 | `Dkim2Signing.groups` | Each public key decodes for its algorithm: RSA as in VAL-223, 32 octets of Ed25519, or 1,312 octets of ML-DSA-44 | [`signing_options.public_key_invalid`](SigningOptionsError::PublicKeyInvalid) | DK2-011, dns-03 §4 | API-234 |
     /// | VAL-235 | `Dkim2Signing.groups` | An RSA modulus has from 1,024 to `rsa_key_bits` bits | [`signing_options.rsa_key_too_small`](SigningOptionsError::RsaKeyTooSmall) or [`signing_options.rsa_key_too_large`](SigningOptionsError::RsaKeyTooLarge) | SGN-003, draft-09 §3.2 | API-235 |
     /// | VAL-236 | `Dkim2Signing.groups` | An RSA public exponent is 65537 | `signing_options.rsa_exponent_not_65537`, with `unstable-dkim2` | SGN-003, draft-09 §3.2 | SIGN-005 |

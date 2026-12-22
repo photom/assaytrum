@@ -1,7 +1,7 @@
 //! The options of a signing.
 
-#[cfg(all(doc, feature = "unstable-dkim2"))]
-use crate::Dkim2Signing;
+#[cfg(feature = "unstable-dkim2")]
+use super::dkim2_signing::Dkim2Signing;
 #[cfg(doc)]
 use crate::{CheckOptions, Signing};
 use crate::{DkimSigning, FieldForm, Level, Limits, LimitsError, VerificationTime};
@@ -35,7 +35,7 @@ pub struct SigningOptions {
     pub dkim: Vec<DkimSigning>,
     /// The DKIM2 signature to add. Default `None` (DK2-003). Available with
     /// the `unstable-dkim2` feature.
-    #[cfg(all(doc, feature = "unstable-dkim2"))]
+    #[cfg(feature = "unstable-dkim2")]
     pub dkim2: Option<Dkim2Signing>,
 }
 
@@ -57,7 +57,7 @@ impl SigningOptions {
             limits: Limits::default(),
             field_form: FieldForm::default(),
             dkim: Vec::new(),
-            #[cfg(all(doc, feature = "unstable-dkim2"))]
+            #[cfg(feature = "unstable-dkim2")]
             dkim2: None,
         }
     }
@@ -76,14 +76,34 @@ pub enum SignaturePlace {
         /// The entry's place in `dkim`, from 0.
         index: usize,
     },
+    /// The DKIM2 signature, [`SigningOptions::dkim2`] (DK2-003). Available
+    /// with the `unstable-dkim2` feature.
+    #[cfg(feature = "unstable-dkim2")]
+    Dkim2,
+    /// A signer of the DKIM2 signature (DK2-009). Available with the
+    /// `unstable-dkim2` feature.
+    #[cfg(feature = "unstable-dkim2")]
+    Dkim2Signer {
+        /// The place of the signer's group in the groups of the DKIM2
+        /// signature, from 0.
+        group: usize,
+        /// The signer's place in its group, from 0.
+        signer: usize,
+    },
 }
 
 impl core::fmt::Display for SignaturePlace {
     /// Writes the place as the signing caller names it in the options, such
-    /// as `dkim[0]`.
+    /// as `dkim[0]` or `dkim2.groups[0][1]`.
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             SignaturePlace::Dkim { index } => write!(f, "dkim[{index}]"),
+            #[cfg(feature = "unstable-dkim2")]
+            SignaturePlace::Dkim2 => write!(f, "dkim2"),
+            #[cfg(feature = "unstable-dkim2")]
+            SignaturePlace::Dkim2Signer { group, signer } => {
+                write!(f, "dkim2.groups[{group}][{signer}]")
+            }
         }
     }
 }
@@ -139,8 +159,14 @@ pub enum SigningOptionsError {
     },
     /// `signing_options.selector_repeated`: one selector twice in a DKIM2
     /// signature (DK2-009). Available with the `unstable-dkim2` feature.
-    #[cfg(all(doc, feature = "unstable-dkim2"))]
-    SelectorRepeated,
+    #[cfg(feature = "unstable-dkim2")]
+    SelectorRepeated {
+        /// The place of the group of the second signer with the selector, from
+        /// 0.
+        group: usize,
+        /// That signer's place in its group, from 0.
+        signer: usize,
+    },
     /// `signing_options.algorithm_not_allowed`: `Mldsa44` for DKIM (DKS-001).
     /// Available with the `unstable-dkim2` feature.
     #[cfg(feature = "unstable-dkim2")]
@@ -209,8 +235,12 @@ pub enum SigningOptionsError {
     },
     /// `signing_options.no_signer`: DKIM2 signing with no group, or an empty
     /// group (DK2-009). Available with the `unstable-dkim2` feature.
-    #[cfg(all(doc, feature = "unstable-dkim2"))]
-    NoSigner,
+    #[cfg(feature = "unstable-dkim2")]
+    NoSigner {
+        /// The place of the first empty group, from 0, or `None` when the
+        /// DKIM2 signature has no group.
+        group: Option<usize>,
+    },
     /// `signing_options.dkim2_envelope_invalid`: `nd=` together with `mf=` or
     /// `rt=`, or neither (DK2-003). Available with the `unstable-dkim2`
     /// feature.
@@ -252,6 +282,10 @@ impl SigningOptionsError {
             SigningOptionsError::AlgorithmNotAllowed { .. } => {
                 "signing_options.algorithm_not_allowed"
             }
+            #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::SelectorRepeated { .. } => "signing_options.selector_repeated",
+            #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::NoSigner { .. } => "signing_options.no_signer",
             SigningOptionsError::PublicKeyInvalid { .. } => "signing_options.public_key_invalid",
             SigningOptionsError::RsaKeyTooSmall { .. } => "signing_options.rsa_key_too_small",
             SigningOptionsError::RsaKeyTooLarge { .. } => "signing_options.rsa_key_too_large",
@@ -291,6 +325,19 @@ impl core::fmt::Display for SigningOptionsError {
                     f,
                     "{code}: dkim[{index}] states mldsa44, which DKIM doesn't allow"
                 )
+            }
+            #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::SelectorRepeated { group, signer } => {
+                let text = "has the selector of an earlier signer";
+                write!(f, "{code}: dkim2.groups[{group}][{signer}] {text}")
+            }
+            #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::NoSigner { group: Some(group) } => {
+                write!(f, "{code}: dkim2.groups[{group}] has no signer")
+            }
+            #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::NoSigner { group: None } => {
+                write!(f, "{code}: dkim2 has no group of signers")
             }
             SigningOptionsError::PublicKeyInvalid { place } => {
                 let text = "states a public key that doesn't decode for its algorithm";
@@ -341,7 +388,9 @@ impl std::error::Error for SigningOptionsError {
             | SigningOptionsError::ExpirationInvalid { .. }
             | SigningOptionsError::OversignInvalid { .. } => None,
             #[cfg(feature = "unstable-dkim2")]
-            SigningOptionsError::AlgorithmNotAllowed { .. } => None,
+            SigningOptionsError::AlgorithmNotAllowed { .. }
+            | SigningOptionsError::SelectorRepeated { .. }
+            | SigningOptionsError::NoSigner { .. } => None,
         }
     }
 }
