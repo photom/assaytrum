@@ -111,7 +111,8 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0105](0105-dkim-signing-oversigns-the-names-the-signing-caller-lists-and-signs-only-a-message-with-one-from-field.md) | DKIM signing oversigns the names the signing caller lists, and signs only a message with one From field | Accepted |
 | [0106](0106-a-dkim-signature-field-that-assaytrum-writes-has-a-fixed-tag-order-folds-at-78-characters-and-comes-out-in-the-order-of-the-signings.md) | A DKIM-Signature field that assaytrum writes has a fixed tag order, folds at 78 characters, and comes out in the order of the signings | Accepted |
 | [0107](0107-the-memory-signer-states-an-rsa-key-as-a-subjectpublickeyinfo-and-finds-a-key-by-its-decoded-public-key.md) | The memory signer states an RSA key as a SubjectPublicKeyInfo, and finds a key by its decoded public key | Accepted |
-| [0108](0108-assaytrum-zeroes-its-own-copies-of-a-private-key-and-documents-what-the-cryptography-crates-leave.md) | assaytrum zeroes its own copies of a private key, and documents what the cryptography crates leave | Accepted |
+| [0108](0108-assaytrum-zeroes-its-own-copies-of-a-private-key-and-documents-what-the-cryptography-crates-leave.md) | assaytrum zeroes its own copies of a private key, and documents what the cryptography crates leave | Superseded by ADR 0109 |
+| [0109](0109-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-or-ml-dsa-44-key.md) | assaytrum zeroes the stack after a cryptography crate has worked with an Ed25519 or ML-DSA-44 key | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

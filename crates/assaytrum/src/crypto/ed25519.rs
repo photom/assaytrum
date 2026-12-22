@@ -8,13 +8,18 @@
 )]
 
 use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
-use zeroize::Zeroizing;
+use zeroize::{Zeroizing, zeroize_stack};
 
 /// Octets of a public key and of a secret key (RFC 8032 §5.1.5).
 pub(crate) const KEY_LEN: usize = 32;
 
 /// Octets of a signature (RFC 8032 §5.1.6).
 pub(crate) const SIGNATURE_LEN: usize = 64;
+
+/// Octets of the stack that are zeroed after `ed25519-dalek` has worked with a secret key (ADR
+/// 0109). In a debug build on x86-64, it uses less than 16 KiB. SIGN-069 fails if it uses more
+/// than this.
+const STACK: usize = 32 << 10;
 
 /// Why octets aren't an Ed25519 public key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,13 +35,13 @@ pub(crate) enum PublicKeyError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PublicKey(VerifyingKey);
 
-/// An Ed25519 secret key, held for signing. The key is zeroed when dropped (SEC-001), and its
-/// `Debug` output shows none of it.
+/// An Ed25519 secret key, held for signing. The key is zeroed when dropped, and the stack is
+/// zeroed after each call to `ed25519-dalek` that works with it (SEC-001, ADR 0109). Its `Debug`
+/// output shows none of it.
 ///
 /// It holds the 32 octets on the heap, so moving it copies none of them. A `SigningKey` holds
 /// its secret inline, and each move of it can leave a copy that nothing zeroes, so each use
-/// makes one from the octets and drops it where it was made. In a debug build, `ed25519-dalek`
-/// can leave values that it computes from the secret for each use (ADR 0108).
+/// makes one from the octets and drops it where it was made.
 pub(crate) struct SecretKey(Box<Zeroizing<[u8; KEY_LEN]>>);
 
 impl PublicKey {
@@ -84,14 +89,31 @@ impl SecretKey {
 
     /// The public key of this secret key (RFC 8032 §5.1.5).
     pub(crate) fn public_key(&self) -> PublicKey {
-        PublicKey(SigningKey::from_bytes(&self.0).verifying_key())
+        let key = verifying_key(&self.0);
+        zeroize_stack::<STACK>();
+        PublicKey(key)
     }
 
     /// The signature of `message` (RFC 8032 §5.1.6). Ed25519 draws no random numbers, so the
     /// same key and message always give the same signature.
     pub(crate) fn sign(&self, message: &[u8]) -> [u8; SIGNATURE_LEN] {
-        SigningKey::from_bytes(&self.0).sign(message).to_bytes()
+        let signature = signature(&self.0, message);
+        zeroize_stack::<STACK>();
+        signature
     }
+}
+
+/// The public key of `secret`. Like [`signature`], it isn't inlined, so what `ed25519-dalek`
+/// leaves lies below the frame of the caller, where the caller zeroes it.
+#[inline(never)]
+fn verifying_key(secret: &[u8; KEY_LEN]) -> VerifyingKey {
+    SigningKey::from_bytes(secret).verifying_key()
+}
+
+/// The signature of `message` by `secret`.
+#[inline(never)]
+fn signature(secret: &[u8; KEY_LEN], message: &[u8]) -> [u8; SIGNATURE_LEN] {
+    SigningKey::from_bytes(secret).sign(message).to_bytes()
 }
 
 impl core::fmt::Debug for SecretKey {
@@ -102,7 +124,10 @@ impl core::fmt::Debug for SecretKey {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{KEY_LEN, PublicKey, PublicKeyError, SecretKey};
+    use super::{KEY_LEN, PublicKey, PublicKeyError, SIGNATURE_LEN, STACK, SecretKey};
+    use super::{signature, verifying_key};
+    use crate::crypto::tests::alone;
+    use std::thread::Builder;
 
     /// A test of RFC 8032 §7.1, in hex.
     pub(crate) struct Vector {
@@ -259,5 +284,39 @@ pub(crate) mod tests {
         let secret: [u8; KEY_LEN] = hex(VECTORS[0].secret).try_into().unwrap();
         let text = format!("{:?}", SecretKey::from_bytes(&secret));
         assert_eq!(text, "SecretKey { .. }");
+    }
+
+    /// Has `ed25519-dalek` compute a public key, then sign.
+    fn crate_calls() {
+        let secret = [7; KEY_LEN];
+        let public = PublicKey(verifying_key(&secret));
+        let signature = signature(&secret, b"message");
+        assert_ne!(public.to_bytes(), secret);
+        assert_ne!(signature, [0; SIGNATURE_LEN]);
+    }
+
+    /// Has a held key do the same, and zero the stack after each.
+    fn key_calls() {
+        let key = SecretKey::from_bytes(&[7; KEY_LEN]);
+        assert_ne!(key.public_key().to_bytes(), [7; KEY_LEN]);
+        assert_ne!(key.sign(b"message"), [0; SIGNATURE_LEN]);
+    }
+
+    /// SEC-001 and ADR 0109: `ed25519-dalek` uses no more of the stack than is zeroed after it.
+    #[test]
+    fn sign_069_the_zeroed_stack_covers_ed25519_dalek() {
+        if alone("crypto::ed25519::tests::sign_069_the_zeroed_stack_covers_ed25519_dalek") {
+            let thread = Builder::new().stack_size(STACK).spawn(crate_calls);
+            thread.unwrap().join().unwrap();
+        }
+    }
+
+    /// SEC-001 and ADR 0109: a key works with the stack that the API reference asks for.
+    #[test]
+    fn sign_070_the_stack_that_an_ed25519_key_needs() {
+        if alone("crypto::ed25519::tests::sign_070_the_stack_that_an_ed25519_key_needs") {
+            let thread = Builder::new().stack_size(64 << 10).spawn(key_calls);
+            thread.unwrap().join().unwrap();
+        }
     }
 }

@@ -10,6 +10,7 @@ assaytrum starts no threads. A check or a signing is a state machine that its ca
 - [Inside one check](#inside-one-check)
 - [The driver](#the-driver)
 - [WebAssembly and blocking callers](#webassembly-and-blocking-callers)
+- [Stack of the calling thread](#stack-of-the-calling-thread)
 - [Cancellation](#cancellation)
 - [Memory](#memory)
 
@@ -108,6 +109,18 @@ The driver polls several futures from one task and starts none of its own.
 | `assaytrum-wasm` | Its own loop on the browser's one thread: take the requests, resolve them through `fetch`, hand back the answers. The library's `MemorySigner` signs synchronously in the same loop | WSM-002, ADR 0048 |
 | Blocking code | Its own loop: take a request, resolve it, hand back the answer. The adapters of STR-004 read the message from a standard reader and write the trace to a standard writer | STR-004 |
 | Async code with `Send` futures | `drive_check` or `drive_signing`, on any runtime | CHK-005 |
+
+## Stack of the calling thread
+
+The memory signer zeroes a part of the stack after each call that works with an Ed25519 or ML-DSA-44 key (SEC-001). So these calls need a thread with enough free stack:
+
+| Call | Free stack that it needs |
+|---|---|
+| Adding an Ed25519 key, or signing with one | 64 KiB |
+| Adding an ML-DSA-44 key | 576 KiB |
+| Signing with an ML-DSA-44 key | 384 KiB |
+
+A thread with less overflows its stack. That ends the process, and the call returns no error. The Rust standard library currently gives a new thread 2 MiB on Tier 1 platforms, unless the caller asks for another size. A caller that asks for less has to leave room for the values of the table and for its own calls (SIGN-070, [ADR 0109](../../adr/0109-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-or-ml-dsa-44-key.md)).
 
 ## Cancellation
 
