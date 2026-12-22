@@ -7,7 +7,7 @@ use core::ops::Range;
 use super::{Decimal, number, own_text, permerror, size, uppercase_name};
 use crate::address::dkim::dkim2_domain;
 use crate::address::envelope::{
-    ForwardPath, PathError, ReversePath, Rule, forward_path, reverse_path,
+    ForwardPath, Octets, PathError, ReversePath, Rule, forward_path, reverse_path,
 };
 use crate::address::parts::DomainName;
 use crate::base64::{self, Base64Error};
@@ -367,7 +367,7 @@ fn read_number(tag: NumberTag, value: &[u8], start: usize) -> Result<Decimal, Fa
 /// Reads `d=` or `nd=` (draft-09 §10.7, §10.8), the tag `tag`, whose value starts at `start` in
 /// the field, with its range moved to count from the start of the field.
 fn read_domain(tag: &'static str, value: &[u8], start: usize) -> Result<DomainName, Fault> {
-    match dkim2_domain(value) {
+    match dkim2_domain(value, Octets::Ascii) {
         Ok(mut domain) => {
             domain.written = start + domain.written.start..start + domain.written.end;
             Ok(domain)

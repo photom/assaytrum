@@ -1,7 +1,9 @@
 //! The options of DKIM2 signing. The whole module exists only with the
 //! `unstable-dkim2` feature.
 
-use crate::{SignerStatement, Signing, SigningOptions};
+use crate::SignerStatement;
+#[cfg(doc)]
+use crate::{Signing, SigningOptions};
 
 /// The DKIM2-Signature field to add, and the Message-Instance field that a
 /// Reviser needs (DK2-003, DK2-014). Available with the `unstable-dkim2`
@@ -53,7 +55,17 @@ impl Dkim2Signing {
     ///
     /// Requirements: DK2-003.
     pub fn new(domain: String, groups: Vec<Vec<Dkim2Signer>>) -> Dkim2Signing {
-        unimplemented!()
+        Dkim2Signing {
+            domain,
+            groups,
+            mail_from: None,
+            rcpt_to: Vec::new(),
+            next_domain: None,
+            nonce: None,
+            flags: Dkim2Flags::default(),
+            revision: None,
+            verify: false,
+        }
     }
 }
 
@@ -78,7 +90,10 @@ impl Dkim2Signer {
     ///
     /// Requirements: DK2-009.
     pub fn new(selector: Vec<u8>, statement: SignerStatement) -> Dkim2Signer {
-        unimplemented!()
+        Dkim2Signer {
+            selector,
+            statement,
+        }
     }
 }
 

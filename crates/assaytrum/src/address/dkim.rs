@@ -26,11 +26,12 @@ pub(crate) fn signing_domain(input: &[u8], octets: Octets) -> Result<DomainName,
     name_to_end(input, 0, octets, 2)
 }
 
-/// Reads `input`, a DKIM2 `d=` value, as the RFC 5321 Domain that draft-09 §2.13 imports: one
-/// or more labels, in ASCII (draft-09 §8).
+/// Reads `input`, a DKIM2 `d=` or `nd=` value, as the RFC 5321 Domain that draft-09 §2.13
+/// imports: one or more labels. A field holds it in ASCII (draft-09 §8), and a signing caller may
+/// give U-labels, which signing writes as A-labels (draft-09 §18).
 #[cfg(feature = "unstable-dkim2")]
-pub(crate) fn dkim2_domain(input: &[u8]) -> Result<DomainName, PathError> {
-    name_to_end(input, 0, Octets::Ascii, 1)
+pub(crate) fn dkim2_domain(input: &[u8], octets: Octets) -> Result<DomainName, PathError> {
+    name_to_end(input, 0, octets, 1)
 }
 
 /// Reads `input`, an `s=` value, as a selector: one or more labels (RFC 6376 §3.1).

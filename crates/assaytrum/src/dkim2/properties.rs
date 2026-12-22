@@ -6,6 +6,7 @@ use core::ops::Range;
 use super::fields::set::{Invalid, pick};
 use super::fields::{number, size};
 use crate::address::dkim::dkim2_domain;
+use crate::address::envelope::Octets;
 use crate::header::section::HeaderSection;
 use crate::tags::number::{Digits, Number, decimal};
 use crate::tags::{Grammar, TagList};
@@ -123,7 +124,7 @@ fn domain(field: &[u8], list: &TagList) -> Option<Range<usize>> {
         if field.get(tag.name.clone()) != Some(b"d") {
             continue;
         }
-        let name = dkim2_domain(field.get(tag.value.clone())?).ok()?;
+        let name = dkim2_domain(field.get(tag.value.clone())?, Octets::Ascii).ok()?;
         let start = tag.value.start;
         return Some(start + name.written.start..start + name.written.end);
     }
