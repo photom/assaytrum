@@ -8,14 +8,11 @@ use crate::crypto::rsa::secret::{
     PrimeWidth, PrivateKeyData, PrivateKeyError, SecretKey, SignError,
 };
 use crate::crypto::rsa::{KeyData, PublicKey};
-use crate::{Algorithm, Signature, SignerFailure, SignerStatement, SigningRequest};
+use crate::{Algorithm, Signature, Signer, SignerFailure, SignerStatement, SigningRequest};
 use rsa::rand_core::{TryCryptoRng, TryRng};
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use zeroize::Zeroizing;
-// The doc comments link to it, and the trait comes in the next slice.
-#[cfg(doc)]
-use crate::Signer;
 
 /// The library's signer for keys held in memory, which tests and the demo
 /// use (SGN-005,
@@ -341,6 +338,26 @@ impl MemorySigner {
         self.rsa.get(&public)
     }
 
+    /// The ML-DSA-44 signature that `request` asks for, with a random value of
+    /// the source (VAL-410, VAL-412, VAL-415).
+    #[cfg(feature = "unstable-dkim2")]
+    fn sign_mldsa44(&self, request: &SigningRequest) -> Result<Signature, SignerFailure> {
+        // The rule for the key comes before the one for the source.
+        if !self.mldsa44.contains_key(&request.statement.public_key) {
+            return Err(key_unknown());
+        }
+        let Some(source) = &self.source else {
+            let message =
+                "the signer has no RandomSource, which an mldsa44 request through the trait needs";
+            return Err(failure("signer.random_unavailable", message));
+        };
+        let mut random = Zeroizing::new([0; 32]);
+        match source.fill(&mut random) {
+            Ok(()) => self.sign_now(request, Some(&random)),
+            Err(error) => Err(failure("signer.random_unavailable", &error.description)),
+        }
+    }
+
     /// The RSASSA-PKCS1-v1_5 signature of `hash` by `key`, blinded with octets
     /// of the source (VAL-413, VAL-415).
     fn sign_rsa(&self, key: &SecretKey, hash: &[u8; 32]) -> Result<Signature, SignerFailure> {
@@ -452,7 +469,6 @@ impl core::fmt::Display for SourceFailed {
 
 impl core::error::Error for SourceFailed {}
 
-#[cfg(doc)]
 impl Signer for MemorySigner {
     /// Signs a request, with a future that is ready at once.
     ///
@@ -469,7 +485,11 @@ impl Signer for MemorySigner {
     /// The thread that polls the future needs as much free stack as
     /// [`sign_now`](MemorySigner::sign_now) does.
     async fn sign(&self, request: SigningRequest) -> Result<Signature, SignerFailure> {
-        unimplemented!()
+        match request.statement.algorithm {
+            Algorithm::RsaSha256 | Algorithm::Ed25519Sha256 => self.sign_now(&request, None),
+            #[cfg(feature = "unstable-dkim2")]
+            Algorithm::Mldsa44 => self.sign_mldsa44(&request),
+        }
     }
 }
 
@@ -642,11 +662,19 @@ mod tests {
     use crate::crypto::rsa::tests::{RFC_6376, SPKI_HEAD, key};
     use crate::crypto::rsa::{KeyData, KeyForm, PublicKey};
     use crate::crypto::tests::alone;
-    use crate::{Algorithm, RequestId, SignerStatement, SigningKind, SigningRequest, base64};
+    use crate::{
+        Algorithm, Answer, Check, CheckOptions, DkimOutcome, DkimSigning, Envelope, Kind, Level,
+        Record, Request, RequestId, Signature, Signer as _, SignerFailure, SignerStatement,
+        Signing, SigningKind, SigningOptions, SigningOutcome, SigningRequest, VerificationTime,
+        base64,
+    };
     use rsa::rand_core::TryRng as _;
     use sha2::{Digest as _, Sha256};
+    use std::collections::BTreeSet;
+    use std::pin::pin;
     use std::sync::OnceLock;
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::task::{Context, Poll, Waker};
     use std::thread::Builder;
 
     /// The private key of RFC 6376 Appendix C, an RSAPrivateKey.
@@ -885,6 +913,20 @@ mod tests {
         key.verify_sha256(hash, signature)
     }
 
+    /// What `signer` gives for `request` through the [`Signer`] trait, whose
+    /// future is ready at the first poll.
+    fn through_the_trait(
+        signer: &MemorySigner,
+        request: &SigningRequest,
+    ) -> Result<Signature, SignerFailure> {
+        let mut future = pin!(signer.sign(request.clone()));
+        let mut context = Context::from_waker(Waker::noop());
+        match future.as_mut().poll(&mut context) {
+            Poll::Ready(signed) => signed,
+            Poll::Pending => panic!("the future is ready at once"),
+        }
+    }
+
     /// The start of what `signer` says when it refuses `request`, up to the
     /// message.
     fn refused_for(
@@ -918,8 +960,11 @@ mod tests {
         #[cfg(feature = "unstable-dkim2")]
         {
             let statement = SignerStatement::new(Algorithm::Mldsa44, vec![0; 1312]);
-            let code = refused_for(&signer, &request(&statement, b"input"), None);
+            let request = request(&statement, b"input");
+            let code = refused_for(&signer, &request, None);
             assert_eq!(code, "signer.key_unknown");
+            let refused = through_the_trait(&MemorySigner::new(), &request).unwrap_err();
+            assert!(refused.description.starts_with("signer.key_unknown: "));
         }
     }
 
@@ -944,15 +989,31 @@ mod tests {
         }
     }
 
-    /// API-412 and IO-001: `sign_now` signs ML-DSA-44 with the random value of
-    /// the signing caller, and needs no source.
+    /// API-412, SEC-003 and IO-001: through the trait, ML-DSA-44 takes its
+    /// random value from the source, and `sign_now` takes it from the signing
+    /// caller and needs no source.
     #[cfg(feature = "unstable-dkim2")]
     #[test]
-    fn api_412_an_ml_dsa_44_signature_needs_no_source() {
-        let mut signer = MemorySigner::new();
-        let statement = signer.add_mldsa44_key(&[7; 32]).unwrap();
-        let signed = signer.sign_now(&request(&statement, b"API-412"), Some(&[9; 32]));
-        assert_eq!(signed.unwrap().bytes.len(), 2420);
+    fn api_412_where_an_ml_dsa_44_signature_gets_its_random_value() {
+        let mut without = MemorySigner::new();
+        let mut broken = MemorySigner::with_random(Box::new(Broken));
+        let mut counting = counting(0);
+        let statement = without.add_mldsa44_key(&[7; 32]).unwrap();
+        broken.add_mldsa44_key(&[7; 32]).unwrap();
+        counting.add_mldsa44_key(&[7; 32]).unwrap();
+        let request = request(&statement, b"API-412");
+        let refused = through_the_trait(&without, &request).unwrap_err();
+        assert!(
+            refused
+                .description
+                .starts_with("signer.random_unavailable: ")
+        );
+        let refused = through_the_trait(&broken, &request).unwrap_err();
+        assert_eq!(refused.description, "signer.random_unavailable: no entropy");
+        let signed = through_the_trait(&counting, &request).unwrap();
+        assert_eq!(signed.bytes.len(), 2420);
+        let first = hash(&0_u64.to_be_bytes());
+        assert_eq!(without.sign_now(&request, Some(&first)), Ok(signed));
     }
 
     /// API-413, SGN-005 and SEC-003: an RSA request stops without a source,
@@ -967,10 +1028,19 @@ mod tests {
         let request = request(&statement, &hash(b"API-413"));
         let code = refused_for(&without, &request, None);
         assert_eq!(code, "signer.random_unavailable");
-        assert_eq!(
-            broken.sign_now(&request, None).unwrap_err().description,
-            "signer.random_unavailable: no entropy"
+        let refused = through_the_trait(&without, &request).unwrap_err();
+        assert!(
+            refused
+                .description
+                .starts_with("signer.random_unavailable: ")
         );
+        for signed in [
+            broken.sign_now(&request, None),
+            through_the_trait(&broken, &request),
+        ] {
+            let refused = signed.unwrap_err().description;
+            assert_eq!(refused, "signer.random_unavailable: no entropy");
+        }
     }
 
     /// API-414, SGN-002 and SGN-005: RSA and Ed25519 sign a SHA-256 hash, so
@@ -1018,6 +1088,115 @@ mod tests {
         let public = mldsa::PublicKey::from_bytes(&statement.public_key).unwrap();
         assert!(public.verify(b"SIGN-010", &first));
         assert!(public.verify(b"SIGN-010", &second));
+    }
+
+    /// The message of SIGN-011 and SIGN-019.
+    const MESSAGE: &[u8] = b"From: a@void.test\r\nSubject: Hi\r\n\r\nHello\r\n";
+
+    /// The signing of [`MESSAGE`] for `void.test` and `sel` at the full trace
+    /// level, with the key of `statement`, once `signer` has answered.
+    fn answered(signer: &MemorySigner, statement: SignerStatement) -> Signing {
+        let mut options = SigningOptions::new(VerificationTime::from_unix_seconds(0).unwrap());
+        let entry = DkimSigning::new("void.test".to_owned(), b"sel".to_vec(), statement);
+        options.dkim.push(entry);
+        options.trace_level = Level::Full;
+        let mut signing = Signing::new(options).unwrap();
+        signing.whole_message(MESSAGE).unwrap();
+        for request in signing.take_requests() {
+            let answer = through_the_trait(signer, &request);
+            signing.answer(request.id, answer).unwrap();
+        }
+        signing
+    }
+
+    /// SIGN-011, SGN-005 and DKS-001: assaytrum verifies a message that the
+    /// memory signer signed.
+    #[test]
+    fn sign_011_a_check_verifies_what_the_signer_signed() {
+        let mut signer = MemorySigner::new();
+        let statement = signer.add_ed25519_key(&[7; 32]).unwrap();
+        let mut record = b"v=DKIM1; k=ed25519; p=".to_vec();
+        base64::encode(&statement.public_key, &mut record);
+        let results = answered(&signer, statement).take_results().unwrap();
+        let Some(SigningOutcome::Written(fields)) = results.dkim else {
+            panic!("a field: {results:?}");
+        };
+        let field = [fields[0].name().as_bytes(), b":", fields[0].value()].concat();
+        let time = VerificationTime::from_unix_seconds(0).unwrap();
+        let mut check = Check::new(CheckOptions::new(vec![Kind::Dkim], time)).unwrap();
+        check.envelope(Envelope::default()).unwrap();
+        let message = [field.as_slice(), b"\r\n", MESSAGE].concat();
+        check.whole_message(&message).unwrap();
+        for request in check.take_requests() {
+            let Request::Question(question) = request else {
+                panic!("a DNS question");
+            };
+            assert_eq!(question.name, b"sel._domainkey.void.test");
+            let answer = Answer::Records(vec![Record::Txt(vec![record.clone()])]);
+            check.answer(question.id, answer).unwrap();
+        }
+        let results = check.take_results().unwrap();
+        let [result] = results.dkim.unwrap().signatures.try_into().unwrap();
+        assert_eq!(result.outcome, DkimOutcome::Success);
+    }
+
+    /// `octets` in hex, in base64 and as the numbers that `Debug` prints.
+    fn written(octets: &[u8]) -> [String; 3] {
+        let mut hex = String::new();
+        for octet in octets {
+            hex.push_str(&format!("{octet:02x}"));
+        }
+        let mut encoded = Vec::new();
+        base64::encode(octets, &mut encoded);
+        let numbers = format!("{octets:?}");
+        let numbers = numbers.trim_matches(['[', ']']).to_owned();
+        [hex, String::from_utf8(encoded).unwrap(), numbers]
+    }
+
+    /// Whether `text` holds 12 octets of `secret` in a row, raw or in a form of
+    /// `written`.
+    fn holds(text: &str, secret: &[u8]) -> bool {
+        let lower = text.to_lowercase();
+        let runs: BTreeSet<&[u8]> = text.as_bytes().windows(12).collect();
+        for octets in secret.windows(12) {
+            let [hex, encoded, numbers] = written(octets);
+            if runs.contains(octets) || lower.contains(&hex) {
+                return true;
+            }
+            if text.contains(&encoded) || text.contains(&numbers) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// SIGN-019, SEC-002, SGN-003 and TRC-006: neither the full trace of a
+    /// signing nor the error for a refused key holds the private key.
+    #[test]
+    fn sign_019_no_trace_and_no_error_holds_the_private_key() {
+        let der = generate(2048, 1);
+        let mut signer = counting(0);
+        let statement = signer.add_rsa_key(&der, RsaPrimeWidth::Half).unwrap();
+        let mut signing = answered(&signer, statement);
+        assert!(signing.take_results().is_ok());
+        let mut trace = vec![0; 1 << 20];
+        let read = signing.read_trace(&mut trace).unwrap();
+        assert!(read.complete);
+        let trace = str::from_utf8(&trace[..read.written]).unwrap();
+        assert!(trace.contains("dkim.sign.signature"));
+        for part in &parts(&der)[3..] {
+            assert!(!holds(trace, part));
+            for text in written(part) {
+                assert!(holds(&text, part));
+            }
+        }
+        let small = generate_small(512, 1);
+        let error = signer.add_rsa_key(&small, RsaPrimeWidth::Half);
+        let error = error.unwrap_err();
+        let texts = format!("{error} {error:?}");
+        for part in &parts(&small)[3..] {
+            assert!(!holds(&texts, part));
+        }
     }
 
     /// SIGN-032, SGN-005 and SEC-003: the blinding values don't reach an RSA
@@ -1096,6 +1275,7 @@ mod tests {
         let (signer, statement) = SIGNER.get().unwrap();
         let request = request(statement, &hash(b"SIGN-070"));
         assert!(signer.sign_now(&request, None).is_ok());
+        assert!(through_the_trait(signer, &request).is_ok());
     }
 
     /// SEC-001 and ADR 0109: an Ed25519 key signs with the stack that the API
@@ -1117,6 +1297,7 @@ mod tests {
         let (signer, statement) = SIGNER.get().unwrap();
         let request = request(statement, b"SIGN-070");
         assert!(signer.sign_now(&request, Some(&[9; 32])).is_ok());
+        assert!(through_the_trait(signer, &request).is_ok());
     }
 
     /// SEC-001 and ADR 0109: an ML-DSA-44 key signs with the stack that the API
@@ -1125,7 +1306,7 @@ mod tests {
     #[test]
     fn sign_070_the_stack_that_an_ml_dsa_44_signature_needs() {
         if alone("keys::tests::sign_070_the_stack_that_an_ml_dsa_44_signature_needs") {
-            let mut signer = MemorySigner::new();
+            let mut signer = counting(0);
             let statement = signer.add_mldsa44_key(&[7; 32]).unwrap();
             assert!(SIGNER.set((signer, statement)).is_ok());
             let thread = Builder::new().stack_size(384 << 10);
