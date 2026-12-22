@@ -1,6 +1,7 @@
 //! The signer for keys held in memory. The private key types inside it stay
 //! crate-private.
 
+use crate::crypto::ed25519;
 use crate::crypto::rsa::secret::{PrimeWidth, PrivateKeyData, PrivateKeyError, SecretKey};
 use crate::{Algorithm, SignerStatement};
 use std::collections::BTreeMap;
@@ -28,6 +29,8 @@ pub struct MemorySigner {
     /// The RSA keys, each under the SubjectPublicKeyInfo of its modulus and public exponent,
     /// which is also the public key of its statement (ADR 0107).
     rsa: BTreeMap<Vec<u8>, SecretKey>,
+    /// The Ed25519 keys, each under its public key.
+    ed25519: BTreeMap<[u8; ed25519::KEY_LEN], ed25519::SecretKey>,
 }
 
 /// The fewest bits of the modulus of an RSA key that the signer holds (VAL-402, RFC 8301
@@ -52,6 +55,7 @@ impl MemorySigner {
     pub fn new() -> MemorySigner {
         MemorySigner {
             rsa: BTreeMap::new(),
+            ed25519: BTreeMap::new(),
         }
     }
 
@@ -159,7 +163,8 @@ impl MemorySigner {
     ///
     /// # Parameters
     ///
-    /// - `key`: a private key (RFC 8032 §5.1.5).
+    /// - `key`: a private key (RFC 8032 §5.1.5). The signer copies it, and the
+    ///   signing caller zeroes its own copy.
     ///
     /// # Validation
     ///
@@ -168,9 +173,17 @@ impl MemorySigner {
     /// | VAL-404 | `key` | The signer holds no key with the same public key | [`key.duplicate`](KeyError::Duplicate) | SGN-005 | API-404 |
     ///
     /// Requirements: SGN-005, SEC-001.
-    #[cfg(doc)]
     pub fn add_ed25519_key(&mut self, key: &[u8; 32]) -> Result<SignerStatement, KeyError> {
-        unimplemented!()
+        let secret = ed25519::SecretKey::from_bytes(key);
+        let public = secret.public_key().to_bytes();
+        match self.ed25519.entry(public) {
+            Entry::Occupied(_) => Err(KeyError::Duplicate),
+            Entry::Vacant(slot) => {
+                slot.insert(secret);
+                let statement = SignerStatement::new(Algorithm::Ed25519Sha256, public.to_vec());
+                Ok(statement)
+            }
+        }
     }
 
     /// Adds an ML-DSA-44 key pair made from a seed, and gives its statement,
@@ -404,6 +417,7 @@ impl std::error::Error for KeyError {}
 #[cfg(test)]
 mod tests {
     use super::{KeyError, MemorySigner, RsaPrimeWidth};
+    use crate::crypto::ed25519::tests::{VECTORS, hex};
     use crate::crypto::rsa::secret::tests::{
         broken, changed, generate, generate_small, large_exponent, multi_prime, parts, plus,
         unbalanced, unbalanced_large_exponent,
@@ -486,6 +500,16 @@ mod tests {
         );
     }
 
+    /// API-404 and SGN-005: an Ed25519 key the signer holds is refused.
+    #[test]
+    fn api_404_an_ed25519_key_added_again() {
+        let mut signer = MemorySigner::new();
+        assert!(signer.add_ed25519_key(&[7; 32]).is_ok());
+        let again = signer.add_ed25519_key(&[7; 32]);
+        assert_eq!(again, Err(KeyError::Duplicate));
+        assert!(signer.add_ed25519_key(&[8; 32]).is_ok());
+    }
+
     /// API-406 and ADR 0072: half width refuses a valid key with a wide
     /// prime, and modulus width holds it.
     #[test]
@@ -544,6 +568,19 @@ mod tests {
         assert_eq!(
             rsa,
             Ok(SignerStatement::new(Algorithm::RsaSha256, published))
+        );
+    }
+
+    /// API-409, SGN-003 and RFC 8032 §7.1: the statement of an Ed25519 key
+    /// holds the public key that Test 1 gives for it.
+    #[test]
+    fn api_409_the_statement_of_an_ed25519_key() {
+        let secret: [u8; 32] = hex(VECTORS[0].secret).try_into().unwrap();
+        let statement = MemorySigner::new().add_ed25519_key(&secret);
+        let public = hex(VECTORS[0].public);
+        assert_eq!(
+            statement,
+            Ok(SignerStatement::new(Algorithm::Ed25519Sha256, public))
         );
     }
 }

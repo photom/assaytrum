@@ -8,6 +8,7 @@
 )]
 
 use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
+use zeroize::Zeroizing;
 
 /// Octets of a public key and of a secret key (RFC 8032 §5.1.5).
 pub(crate) const KEY_LEN: usize = 32;
@@ -31,7 +32,12 @@ pub(crate) struct PublicKey(VerifyingKey);
 
 /// An Ed25519 secret key, held for signing. The key is zeroed when dropped (SEC-001), and its
 /// `Debug` output shows none of it.
-pub(crate) struct SecretKey(SigningKey);
+///
+/// It holds the 32 octets on the heap, so moving it copies none of them. A `SigningKey` holds
+/// its secret inline, and each move of it can leave a copy that nothing zeroes, so each use
+/// makes one from the octets and drops it where it was made. `ed25519-dalek` doesn't zero the
+/// SHA-512 hash of the secret that it computes for each use.
+pub(crate) struct SecretKey(Box<Zeroizing<[u8; KEY_LEN]>>);
 
 impl PublicKey {
     /// Decodes the public key in `bytes` (RFC 8032 §5.1.3). Only the one encoding of each point
@@ -70,18 +76,21 @@ impl SecretKey {
     /// The secret key whose 32 octets are `bytes` (RFC 8032 §5.1.5). The caller keeps its own
     /// copy and zeroes it.
     pub(crate) fn from_bytes(bytes: &[u8; KEY_LEN]) -> Self {
-        Self(SigningKey::from_bytes(bytes))
+        // The box comes first, so the octets go straight to the heap.
+        let mut secret = Box::new(Zeroizing::new([0; KEY_LEN]));
+        secret.copy_from_slice(bytes);
+        Self(secret)
     }
 
     /// The public key of this secret key (RFC 8032 §5.1.5).
     pub(crate) fn public_key(&self) -> PublicKey {
-        PublicKey(self.0.verifying_key())
+        PublicKey(SigningKey::from_bytes(&self.0).verifying_key())
     }
 
     /// The signature of `message` (RFC 8032 §5.1.6). Ed25519 draws no random numbers, so the
     /// same key and message always give the same signature.
     pub(crate) fn sign(&self, message: &[u8]) -> [u8; SIGNATURE_LEN] {
-        self.0.sign(message).to_bytes()
+        SigningKey::from_bytes(&self.0).sign(message).to_bytes()
     }
 }
 
@@ -92,19 +101,19 @@ impl core::fmt::Debug for SecretKey {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{KEY_LEN, PublicKey, PublicKeyError, SecretKey};
 
     /// A test of RFC 8032 §7.1, in hex.
-    struct Vector {
-        secret: &'static str,
-        public: &'static str,
+    pub(crate) struct Vector {
+        pub(crate) secret: &'static str,
+        pub(crate) public: &'static str,
         message: &'static str,
         signature: &'static str,
     }
 
     /// Tests 1, 2, 3 and SHA(abc) of RFC 8032 §7.1.
-    const VECTORS: [Vector; 4] = [
+    pub(crate) const VECTORS: [Vector; 4] = [
         Vector {
             secret: "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
             public: "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
@@ -146,7 +155,8 @@ mod tests {
         },
     ];
 
-    fn hex(text: &str) -> Vec<u8> {
+    /// The octets that `text` writes in hex.
+    pub(crate) fn hex(text: &str) -> Vec<u8> {
         let mut bytes = Vec::new();
         for pair in text.as_bytes().chunks(2) {
             let pair = std::str::from_utf8(pair).unwrap();
