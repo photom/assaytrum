@@ -663,10 +663,10 @@ mod tests {
     use crate::crypto::rsa::{KeyData, KeyForm, PublicKey};
     use crate::crypto::tests::alone;
     use crate::{
-        Algorithm, Answer, Check, CheckOptions, DkimOutcome, DkimSigning, Envelope, Kind, Level,
-        Record, Request, RequestId, Signature, Signer as _, SignerFailure, SignerStatement,
-        Signing, SigningKind, SigningOptions, SigningOutcome, SigningRequest, VerificationTime,
-        base64,
+        Algorithm, Answer, Check, CheckOptions, DkimOutcome, DkimResult, DkimSigning, Envelope,
+        Kind, Level, Record, Request, RequestId, Signature, Signer as _, SignerFailure,
+        SignerStatement, Signing, SigningKind, SigningOptions, SigningOutcome, SigningRequest,
+        TraceRead, VerificationTime, base64,
     };
     use rsa::rand_core::TryRng as _;
     use sha2::{Digest as _, Sha256};
@@ -1093,20 +1093,66 @@ mod tests {
     /// The message of SIGN-011 and SIGN-019.
     const MESSAGE: &[u8] = b"From: a@void.test\r\nSubject: Hi\r\n\r\nHello\r\n";
 
-    /// The signing of [`MESSAGE`] for `void.test` and `sel` at the full trace
-    /// level, with the key of `statement`, once `signer` has answered.
-    fn answered(signer: &MemorySigner, statement: SignerStatement) -> Signing {
+    /// DKIM signing for `void.test` and `sel` with the key of `statement`.
+    fn entry(statement: SignerStatement) -> DkimSigning {
+        DkimSigning::new("void.test".to_owned(), b"sel".to_vec(), statement)
+    }
+
+    /// The signing of `message` with `entry` at the full trace level, once
+    /// `signer` has answered.
+    fn answered(signer: &MemorySigner, entry: DkimSigning, message: &[u8]) -> Signing {
         let mut options = SigningOptions::new(VerificationTime::from_unix_seconds(0).unwrap());
-        let entry = DkimSigning::new("void.test".to_owned(), b"sel".to_vec(), statement);
         options.dkim.push(entry);
         options.trace_level = Level::Full;
         let mut signing = Signing::new(options).unwrap();
-        signing.whole_message(MESSAGE).unwrap();
+        signing.whole_message(message).unwrap();
         for request in signing.take_requests() {
             let answer = through_the_trait(signer, &request);
             signing.answer(request.id, answer).unwrap();
         }
         signing
+    }
+
+    /// The whole trace that `read` holds, given the buffer it was read into.
+    fn text(buffer: &[u8], read: TraceRead) -> &str {
+        assert!(read.complete);
+        str::from_utf8(&buffer[..read.written]).unwrap()
+    }
+
+    /// The DKIM results of `message` behind the field that `signing` wrote, and
+    /// the full trace of the check. The key record of `sel` holds the Ed25519
+    /// key `public`, and no other name has a record.
+    fn checked(signing: &mut Signing, message: &[u8], public: &[u8]) -> (Vec<DkimResult>, String) {
+        let results = signing.take_results().unwrap();
+        let Some(SigningOutcome::Written(fields)) = results.dkim else {
+            panic!("a field: {results:?}");
+        };
+        let field = [fields[0].name().as_bytes(), b":", fields[0].value()].concat();
+        let time = VerificationTime::from_unix_seconds(0).unwrap();
+        let mut options = CheckOptions::new(vec![Kind::Dkim], time);
+        options.trace_level = Level::Full;
+        let mut check = Check::new(options).unwrap();
+        check.envelope(Envelope::default()).unwrap();
+        let signed = [field.as_slice(), b"\r\n", message].concat();
+        check.whole_message(&signed).unwrap();
+        let mut record = b"v=DKIM1; k=ed25519; p=".to_vec();
+        base64::encode(public, &mut record);
+        for request in check.take_requests() {
+            let Request::Question(question) = request else {
+                panic!("a DNS question");
+            };
+            let answer = match question.name.as_slice() {
+                b"sel._domainkey.void.test" => {
+                    Answer::Records(vec![Record::Txt(vec![record.clone()])])
+                }
+                _ => Answer::NoRecords,
+            };
+            check.answer(question.id, answer).unwrap();
+        }
+        let results = check.take_results().unwrap().dkim.unwrap();
+        let mut trace = vec![0; 1 << 20];
+        let read = check.read_trace(&mut trace).unwrap();
+        (results.signatures, text(&trace, read).to_owned())
     }
 
     /// SIGN-011, SGN-005 and DKS-001: assaytrum verifies a message that the
@@ -1115,29 +1161,33 @@ mod tests {
     fn sign_011_a_check_verifies_what_the_signer_signed() {
         let mut signer = MemorySigner::new();
         let statement = signer.add_ed25519_key(&[7; 32]).unwrap();
-        let mut record = b"v=DKIM1; k=ed25519; p=".to_vec();
-        base64::encode(&statement.public_key, &mut record);
-        let results = answered(&signer, statement).take_results().unwrap();
-        let Some(SigningOutcome::Written(fields)) = results.dkim else {
-            panic!("a field: {results:?}");
-        };
-        let field = [fields[0].name().as_bytes(), b":", fields[0].value()].concat();
-        let time = VerificationTime::from_unix_seconds(0).unwrap();
-        let mut check = Check::new(CheckOptions::new(vec![Kind::Dkim], time)).unwrap();
-        check.envelope(Envelope::default()).unwrap();
-        let message = [field.as_slice(), b"\r\n", MESSAGE].concat();
-        check.whole_message(&message).unwrap();
-        for request in check.take_requests() {
-            let Request::Question(question) = request else {
-                panic!("a DNS question");
-            };
-            assert_eq!(question.name, b"sel._domainkey.void.test");
-            let answer = Answer::Records(vec![Record::Txt(vec![record.clone()])]);
-            check.answer(question.id, answer).unwrap();
-        }
-        let results = check.take_results().unwrap();
-        let [result] = results.dkim.unwrap().signatures.try_into().unwrap();
-        assert_eq!(result.outcome, DkimOutcome::Success);
+        let public = statement.public_key.clone();
+        let mut signing = answered(&signer, entry(statement), MESSAGE);
+        let (results, _) = checked(&mut signing, MESSAGE, &public);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].outcome, DkimOutcome::Success);
+    }
+
+    /// SIGN-015, DKS-006, HCN-004 and RFC 6376 §5.4: a signature that covers the
+    /// DKIM-Signature field of another signer verifies, and no name in its `h=`
+    /// reaches its own field.
+    #[test]
+    fn sign_015_a_signature_over_an_older_one_verifies() {
+        let older = b"DKIM-Signature: v=1; a=ed25519-sha256; d=void.test; s=older; h=from; bh=YWJj; b=YWJj\r\n";
+        let message = [older.as_slice(), MESSAGE].concat();
+        let mut signer = MemorySigner::new();
+        let statement = signer.add_ed25519_key(&[7; 32]).unwrap();
+        let public = statement.public_key.clone();
+        let mut entry = entry(statement);
+        entry.headers = vec!["From".to_owned(), "DKIM-Signature".to_owned()];
+        entry.oversign = vec!["From".to_owned()];
+        let mut signing = answered(&signer, entry, &message);
+        let (results, trace) = checked(&mut signing, &message, &public);
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].outcome, DkimOutcome::Success);
+        assert!(trace.contains("h=from:from:dkim-signature;"), "{trace}");
+        assert!(trace.contains(r#""instance":1,"field":{"text":"dkim-signature:v=1; a=ed25519-sha256; d=void.test; s=older;"#));
+        assert!(!trace.contains("own_field"));
     }
 
     /// `octets` in hex, in base64 and as the numbers that `Debug` prints.
@@ -1177,12 +1227,11 @@ mod tests {
         let der = generate(2048, 1);
         let mut signer = counting(0);
         let statement = signer.add_rsa_key(&der, RsaPrimeWidth::Half).unwrap();
-        let mut signing = answered(&signer, statement);
+        let mut signing = answered(&signer, entry(statement), MESSAGE);
         assert!(signing.take_results().is_ok());
         let mut trace = vec![0; 1 << 20];
         let read = signing.read_trace(&mut trace).unwrap();
-        assert!(read.complete);
-        let trace = str::from_utf8(&trace[..read.written]).unwrap();
+        let trace = text(&trace, read);
         assert!(trace.contains("dkim.sign.signature"));
         for part in &parts(&der)[3..] {
             assert!(!holds(trace, part));
