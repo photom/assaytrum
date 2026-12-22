@@ -156,7 +156,7 @@ impl Signature {
 /// without the description (SEC-002). [`MemorySigner`] gives one for a broken
 /// rule, whose description names the code: `signer.key_unknown` (VAL-410),
 /// `signer.random_mismatch` (VAL-411), `signer.random_unavailable` (VAL-412,
-/// VAL-413) or `signer.key_failed` (VAL-415).
+/// VAL-413), `signer.data_size` (VAL-414) or `signer.key_failed` (VAL-415).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SignerFailure {

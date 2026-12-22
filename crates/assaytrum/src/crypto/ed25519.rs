@@ -2,11 +2,6 @@
 //! signing with a secret key held in memory. DKIM's `ed25519-sha256` signs the SHA-256 hash
 //! of the header hash input as the Ed25519 message (RFC 8463 §3).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the checks and signings come later")
-)]
-
 use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
 use zeroize::{Zeroizing, zeroize_stack};
 
@@ -295,27 +290,11 @@ pub(crate) mod tests {
         assert_ne!(signature, [0; SIGNATURE_LEN]);
     }
 
-    /// Has a held key do the same, and zero the stack after each.
-    fn key_calls() {
-        let key = SecretKey::from_bytes(&[7; KEY_LEN]);
-        assert_ne!(key.public_key().to_bytes(), [7; KEY_LEN]);
-        assert_ne!(key.sign(b"message"), [0; SIGNATURE_LEN]);
-    }
-
     /// SEC-001 and ADR 0109: `ed25519-dalek` uses no more of the stack than is zeroed after it.
     #[test]
     fn sign_069_the_zeroed_stack_covers_ed25519_dalek() {
         if alone("crypto::ed25519::tests::sign_069_the_zeroed_stack_covers_ed25519_dalek") {
             let thread = Builder::new().stack_size(STACK).spawn(crate_calls);
-            thread.unwrap().join().unwrap();
-        }
-    }
-
-    /// SEC-001 and ADR 0109: a key works with the stack that the API reference asks for.
-    #[test]
-    fn sign_070_the_stack_that_an_ed25519_key_needs() {
-        if alone("crypto::ed25519::tests::sign_070_the_stack_that_an_ed25519_key_needs") {
-            let thread = Builder::new().stack_size(64 << 10).spawn(key_calls);
             thread.unwrap().join().unwrap();
         }
     }
