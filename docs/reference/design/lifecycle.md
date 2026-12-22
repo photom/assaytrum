@@ -242,4 +242,4 @@ stateDiagram-v2
 | Signing request data | The signing, at the end of the message | The signing. The signing caller gets a copy | With the signing | `header_section_size` (SGN-002) |
 | Trace bytes not yet read | The recorder | The check or the signing | When the caller reads them | `trace_size` |
 | `CheckResults`, `SigningResults` | The check or the signing, when it finishes | The caller | When the caller drops them | The limits of the value that made them |
-| Private key | The signing caller, inside a `MemorySigner` or its own signer | The signer | When the signer is dropped, zeroed (SEC-001) | |
+| Private key | The signing caller, inside a `MemorySigner` or its own signer | The signer | When the signer is dropped. The memory signer zeroes it, within the limits of SEC-001 | |
