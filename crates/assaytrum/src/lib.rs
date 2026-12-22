@@ -203,7 +203,6 @@ mod idna;
 pub mod io;
 mod ip;
 mod json;
-#[cfg(doc)]
 mod keys;
 mod limits;
 mod parse;
@@ -242,7 +241,6 @@ pub use driver::{
     DriveError, NoSuffixSource, Resolver, Signer, SuffixSource, drive_check, drive_signing,
 };
 pub use header::{FieldForm, HeaderFieldError, HeaderFieldOut, LeadingSpace, LineBreak};
-#[cfg(doc)]
 pub use keys::{KeyError, MemorySigner, RandomFailure, RandomSource, RsaPrimeWidth};
 pub use limits::{DocumentLimits, HeaderLimit, Limit, Limits, LimitsError};
 pub use parse::ParseError;
