@@ -18,7 +18,7 @@ pub(crate) mod secret;
 
 use rsa::pkcs1::der::Decode as _;
 use rsa::pkcs1::{ALGORITHM_ID, RsaPublicKeyRef};
-use rsa::pkcs8::SubjectPublicKeyInfoRef;
+use rsa::pkcs8::{EncodePublicKey as _, SubjectPublicKeyInfoRef};
 use rsa::sha2::Sha256;
 use rsa::{BoxedUint, Pkcs1v15Sign};
 
@@ -159,6 +159,17 @@ impl PublicKey {
         // `KeyData` holds an odd modulus and an odd exponent from 3 below it, the checks that
         // `new_unchecked` leaves out besides the sizes.
         Some(Self(rsa::PublicKey::new_unchecked(n, exponent)))
+    }
+
+    /// The SubjectPublicKeyInfo of this key in DER (RFC 5280 §4.1): `rsaEncryption` with NULL
+    /// parameters (RFC 4055 §1.2), and the RSAPublicKey of the modulus and the public exponent
+    /// in a BIT STRING with no unused bits. DER gives each key one encoding, so equal octets
+    /// mean equal keys. `None` when `rsa` can't encode the key.
+    pub(crate) fn subject_public_key_info(&self) -> Option<Vec<u8>> {
+        match self.0.to_public_key_der() {
+            Ok(document) => Some(document.into_vec()),
+            Err(_) => None,
+        }
     }
 
     /// Whether `signature` is this key's RSASSA-PKCS1-v1_5 signature of the SHA-256 `digest`

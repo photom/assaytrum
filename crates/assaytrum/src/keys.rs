@@ -1,7 +1,13 @@
 //! The signer for keys held in memory. The private key types inside it stay
 //! crate-private.
 
-use crate::{Signature, Signer, SignerFailure, SignerStatement, SigningRequest};
+use crate::crypto::rsa::secret::{PrimeWidth, PrivateKeyData, PrivateKeyError, SecretKey};
+use crate::{Algorithm, SignerStatement};
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
+// The doc comments link to these items, and signing comes in the next slice.
+#[cfg(doc)]
+use crate::{Signature, Signer, SignerFailure, SigningRequest};
 
 /// The library's signer for keys held in memory, which tests and the demo
 /// use (SGN-005,
@@ -13,14 +19,23 @@ use crate::{Signature, Signer, SignerFailure, SignerStatement, SigningRequest};
 ///
 /// | Rule | Requirements |
 /// |---|---|
-/// | It finds the key by the public key in the request's statement | SGN-003 |
+/// | It keeps each key under its decoded public key, so it refuses a key it already holds and finds the key of a request's statement in either RSA form | SGN-003, [ADR 0107](https://github.com/photom/assaytrum/blob/main/docs/adr/0107-the-memory-signer-states-an-rsa-key-as-a-subjectpublickeyinfo-and-finds-a-key-by-its-decoded-public-key.md) |
 /// | It draws no random number. ML-DSA-44 uses the hedged variant with a random value from the signing caller: the `random` parameter of [`sign_now`](Self::sign_now), or the [`RandomSource`] through the [`Signer`] trait | SGN-005, IO-001 |
 /// | It blinds each RSA signature with octets from its [`RandomSource`], through [`sign_now`](Self::sign_now) and through the [`Signer`] trait | SGN-005, SEC-003 |
 /// | Its keys neither print nor format, and their memory is zeroed when the signer is dropped. No error holds a byte of a key | SEC-001, SEC-002 |
 /// | It doesn't verify its own signatures at run time. Tests do | ADR 0071 |
 pub struct MemorySigner {
-    keys: (),
+    /// The RSA keys, each under the SubjectPublicKeyInfo of its modulus and public exponent,
+    /// which is also the public key of its statement (ADR 0107).
+    rsa: BTreeMap<Vec<u8>, SecretKey>,
 }
+
+/// The fewest bits of the modulus of an RSA key that the signer holds (VAL-402, RFC 8301
+/// §3.2).
+const RSA_MIN_BITS: u64 = 1_024;
+
+/// The most bits of the modulus of an RSA key that the signer holds (VAL-402).
+const RSA_MAX_BITS: u64 = 16_384;
 
 impl MemorySigner {
     /// Makes a signer with no keys.
@@ -30,8 +45,14 @@ impl MemorySigner {
     /// ML-DSA-44 either, which needs a random value (VAL-412).
     ///
     /// Requirements: SGN-005.
+    #[expect(
+        clippy::new_without_default,
+        reason = "a default signer would hide whether it has a source for RSA and ML-DSA-44"
+    )]
     pub fn new() -> MemorySigner {
-        unimplemented!()
+        MemorySigner {
+            rsa: BTreeMap::new(),
+        }
     }
 
     /// Makes a signer with no keys that blinds RSA signatures, and signs
@@ -48,11 +69,15 @@ impl MemorySigner {
     ///   ML-DSA-44.
     ///
     /// Requirements: SGN-005, SEC-003, IO-001.
+    #[cfg(doc)]
     pub fn with_random(source: Box<dyn RandomSource>) -> MemorySigner {
         unimplemented!()
     }
 
-    /// Adds an RSA private key, and gives its statement.
+    /// Adds an RSA private key, and gives its statement, whose public key is
+    /// a SubjectPublicKeyInfo in DER (RFC 5280 §4.1): the form of the `p=`
+    /// that the procedure of RFC 6376 Appendix C makes
+    /// ([ADR 0107](https://github.com/photom/assaytrum/blob/main/docs/adr/0107-the-memory-signer-states-an-rsa-key-as-a-subjectpublickeyinfo-and-finds-a-key-by-its-decoded-public-key.md)).
     ///
     /// It reads the DER first, then checks the size of the modulus (VAL-402)
     /// and the shape of the parts (VAL-401) before any arithmetic with the
@@ -96,10 +121,39 @@ impl MemorySigner {
         der: &[u8],
         width: RsaPrimeWidth,
     ) -> Result<SignerStatement, KeyError> {
-        unimplemented!()
+        let data = match PrivateKeyData::decode(der) {
+            Ok(data) => data,
+            Err(error) => return Err(KeyError::of_rsa(error)),
+        };
+        // The arithmetic of the checks below grows with the modulus.
+        if !(RSA_MIN_BITS..=RSA_MAX_BITS).contains(&data.modulus_bits()) {
+            return Err(KeyError::RsaSize);
+        }
+        let width = match width {
+            RsaPrimeWidth::Half => PrimeWidth::Half,
+            RsaPrimeWidth::Modulus => PrimeWidth::Modulus,
+        };
+        let key = match SecretKey::new(&data, width) {
+            Ok(key) => key,
+            Err(error) => return Err(KeyError::of_rsa(error)),
+        };
+        // `rsa` encodes the modulus and exponent of every key whose parts agree, so this is
+        // impossible, and it gives the error of such a key (ADR 0004).
+        let Some(public) = key.public_key().subject_public_key_info() else {
+            return Err(KeyError::Invalid);
+        };
+        match self.rsa.entry(public) {
+            Entry::Occupied(_) => Err(KeyError::Duplicate),
+            Entry::Vacant(slot) => {
+                let statement = SignerStatement::new(Algorithm::RsaSha256, slot.key().clone());
+                slot.insert(key);
+                Ok(statement)
+            }
+        }
     }
 
-    /// Adds an Ed25519 private key, and gives its statement.
+    /// Adds an Ed25519 private key, and gives its statement, whose public key
+    /// has 32 octets (RFC 8032 §5.1.5).
     ///
     /// The type takes exactly 32 octets, so no other rule applies.
     ///
@@ -114,12 +168,14 @@ impl MemorySigner {
     /// | VAL-404 | `key` | The signer holds no key with the same public key | [`key.duplicate`](KeyError::Duplicate) | SGN-005 | API-404 |
     ///
     /// Requirements: SGN-005, SEC-001.
+    #[cfg(doc)]
     pub fn add_ed25519_key(&mut self, key: &[u8; 32]) -> Result<SignerStatement, KeyError> {
         unimplemented!()
     }
 
-    /// Adds an ML-DSA-44 key pair made from a seed, and gives its statement.
-    /// Available with the `unstable-dkim2` feature.
+    /// Adds an ML-DSA-44 key pair made from a seed, and gives its statement,
+    /// whose public key has 1,312 octets (dns-03 §4.2). Available with the
+    /// `unstable-dkim2` feature.
     ///
     /// # Parameters
     ///
@@ -132,7 +188,7 @@ impl MemorySigner {
     /// | VAL-405 | `seed` | The signer holds no key with the same public key | [`key.duplicate`](KeyError::Duplicate) | SGN-005 | API-405 |
     ///
     /// Requirements: SGN-005, DK2-009.
-    #[cfg(feature = "unstable-dkim2")]
+    #[cfg(all(doc, feature = "unstable-dkim2"))]
     pub fn add_mldsa44_key(&mut self, seed: &[u8; 32]) -> Result<SignerStatement, KeyError> {
         unimplemented!()
     }
@@ -164,6 +220,7 @@ impl MemorySigner {
     /// a request breaks.
     ///
     /// Requirements: SGN-005.
+    #[cfg(doc)]
     pub fn sign_now(
         &self,
         request: &SigningRequest,
@@ -173,6 +230,7 @@ impl MemorySigner {
     }
 }
 
+#[cfg(doc)]
 impl Signer for MemorySigner {
     /// Signs a request, with a future that is ready at once.
     ///
@@ -225,6 +283,7 @@ impl RandomFailure {
     /// - `description`: text for the signing caller's logs.
     ///
     /// Requirements: SGN-005.
+    #[cfg(doc)]
     pub fn new(description: String) -> RandomFailure {
         unimplemented!()
     }
@@ -294,14 +353,197 @@ pub enum KeyError {
 impl KeyError {
     /// The error's code, such as `key.duplicate` (STB-001).
     pub fn code(&self) -> &'static str {
-        unimplemented!()
+        match self {
+            KeyError::Invalid => "key.invalid",
+            KeyError::RsaSize => "key.rsa_size",
+            KeyError::RsaPrimes => "key.rsa_primes",
+            KeyError::RsaExponent => "key.rsa_exponent",
+            KeyError::RsaUnsupported => "key.rsa_unsupported",
+            KeyError::Duplicate => "key.duplicate",
+        }
+    }
+
+    /// The error for an RSA key that the crate's key types refuse.
+    fn of_rsa(error: PrivateKeyError) -> KeyError {
+        match error {
+            PrivateKeyError::Malformed | PrivateKeyError::Parts => KeyError::Invalid,
+            PrivateKeyError::Primes => KeyError::RsaPrimes,
+            PrivateKeyError::Exponent => KeyError::RsaExponent,
+            PrivateKeyError::Unsupported => KeyError::RsaUnsupported,
+        }
     }
 }
 
 impl core::fmt::Display for KeyError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        unimplemented!()
+        write!(f, "{}: ", self.code())?;
+        let message = match self {
+            KeyError::Invalid => {
+                "the key data isn't an RSAPrivateKey with two primes whose parts agree"
+            }
+            KeyError::RsaSize => {
+                "the modulus of the RSA key has fewer than 1,024 or more than 16,384 bits"
+            }
+            KeyError::RsaPrimes => {
+                "a prime of the RSA key has more than half the bits of the modulus, which RFC 8017 allows, and RsaPrimeWidth::Modulus holds it"
+            }
+            KeyError::RsaExponent => {
+                "RsaPrimeWidth::Modulus can't hold a public exponent above 2^33 - 1, and RsaPrimeWidth::Half holds it"
+            }
+            KeyError::RsaUnsupported => {
+                "the RSA key has a prime of more than half the bits of the modulus and a public exponent above 2^33 - 1, and neither RsaPrimeWidth holds it"
+            }
+            KeyError::Duplicate => "the signer already holds a key with the same public key",
+        };
+        f.write_str(message)
     }
 }
 
 impl std::error::Error for KeyError {}
+
+#[cfg(test)]
+mod tests {
+    use super::{KeyError, MemorySigner, RsaPrimeWidth};
+    use crate::crypto::rsa::secret::tests::{
+        broken, changed, generate, generate_small, large_exponent, multi_prime, parts, plus,
+        unbalanced, unbalanced_large_exponent,
+    };
+    use crate::crypto::rsa::tests::RFC_6376;
+    use crate::{Algorithm, SignerStatement, base64};
+
+    /// The private key of RFC 6376 Appendix C, an RSAPrivateKey.
+    const RFC_6376_PRIVATE: &str = concat!(
+        "MIICXwIBAAKBgQDwIRP/UC3SBsEmGqZ9ZJW3/DkMoGeLnQg1fWn7/zYtIxN2SnFC",
+        "jxOCKG9v3b4jYfcTNh5ijSsq631uBItLa7od+v/RtdC2UzJ1lWT947qR+Rcac2gb",
+        "to/NMqJ0fzfVjH4OuKhitdY9tf6mcwGjaNBcWToIMmPSPDdQPNUYckcQ2QIDAQAB",
+        "AoGBALmn+XwWk7akvkUlqb+dOxyLB9i5VBVfje89Teolwc9YJT36BGN/l4e0l6QX",
+        "/1//6DWUTB3KI6wFcm7TWJcxbS0tcKZX7FsJvUz1SbQnkS54DJck1EZO/BLa5ckJ",
+        "gAYIaqlA9C0ZwM6i58lLlPadX/rtHb7pWzeNcZHjKrjM461ZAkEA+itss2nRlmyO",
+        "n1/5yDyCluST4dQfO8kAB3toSEVc7DeFeDhnC1mZdjASZNvdHS4gbLIA1hUGEF9m",
+        "3hKsGUMMPwJBAPW5v/U+AWTADFCS22t72NUurgzeAbzb1HWMqO4y4+9Hpjk5wvL/",
+        "eVYizyuce3/fGke7aRYw/ADKygMJdW8H/OcCQQDz5OQb4j2QDpPZc0Nc4QlbvMsj",
+        "7p7otWRO5xRa6SzXqqV3+F0VpqvDmshEBkoCydaYwc2o6WQ5EBmExeV8124XAkEA",
+        "qZzGsIxVP+sEVRWZmW6KNFSdVUpk3qzK0Tz/WjQMe5z0UunY9Ax9/4PVhp/j61bf",
+        "eAYXunajbBSOLlx4D+TunwJBANkPI5S9iylsbLs6NkaMHV6k5ioHBBmgCak95JGX",
+        "GMot/L2x0IYyMLAz6oLWh2hm7zwtb0CgOrPo1ke44hFYnfc=",
+    );
+
+    /// The error that adding `der` at `width` to a new signer gives.
+    fn refused(der: &[u8], width: RsaPrimeWidth) -> KeyError {
+        MemorySigner::new().add_rsa_key(der, width).unwrap_err()
+    }
+
+    /// API-401, SGN-005, SEC-002 and RFC 8017 §3.2: a key whose parts don't
+    /// agree, or with more than two primes, is invalid.
+    #[test]
+    fn api_401_an_rsa_key_whose_parts_disagree() {
+        let der = generate(1024, 1);
+        let parts = parts(&der);
+        let raised = changed(&parts, 5, &plus(&parts[5], 2));
+        for der in [raised, broken(&der, 6), multi_prime(&der)] {
+            let error = refused(&der, RsaPrimeWidth::Half);
+            assert_eq!(error, KeyError::Invalid);
+            assert_eq!(error.code(), "key.invalid");
+        }
+    }
+
+    /// API-402, DKS-001 and SEC-002: the size of the modulus comes before
+    /// its parts, and 16,384 bits pass it.
+    #[test]
+    fn api_402_rsa_keys_outside_the_size() {
+        let der = generate_small(512, 1);
+        let mut parts = parts(&der);
+        parts[1] = vec![0xff; 2048];
+        // An even modulus fails the parts before any arithmetic.
+        parts[1][2047] = 0xfe;
+        let largest = changed(&parts, 1, &parts[1]);
+        assert_eq!(refused(&largest, RsaPrimeWidth::Half), KeyError::Invalid);
+        parts[1].insert(0, 1);
+        let over = changed(&parts, 1, &parts[1]);
+        for der in [broken(&der, 6), der, over] {
+            let error = refused(&der, RsaPrimeWidth::Half);
+            assert_eq!(error, KeyError::RsaSize);
+            assert_eq!(error.code(), "key.rsa_size");
+        }
+    }
+
+    /// API-403 and SGN-005: an RSA key the signer holds is refused, at
+    /// either width.
+    #[test]
+    fn api_403_an_rsa_key_added_again() {
+        let mut signer = MemorySigner::new();
+        let der = generate(1024, 2);
+        assert!(signer.add_rsa_key(&der, RsaPrimeWidth::Half).is_ok());
+        let error = signer
+            .add_rsa_key(&der, RsaPrimeWidth::Modulus)
+            .unwrap_err();
+        assert_eq!(error, KeyError::Duplicate);
+        assert_eq!(error.code(), "key.duplicate");
+        assert!(
+            signer
+                .add_rsa_key(&generate(1024, 3), RsaPrimeWidth::Half)
+                .is_ok()
+        );
+    }
+
+    /// API-406 and ADR 0072: half width refuses a valid key with a wide
+    /// prime, and modulus width holds it.
+    #[test]
+    fn api_406_unbalanced_primes() {
+        let der = unbalanced();
+        let error = refused(&der, RsaPrimeWidth::Half);
+        assert_eq!(error, KeyError::RsaPrimes);
+        assert_eq!(error.code(), "key.rsa_primes");
+        let shown = error.to_string();
+        assert!(shown.starts_with("key.rsa_primes: "), "{shown}");
+        assert!(shown.contains("RFC 8017 allows"), "{shown}");
+        assert!(shown.contains("RsaPrimeWidth::Modulus holds it"), "{shown}");
+        let statement = MemorySigner::new().add_rsa_key(&der, RsaPrimeWidth::Modulus);
+        assert_eq!(statement.unwrap().algorithm, Algorithm::RsaSha256);
+    }
+
+    /// API-407 and ADR 0072: modulus width refuses a valid key with a 35-bit
+    /// exponent, and half width holds it.
+    #[test]
+    fn api_407_a_large_exponent() {
+        let der = large_exponent();
+        let error = refused(&der, RsaPrimeWidth::Modulus);
+        assert_eq!(error, KeyError::RsaExponent);
+        assert_eq!(error.code(), "key.rsa_exponent");
+        let shown = error.to_string();
+        assert!(
+            shown.contains("RsaPrimeWidth::Modulus can't hold"),
+            "{shown}"
+        );
+        assert!(shown.contains("RsaPrimeWidth::Half holds it"), "{shown}");
+        let statement = MemorySigner::new().add_rsa_key(&der, RsaPrimeWidth::Half);
+        assert_eq!(statement.unwrap().algorithm, Algorithm::RsaSha256);
+    }
+
+    /// API-408 and ADR 0072: a key that neither width holds.
+    #[test]
+    fn api_408_a_key_neither_width_holds() {
+        let der = unbalanced_large_exponent();
+        for width in [RsaPrimeWidth::Half, RsaPrimeWidth::Modulus] {
+            let error = refused(&der, width);
+            assert_eq!(error, KeyError::RsaUnsupported);
+            assert_eq!(error.code(), "key.rsa_unsupported");
+            let shown = error.to_string();
+            assert!(shown.contains("neither RsaPrimeWidth holds it"), "{shown}");
+            assert!(!shown.contains("agree"), "{shown}");
+        }
+    }
+
+    /// API-409, SGN-003, ADR 0107 and RFC 6376 Appendix C: the statement of
+    /// an RSA key holds the `p=` that the appendix publishes for it.
+    #[test]
+    fn api_409_the_statement_of_an_rsa_key() {
+        let der = base64::decode(RFC_6376_PRIVATE.as_bytes()).unwrap();
+        let rsa = MemorySigner::new().add_rsa_key(&der, RsaPrimeWidth::Half);
+        let published = base64::decode(RFC_6376.as_bytes()).unwrap();
+        assert_eq!(
+            rsa,
+            Ok(SignerStatement::new(Algorithm::RsaSha256, published))
+        );
+    }
+}

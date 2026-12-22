@@ -395,8 +395,15 @@ pub(crate) mod tests {
         key.to_pkcs1_der().unwrap().as_bytes().to_vec()
     }
 
+    /// The DER of an RSA private key of `bits`, which may be fewer than the 1,024 that
+    /// `rsa::PrivateKey::new` takes at least, generated from a counter that starts at `seed`.
+    pub(crate) fn generate_small(bits: usize, seed: u64) -> Vec<u8> {
+        let key = rsa::PrivateKey::new_unchecked(&mut Counter::new(seed), bits).unwrap();
+        key.to_pkcs1_der().unwrap().as_bytes().to_vec()
+    }
+
     /// The big-endian `value` plus `add`.
-    fn plus(value: &[u8], add: u8) -> Vec<u8> {
+    pub(crate) fn plus(value: &[u8], add: u8) -> Vec<u8> {
         let mut out = value.to_vec();
         let mut carry = u16::from(add);
         for octet in out.iter_mut().rev() {
@@ -420,7 +427,7 @@ pub(crate) mod tests {
     }
 
     /// The nine values of the RSAPrivateKey in `der`, version first.
-    fn parts(der: &[u8]) -> Vec<Vec<u8>> {
+    pub(crate) fn parts(der: &[u8]) -> Vec<Vec<u8>> {
         let key = RsaPrivateKeyRef::from_der(der).unwrap();
         let values = [
             key.modulus,
@@ -440,7 +447,7 @@ pub(crate) mod tests {
     }
 
     /// The DER of `parts` with the value at `index` replaced by `value`.
-    fn changed(parts: &[Vec<u8>], index: usize, value: &[u8]) -> Vec<u8> {
+    pub(crate) fn changed(parts: &[Vec<u8>], index: usize, value: &[u8]) -> Vec<u8> {
         let mut refs: Vec<&[u8]> = Vec::new();
         for (at, part) in parts.iter().enumerate() {
             if at == index {
@@ -453,7 +460,7 @@ pub(crate) mod tests {
     }
 
     /// The DER of `der` with the value at `index` raised by 1.
-    fn broken(der: &[u8], index: usize) -> Vec<u8> {
+    pub(crate) fn broken(der: &[u8], index: usize) -> Vec<u8> {
         let parts = parts(der);
         changed(&parts, index, &plus(&parts[index], 1))
     }
@@ -588,6 +595,28 @@ pub(crate) mod tests {
         key.primes()[0].clone().get()
     }
 
+    /// The DER of the key in `der` as version 1, with its second prime again in an
+    /// `otherPrimeInfos`, which a key with two primes doesn't have (RFC 8017 Appendix A.1.2).
+    pub(crate) fn multi_prime(der: &[u8]) -> Vec<u8> {
+        let parts = parts(der);
+        let mut multi = integer(&[1]);
+        for part in parts.iter().skip(1) {
+            multi.extend_from_slice(&integer(part));
+        }
+        let mut other = integer(&parts[4]);
+        other.extend_from_slice(&integer(&parts[6]));
+        other.extend_from_slice(&integer(&parts[8]));
+        multi.extend_from_slice(&tlv(0x30, &tlv(0x30, &other)));
+        tlv(0x30, &multi)
+    }
+
+    /// The DER of a valid 2,048-bit key with the public exponent 65,537 whose primes have 512
+    /// and 1,536 bits.
+    pub(crate) fn unbalanced() -> Vec<u8> {
+        let exponent = BoxedUint::from(65_537_u64);
+        from_primes(&prime(512, 3), &prime(1536, 4), &exponent, true).unwrap()
+    }
+
     #[test]
     fn sign_036_rsa_private_keys_that_are_refused() {
         let der = generate(1024, 1);
@@ -597,19 +626,7 @@ pub(crate) mod tests {
             let der = changed(&parts, index, &plus(&parts[index], add));
             assert_eq!(hold(&der).err(), Some(PrivateKeyError::Parts), "{index}");
         }
-        let mut multi = Vec::new();
-        for (at, part) in parts.iter().enumerate() {
-            if at == 0 {
-                multi.extend_from_slice(&integer(&[1]));
-            } else {
-                multi.extend_from_slice(&integer(part));
-            }
-        }
-        let mut other = integer(&parts[4]);
-        other.extend_from_slice(&integer(&parts[6]));
-        other.extend_from_slice(&integer(&parts[8]));
-        multi.extend_from_slice(&tlv(0x30, &tlv(0x30, &other)));
-        let multi = tlv(0x30, &multi);
+        let multi = multi_prime(&der);
         let mut exponent_one = parts.clone();
         for index in [2, 3, 6, 7] {
             exponent_one[index] = vec![1];
@@ -628,8 +645,7 @@ pub(crate) mod tests {
         for der in [multi, after, Vec::new()] {
             assert_eq!(hold(&der).err(), Some(PrivateKeyError::Malformed));
         }
-        let exponent = BoxedUint::from(65_537_u64);
-        let unbalanced = from_primes(&prime(512, 3), &prime(1536, 4), &exponent, true).unwrap();
+        let unbalanced = unbalanced();
         assert_eq!(hold(&unbalanced).err(), Some(PrivateKeyError::Primes));
         // Half width reports a wide prime only for a key whose parts agree.
         assert_eq!(
@@ -639,7 +655,7 @@ pub(crate) mod tests {
     }
 
     /// The DER of a 1,024-bit key with the public exponent 2^34 + 1 and balanced primes.
-    fn large_exponent() -> Vec<u8> {
+    pub(crate) fn large_exponent() -> Vec<u8> {
         let exponent = BoxedUint::from((1_u64 << 34) + 1);
         // The exponent has no inverse when it shares a factor with p - 1 or q - 1, so the test
         // tries seeds until a key fits it, and fails if none of 40 does.
@@ -656,10 +672,10 @@ pub(crate) mod tests {
         found.unwrap()
     }
 
-    /// The DER of a 1,024-bit key with the public exponent 2^34 + 25 whose primes have 256 and
-    /// 768 bits, which neither width holds. The exponent is prime, so it has an inverse unless it
+    /// The DER of a 2,048-bit key with the public exponent 2^34 + 25 whose primes have 512 and
+    /// 1,536 bits, which neither width holds. The exponent is prime, so it has an inverse unless it
     /// divides p - 1 or q - 1.
-    fn unbalanced_large_exponent() -> Vec<u8> {
+    pub(crate) fn unbalanced_large_exponent() -> Vec<u8> {
         let exponent = BoxedUint::from((1_u64 << 34) + 25);
         from_primes(&prime(512, 3), &prime(1536, 4), &exponent, false).unwrap()
     }
@@ -681,10 +697,8 @@ pub(crate) mod tests {
 
     #[test]
     fn sign_038_modulus_width_holds_unbalanced_primes() {
-        let exponent = BoxedUint::from(65_537_u64);
-        let unbalanced = from_primes(&prime(512, 3), &prime(1536, 4), &exponent, true).unwrap();
         let digest: [u8; 32] = Sha256::digest(b"SIGN-038").into();
-        for der in [unbalanced, generate(1024, 1)] {
+        for der in [unbalanced(), generate(1024, 1)] {
             let secret = hold_at(&der, PrimeWidth::Modulus).unwrap();
             let signature = secret.sign_sha256(&digest, &mut Counter::new(0)).unwrap();
             assert!(read_public_key(&der).verify_sha256(&digest, &signature));
