@@ -268,3 +268,55 @@ pub use sign::{
 
 #[cfg(feature = "unstable-dkim2")]
 pub use dkim2::{Dkim2Reason, Dkim2Result, Dkim2State};
+
+#[cfg(test)]
+mod tests {
+    #[cfg(feature = "unstable-dkim2")]
+    use crate::Dkim2Result;
+    use crate::{
+        Answer, Canonicalizer, Check, CheckOptions, CheckResults, DkimResult, DkimResults,
+        DmarcResult, Envelope, Limits, MemorySigner, Position, Question, Signature, Signing,
+        SigningOptions, SigningOutcome, SigningRequest, SigningResults, Snapshot, SnapshotResolver,
+        SpfResult, SuffixAnswer, SuffixQuestion, VerificationTime,
+    };
+
+    /// Compiles only for a type that threads can both move and share.
+    fn send_and_sync<T: Send + Sync>() {}
+
+    /// The rows of the table in concurrency.md, in its order. `Event` and the futures of
+    /// `drive_check` and `drive_signing` join when the library compiles them.
+    #[test]
+    fn run_035_public_types_are_send_and_sync() {
+        send_and_sync::<Check>();
+        send_and_sync::<Signing>();
+
+        send_and_sync::<CheckOptions>();
+        send_and_sync::<SigningOptions>();
+        send_and_sync::<Limits>();
+        send_and_sync::<Envelope>();
+        send_and_sync::<VerificationTime>();
+
+        send_and_sync::<Question>();
+        send_and_sync::<Answer>();
+        send_and_sync::<SuffixQuestion>();
+        send_and_sync::<SuffixAnswer>();
+        send_and_sync::<SigningRequest>();
+        send_and_sync::<Signature>();
+
+        send_and_sync::<CheckResults>();
+        send_and_sync::<SpfResult>();
+        send_and_sync::<DkimResults>();
+        send_and_sync::<DkimResult>();
+        #[cfg(feature = "unstable-dkim2")]
+        send_and_sync::<Dkim2Result>();
+        send_and_sync::<DmarcResult>();
+        send_and_sync::<SigningResults>();
+        send_and_sync::<SigningOutcome>();
+
+        send_and_sync::<Position>();
+        send_and_sync::<Canonicalizer>();
+        send_and_sync::<Snapshot>();
+        send_and_sync::<SnapshotResolver>();
+        send_and_sync::<MemorySigner>();
+    }
+}
