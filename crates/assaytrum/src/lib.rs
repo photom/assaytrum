@@ -192,7 +192,6 @@ mod dkim;
 mod dkim2;
 mod dmarc;
 mod dns;
-#[cfg(doc)]
 mod driver;
 #[cfg(feature = "fuzzing")]
 #[doc(hidden)]
@@ -236,10 +235,9 @@ pub use dmarc::{
     NotApplied, PolicyTag, PolicyTagName, PublishedPolicy, TestModeTag,
 };
 pub use dns::{Answer, Question, QuestionId, QuestionType, Record};
+pub use driver::Signer;
 #[cfg(doc)]
-pub use driver::{
-    DriveError, NoSuffixSource, Resolver, Signer, SuffixSource, drive_check, drive_signing,
-};
+pub use driver::{DriveError, NoSuffixSource, Resolver, SuffixSource, drive_check, drive_signing};
 pub use header::{FieldForm, HeaderFieldError, HeaderFieldOut, LeadingSpace, LineBreak};
 pub use keys::{KeyError, MemorySigner, RandomFailure, RandomSource, RsaPrimeWidth};
 pub use limits::{DocumentLimits, HeaderLimit, Limit, Limits, LimitsError};

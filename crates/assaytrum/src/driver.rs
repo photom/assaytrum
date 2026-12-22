@@ -1,9 +1,11 @@
 //! The drivers and the traits a caller implements for them.
 
+#[cfg(doc)]
 use crate::{
-    Answer, Check, CheckError, MemorySigner, Question, Signature, SignerFailure, Signing,
-    SigningRequest, SnapshotResolver, SuffixAnswer, SuffixQuestion,
+    Answer, Check, CheckError, MemorySigner, Question, Signing, SnapshotResolver, SuffixAnswer,
+    SuffixQuestion,
 };
+use crate::{Signature, SignerFailure, SigningRequest};
 
 /// Resolves the DNS questions of a check for [`drive_check`] (DNS-001,
 /// DNS-003).
@@ -13,6 +15,7 @@ use crate::{
 /// its own future is `Send`
 /// ([ADR 0048](https://github.com/photom/assaytrum/blob/main/docs/adr/0048-the-resolver-the-suffix-source-and-the-signer-return-futures-that-are-send.md)).
 /// [`SnapshotResolver`] implements it.
+#[cfg(doc)]
 pub trait Resolver: Send + Sync {
     /// Resolves one question. The future gives its answer.
     ///
@@ -29,6 +32,7 @@ pub trait Resolver: Send + Sync {
 /// A check asks them only in RFC 7489 mode. The trait requires `Send` and
 /// `Sync`, and its method returns a future that is `Send` (ADR 0048).
 /// [`SnapshotResolver`] implements it, and [`NoSuffixSource`] stands for none.
+#[cfg(doc)]
 pub trait SuffixSource: Send + Sync {
     /// Answers one public suffix question. The future gives its answer.
     ///
@@ -60,9 +64,11 @@ pub trait Signer: Send + Sync {
 /// suffix source to [`drive_check`] (CHK-005).
 ///
 /// The verifying caller names the type in `None::<&NoSuffixSource>`.
+#[cfg(doc)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NoSuffixSource {}
 
+#[cfg(doc)]
 impl SuffixSource for NoSuffixSource {
     async fn suffix(&self, question: SuffixQuestion) -> SuffixAnswer {
         match *self {}
@@ -106,6 +112,7 @@ impl SuffixSource for NoSuffixSource {
 /// | VAL-804 | Each answer a future gives | The check takes it: the rules of VAL-120 to VAL-134 of [`Check`] | [`driver.answer_refused`](DriveError::AnswerRefused), which carries the [`CheckError`] | CHK-004 | API-804 |
 ///
 /// Requirements: CHK-005, DNS-003.
+#[cfg(doc)]
 pub async fn drive_check<R: Resolver, S: SuffixSource>(
     check: &mut Check,
     resolver: &R,
@@ -149,6 +156,7 @@ pub async fn drive_check<R: Resolver, S: SuffixSource>(
 /// (VAL-142, VAL-143).
 ///
 /// Requirements: CHK-005, SGN-001.
+#[cfg(doc)]
 pub async fn drive_signing<G: Signer>(
     signing: &mut Signing,
     signer: &G,
@@ -164,6 +172,7 @@ pub async fn drive_signing<G: Signer>(
 /// | `driver.in_flight_count_out_of_range` | [`InFlightCountOutOfRange`](Self::InFlightCountOutOfRange) | [`drive_check`], [`drive_signing`] | VAL-801, VAL-805 | CHK-005 |
 /// | `driver.suffix_source_missing` | [`SuffixSourceMissing`](Self::SuffixSourceMissing) | [`drive_check`] | VAL-802 | DMC-010 |
 /// | `driver.answer_refused` | [`AnswerRefused`](Self::AnswerRefused) | [`drive_check`] | VAL-804 | CHK-004 |
+#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DriveError {
@@ -178,6 +187,7 @@ pub enum DriveError {
     AnswerRefused(CheckError),
 }
 
+#[cfg(doc)]
 impl DriveError {
     /// The error's code, such as `driver.answer_refused` (STB-001).
     pub fn code(&self) -> &'static str {
@@ -185,10 +195,12 @@ impl DriveError {
     }
 }
 
+#[cfg(doc)]
 impl core::fmt::Display for DriveError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         unimplemented!()
     }
 }
 
+#[cfg(doc)]
 impl std::error::Error for DriveError {}
