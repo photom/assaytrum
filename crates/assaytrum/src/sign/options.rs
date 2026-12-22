@@ -199,8 +199,14 @@ pub enum SigningOptionsError {
     /// `signing_options.rsa_exponent_not_65537`: a stated DKIM2 RSA key whose
     /// exponent isn't 65537 (SGN-003). Available with the `unstable-dkim2`
     /// feature.
-    #[cfg(all(doc, feature = "unstable-dkim2"))]
-    RsaExponentNot65537,
+    #[cfg(feature = "unstable-dkim2")]
+    RsaExponentNot65537 {
+        /// The place of the group of the signer whose stated key breaks the
+        /// rule, from 0.
+        group: usize,
+        /// That signer's place in its group, from 0.
+        signer: usize,
+    },
     /// `signing_options.header_name_invalid`: a name to sign that isn't a
     /// field name, that holds `;`, which `h=` can't hold (DKS-003,
     /// RFC 6376 §3.2), or that has more than 994 octets, which would give a
@@ -285,6 +291,10 @@ impl SigningOptionsError {
             #[cfg(feature = "unstable-dkim2")]
             SigningOptionsError::SelectorRepeated { .. } => "signing_options.selector_repeated",
             #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::RsaExponentNot65537 { .. } => {
+                "signing_options.rsa_exponent_not_65537"
+            }
+            #[cfg(feature = "unstable-dkim2")]
             SigningOptionsError::NoSigner { .. } => "signing_options.no_signer",
             SigningOptionsError::PublicKeyInvalid { .. } => "signing_options.public_key_invalid",
             SigningOptionsError::RsaKeyTooSmall { .. } => "signing_options.rsa_key_too_small",
@@ -329,6 +339,11 @@ impl core::fmt::Display for SigningOptionsError {
             #[cfg(feature = "unstable-dkim2")]
             SigningOptionsError::SelectorRepeated { group, signer } => {
                 let text = "has the selector of an earlier signer";
+                write!(f, "{code}: dkim2.groups[{group}][{signer}] {text}")
+            }
+            #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::RsaExponentNot65537 { group, signer } => {
+                let text = "states an RSA key whose public exponent isn't 65537";
                 write!(f, "{code}: dkim2.groups[{group}][{signer}] {text}")
             }
             #[cfg(feature = "unstable-dkim2")]
@@ -390,6 +405,7 @@ impl std::error::Error for SigningOptionsError {
             #[cfg(feature = "unstable-dkim2")]
             SigningOptionsError::AlgorithmNotAllowed { .. }
             | SigningOptionsError::SelectorRepeated { .. }
+            | SigningOptionsError::RsaExponentNot65537 { .. }
             | SigningOptionsError::NoSigner { .. } => None,
         }
     }
