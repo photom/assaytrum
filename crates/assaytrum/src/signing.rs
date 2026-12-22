@@ -155,8 +155,8 @@ impl Signature {
 /// description only in that error, and the trace says that the signer failed,
 /// without the description (SEC-002). [`MemorySigner`] gives one for a broken
 /// rule, whose description names the code: `signer.key_unknown` (VAL-410),
-/// `signer.random_mismatch` (VAL-411) or `signer.random_unavailable` (VAL-412,
-/// VAL-413).
+/// `signer.random_mismatch` (VAL-411), `signer.random_unavailable` (VAL-412,
+/// VAL-413) or `signer.key_failed` (VAL-415).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SignerFailure {

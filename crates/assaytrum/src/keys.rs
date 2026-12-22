@@ -4,13 +4,18 @@
 use crate::crypto::ed25519;
 #[cfg(feature = "unstable-dkim2")]
 use crate::crypto::mldsa;
-use crate::crypto::rsa::secret::{PrimeWidth, PrivateKeyData, PrivateKeyError, SecretKey};
-use crate::{Algorithm, SignerStatement};
+use crate::crypto::rsa::secret::{
+    PrimeWidth, PrivateKeyData, PrivateKeyError, SecretKey, SignError,
+};
+use crate::crypto::rsa::{KeyData, PublicKey};
+use crate::{Algorithm, Signature, SignerFailure, SignerStatement};
+use rsa::rand_core::{TryCryptoRng, TryRng};
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use zeroize::Zeroizing;
 // The doc comments link to these items, and signing comes in the next slice.
 #[cfg(doc)]
-use crate::{Signature, Signer, SignerFailure, SigningRequest};
+use crate::{Signer, SigningRequest};
 
 /// The library's signer for keys held in memory, which tests and the demo
 /// use (SGN-005,
@@ -38,6 +43,9 @@ pub struct MemorySigner {
     /// The ML-DSA-44 keys, each under the 1,312 octets of its public key.
     #[cfg(feature = "unstable-dkim2")]
     mldsa44: BTreeMap<Vec<u8>, mldsa::SecretKey>,
+    /// The signing caller's source of random values, for a signer made by
+    /// [`with_random`](Self::with_random).
+    source: Option<Box<dyn RandomSource>>,
 }
 
 /// The fewest bits of the modulus of an RSA key that the signer holds (VAL-402, RFC 8301
@@ -65,6 +73,7 @@ impl MemorySigner {
             ed25519: BTreeMap::new(),
             #[cfg(feature = "unstable-dkim2")]
             mldsa44: BTreeMap::new(),
+            source: None,
         }
     }
 
@@ -82,9 +91,10 @@ impl MemorySigner {
     ///   ML-DSA-44.
     ///
     /// Requirements: SGN-005, SEC-003, IO-001.
-    #[cfg(doc)]
     pub fn with_random(source: Box<dyn RandomSource>) -> MemorySigner {
-        unimplemented!()
+        let mut signer = MemorySigner::new();
+        signer.source = Some(source);
+        signer
     }
 
     /// Adds an RSA private key, and gives its statement, whose public key is
@@ -263,7 +273,8 @@ impl MemorySigner {
     /// |---|---|---|---|---|---|
     /// | VAL-410 | `request` | The signer holds the key of the request's statement | `signer.key_unknown`, in a [`SignerFailure`] | SGN-005 | API-410 |
     /// | VAL-411 | `random` | `Some` when the algorithm is `Mldsa44`, and `None` otherwise | `signer.random_mismatch`, in a [`SignerFailure`] | SGN-005 | API-411 |
-    /// | VAL-413 | The signer | An `Rsa` request needs a [`RandomSource`] whose `fill` succeeds | `signer.random_unavailable`, in a [`SignerFailure`] | SGN-005, SEC-003 | API-413 |
+    /// | VAL-413 | The signer | An `RsaSha256` request needs a [`RandomSource`] whose `fill` succeeds | `signer.random_unavailable`, in a [`SignerFailure`] | SGN-005, SEC-003 | API-413 |
+    /// | VAL-415 | The key | It gives a signature. An RSA key gives none when `rsa` refuses the private operation or its result, and an ML-DSA-44 key when the signing loop reaches the limit that FIPS 204 Appendix C allows | `signer.key_failed`, in a [`SignerFailure`] | SGN-004, SGN-005 | API-415 |
     ///
     /// It checks the rules in the order of the table, and gives the first that
     /// a request breaks.
@@ -285,7 +296,113 @@ impl MemorySigner {
     ) -> Result<Signature, SignerFailure> {
         unimplemented!()
     }
+
+    /// The RSA key whose public key `public` holds, as an RSAPublicKey or a
+    /// SubjectPublicKeyInfo (ADR 0107).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "sign_now comes in the next slice")
+    )]
+    fn rsa_key(&self, public: &[u8]) -> Option<&SecretKey> {
+        let Ok(data) = KeyData::decode(public) else {
+            return None;
+        };
+        // The signer holds no key of another size, and the arithmetic below grows with the
+        // modulus.
+        if !(RSA_MIN_BITS..=RSA_MAX_BITS).contains(&data.modulus_bits()) {
+            return None;
+        }
+        let public = PublicKey::new(&data)?.subject_public_key_info()?;
+        self.rsa.get(&public)
+    }
+
+    /// The RSASSA-PKCS1-v1_5 signature of `hash` by `key`, blinded with octets
+    /// of the source (VAL-413, VAL-415).
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "sign_now comes in the next slice")
+    )]
+    fn sign_rsa(&self, key: &SecretKey, hash: &[u8; 32]) -> Result<Signature, SignerFailure> {
+        let Some(source) = &self.source else {
+            let message = "the signer has no RandomSource, which an rsa-sha256 request needs";
+            return Err(failure("signer.random_unavailable", message));
+        };
+        let mut octets = SourceOctets {
+            source: source.as_ref(),
+            failure: String::new(),
+        };
+        match key.sign_sha256(hash, &mut octets) {
+            Ok(signature) => Ok(Signature::new(signature)),
+            Err(SignError::Random) => Err(failure("signer.random_unavailable", &octets.failure)),
+            Err(SignError::Key) => Err(key_failed()),
+        }
+    }
 }
+
+/// The failure of a broken rule: its code, then `message`.
+fn failure(code: &str, message: &str) -> SignerFailure {
+    SignerFailure::new(format!("{code}: {message}"))
+}
+
+/// The failure of a key that gave no signature (VAL-415).
+fn key_failed() -> SignerFailure {
+    failure("signer.key_failed", "the key gave no signature")
+}
+
+/// The octets of a [`RandomSource`], as the generator that `rsa` blinds with
+/// (ADR 0071).
+struct SourceOctets<'a> {
+    /// The signing caller's source.
+    source: &'a dyn RandomSource,
+    /// Why the source failed, which `rsa` doesn't pass on. Empty until then.
+    failure: String,
+}
+
+impl TryRng for SourceOctets<'_> {
+    type Error = SourceFailed;
+
+    fn try_next_u32(&mut self) -> Result<u32, SourceFailed> {
+        let mut octets = Zeroizing::new([0; 4]);
+        self.try_fill_bytes(octets.as_mut())?;
+        Ok(u32::from_le_bytes(*octets))
+    }
+
+    fn try_next_u64(&mut self) -> Result<u64, SourceFailed> {
+        let mut octets = Zeroizing::new([0; 8]);
+        self.try_fill_bytes(octets.as_mut())?;
+        Ok(u64::from_le_bytes(*octets))
+    }
+
+    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), SourceFailed> {
+        for part in dst.chunks_mut(32) {
+            // `rsa` zeroes the octets that it blinds the exponents and primes with, and
+            // the adapter does the same with its copy.
+            let mut value = Zeroizing::new([0; 32]);
+            if let Err(error) = self.source.fill(&mut value) {
+                self.failure = error.description;
+                return Err(SourceFailed);
+            }
+            for (to, from) in part.iter_mut().zip(value.iter()) {
+                *to = *from;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl TryCryptoRng for SourceOctets<'_> {}
+
+/// The error of [`SourceOctets`], whose `failure` says why the source failed.
+#[derive(Debug)]
+struct SourceFailed;
+
+impl core::fmt::Display for SourceFailed {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("the source of random values failed")
+    }
+}
+
+impl core::error::Error for SourceFailed {}
 
 #[cfg(doc)]
 impl Signer for MemorySigner {
@@ -297,7 +414,8 @@ impl Signer for MemorySigner {
     /// | ID | Input | Rule | Error code | Requirement | Scenario |
     /// |---|---|---|---|---|---|
     /// | VAL-410 | `request` | The signer holds the key of the request's statement | `signer.key_unknown`, in a [`SignerFailure`] | SGN-005 | API-410 |
-    /// | VAL-412 | The signer | An `Rsa` or `Mldsa44` request needs a [`RandomSource`] whose `fill` succeeds | `signer.random_unavailable`, in a [`SignerFailure`] | SGN-005, SEC-003, IO-001 | API-412, API-413 |
+    /// | VAL-412 | The signer | An `RsaSha256` or `Mldsa44` request needs a [`RandomSource`] whose `fill` succeeds | `signer.random_unavailable`, in a [`SignerFailure`] | SGN-005, SEC-003, IO-001 | API-412, API-413 |
+    /// | VAL-415 | The key | It gives a signature, as for [`sign_now`](MemorySigner::sign_now) | `signer.key_failed`, in a [`SignerFailure`] | SGN-004, SGN-005 | API-415 |
     ///
     /// The thread that polls the future needs as much free stack as
     /// [`sign_now`](MemorySigner::sign_now) does.
@@ -343,9 +461,8 @@ impl RandomFailure {
     /// - `description`: text for the signing caller's logs.
     ///
     /// Requirements: SGN-005.
-    #[cfg(doc)]
     pub fn new(description: String) -> RandomFailure {
-        unimplemented!()
+        RandomFailure { description }
     }
 }
 
@@ -463,7 +580,8 @@ impl std::error::Error for KeyError {}
 
 #[cfg(test)]
 mod tests {
-    use super::{KeyError, MemorySigner, RsaPrimeWidth};
+    use super::{KeyError, MemorySigner, RandomFailure, RandomSource, RsaPrimeWidth};
+    use super::{PrimeWidth, PrivateKeyData, SecretKey, SourceOctets};
     use crate::crypto::ed25519::tests::{VECTORS, hex};
     #[cfg(feature = "unstable-dkim2")]
     use crate::crypto::mldsa;
@@ -471,9 +589,13 @@ mod tests {
         broken, changed, generate, generate_small, large_exponent, multi_prime, parts, plus,
         unbalanced, unbalanced_large_exponent,
     };
-    use crate::crypto::rsa::tests::RFC_6376;
+    use crate::crypto::rsa::tests::{RFC_6376, SPKI_HEAD, key};
+    use crate::crypto::rsa::{KeyData, KeyForm, PublicKey};
     use crate::crypto::tests::alone;
-    use crate::{Algorithm, SignerStatement, base64};
+    use crate::{Algorithm, Signature, SignerFailure, SignerStatement, base64};
+    use rsa::rand_core::TryRng as _;
+    use sha2::{Digest as _, Sha256};
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::thread::Builder;
 
     /// The private key of RFC 6376 Appendix C, an RSAPrivateKey.
@@ -659,6 +781,152 @@ mod tests {
             statement,
             Ok(SignerStatement::new(Algorithm::Mldsa44, public))
         );
+    }
+
+    /// A source whose octets are the SHA-256 of a counter, so that a test gets
+    /// the same values on every run (testing rule 9).
+    struct Counter(AtomicU64);
+
+    impl RandomSource for Counter {
+        fn fill(&self, value: &mut [u8; 32]) -> Result<(), RandomFailure> {
+            let count = self.0.fetch_add(1, Ordering::Relaxed);
+            *value = Sha256::digest(count.to_be_bytes()).into();
+            Ok(())
+        }
+    }
+
+    /// A source that always fails.
+    struct Broken;
+
+    impl RandomSource for Broken {
+        fn fill(&self, _value: &mut [u8; 32]) -> Result<(), RandomFailure> {
+            Err(RandomFailure::new("no entropy".to_owned()))
+        }
+    }
+
+    /// A signer whose source counts from `start`.
+    fn counting(start: u64) -> MemorySigner {
+        MemorySigner::with_random(Box::new(Counter(AtomicU64::new(start))))
+    }
+
+    /// The signature of `hash` by the RSA key of `statement` in `signer`.
+    fn sign(
+        signer: &MemorySigner,
+        statement: &SignerStatement,
+        hash: &[u8; 32],
+    ) -> Result<Signature, SignerFailure> {
+        let key = signer.rsa_key(&statement.public_key).unwrap();
+        signer.sign_rsa(key, hash)
+    }
+
+    /// The SHA-256 hash of `data`.
+    fn hash(data: &[u8]) -> [u8; 32] {
+        Sha256::digest(data).into()
+    }
+
+    /// Whether assaytrum verifies `signature` of `hash` by the RSA key of
+    /// `statement`.
+    fn verifies(statement: &SignerStatement, hash: &[u8; 32], signature: &[u8]) -> bool {
+        let data = KeyData::decode(&statement.public_key).unwrap();
+        let key = PublicKey::new(&data).unwrap();
+        key.verify_sha256(hash, signature)
+    }
+
+    /// API-413, SGN-005 and SEC-003: an RSA request stops without a source,
+    /// and when the source fails, with the text of the source.
+    #[test]
+    fn api_413_an_rsa_signature_needs_a_source_that_works() {
+        let der = generate(2048, 1);
+        let mut without = MemorySigner::new();
+        let mut broken = MemorySigner::with_random(Box::new(Broken));
+        let statement = without.add_rsa_key(&der, RsaPrimeWidth::Half).unwrap();
+        broken.add_rsa_key(&der, RsaPrimeWidth::Half).unwrap();
+        let hash = hash(b"API-413");
+        let refused = sign(&without, &statement, &hash).unwrap_err().description;
+        assert!(refused.starts_with("signer.random_unavailable: "));
+        assert_eq!(
+            sign(&broken, &statement, &hash).unwrap_err().description,
+            "signer.random_unavailable: no entropy"
+        );
+    }
+
+    /// API-415, SGN-004 and SGN-005: an RSA key whose private operation gives
+    /// no signature. A modulus of 480 bits is too short for the DigestInfo of
+    /// SHA-256 (RFC 8017 §9.2). `add_rsa_key` refuses such a key, so the test
+    /// hands it to the RSA signing itself.
+    #[test]
+    fn api_415_a_key_that_gives_no_signature() {
+        let der = generate_small(480, 1);
+        let data = PrivateKeyData::decode(&der).unwrap();
+        let key = SecretKey::new(&data, PrimeWidth::Half).unwrap();
+        let hash = hash(b"API-415");
+        let failure = counting(0).sign_rsa(&key, &hash).unwrap_err();
+        assert!(failure.description.starts_with("signer.key_failed: "));
+    }
+
+    /// SIGN-032, SGN-005 and SEC-003: the blinding values don't reach an RSA
+    /// signature (RFC 8017 §8 and §9.2).
+    #[test]
+    fn sign_032_an_rsa_signature_does_not_depend_on_the_source() {
+        let der = generate(2048, 1);
+        let hash = hash(b"SIGN-032");
+        let mut signatures = Vec::new();
+        for start in [0, 1000] {
+            let mut signer = counting(start);
+            let statement = signer.add_rsa_key(&der, RsaPrimeWidth::Half).unwrap();
+            let signature = sign(&signer, &statement, &hash).unwrap().bytes;
+            assert!(verifies(&statement, &hash, &signature));
+            signatures.push(signature);
+        }
+        assert_eq!(signatures[0], signatures[1]);
+    }
+
+    /// SIGN-071, SGN-003, SGN-005 and ADR 0107: the signer finds an RSA key by
+    /// either form of its public key, and no key of another size.
+    #[test]
+    fn sign_071_either_form_of_an_rsa_public_key_finds_its_key() {
+        let mut signer = counting(0);
+        let hash = hash(b"SIGN-071");
+        let info = signer.add_rsa_key(&generate(1024, 1), RsaPrimeWidth::Half);
+        let info = info.unwrap();
+        // The RSAPublicKey is the content of the BIT STRING of the SubjectPublicKeyInfo.
+        let inner = info.public_key[SPKI_HEAD..].to_vec();
+        let inner = SignerStatement::new(Algorithm::RsaSha256, inner);
+        let data = KeyData::decode(&inner.public_key).unwrap();
+        assert_eq!(data.form(), KeyForm::RsaPublicKey);
+        for statement in [info, inner] {
+            let signature = sign(&signer, &statement, &hash).unwrap().bytes;
+            assert!(verifies(&statement, &hash, &signature));
+        }
+        let rfc = base64::decode(RFC_6376.as_bytes()).unwrap();
+        assert!(signer.rsa_key(&rfc).is_none());
+        assert!(signer.rsa_key(&[1, 2]).is_none());
+        let small = key(&[0xff; 60], &[1, 0, 1]);
+        assert!(signer.rsa_key(&small).is_none());
+    }
+
+    /// SIGN-072, SGN-005 and SEC-003: every octet that `rsa` asks for comes from
+    /// the source.
+    #[test]
+    fn sign_072_the_source_fills_every_octet() {
+        let source = Counter(AtomicU64::new(0));
+        let mut octets = SourceOctets {
+            source: &source,
+            failure: String::new(),
+        };
+        let mut filled = [0; 70];
+        octets.try_fill_bytes(&mut filled).unwrap();
+        let small = octets.try_next_u32().unwrap().to_le_bytes();
+        let large = octets.try_next_u64().unwrap().to_le_bytes();
+        let mut values = Vec::new();
+        for count in 0..5_u64 {
+            values.push(hash(&count.to_be_bytes()));
+        }
+        assert_eq!(filled[..32], values[0]);
+        assert_eq!(filled[32..64], values[1]);
+        assert_eq!(filled[64..], values[2][..6]);
+        assert_eq!(small, values[3][..4]);
+        assert_eq!(large, values[4][..8]);
     }
 
     /// Adds an Ed25519 key to a new signer.

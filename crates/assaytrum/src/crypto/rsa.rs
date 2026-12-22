@@ -9,11 +9,6 @@
 //! [ADR 0026]: https://github.com/photom/assaytrum/blob/main/docs/adr/0026-rsa-keys-in-key-records-may-be-rsapublickey-or-subjectpublickeyinfo.md
 //! [ADR 0043]: https://github.com/photom/assaytrum/blob/main/docs/adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md
 
-#![cfg_attr(
-    not(any(test, feature = "fuzzing")),
-    expect(dead_code, reason = "the checks and signings come later")
-)]
-
 pub(crate) mod secret;
 
 use rsa::pkcs1::der::Decode as _;
@@ -134,6 +129,10 @@ impl<'a> KeyData<'a> {
     }
 
     /// Whether the public exponent is 65537, which DKIM2 requires (draft-09 §3.2).
+    #[cfg_attr(
+        not(any(test, feature = "unstable-dkim2", feature = "fuzzing")),
+        expect(dead_code, reason = "only DKIM2 asks for it")
+    )]
     pub(crate) fn exponent_is_65537(&self) -> bool {
         self.exponent == [0x01, 0x00, 0x01]
     }
