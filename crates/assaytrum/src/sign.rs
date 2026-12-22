@@ -1359,7 +1359,7 @@ mod tests {
     /// A key that the test signer signs with.
     enum TestKey {
         Ed25519(ed25519::SecretKey),
-        Rsa(RsaKey),
+        Rsa(Box<RsaKey>),
     }
 
     impl TestKey {
@@ -1392,7 +1392,7 @@ mod tests {
     fn rsa_key(seed: u64) -> (TestKey, SignerStatement) {
         let (key, public_key) = rsa_signer(1024, seed);
         let statement = SignerStatement::new(Algorithm::RsaSha256, public_key);
-        (TestKey::Rsa(key), statement)
+        (TestKey::Rsa(Box::new(key)), statement)
     }
 
     /// The DKIM outcome of a whole message signed with `options`, once the
