@@ -1,11 +1,14 @@
-//! The rules of [`Dkim2Signing`], the options of DKIM2 signing (VAL-230 to VAL-233).
+//! The rules of [`Dkim2Signing`], the options of DKIM2 signing (VAL-230 to VAL-236).
 
 use crate::address::dkim::{dkim2_domain, selector};
 use crate::address::envelope::Octets;
+use crate::crypto::rsa::KeyData;
+use crate::crypto::{ed25519, mldsa};
+use crate::dkim::key_check::RSA_FEWEST_BITS;
 use crate::dkim2::keys::key_name;
 use crate::idna::lookup::lookup_form;
 use crate::sign::dkim2_signing::{Dkim2Signer, Dkim2Signing};
-use crate::{SignaturePlace, SigningOptionsError};
+use crate::{Algorithm, Limits, SignaturePlace, SigningOptionsError};
 use std::collections::BTreeSet;
 
 /// A signer of the DKIM2 signature, with its place.
@@ -28,13 +31,28 @@ impl Placed<'_> {
     }
 }
 
-/// Checks the rules of `signing` in the order of the validation table of
-/// [`Signing::new`](crate::Signing::new), and gives the error of the first rule broken.
-pub(super) fn validate(signing: &Dkim2Signing) -> Result<(), SigningOptionsError> {
+/// What the rules learn from the RSA key that a signer states.
+struct RsaKey {
+    /// The bits of the modulus.
+    bits: u64,
+    /// Whether the public exponent is 65537.
+    exponent_is_65537: bool,
+}
+
+/// Checks the rules of `signing`, with the limits `limits`, in the order of the validation table
+/// of [`Signing::new`](crate::Signing::new), and gives the error of the first rule broken.
+pub(super) fn validate(signing: &Dkim2Signing, limits: &Limits) -> Result<(), SigningOptionsError> {
     check_domain(&signing.domain)?;
     let signers = placed(&signing.groups)?;
     let names = key_names(&signers, &signing.domain)?;
-    check_repeats(&signers, names)
+    check_repeats(&signers, names)?;
+    let mut keys = Vec::new();
+    for signer in &signers {
+        if let Some(key) = rsa_key(signer)? {
+            keys.push((signer, key));
+        }
+    }
+    check_rsa_keys(&keys, limits.rsa_key_bits)
 }
 
 /// Checks that `domain` is an RFC 5321 Domain, in A-labels or U-labels, with a lookup form
@@ -97,6 +115,60 @@ fn check_repeats(signers: &[Placed<'_>], names: Vec<String>) -> Result<(), Signi
     for (signer, name) in signers.iter().zip(names) {
         if !earlier.insert(name) {
             return Err(SigningOptionsError::SelectorRepeated {
+                group: signer.group,
+                signer: signer.signer,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// What the rules learn from the RSA key that `signer` states, `None` for a key of another type,
+/// or the error when the key doesn't decode for its algorithm (VAL-234, dns-03 §4, ADR 0026).
+fn rsa_key(signer: &Placed<'_>) -> Result<Option<RsaKey>, SigningOptionsError> {
+    let statement = &signer.options.statement;
+    let key = &statement.public_key;
+    let decodes = match statement.algorithm {
+        Algorithm::RsaSha256 => match KeyData::decode(key) {
+            Ok(data) => {
+                return Ok(Some(RsaKey {
+                    bits: data.modulus_bits(),
+                    exponent_is_65537: data.exponent_is_65537(),
+                }));
+            }
+            Err(_) => false,
+        },
+        Algorithm::Ed25519Sha256 => ed25519::PublicKey::from_bytes(key).is_ok(),
+        Algorithm::Mldsa44 => mldsa::PublicKey::from_bytes(key).is_ok(),
+    };
+    if !decodes {
+        let place = signer.place();
+        return Err(SigningOptionsError::PublicKeyInvalid { place });
+    }
+    Ok(None)
+}
+
+/// Checks each RSA key of `keys`, with the signer that states it: first that its modulus has
+/// 1,024 to `rsa_key_bits` bits (VAL-235, draft-09 §3.2, SAF-002), then that its public exponent
+/// is 65537 (VAL-236, draft-09 §3.2). The error carries the place of the first signer that breaks
+/// the rule.
+fn check_rsa_keys(
+    keys: &[(&Placed<'_>, RsaKey)],
+    rsa_key_bits: u32,
+) -> Result<(), SigningOptionsError> {
+    for (signer, key) in keys {
+        let bits = key.bits;
+        let place = signer.place();
+        if bits < RSA_FEWEST_BITS {
+            return Err(SigningOptionsError::RsaKeyTooSmall { place, bits });
+        }
+        if bits > u64::from(rsa_key_bits) {
+            return Err(SigningOptionsError::RsaKeyTooLarge { place, bits });
+        }
+    }
+    for (signer, key) in keys {
+        if !key.exponent_is_65537 {
+            return Err(SigningOptionsError::RsaExponentNot65537 {
                 group: signer.group,
                 signer: signer.signer,
             });
@@ -241,5 +313,63 @@ mod tests {
             signer: 0,
         };
         assert_eq!(error, repeated);
+    }
+
+    /// API-234, VAL-234, DK2-011 and dns-03 §4: a stated key decodes for its algorithm.
+    #[test]
+    fn api_234_a_stated_key_decodes_for_its_algorithm() {
+        let sizes = [
+            (Algorithm::Mldsa44, 1311),
+            (Algorithm::Ed25519Sha256, 31),
+            (Algorithm::RsaSha256, 32),
+        ];
+        for (algorithm, size) in sizes {
+            let error = refused(signer(
+                "two",
+                SignerStatement::new(algorithm, vec![0; size]),
+            ));
+            let place = SECOND;
+            assert_eq!(error, SigningOptionsError::PublicKeyInvalid { place });
+            let message = "signing_options.public_key_invalid: dkim2.groups[0][1] ";
+            assert!(error.to_string().starts_with(message));
+        }
+        let mldsa = SignerStatement::new(Algorithm::Mldsa44, vec![0; 1312]);
+        let ed25519 = SignerStatement::new(Algorithm::Ed25519Sha256, vec![0; 32]);
+        let groups = vec![
+            vec![first(), signer("two", mldsa)],
+            vec![signer("three", ed25519)],
+        ];
+        assert!(created("void.test", groups).is_ok());
+    }
+
+    /// API-235, VAL-235, SAF-002 and draft-09 §3.2: a stated RSA modulus has 1,024 to
+    /// `rsa_key_bits` bits.
+    #[test]
+    fn api_235_the_bits_of_a_stated_rsa_key() {
+        let place = SECOND;
+        let error = refused(signer("two", rsa(64, &[1, 0, 1])));
+        let too_small = SigningOptionsError::RsaKeyTooSmall { place, bits: 512 };
+        assert_eq!(error, too_small);
+        let error = refused(signer("two", rsa(1024, &[1, 0, 1])));
+        let too_large = SigningOptionsError::RsaKeyTooLarge { place, bits: 8192 };
+        assert_eq!(error, too_large);
+        let group = vec![first(), signer("two", rsa(128, &[1, 0, 1]))];
+        assert!(created("void.test", vec![group]).is_ok());
+    }
+
+    /// SIGN-005, VAL-236 and draft-09 §3.2: DKIM2 takes no RSA key with an exponent other than
+    /// 65537.
+    #[test]
+    fn sign_005_dkim2_refuses_the_exponent_3() {
+        let error = refused(signer("two", rsa(256, &[3])));
+        let not_65537 = SigningOptionsError::RsaExponentNot65537 {
+            group: 0,
+            signer: 1,
+        };
+        assert_eq!(error, not_65537);
+        assert_eq!(error.code(), "signing_options.rsa_exponent_not_65537");
+        let message = "signing_options.rsa_exponent_not_65537: dkim2.groups[0][1] states an RSA \
+                       key whose public exponent isn't 65537";
+        assert_eq!(error.to_string(), message);
     }
 }
