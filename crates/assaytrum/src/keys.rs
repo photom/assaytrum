@@ -2,6 +2,8 @@
 //! crate-private.
 
 use crate::crypto::ed25519;
+#[cfg(feature = "unstable-dkim2")]
+use crate::crypto::mldsa;
 use crate::crypto::rsa::secret::{PrimeWidth, PrivateKeyData, PrivateKeyError, SecretKey};
 use crate::{Algorithm, SignerStatement};
 use std::collections::BTreeMap;
@@ -33,6 +35,9 @@ pub struct MemorySigner {
     rsa: BTreeMap<Vec<u8>, SecretKey>,
     /// The Ed25519 keys, each under its public key.
     ed25519: BTreeMap<[u8; ed25519::KEY_LEN], ed25519::SecretKey>,
+    /// The ML-DSA-44 keys, each under the 1,312 octets of its public key.
+    #[cfg(feature = "unstable-dkim2")]
+    mldsa44: BTreeMap<Vec<u8>, mldsa::SecretKey>,
 }
 
 /// The fewest bits of the modulus of an RSA key that the signer holds (VAL-402, RFC 8301
@@ -58,6 +63,8 @@ impl MemorySigner {
         MemorySigner {
             rsa: BTreeMap::new(),
             ed25519: BTreeMap::new(),
+            #[cfg(feature = "unstable-dkim2")]
+            mldsa44: BTreeMap::new(),
         }
     }
 
@@ -202,7 +209,9 @@ impl MemorySigner {
     ///
     /// # Parameters
     ///
-    /// - `seed`: a seed for the ML-DSA-44 key pair.
+    /// - `seed`: a seed for the ML-DSA-44 key pair (FIPS 204 Algorithm 6). The
+    ///   signer makes the key from it, and the signing caller zeroes its own
+    ///   copy.
     ///
     /// # Validation
     ///
@@ -219,9 +228,18 @@ impl MemorySigner {
     /// call returns no error for it.
     ///
     /// Requirements: SGN-005, SEC-001, DK2-009.
-    #[cfg(all(doc, feature = "unstable-dkim2"))]
+    #[cfg(feature = "unstable-dkim2")]
     pub fn add_mldsa44_key(&mut self, seed: &[u8; 32]) -> Result<SignerStatement, KeyError> {
-        unimplemented!()
+        let secret = mldsa::SecretKey::from_seed(seed);
+        let public = secret.public_key().to_bytes().to_vec();
+        match self.mldsa44.entry(public) {
+            Entry::Occupied(_) => Err(KeyError::Duplicate),
+            Entry::Vacant(slot) => {
+                let statement = SignerStatement::new(Algorithm::Mldsa44, slot.key().clone());
+                slot.insert(secret);
+                Ok(statement)
+            }
+        }
     }
 
     /// Signs a request at once, with the random value of ML-DSA-44 as a
@@ -447,12 +465,16 @@ impl std::error::Error for KeyError {}
 mod tests {
     use super::{KeyError, MemorySigner, RsaPrimeWidth};
     use crate::crypto::ed25519::tests::{VECTORS, hex};
+    #[cfg(feature = "unstable-dkim2")]
+    use crate::crypto::mldsa;
     use crate::crypto::rsa::secret::tests::{
         broken, changed, generate, generate_small, large_exponent, multi_prime, parts, plus,
         unbalanced, unbalanced_large_exponent,
     };
     use crate::crypto::rsa::tests::RFC_6376;
+    use crate::crypto::tests::alone;
     use crate::{Algorithm, SignerStatement, base64};
+    use std::thread::Builder;
 
     /// The private key of RFC 6376 Appendix C, an RSAPrivateKey.
     const RFC_6376_PRIVATE: &str = concat!(
@@ -539,6 +561,17 @@ mod tests {
         assert!(signer.add_ed25519_key(&[8; 32]).is_ok());
     }
 
+    /// API-405 and SGN-005: an ML-DSA-44 key the signer holds is refused.
+    #[cfg(feature = "unstable-dkim2")]
+    #[test]
+    fn api_405_an_ml_dsa_44_key_added_again() {
+        let mut signer = MemorySigner::new();
+        assert!(signer.add_mldsa44_key(&[7; 32]).is_ok());
+        let again = signer.add_mldsa44_key(&[7; 32]);
+        assert_eq!(again, Err(KeyError::Duplicate));
+        assert!(signer.add_mldsa44_key(&[8; 32]).is_ok());
+    }
+
     /// API-406 and ADR 0072: half width refuses a valid key with a wide
     /// prime, and modulus width holds it.
     #[test]
@@ -611,5 +644,52 @@ mod tests {
             statement,
             Ok(SignerStatement::new(Algorithm::Ed25519Sha256, public))
         );
+    }
+
+    /// API-409, SGN-003 and DK2-009: the statement of an ML-DSA-44 key holds
+    /// the public key of the pair that its seed makes.
+    #[cfg(feature = "unstable-dkim2")]
+    #[test]
+    fn api_409_the_statement_of_an_ml_dsa_44_key() {
+        let statement = MemorySigner::new().add_mldsa44_key(&[3; 32]);
+        let public = mldsa::SecretKey::from_seed(&[3; 32]).public_key();
+        let public = public.to_bytes().to_vec();
+        assert_eq!(public.len(), 1312);
+        assert_eq!(
+            statement,
+            Ok(SignerStatement::new(Algorithm::Mldsa44, public))
+        );
+    }
+
+    /// Adds an Ed25519 key to a new signer.
+    fn add_an_ed25519_key() {
+        assert!(MemorySigner::new().add_ed25519_key(&[7; 32]).is_ok());
+    }
+
+    /// SEC-001 and ADR 0109: an Ed25519 key is added with the stack that the
+    /// API reference asks for.
+    #[test]
+    fn sign_070_the_stack_that_adding_an_ed25519_key_needs() {
+        if alone("keys::tests::sign_070_the_stack_that_adding_an_ed25519_key_needs") {
+            let thread = Builder::new().stack_size(64 << 10);
+            thread.spawn(add_an_ed25519_key).unwrap().join().unwrap();
+        }
+    }
+
+    /// Adds an ML-DSA-44 key to a new signer.
+    #[cfg(feature = "unstable-dkim2")]
+    fn add_an_ml_dsa_44_key() {
+        assert!(MemorySigner::new().add_mldsa44_key(&[7; 32]).is_ok());
+    }
+
+    /// SEC-001 and ADR 0109: an ML-DSA-44 key is added with the stack that
+    /// the API reference asks for.
+    #[cfg(feature = "unstable-dkim2")]
+    #[test]
+    fn sign_070_the_stack_that_adding_an_ml_dsa_44_key_needs() {
+        if alone("keys::tests::sign_070_the_stack_that_adding_an_ml_dsa_44_key_needs") {
+            let thread = Builder::new().stack_size(576 << 10);
+            thread.spawn(add_an_ml_dsa_44_key).unwrap().join().unwrap();
+        }
     }
 }

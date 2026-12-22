@@ -291,11 +291,9 @@ mod tests {
         assert_ne!(signature.unwrap(), [0; SIGNATURE_LEN]);
     }
 
-    /// Makes the key and has it give its public key, and zeroes the stack after each.
+    /// Makes the key, and zeroes the stack after it.
     fn make_the_key() {
-        let key = SecretKey::from_seed(&octets("SIGN-069"));
-        assert_ne!(key.public_key().to_bytes(), [0; PUBLIC_KEY_LEN]);
-        assert!(KEY.set(key).is_ok());
+        assert!(KEY.set(SecretKey::from_seed(&octets("SIGN-069"))).is_ok());
     }
 
     /// Has the key sign, and zero the stack after it.
@@ -322,15 +320,6 @@ mod tests {
             make_the_key();
             let thread = Builder::new().stack_size(USE_STACK);
             thread.spawn(crate_uses_the_key).unwrap().join().unwrap();
-        }
-    }
-
-    /// SEC-001 and ADR 0109: a key is made with the stack that the API reference asks for.
-    #[test]
-    fn sign_070_the_stack_that_making_an_ml_dsa_44_key_needs() {
-        if alone("crypto::mldsa::tests::sign_070_the_stack_that_making_an_ml_dsa_44_key_needs") {
-            let thread = Builder::new().stack_size(576 << 10);
-            thread.spawn(make_the_key).unwrap().join().unwrap();
         }
     }
 
