@@ -13,7 +13,7 @@ use crate::{DkimSigning, FieldForm, Level, Limits, LimitsError, VerificationTime
 /// the time and sets every other field to its default, and then sets the other
 /// public fields, at least one of `dkim` and `dkim2`. `SigningOptions` checks
 /// nothing while the signing caller builds it: [`Signing::new`] checks every
-/// rule at once, VAL-249 to VAL-251 and VAL-220 to VAL-242, the rules of
+/// rule at once, VAL-249 to VAL-251 and VAL-220 to VAL-245, the rules of
 /// [`Limits`] included. Verification has options of its own, [`CheckOptions`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -90,6 +90,20 @@ pub enum SignaturePlace {
         /// The signer's place in its group, from 0.
         signer: usize,
     },
+    /// A run of lines in the earlier body that a Reviser describes (DK2-014).
+    /// Available with the `unstable-dkim2` feature.
+    #[cfg(feature = "unstable-dkim2")]
+    Dkim2EarlierLines {
+        /// The run's place in the earlier body, from 0.
+        index: usize,
+    },
+    /// A field name whose fields a Reviser changed (DK2-014). Available with
+    /// the `unstable-dkim2` feature.
+    #[cfg(feature = "unstable-dkim2")]
+    Dkim2FieldRevision {
+        /// The name's place among the changed ones, from 0.
+        index: usize,
+    },
 }
 
 impl core::fmt::Display for SignaturePlace {
@@ -103,6 +117,14 @@ impl core::fmt::Display for SignaturePlace {
             #[cfg(feature = "unstable-dkim2")]
             SignaturePlace::Dkim2Signer { group, signer } => {
                 write!(f, "dkim2.groups[{group}][{signer}]")
+            }
+            #[cfg(feature = "unstable-dkim2")]
+            SignaturePlace::Dkim2EarlierLines { index } => {
+                write!(f, "dkim2.revision.body[{index}]")
+            }
+            #[cfg(feature = "unstable-dkim2")]
+            SignaturePlace::Dkim2FieldRevision { index } => {
+                write!(f, "dkim2.revision.header_fields[{index}]")
             }
         }
     }
@@ -132,7 +154,7 @@ impl core::fmt::Display for SignaturePlace {
 /// | `signing_options.path_invalid` | `PathInvalid`, with `unstable-dkim2` | [`Signing::new`] | VAL-238 | ADS-020, ADS-021 |
 /// | `signing_options.rcpt_to_limit` | `RcptToLimit`, with `unstable-dkim2` | [`Signing::new`] | VAL-239 | SAF-004 |
 /// | `signing_options.nonce_invalid` | `NonceInvalid`, with `unstable-dkim2` | [`Signing::new`] | VAL-241 | DK2-003 |
-/// | `signing_options.revision_invalid` | `RevisionInvalid`, with `unstable-dkim2` | [`Signing::new`] | VAL-242 | DK2-014 |
+/// | `signing_options.revision_invalid` | `RevisionInvalid`, with `unstable-dkim2` | [`Signing::new`] | VAL-242 to VAL-245 | DK2-014 |
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SigningOptionsError {
@@ -266,11 +288,16 @@ pub enum SigningOptionsError {
     /// the `unstable-dkim2` feature.
     #[cfg(all(doc, feature = "unstable-dkim2"))]
     NonceInvalid,
-    /// `signing_options.revision_invalid`: a revision whose `Unchanged` ranges
-    /// are empty, overlap or go backwards (DK2-014). Available with the
-    /// `unstable-dkim2` feature.
-    #[cfg(all(doc, feature = "unstable-dkim2"))]
-    RevisionInvalid,
+    /// `signing_options.revision_invalid`: a revision that no recipe can hold
+    /// (DK2-014, draft-09 §5.1, §5.2). Its unchanged lines overlap or don't
+    /// ascend, a run of earlier lines is empty, a line or a value holds a line
+    /// break, or it names a field twice or one that DKIM2 doesn't sign.
+    /// Available with the `unstable-dkim2` feature.
+    #[cfg(feature = "unstable-dkim2")]
+    RevisionInvalid {
+        /// The run of lines or the changed field that breaks the rule.
+        place: SignaturePlace,
+    },
 }
 
 impl SigningOptionsError {
@@ -296,6 +323,8 @@ impl SigningOptionsError {
             }
             #[cfg(feature = "unstable-dkim2")]
             SigningOptionsError::NoSigner { .. } => "signing_options.no_signer",
+            #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::RevisionInvalid { .. } => "signing_options.revision_invalid",
             SigningOptionsError::PublicKeyInvalid { .. } => "signing_options.public_key_invalid",
             SigningOptionsError::RsaKeyTooSmall { .. } => "signing_options.rsa_key_too_small",
             SigningOptionsError::RsaKeyTooLarge { .. } => "signing_options.rsa_key_too_large",
@@ -354,6 +383,10 @@ impl core::fmt::Display for SigningOptionsError {
             SigningOptionsError::NoSigner { group: None } => {
                 write!(f, "{code}: dkim2 has no group of signers")
             }
+            #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::RevisionInvalid { place } => {
+                write!(f, "{code}: {place} breaks a rule of draft-09 §5.1 or §5.2")
+            }
             SigningOptionsError::PublicKeyInvalid { place } => {
                 let text = "states a public key that doesn't decode for its algorithm";
                 write!(f, "{code}: {place} {text}")
@@ -406,7 +439,8 @@ impl std::error::Error for SigningOptionsError {
             SigningOptionsError::AlgorithmNotAllowed { .. }
             | SigningOptionsError::SelectorRepeated { .. }
             | SigningOptionsError::RsaExponentNot65537 { .. }
-            | SigningOptionsError::NoSigner { .. } => None,
+            | SigningOptionsError::NoSigner { .. }
+            | SigningOptionsError::RevisionInvalid { .. } => None,
         }
     }
 }

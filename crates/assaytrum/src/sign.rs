@@ -169,7 +169,10 @@ impl Signing {
     /// | VAL-239 | `Dkim2Signing.rcpt_to` | At most `rcpt_to_count` paths | `signing_options.rcpt_to_limit`, with `unstable-dkim2` | SAF-004 | API-239 |
     /// | VAL-240 | `Dkim2Signing.next_domain` | A domain name with a lookup form | [`signing_options.signing_domain_invalid`](SigningOptionsError::SigningDomainInvalid) | ADS-002, draft-09 §10.7 | API-240 |
     /// | VAL-241 | `Dkim2Signing.nonce` | At most 64 characters of printable ASCII other than `;` | `signing_options.nonce_invalid`, with `unstable-dkim2` | draft-09 §10.3 | API-241 |
-    /// | VAL-242 | `Dkim2Signing.revision` | The `Unchanged` ranges have `first` at most `last`, start at line 1 or later, and go in ascending order without overlap | `signing_options.revision_invalid`, with `unstable-dkim2` | DK2-014, draft-09 §5.2 | API-242 |
+    /// | VAL-242 | `Dkim2Signing.revision` | The `Unchanged` ranges have `first` at most `last`, start at line 1 or later, and go in ascending order without overlap | `signing_options.revision_invalid`, with `unstable-dkim2`, which carries the place of the first range that breaks it | DK2-014, draft-09 §5.2 | API-242 |
+    /// | VAL-243 | `Dkim2Signing.revision` | Each `Replaced` has one line or more, and no line holds a CR or an LF | `signing_options.revision_invalid`, with `unstable-dkim2`, which carries the place of the first run of lines that breaks it | DK2-014, draft-09 §5, §5.2 | API-243 |
+    /// | VAL-244 | `Dkim2Signing.revision` | Each name in `header_fields` matches `field-name` of RFC 5322 §3.6.8, names a field that DKIM2 signs, and appears once, in any case | `signing_options.revision_invalid`, with `unstable-dkim2`, which carries the place of the first entry that breaks it | DK2-014, HCN-005, draft-09 §4, §5.1 | API-244 |
+    /// | VAL-245 | `Dkim2Signing.revision` | Each value in `earlier_values` holds a CR or an LF only in a fold, the line break of `SigningOptions.field_form` before white space | `signing_options.revision_invalid`, with `unstable-dkim2`, which carries the place of the first entry that breaks it | DK2-014, STR-008, draft-09 §5.1, RFC 5322 §2.2.3 | API-245, API-246 |
     ///
     /// Requirements: CHK-006, PAR-004.
     pub fn new(options: SigningOptions) -> Result<Signing, SigningOptionsError> {

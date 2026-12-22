@@ -11,7 +11,7 @@ use crate::{Signing, SigningOptions};
 ///
 /// The signing caller builds it with [`Dkim2Signing::new`] and sets the other
 /// public fields, and [`SigningOptions::dkim2`] holds it. [`Signing::new`]
-/// checks it (VAL-230 to VAL-242).
+/// checks it (VAL-230 to VAL-245).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Dkim2Signing {
@@ -154,8 +154,8 @@ pub enum EarlierLines {
         /// The last line of the run, in the new body.
         last: u64,
     },
-    /// Lines of the earlier body that the new body doesn't hold, each without
-    /// its CRLF.
+    /// Lines of the earlier body that the new body doesn't hold, one or more,
+    /// each without its CRLF, and with no CR or LF inside (draft-09 §5.2).
     Replaced(Vec<Vec<u8>>),
 }
 
@@ -164,10 +164,12 @@ pub enum EarlierLines {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FieldRevision {
-    /// The field name.
+    /// The field name, of a field that DKIM2 signs (draft-09 §4, §5.1).
     pub name: String,
     /// The values of the fields with this name in the earlier header section,
     /// each without its final CRLF, from the bottom of the header section up.
+    /// They have the form of [`SigningOptions::field_form`], as those that
+    /// [`Signing::header_field`] takes (STR-008).
     /// Empty when the earlier header section had none.
     pub earlier_values: Vec<Vec<u8>>,
 }
