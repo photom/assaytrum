@@ -6,7 +6,7 @@ use crate::Check;
 use crate::{ExpectedInput, RequestId, Signature, SignerFailure, SigningRequest, TraceRead};
 
 #[cfg(feature = "unstable-dkim2")]
-mod dkim2_signing;
+pub(crate) mod dkim2_signing;
 mod dkim_signing;
 mod inputs;
 mod options;

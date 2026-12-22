@@ -514,6 +514,7 @@ sequenceDiagram
 | Rule | Requirements |
 |---|---|
 | A Reviser describes its changes, and assaytrum writes the recipes from that description without comparing two bodies | DK2-014 |
+| The recipe of a changed field gives all of its earlier values, unfolded, and copies no field of the message. The values and lines that are UTF-8 go into `d` steps, and only the others into `u` steps | DK2-014, draft-09 §5, §5.1, SIGN-074 |
 | assaytrum rebuilds the earlier version from the recipes it wrote, and signing stops if the hashes differ from the highest Message-Instance | DK2-014, SIGN-022 |
 | A last line with no CRLF that lines follow in the earlier version goes into the recipe as a `d` step, so verifiers that read draft-09 §5.2 either way rebuild the same body | [ADR 0087](../../adr/0087-a-dkim2-copy-step-emits-each-line-with-crlf-also-a-last-line-that-has-none.md), SIGN-041 |
 | `mf=` and `rt=` record the outgoing envelope, or `nd=` replaces them | draft-09 §10.5 to §10.7, VAL-237 |
