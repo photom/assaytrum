@@ -1,5 +1,7 @@
-//! The rules of [`Dkim2Signing`], the options of DKIM2 signing (VAL-230 to VAL-236).
+//! The rules of [`Dkim2Signing`], the options of DKIM2 signing (VAL-230 to VAL-236). The rules of
+//! its revision are in [`revision`].
 
+use super::revision;
 use crate::address::dkim::{dkim2_domain, selector};
 use crate::address::envelope::Octets;
 use crate::crypto::rsa::KeyData;
@@ -8,7 +10,7 @@ use crate::dkim::key_check::RSA_FEWEST_BITS;
 use crate::dkim2::keys::key_name;
 use crate::idna::lookup::lookup_form;
 use crate::sign::dkim2_signing::{Dkim2Signer, Dkim2Signing};
-use crate::{Algorithm, Limits, SignaturePlace, SigningOptionsError};
+use crate::{Algorithm, Limits, LineBreak, SignaturePlace, SigningOptionsError};
 use std::collections::BTreeSet;
 
 /// A signer of the DKIM2 signature, with its place.
@@ -39,9 +41,14 @@ struct RsaKey {
     exponent_is_65537: bool,
 }
 
-/// Checks the rules of `signing`, with the limits `limits`, in the order of the validation table
-/// of [`Signing::new`](crate::Signing::new), and gives the error of the first rule broken.
-pub(super) fn validate(signing: &Dkim2Signing, limits: &Limits) -> Result<(), SigningOptionsError> {
+/// Checks the rules of `signing`, with the limits `limits` and field values that fold with
+/// `folds`, in the order of the validation table of [`Signing::new`](crate::Signing::new), and
+/// gives the error of the first rule broken.
+pub(super) fn validate(
+    signing: &Dkim2Signing,
+    limits: &Limits,
+    folds: LineBreak,
+) -> Result<(), SigningOptionsError> {
     check_domain(&signing.domain)?;
     let signers = placed(&signing.groups)?;
     let names = key_names(&signers, &signing.domain)?;
@@ -52,7 +59,11 @@ pub(super) fn validate(signing: &Dkim2Signing, limits: &Limits) -> Result<(), Si
             keys.push((signer, key));
         }
     }
-    check_rsa_keys(&keys, limits.rsa_key_bits)
+    check_rsa_keys(&keys, limits.rsa_key_bits)?;
+    if let Some(revision) = &signing.revision {
+        revision::validate(revision, folds)?;
+    }
+    Ok(())
 }
 
 /// Checks that `domain` is an RFC 5321 Domain, in A-labels or U-labels, with a lookup form

@@ -2,6 +2,8 @@
 
 #[cfg(feature = "unstable-dkim2")]
 mod dkim2;
+#[cfg(feature = "unstable-dkim2")]
+mod revision;
 
 #[cfg(doc)]
 use crate::Signing;
@@ -56,7 +58,7 @@ pub(super) fn validate(options: &SigningOptions) -> Result<Vec<EntryTags>, Signi
     check_oversign(&options.dkim)?;
     #[cfg(feature = "unstable-dkim2")]
     if let Some(signing) = &options.dkim2 {
-        dkim2::validate(signing, &options.limits)?;
+        dkim2::validate(signing, &options.limits, options.field_form.folds)?;
     }
     let checked = (keys, names, expirations);
     Ok(entry_tags(&options.dkim, options.time, checked))

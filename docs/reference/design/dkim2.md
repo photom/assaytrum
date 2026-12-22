@@ -500,7 +500,7 @@ Combined sig-sets take their draft string and their text from the set that decid
 sequenceDiagram
     participant Signing
     participant Caller as Signing caller
-    Note over Signing: options checked at Signing::new (VAL-230 to VAL-242)
+    Note over Signing: options checked at Signing::new (VAL-230 to VAL-245)
     Signing->>Signing: header section ends: check the exploded flag against the earlier signatures
     Signing->>Signing: body streams: body hash, and the rebuild from the revision
     Signing->>Signing: message ends: compare the rebuild with the highest Message-Instance
