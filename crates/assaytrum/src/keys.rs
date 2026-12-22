@@ -23,7 +23,8 @@ use crate::{Signature, Signer, SignerFailure, SigningRequest};
 /// | It keeps each key under its decoded public key, so it refuses a key it already holds and finds the key of a request's statement in either RSA form | SGN-003, [ADR 0107](https://github.com/photom/assaytrum/blob/main/docs/adr/0107-the-memory-signer-states-an-rsa-key-as-a-subjectpublickeyinfo-and-finds-a-key-by-its-decoded-public-key.md) |
 /// | It draws no random number. ML-DSA-44 uses the hedged variant with a random value from the signing caller: the `random` parameter of [`sign_now`](Self::sign_now), or the [`RandomSource`] through the [`Signer`] trait | SGN-005, IO-001 |
 /// | It blinds each RSA signature with octets from its [`RandomSource`], through [`sign_now`](Self::sign_now) and through the [`Signer`] trait | SGN-005, SEC-003 |
-/// | Its keys neither print nor format, and their memory is zeroed when the signer is dropped. No error holds a byte of a key | SEC-001, SEC-002 |
+/// | Its keys neither print nor format, and no error holds a byte of a key | SEC-001, SEC-002 |
+/// | assaytrum zeroes its own copies of a key. The cryptography crates can leave copies of a key, or values that they computed from it, in memory: when a key is added, at each signature, and when the signer is dropped. A signing caller that can't accept that supplies its own [`Signer`] | SEC-001, [ADR 0108](https://github.com/photom/assaytrum/blob/main/docs/adr/0108-assaytrum-zeroes-its-own-copies-of-a-private-key-and-documents-what-the-cryptography-crates-leave.md) |
 /// | It doesn't verify its own signatures at run time. Tests do | ADR 0071 |
 pub struct MemorySigner {
     /// The RSA keys, each under the SubjectPublicKeyInfo of its modulus and public exponent,

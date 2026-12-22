@@ -73,8 +73,9 @@ pub(crate) struct PrivateKeyData<'a> {
     modulus_bits: u64,
 }
 
-/// An RSA private key with two primes, held for signing. `rsa` zeroes its parts when it is
-/// dropped (SEC-001), and its `Debug` output shows none of them.
+/// An RSA private key with two primes, held for signing. `rsa` zeroes the parts of a dropped
+/// key (SEC-001), but leaves copies of the primes when it makes, uses and drops the key (ADR
+/// 0108). Its `Debug` output shows none of them.
 pub(crate) struct SecretKey(rsa::PrivateKey);
 
 impl<'a> PrivateKeyData<'a> {
@@ -223,7 +224,8 @@ fn fits(data: &PrivateKeyData<'_>) -> Result<(bool, bool), PrivateKeyError> {
 fn build(data: &PrivateKeyData<'_>, width: PrimeWidth) -> Result<SecretKey, PrivateKeyError> {
     let key = &data.key;
     // The private exponent and the primes move into `rsa`, which zeroes them in the key it
-    // builds. When it refuses them before building one, it drops them without zeroing.
+    // builds. When it refuses them before building one, it drops them without zeroing
+    // (ADR 0108).
     let (Some(n), Some(public_exponent), Some(private_exponent)) = (
         uint(key.modulus.as_bytes()),
         uint(key.public_exponent.as_bytes()),
@@ -269,11 +271,11 @@ fn build(data: &PrivateKeyData<'_>, width: PrimeWidth) -> Result<SecretKey, Priv
 /// run.
 fn crt_values_agree(secret: &rsa::PrivateKey, data: &PrivateKeyData<'_>) -> bool {
     let key = &data.key;
-    let (Some(dp), Some(dq), Some(qinv)) = (secret.dp(), secret.dq(), secret.crt_coefficient())
-    else {
+    let (Some(dp), Some(dq), Some(qinv)) = (secret.dp(), secret.dq(), secret.qinv()) else {
         return false;
     };
-    let qinv = Zeroizing::new(qinv);
+    // `crt_coefficient` would compute it again, and leave copies of it and of the primes.
+    let qinv = Zeroizing::new(qinv.retrieve());
     let (Some(exponent1), Some(exponent2), Some(coefficient)) = (
         uint(key.exponent1.as_bytes()),
         uint(key.exponent2.as_bytes()),

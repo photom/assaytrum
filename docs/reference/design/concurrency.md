@@ -35,7 +35,7 @@ assaytrum starts no threads. A check or a signing is a state machine that its ca
 | `Event`, `Position` | Yes | Yes | Plain values |
 | `Canonicalizer` | Yes | Yes | It owns its state |
 | `Snapshot`, `SnapshotResolver` | Yes | Yes | Read only after creation |
-| `MemorySigner` | Yes | Yes | Its keys are read only after creation and zeroed on drop (SEC-001) |
+| `MemorySigner` | Yes | Yes | Its keys are read only after creation. On drop they are zeroed, within the limits of SEC-001 |
 | The future of `drive_check` or `drive_signing` | Yes | | The traits require `Send` futures and `Send + Sync` implementers (ADR 0048) |
 
 A test asserts each row at compile time, so a change that breaks one fails the build.
@@ -117,7 +117,7 @@ A caller cancels by dropping the check or the signing, or by dropping the driver
 |---|---|---|
 | A check or a signing | Its requests, answers and unread trace bytes are freed. Nothing else holds them | Its own resolutions or signings still running, which it can drop too |
 | The driver's future | The resolver, suffix source or signer futures it held are dropped. The check or the signing stays as the last delivered answer left it, and the caller can drive it again or drop it | What a dropped resolver or signer future leaves behind, such as a socket |
-| A `MemorySigner` | Its keys are zeroed | |
+| A `MemorySigner` | Its keys are zeroed, within the limits of SEC-001 | |
 
 A check never waits, so it needs no timeout of its own. A verifying caller that stops waiting for an answer reports a temporary failure for that question (CHK-002, DNS-009).
 

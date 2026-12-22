@@ -45,11 +45,11 @@ ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast
 # random values (ADR 0071).
 rsa = { version = "0.10.0", default-features = false, features = ["encoding", "hazmat", "pkcs1v15"] }
 # Zeroing the copies of private key values that assaytrum makes (SEC-001, ADR
-# 0049). rsa zeroes the keys it holds.
+# 0049). rsa zeroes the keys it holds, except for what ADR 0108 lists.
 zeroize = { version = "1.9.2", default-features = false }
 # ML-DSA-44 verification and signing with keys in memory, for DKIM2 only
 # (ADR 0049, draft-09 §3.4). rand_core takes the signing caller's random value
-# for the hedged variant and zeroize zeroes the secret key (SEC-001). The
+# for the hedged variant and zeroize zeroes the dropped key (SEC-001). The
 # default features getrandom, alloc and pkcs8 stay off (IO-001).
 ml-dsa = { version = "0.1.2", default-features = false, features = ["rand_core", "zeroize"], optional = true }
 

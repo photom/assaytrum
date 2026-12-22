@@ -35,8 +35,8 @@ pub(crate) struct PublicKey(VerifyingKey);
 ///
 /// It holds the 32 octets on the heap, so moving it copies none of them. A `SigningKey` holds
 /// its secret inline, and each move of it can leave a copy that nothing zeroes, so each use
-/// makes one from the octets and drops it where it was made. `ed25519-dalek` doesn't zero the
-/// SHA-512 hash of the secret that it computes for each use.
+/// makes one from the octets and drops it where it was made. In a debug build, `ed25519-dalek`
+/// can leave values that it computes from the secret for each use (ADR 0108).
 pub(crate) struct SecretKey(Box<Zeroizing<[u8; KEY_LEN]>>);
 
 impl PublicKey {

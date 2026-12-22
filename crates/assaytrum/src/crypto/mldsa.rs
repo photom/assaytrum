@@ -39,7 +39,8 @@ pub(crate) enum PublicKeyError {
 pub(crate) struct PublicKey(VerifyingKey<MlDsa44>);
 
 /// An ML-DSA-44 key held for signing, made from its seed, with its public key. The key is
-/// zeroed when dropped (SEC-001), and its `Debug` output shows none of it.
+/// zeroed when dropped (SEC-001), but `ml-dsa` leaves values on the stack that it made the key
+/// from (ADR 0108). Its `Debug` output shows none of it.
 pub(crate) struct SecretKey {
     /// The key.
     key: ExpandedSigningKey<MlDsa44>,
@@ -85,7 +86,7 @@ impl SecretKey {
     /// The key that `seed`, the ξ of FIPS 204 Algorithm 6, gives. The caller keeps its own
     /// copy and zeroes it.
     pub(crate) fn from_seed(seed: &[u8; SEED_LEN]) -> Self {
-        // The seed is passed by reference, so no copy of it is left to zero.
+        // The seed is passed by reference, so there is no copy here to zero.
         let key = ExpandedSigningKey::<MlDsa44>::from_seed(seed.into());
         let public = PublicKey(key.verifying_key());
         Self { key, public }

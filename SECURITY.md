@@ -18,6 +18,7 @@ assaytrum reads messages and DNS answers from strangers, so these are vulnerabil
 - an input that makes assaytrum panic, loop without end, or use memory beyond its configured limits
 - a result of `pass` that the specification does not allow, such as a DKIM signature accepted over changed content
 - private key material in a trace, an error, a log, `Debug` output, a DNS snapshot, or a saved demo case
+- a copy of a private key that assaytrum itself made and leaves in memory after it drops the key. What the cryptography crates leave is a [known limit](docs/reference/design/threat-model.md#risks-left-to-the-caller)
 - a timing difference in signing that leaks information about a private key
 - a message or a pasted private key that the demo sends out of the browser, other than the DNS-over-HTTPS queries it names
 - a value from a message or a DNS record that runs as script or markup in the demo
