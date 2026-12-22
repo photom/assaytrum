@@ -77,7 +77,7 @@ assaytrum has no other feature. It needs `std`, which `wasm32-unknown-unknown` p
 | `rsa`, 0.10.0 or later | RSA verification and signing |
 | `ed25519-dalek` | Ed25519 verification and signing |
 | `ml-dsa` | ML-DSA-44 verification and signing, with `unstable-dkim2` only |
-| `zeroize` | Zeroing the memory of private keys (SEC-001) |
+| `zeroize` | Zeroing the memory of private keys, and the stack after a call that worked with one (SEC-001) |
 | `thiserror` | The public error types |
 
 [Modules](modules.md#outside-crates-in-the-modules) gives the modules that use each crate.

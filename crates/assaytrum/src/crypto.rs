@@ -89,9 +89,36 @@ pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::{Digest, HashAlgorithm, HashState};
     use crate::base64;
+    use std::process::Command;
+
+    /// The environment variable that marks a process that [`alone`] starts.
+    const ALONE: &str = "ASSAYTRUM_TEST_ALONE";
+
+    /// Whether the test `name` runs alone in this process. If it doesn't, this runs it in a
+    /// process of its own and checks that it passes there.
+    ///
+    /// A test that limits the stack of a thread needs this: glibc can give a new thread the
+    /// stack of one that has ended, which can be larger than the new thread asks for.
+    pub(crate) fn alone(name: &str) -> bool {
+        if std::env::var_os(ALONE).is_some() {
+            return true;
+        }
+        let mut test = Command::new(std::env::current_exe().unwrap());
+        test.args([name, "--exact"]).env(ALONE, "1");
+        let output = test.output().unwrap();
+        let shown = String::from_utf8_lossy(&output.stdout);
+        // A process that ran no test ends with success too.
+        assert!(
+            output.status.success() && shown.contains("1 passed"),
+            "{name}: {}\n{shown}{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr),
+        );
+        false
+    }
 
     /// The digest of `chunks` hashed in order.
     fn hash(algorithm: HashAlgorithm, chunks: &[&[u8]]) -> Digest {

@@ -24,7 +24,8 @@ use crate::{Signature, Signer, SignerFailure, SigningRequest};
 /// | It draws no random number. ML-DSA-44 uses the hedged variant with a random value from the signing caller: the `random` parameter of [`sign_now`](Self::sign_now), or the [`RandomSource`] through the [`Signer`] trait | SGN-005, IO-001 |
 /// | It blinds each RSA signature with octets from its [`RandomSource`], through [`sign_now`](Self::sign_now) and through the [`Signer`] trait | SGN-005, SEC-003 |
 /// | Its keys neither print nor format, and no error holds a byte of a key | SEC-001, SEC-002 |
-/// | assaytrum zeroes its own copies of a key. The cryptography crates can leave copies of a key, or values that they computed from it, in memory: when a key is added, at each signature, and when the signer is dropped. A signing caller that can't accept that supplies its own [`Signer`] | SEC-001, [ADR 0108](https://github.com/photom/assaytrum/blob/main/docs/adr/0108-assaytrum-zeroes-its-own-copies-of-a-private-key-and-documents-what-the-cryptography-crates-leave.md) |
+/// | assaytrum zeroes its own copies of a key, and the stack after each call that works with an Ed25519 or ML-DSA-44 key. Such a call needs a thread with enough free stack, which its documentation states | SEC-001, [ADR 0109](https://github.com/photom/assaytrum/blob/main/docs/adr/0109-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-or-ml-dsa-44-key.md) |
+/// | `rsa` can leave parts of an RSA key in memory that it has freed: when a key is added, at each signature, and when the signer is dropped. A signing caller that can't accept that supplies its own [`Signer`] | SEC-001, ADR 0109 |
 /// | It doesn't verify its own signatures at run time. Tests do | ADR 0071 |
 pub struct MemorySigner {
     /// The RSA keys, each under the SubjectPublicKeyInfo of its modulus and public exponent,
@@ -173,6 +174,14 @@ impl MemorySigner {
     /// |---|---|---|---|---|---|
     /// | VAL-404 | `key` | The signer holds no key with the same public key | [`key.duplicate`](KeyError::Duplicate) | SGN-005 | API-404 |
     ///
+    /// # Stack
+    ///
+    /// The call needs 64 KiB of free stack, because it zeroes the stack that
+    /// it has worked on
+    /// ([ADR 0109](https://github.com/photom/assaytrum/blob/main/docs/adr/0109-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-or-ml-dsa-44-key.md)).
+    /// A thread with less overflows its stack, which ends the process. The
+    /// call returns no error for it.
+    ///
     /// Requirements: SGN-005, SEC-001.
     pub fn add_ed25519_key(&mut self, key: &[u8; 32]) -> Result<SignerStatement, KeyError> {
         let secret = ed25519::SecretKey::from_bytes(key);
@@ -201,7 +210,15 @@ impl MemorySigner {
     /// |---|---|---|---|---|---|
     /// | VAL-405 | `seed` | The signer holds no key with the same public key | [`key.duplicate`](KeyError::Duplicate) | SGN-005 | API-405 |
     ///
-    /// Requirements: SGN-005, DK2-009.
+    /// # Stack
+    ///
+    /// The call needs 576 KiB of free stack, because it zeroes the stack that
+    /// it has worked on
+    /// ([ADR 0109](https://github.com/photom/assaytrum/blob/main/docs/adr/0109-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-or-ml-dsa-44-key.md)).
+    /// A thread with less overflows its stack, which ends the process. The
+    /// call returns no error for it.
+    ///
+    /// Requirements: SGN-005, SEC-001, DK2-009.
     #[cfg(all(doc, feature = "unstable-dkim2"))]
     pub fn add_mldsa44_key(&mut self, seed: &[u8; 32]) -> Result<SignerStatement, KeyError> {
         unimplemented!()
@@ -233,7 +250,15 @@ impl MemorySigner {
     /// It checks the rules in the order of the table, and gives the first that
     /// a request breaks.
     ///
-    /// Requirements: SGN-005.
+    /// # Stack
+    ///
+    /// The call zeroes the stack that it has worked on, except for RSA
+    /// ([ADR 0109](https://github.com/photom/assaytrum/blob/main/docs/adr/0109-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-or-ml-dsa-44-key.md)).
+    /// It needs 64 KiB of free stack for `Ed25519Sha256`, and 384 KiB for
+    /// `Mldsa44`. A thread with less overflows its stack, which ends the
+    /// process. The call returns no error for it.
+    ///
+    /// Requirements: SGN-005, SEC-001.
     #[cfg(doc)]
     pub fn sign_now(
         &self,
@@ -255,6 +280,9 @@ impl Signer for MemorySigner {
     /// |---|---|---|---|---|---|
     /// | VAL-410 | `request` | The signer holds the key of the request's statement | `signer.key_unknown`, in a [`SignerFailure`] | SGN-005 | API-410 |
     /// | VAL-412 | The signer | An `Rsa` or `Mldsa44` request needs a [`RandomSource`] whose `fill` succeeds | `signer.random_unavailable`, in a [`SignerFailure`] | SGN-005, SEC-003, IO-001 | API-412, API-413 |
+    ///
+    /// The thread that polls the future needs as much free stack as
+    /// [`sign_now`](MemorySigner::sign_now) does.
     async fn sign(&self, request: SigningRequest) -> Result<Signature, SignerFailure> {
         unimplemented!()
     }

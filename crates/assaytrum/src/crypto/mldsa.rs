@@ -14,6 +14,7 @@ use ml_dsa::signature::rand_core::{TryCryptoRng, TryRng};
 use ml_dsa::{
     EncodedSignature, EncodedVerifyingKey, ExpandedSigningKey, MlDsa44, Signature, VerifyingKey,
 };
+use zeroize::zeroize_stack;
 
 /// Octets of a public key (FIPS 204 Table 2, dkim2-dns-03 §4.3).
 pub(crate) const PUBLIC_KEY_LEN: usize = 1312;
@@ -27,6 +28,14 @@ pub(crate) const SEED_LEN: usize = 32;
 /// The context string of every DKIM2 signature (draft-09 §3.4).
 const CONTEXT: &[u8] = b"DKIM2";
 
+/// Octets of the stack that are zeroed after `ml-dsa` has made a key (ADR 0109). In a debug
+/// build on x86-64, it uses about 440 KiB. SIGN-069 fails if it uses more than this.
+const MAKE_STACK: usize = 512 << 10;
+
+/// Octets of the stack that are zeroed after `ml-dsa` has used a key (ADR 0109). In a debug
+/// build on x86-64, it uses about 270 KiB. SIGN-069 fails if it uses more than this.
+const USE_STACK: usize = 320 << 10;
+
 /// Why octets aren't an ML-DSA-44 public key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PublicKeyError {
@@ -38,16 +47,12 @@ pub(crate) enum PublicKeyError {
 #[derive(Clone)]
 pub(crate) struct PublicKey(VerifyingKey<MlDsa44>);
 
-/// An ML-DSA-44 key held for signing, made from its seed, with its public key. The key is
-/// zeroed when dropped (SEC-001), but `ml-dsa` leaves values on the stack that it made the key
-/// from (ADR 0108). Its `Debug` output shows none of it.
-pub(crate) struct SecretKey {
-    /// The key.
-    key: ExpandedSigningKey<MlDsa44>,
-    /// Its public key, computed once: each computation expands the matrix of FIPS 204
-    /// Algorithm 32.
-    public: PublicKey,
-}
+/// An ML-DSA-44 key held for signing, made from its seed. The key is zeroed when dropped, and
+/// the stack is zeroed after each call to `ml-dsa` that works with it (SEC-001, ADR 0109, FIPS
+/// 204 §3.6.3). Its `Debug` output shows none of it.
+///
+/// It holds the key on the heap, so moving it copies nothing secret.
+pub(crate) struct SecretKey(Box<ExpandedSigningKey<MlDsa44>>);
 
 impl PublicKey {
     /// The public key that `bytes` encode (FIPS 204 Algorithm 23). Every 1,312 octets decode.
@@ -87,31 +92,58 @@ impl SecretKey {
     /// copy and zeroes it.
     pub(crate) fn from_seed(seed: &[u8; SEED_LEN]) -> Self {
         // The seed is passed by reference, so there is no copy here to zero.
-        let key = ExpandedSigningKey::<MlDsa44>::from_seed(seed.into());
-        let public = PublicKey(key.verifying_key());
-        Self { key, public }
+        let key = expand(seed);
+        zeroize_stack::<MAKE_STACK>();
+        Self(key)
     }
 
-    /// The public key of this key.
+    /// The public key of this key. Each call computes it again.
     pub(crate) fn public_key(&self) -> PublicKey {
-        self.public.clone()
+        let key = verifying_key(&self.0);
+        zeroize_stack::<USE_STACK>();
+        PublicKey(key)
     }
 
     /// The signature of `message` with the context string `DKIM2`, by the hedged variant of
     /// ML-DSA.Sign with `random` as its 32-octet random value (FIPS 204 Algorithm 2, draft-09
-    /// §3.4). `None` if the signing loop finds no signature, which FIPS 204 §3.6.3 allows.
+    /// §3.4). `None` if the signing loop finds no signature, which FIPS 204 Appendix C
+    /// allows.
     pub(crate) fn sign(
         &self,
         message: &[u8],
         random: &[u8; SEED_LEN],
     ) -> Option<[u8; SIGNATURE_LEN]> {
-        let mut once = Once(Some(random));
-        let signed = self.key.sign_randomized(message, CONTEXT, &mut once);
-        let Ok(signature) = signed else {
-            return None;
-        };
-        Some(signature.encode().into())
+        let signature = signature(&self.0, message, random);
+        zeroize_stack::<USE_STACK>();
+        signature
     }
+}
+
+/// The key that `seed` gives, on the heap. Like the two functions below, it isn't inlined, so
+/// what `ml-dsa` leaves lies below the frame of the caller, where the caller zeroes it.
+#[inline(never)]
+fn expand(seed: &[u8; SEED_LEN]) -> Box<ExpandedSigningKey<MlDsa44>> {
+    Box::new(ExpandedSigningKey::from_seed(seed.into()))
+}
+
+/// The public key of `key`.
+#[inline(never)]
+fn verifying_key(key: &ExpandedSigningKey<MlDsa44>) -> VerifyingKey<MlDsa44> {
+    key.verifying_key()
+}
+
+/// The signature of `message` by `key`, as [`SecretKey::sign`] gives it.
+#[inline(never)]
+fn signature(
+    key: &ExpandedSigningKey<MlDsa44>,
+    message: &[u8],
+    random: &[u8; SEED_LEN],
+) -> Option<[u8; SIGNATURE_LEN]> {
+    let mut once = Once(Some(random));
+    let Ok(signature) = key.sign_randomized(message, CONTEXT, &mut once) else {
+        return None;
+    };
+    Some(signature.encode().into())
 }
 
 impl core::fmt::Debug for PublicKey {
@@ -169,8 +201,12 @@ impl TryCryptoRng for Once<'_> {}
 
 #[cfg(test)]
 mod tests {
+    use super::{MAKE_STACK, USE_STACK, expand, signature, verifying_key};
     use super::{PUBLIC_KEY_LEN, PublicKey, PublicKeyError, SIGNATURE_LEN, SecretKey};
+    use crate::crypto::tests::alone;
     use sha2::{Digest as _, Sha256};
+    use std::sync::OnceLock;
+    use std::thread::Builder;
 
     /// The 32 octets of the SHA-256 of `label`, as a seed or a random value.
     fn octets(label: &str) -> [u8; 32] {
@@ -236,5 +272,75 @@ mod tests {
     fn sign_040_an_ml_dsa_44_key_shows_no_byte_in_debug() {
         let key = SecretKey::from_seed(&octets("SIGN-039"));
         assert_eq!(format!("{key:?}"), "SecretKey { .. }");
+    }
+
+    /// The key that the threads of the stack tests use. A thread can't take it as an argument.
+    static KEY: OnceLock<SecretKey> = OnceLock::new();
+
+    /// Has `ml-dsa` make the key.
+    fn crate_makes_the_key() {
+        assert!(KEY.set(SecretKey(expand(&octets("SIGN-069")))).is_ok());
+    }
+
+    /// Has `ml-dsa` compute the public key, then sign.
+    fn crate_uses_the_key() {
+        let key = &KEY.get().unwrap().0;
+        let public = PublicKey(verifying_key(key));
+        assert_ne!(public.to_bytes(), [0; PUBLIC_KEY_LEN]);
+        let signature = signature(key, b"message", &octets("random"));
+        assert_ne!(signature.unwrap(), [0; SIGNATURE_LEN]);
+    }
+
+    /// Makes the key and has it give its public key, and zeroes the stack after each.
+    fn make_the_key() {
+        let key = SecretKey::from_seed(&octets("SIGN-069"));
+        assert_ne!(key.public_key().to_bytes(), [0; PUBLIC_KEY_LEN]);
+        assert!(KEY.set(key).is_ok());
+    }
+
+    /// Has the key sign, and zero the stack after it.
+    fn sign_with_the_key() {
+        let signature = KEY.get().unwrap().sign(b"message", &octets("random"));
+        assert_ne!(signature.unwrap(), [0; SIGNATURE_LEN]);
+    }
+
+    /// SEC-001, ADR 0109 and FIPS 204 §3.6.3: `ml-dsa` uses no more of the stack to make a key
+    /// than is zeroed after it.
+    #[test]
+    fn sign_069_the_zeroed_stack_covers_ml_dsa_making_a_key() {
+        if alone("crypto::mldsa::tests::sign_069_the_zeroed_stack_covers_ml_dsa_making_a_key") {
+            let thread = Builder::new().stack_size(MAKE_STACK);
+            thread.spawn(crate_makes_the_key).unwrap().join().unwrap();
+        }
+    }
+
+    /// SEC-001, ADR 0109 and FIPS 204 §3.6.3: `ml-dsa` uses no more of the stack to use a key
+    /// than is zeroed after it.
+    #[test]
+    fn sign_069_the_zeroed_stack_covers_ml_dsa_using_a_key() {
+        if alone("crypto::mldsa::tests::sign_069_the_zeroed_stack_covers_ml_dsa_using_a_key") {
+            make_the_key();
+            let thread = Builder::new().stack_size(USE_STACK);
+            thread.spawn(crate_uses_the_key).unwrap().join().unwrap();
+        }
+    }
+
+    /// SEC-001 and ADR 0109: a key is made with the stack that the API reference asks for.
+    #[test]
+    fn sign_070_the_stack_that_making_an_ml_dsa_44_key_needs() {
+        if alone("crypto::mldsa::tests::sign_070_the_stack_that_making_an_ml_dsa_44_key_needs") {
+            let thread = Builder::new().stack_size(576 << 10);
+            thread.spawn(make_the_key).unwrap().join().unwrap();
+        }
+    }
+
+    /// SEC-001 and ADR 0109: a key signs with the stack that the API reference asks for.
+    #[test]
+    fn sign_070_the_stack_that_an_ml_dsa_44_signature_needs() {
+        if alone("crypto::mldsa::tests::sign_070_the_stack_that_an_ml_dsa_44_signature_needs") {
+            make_the_key();
+            let thread = Builder::new().stack_size(384 << 10);
+            thread.spawn(sign_with_the_key).unwrap().join().unwrap();
+        }
     }
 }
