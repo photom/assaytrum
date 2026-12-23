@@ -27,6 +27,8 @@ flowchart TD
 
 A limit never makes assaytrum panic (SAF-001), and every trace step for a limit names the limit.
 
+DKIM2 signing also holds the fields it writes to `recipe_step_count`, `recipe_size`, `recipe_depth`, `header_field_size`, `dkim2_signature_count` and `message_instance_count`, and stops with an error that names the limit (DK2-016). `Signing::new` holds the RCPT TO paths to `rcpt_to_count` and `rt_entry_count` (VAL-239). A new field doesn't count toward `header_field_count` or `header_section_size`, since later systems add fields of their own. With the default limits, base64 makes the field reach `header_field_size` at about 47,000 octets of recipe JSON, before the recipe reaches `recipe_size`.
+
 ## Limits of a check or a signing
 
 The caller sets these in `Limits`, part of the options of each check and each signing (PAR-004).
