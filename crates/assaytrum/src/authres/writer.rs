@@ -153,6 +153,16 @@ pub(super) fn field(
     HeaderFieldOut::new(NAME.to_owned(), lines.into_value())
 }
 
+/// `result` as the field writes it, without its line breaks, for the tests of each method.
+#[cfg(test)]
+pub(super) fn line(result: ResultItems) -> String {
+    let id = AuthservId::new(b"id").unwrap();
+    let out = field(&id, None, &[result], FieldForm::default());
+    let text = String::from_utf8(out.value().to_vec()).unwrap();
+    let text = text.strip_prefix(" id;\r\n\t").unwrap();
+    text.replace("\r\n\t", " ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::AuthservId;
