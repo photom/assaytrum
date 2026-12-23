@@ -321,6 +321,7 @@ impl BodyTail {
 mod tests {
     use super::BodyCanonicalizer;
     use super::BodyMode::{self, Relaxed, Simple};
+    use crate::random::Random;
 
     /// The output room of each run. One octet makes output wait (CAN-090).
     const ROOMS: [usize; 3] = [1, 2, 4096];
@@ -456,5 +457,33 @@ mod tests {
         check_cut(Relaxed, Some(5), EXAMPLE, b" C\r\nD", 9);
         check_cut(Simple, Some(10), b"A\r\n", b"A\r\n", 3);
         check_cut(Simple, Some(6), b"A\r\n", b"A\r\n", 3);
+    }
+
+    /// STR-005. `simple` is also the form of the DKIM2 body hash (draft-09 §6.1).
+    #[test]
+    fn can_086_any_body_in_any_chunks() {
+        let parts = ["a", "b", " ", "\t", "\r", "\n", "\r\n"];
+        let mut random = Random::new(0xbb67_ae85_84ca_a73b);
+        for round in 0..1_500 {
+            let count = random.below([8, 64, 2_049][round % 3]);
+            let body = random.text(&parts, count);
+            let longest = [2, 8, 1_024][random.below(3)];
+            let mut chunks = Vec::new();
+            let mut rest = body.as_bytes();
+            while !rest.is_empty() {
+                let (chunk, after) = rest.split_at(random.below(longest + 1).min(rest.len()));
+                chunks.push(chunk);
+                rest = after;
+            }
+            let room = ROOMS[random.below(ROOMS.len())];
+            for mode in [Simple, Relaxed] {
+                let whole = run(mode, None, &[body.as_bytes()], 4_096);
+                assert_eq!(
+                    run(mode, None, &chunks, room),
+                    whole,
+                    "{mode:?}, {chunks:?}"
+                );
+            }
+        }
     }
 }

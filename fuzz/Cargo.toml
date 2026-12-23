@@ -73,3 +73,10 @@ path = "fuzz_targets/authentication_results.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "header_section"
+path = "fuzz_targets/header_section.rs"
+test = false
+doc = false
+bench = false

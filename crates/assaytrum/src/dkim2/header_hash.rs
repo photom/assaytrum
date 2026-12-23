@@ -107,6 +107,8 @@ pub(crate) fn rule_for(name: &[u8]) -> Option<Rule> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::Rule::{Dkim2Field, NotAField, Unsigned};
     use super::{LeftOut, Rule};
     use crate::base64;
@@ -226,6 +228,33 @@ mod tests {
             "content-type:t\r\ndate:d\r\n",
         );
         assert_eq!(text(header).0, expected);
+    }
+
+    /// Draft-09 §6.2 and §5.1: only the order of two fields with one name counts.
+    #[test]
+    fn can_282_fields_in_every_order() {
+        let fields = [
+            "To: t\r\n",
+            "CONTENT-TYPE: c\r\n",
+            "Content: x\r\n",
+            "cc: d\r\n",
+        ];
+        let expected = "cc:d\r\ncontent:x\r\ncontent-type:c\r\nto:t\r\n";
+        let mut orders = BTreeSet::new();
+        for number in 0..24 {
+            // The place of each field among those before it: `number` in the bases 1, 2, 3 and 4.
+            let mut rest = number;
+            let mut order = Vec::new();
+            for (before, field) in fields.into_iter().enumerate() {
+                order.insert(rest % (before + 1), field);
+                rest /= before + 1;
+            }
+            assert_eq!(text(&order.concat()).0, expected, "{order:?}");
+            orders.insert(order);
+        }
+        assert_eq!(orders.len(), 24);
+        let swapped = text("To: 2\r\nCc: d\r\nTo: 1\r\n").0;
+        assert_ne!(text("To: 1\r\nCc: d\r\nTo: 2\r\n").0, swapped);
     }
 
     /// Draft-09 §6.2, with the `relaxed` form of HCN-002.

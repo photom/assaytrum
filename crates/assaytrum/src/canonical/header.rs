@@ -14,7 +14,7 @@ pub(crate) enum HeaderMode {
     Relaxed,
     /// The form of the DKIM2 signing input: no WSP at all (HCN-007).
     #[cfg_attr(
-        not(any(test, feature = "unstable-dkim2")),
+        not(any(test, feature = "unstable-dkim2", feature = "fuzzing")),
         expect(dead_code, reason = "only DKIM2 reads its signing input")
     )]
     Dkim2Signing,

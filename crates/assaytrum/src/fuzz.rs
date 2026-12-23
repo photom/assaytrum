@@ -4,6 +4,8 @@
 //! keeps the promises of those parsers. It never panics (ADR 0004). The fuzz target asserts what
 //! it returns, and a panic, an overflow or a loop that never ends shows in the target itself.
 
+mod header;
+
 use core::ops::Range;
 
 use crate::base64::{self, Base64Error};
@@ -26,6 +28,8 @@ use crate::trace::recorder::Recorder;
 use crate::trace::wide;
 use crate::{AuthResError, AuthenticationResults, AuthservId, Limit, Limits};
 use crate::{DocumentError, DocumentLimits, Level, PastedRecords, Snapshot};
+
+pub use header::header_section;
 
 /// The grammars of a tag list (HDR-006).
 const GRAMMARS: [Grammar; 3] = [Grammar::Dkim, Grammar::DkimUtf8, Grammar::Dkim2];
