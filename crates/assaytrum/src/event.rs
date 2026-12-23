@@ -4,6 +4,9 @@
 
 use crate::canonical::codes::BODY_CODES;
 use crate::dkim::codes::DKIM_CODES;
+#[cfg(feature = "unstable-dkim2")]
+use crate::dkim2::codes::DKIM2_CODES;
+use crate::dmarc::codes::DMARC_CODES;
 use crate::dns::codes::DNS_CODES;
 use crate::header::steps::HEADER_CODES;
 use crate::json::Json;
@@ -180,6 +183,9 @@ fn table(area: &str) -> &'static [CodeEntry] {
         "trace" => TRACE_CODES,
         "spf" => SPF_CODES,
         "dkim" => DKIM_CODES,
+        #[cfg(feature = "unstable-dkim2")]
+        "dkim2" => DKIM2_CODES,
+        "dmarc" => DMARC_CODES,
         "dns" => DNS_CODES,
         "header" => HEADER_CODES,
         "body" => BODY_CODES,
@@ -314,9 +320,11 @@ mod tests {
     /// TRC-011 and ADR 0034: the table of each area against its entries on the page.
     #[test]
     fn step_059_the_tables_hold_what_the_page_lists() {
-        for area in ["trace", "spf", "dkim", "dns", "header", "body"] {
+        for area in ["trace", "spf", "dkim", "dmarc", "dns", "header", "body"] {
             page::check_table(area, table(area));
         }
+        #[cfg(feature = "unstable-dkim2")]
+        page::check_table("dkim2", table("dkim2"));
     }
 
     /// TRC-007 and ADR 0111: a parameter that no table lists keeps its JSON text.

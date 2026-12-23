@@ -4,6 +4,7 @@
 
 use crate::EventKind;
 use crate::Value;
+use crate::trace::codes::{CodeEntry, ParamType};
 use crate::trace::recorder::Code;
 use crate::trace::writer::Step;
 
@@ -43,6 +44,132 @@ pub(crate) enum DmarcCode {
     /// `dmarc.pct_ignored`: a `pct` that reads as 100.
     PctIgnored,
 }
+
+/// The entries of the `dmarc` codes, in the order of the page.
+pub(crate) const DMARC_CODES: &[CodeEntry] = &[
+    CodeEntry {
+        code: "dmarc",
+        params: &[("mode", ParamType::Keyword)],
+    },
+    CodeEntry {
+        code: "dmarc.author",
+        params: &[
+            ("from_fields", ParamType::Count),
+            ("unparsable", ParamType::List(&ParamType::Count)),
+            ("domains", ParamType::List(&ParamType::Data)),
+            ("case", ParamType::Keyword),
+            ("threats", ParamType::List(&ParamType::Keyword)),
+            ("limit", ParamType::Keyword),
+        ],
+    },
+    CodeEntry {
+        code: "dmarc.mailbox",
+        params: &[
+            ("field", ParamType::Count),
+            ("display_name", ParamType::Data),
+            ("local_part", ParamType::Data),
+            ("domain", ParamType::Data),
+            ("lookup", ParamType::Data),
+            ("unicode", ParamType::Keyword),
+            ("rule", ParamType::Keyword),
+            ("label", ParamType::Count),
+            ("code_point", ParamType::Count),
+        ],
+    },
+    CodeEntry {
+        code: "dmarc.result",
+        params: &[
+            ("domain", ParamType::Data),
+            ("reason", ParamType::Keyword),
+            ("identifier", ParamType::Position),
+            ("limit", ParamType::Keyword),
+            ("testing_keys", ParamType::Boolean),
+        ],
+    },
+    CodeEntry {
+        code: "dmarc.discovery",
+        params: &[("found_at", ParamType::Data), ("limit", ParamType::Keyword)],
+    },
+    CodeEntry {
+        code: "dmarc.suffix",
+        params: &[
+            ("domain", ParamType::Data),
+            ("labels", ParamType::Count),
+            ("list", ParamType::Data),
+            ("organizational", ParamType::Data),
+            ("description", ParamType::Data),
+            ("limit", ParamType::Keyword),
+        ],
+    },
+    CodeEntry {
+        code: "dmarc.query",
+        params: &[("name", ParamType::Data), ("psd", ParamType::Keyword)],
+    },
+    CodeEntry {
+        code: "dmarc.txt_record",
+        params: &[("record", ParamType::Data), ("reason", ParamType::Keyword)],
+    },
+    CodeEntry {
+        code: "dmarc.record",
+        params: &[("record", ParamType::Data)],
+    },
+    CodeEntry {
+        code: "dmarc.tag",
+        params: &[
+            ("name", ParamType::Data),
+            ("value", ParamType::Data),
+            ("start", ParamType::Count),
+            ("end", ParamType::Count),
+            ("default", ParamType::Keyword),
+            ("invalid_uris", ParamType::List(&ParamType::Count)),
+        ],
+    },
+    CodeEntry {
+        code: "dmarc.alignment",
+        params: &[
+            ("aspf", ParamType::Keyword),
+            ("adkim", ParamType::Keyword),
+            ("identifiers", ParamType::Count),
+        ],
+    },
+    CodeEntry {
+        code: "dmarc.org_domain",
+        params: &[
+            ("domain", ParamType::Data),
+            ("organizational", ParamType::Data),
+            ("limit", ParamType::Keyword),
+        ],
+    },
+    CodeEntry {
+        code: "dmarc.identifier",
+        params: &[
+            ("result", ParamType::Position),
+            ("domain", ParamType::Data),
+            ("mode", ParamType::Keyword),
+            ("testing", ParamType::Boolean),
+            ("rule", ParamType::Keyword),
+        ],
+    },
+    CodeEntry {
+        code: "dmarc.policy",
+        params: &[
+            ("tag", ParamType::Keyword),
+            ("value", ParamType::Data),
+            ("policy", ParamType::Keyword),
+            ("rule", ParamType::Keyword),
+            ("test_mode", ParamType::Keyword),
+            ("limit", ParamType::Keyword),
+        ],
+    },
+    CodeEntry {
+        code: "dmarc.pct_ignored",
+        params: &[("pct", ParamType::Data)],
+    },
+    CodeEntry {
+        code: "dmarc.hint.forwarded",
+        params: &[("spf", ParamType::Position), ("dkim", ParamType::Position)],
+    },
+];
 
 impl Code for DmarcCode {
     fn text(&self) -> &'static str {
