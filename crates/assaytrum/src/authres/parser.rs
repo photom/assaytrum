@@ -178,7 +178,7 @@ mod tests {
         lines
     }
 
-    /// RFC 8601 §2.2 and Appendix B.2 to B.4 and B.7, HDR-009.
+    /// RFC 8601 §2.2 and Appendix B.2 to B.4 and B.7, HDR-009, ADS-013 (ADDR-045 too).
     #[test]
     fn arh_001_to_004_examples() {
         let none = parse(" void.test 1; none");

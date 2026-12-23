@@ -10,7 +10,7 @@ use crate::{
 
 /// `message` below the DKIM2 fields of a signing for `void.test` with the selector `sel` and
 /// the key of `statement`.
-fn signed(keys: &MemorySigner, statement: &SignerStatement, message: &str) -> Vec<u8> {
+pub(super) fn signed(keys: &MemorySigner, statement: &SignerStatement, message: &str) -> Vec<u8> {
     let signer = Dkim2Signer::new(b"sel".to_vec(), statement.clone());
     let mut dkim2 = Dkim2Signing::new("void.test".to_owned(), vec![vec![signer]]);
     dkim2.mail_from = Some(b"<a@void.test>".to_vec());
