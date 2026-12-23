@@ -29,8 +29,8 @@ pub(super) fn dkim2(result: &Dkim2Result) -> ResultItems {
     items
 }
 
-/// The phrase of a DKIM2 reason. The steps that use a key, a hash algorithm or a policy record can
-/// also stop before they compare anything, and the state tells which happened.
+/// The phrase of a DKIM2 reason. A key, a hash algorithm, a recipe or a policy record can keep a
+/// step from finishing its comparison, and the state tells whether one did.
 fn dkim2_reason(reason: &Dkim2Reason, state: Dkim2State) -> &'static str {
     let (temporary, permanent) = (Dkim2State::Temperror, Dkim2State::Permerror);
     match reason {
@@ -44,7 +44,7 @@ fn dkim2_reason(reason: &Dkim2Reason, state: Dkim2State) -> &'static str {
         Dkim2Reason::Keys { .. } => "public key missing or not usable",
         Dkim2Reason::Signatures { .. } if state == permanent => "signature could not be checked",
         Dkim2Reason::Signatures { .. } => "signature did not verify",
-        Dkim2Reason::Hashes { .. } if state == permanent => "hash algorithm not supported",
+        Dkim2Reason::Hashes { .. } if state == permanent => "message hashes could not be checked",
         Dkim2Reason::Hashes { .. } => "header or body hash did not match",
         Dkim2Reason::AuthenticFrom { .. } if state == temporary => "domain policy unavailable",
         Dkim2Reason::AuthenticFrom { .. } if state == permanent => "domain policy not usable",
@@ -150,7 +150,7 @@ mod tests {
                 permerror,
                 hashes,
                 "permerror",
-                "hash algorithm not supported",
+                "message hashes could not be checked",
             ),
             (fail, from.clone(), "fail", "From field not authentic"),
             (

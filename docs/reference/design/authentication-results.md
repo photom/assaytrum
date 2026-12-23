@@ -148,13 +148,13 @@ The `dkim2` result follows AR-004: one result, the values of authres-02 §3.1, a
 | `Signatures` | `fail` | `signature did not verify` |
 | `Signatures` | `permerror` | `signature could not be checked` |
 | `Hashes` | `fail` | `header or body hash did not match` |
-| `Hashes` | `permerror` | `hash algorithm not supported` |
+| `Hashes` | `permerror` | `message hashes could not be checked` |
 | `AuthenticFrom` | `fail` | `From field not authentic` |
 | `AuthenticFrom` | `temperror` | `domain policy unavailable` |
 | `AuthenticFrom` | `permerror` | `domain policy not usable` |
 | `Limit` | `permerror` | `limit reached` |
 
-The result value is the state (authres-02 §3.1). Four reasons occur with more than one state, and there the state selects the phrase too: a check that a key, a hash algorithm or a policy record stopped compared nothing.
+The result value is the state (authres-02 §3.1). Four reasons occur with more than one state, and there the state selects the phrase too. With `temperror` or `permerror`, a key, a hash algorithm, a recipe or a policy record kept the check from finishing.
 
 | Property | Value | Written when | Requirements |
 |---|---|---|---|
