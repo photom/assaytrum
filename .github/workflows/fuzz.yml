@@ -41,8 +41,9 @@ jobs:
     name: Fuzz
     runs-on: ubuntu-latest
     # The weekly run takes 600 seconds a target, plus the builds and the corpus
-    # minimization: 80 minutes for eight targets. Raise the limit with the targets.
-    timeout-minutes: 120
+    # minimization, with one target on each core: about 25 minutes for eight
+    # targets on four cores.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,16 +69,27 @@ jobs:
       - name: Run every target
         env:
           SECONDS_PER_TARGET: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '600' || '60' }}
-        # An input that takes over 10 seconds fails as a timeout. Each corpus is
-        # minimized before the cache keeps it.
+        # A target uses one core, so one runs on each core. They share one build,
+        # which comes first. An input that takes over 10 seconds fails as a
+        # timeout. Each corpus is minimized before the cache keeps it.
         run: |
           targets=$(cargo +nightly fuzz list)
           test -n "$targets"
+          cargo +nightly fuzz build
+          fuzz_target() {
+            cargo +nightly fuzz run "$1" -- -max_total_time="$SECONDS_PER_TARGET" -timeout=10 &&
+              cargo +nightly fuzz cmin "$1"
+          }
+          export -f fuzz_target
+          status=0
+          echo "$targets" | xargs -P "$(nproc)" -I{} \
+            bash -c 'fuzz_target {} > "$RUNNER_TEMP/{}.log" 2>&1' || status=$?
           for target in $targets; do
-            echo "Fuzzing $target for $SECONDS_PER_TARGET seconds"
-            cargo +nightly fuzz run "$target" -- -max_total_time="$SECONDS_PER_TARGET" -timeout=10
-            cargo +nightly fuzz cmin "$target"
+            echo "::group::$target, $SECONDS_PER_TARGET seconds"
+            cat "$RUNNER_TEMP/$target.log"
+            echo "::endgroup::"
           done
+          exit "$status"
       # The inputs that made a target fail, to reproduce the fault.
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
