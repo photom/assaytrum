@@ -1,15 +1,20 @@
 //! Authentication-Results header fields (RFC 8601).
 
+mod values;
+
+#[cfg(doc)]
 use crate::{CheckResults, FieldForm, HeaderFieldOut, Limits, LimitsError, ParseError};
 
 /// The verifying caller's authserv-id (AR-001).
 ///
 /// [`AuthservId::new`] checks it, and the field is private.
+#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AuthservId {
     id: Vec<u8>,
 }
 
+#[cfg(doc)]
 impl AuthservId {
     /// Makes the verifying caller's authserv-id.
     ///
@@ -53,6 +58,7 @@ impl AuthservId {
 /// | [`generate`](Self::generate) adds a comment that says time checks were off, when they were | TIM-005 |
 /// | [`carries_authserv_id`](Self::carries_authserv_id) compares after converting A-labels to U-labels, as RFC 8601 §5 asks for internationalized messages, so a field that names the verifying caller's ID in either form matches | AR-005 |
 /// | assaytrum deletes no field. The verifying caller decides whether to delete a field that carries its authserv-id | AR-005, GEN-006 |
+#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct AuthenticationResults {
@@ -64,6 +70,7 @@ pub struct AuthenticationResults {
     pub results: Vec<MethodResult>,
 }
 
+#[cfg(doc)]
 impl AuthenticationResults {
     /// Writes an Authentication-Results field from the results of a check.
     ///
@@ -143,6 +150,7 @@ impl AuthenticationResults {
 }
 
 /// One result of an Authentication-Results field (RFC 8601 §2.2).
+#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct MethodResult {
@@ -159,6 +167,7 @@ pub struct MethodResult {
 }
 
 /// One property of a result (RFC 8601 §2.2).
+#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Property {
@@ -178,6 +187,7 @@ pub struct Property {
 /// | `authres.limits_invalid` | [`LimitsInvalid`](Self::LimitsInvalid) | [`AuthenticationResults::parse`], [`AuthenticationResults::carries_authserv_id`] | VAL-709, VAL-720 | PAR-004 |
 /// | `authres.authserv_id_invalid` | [`AuthservIdInvalid`](Self::AuthservIdInvalid) | [`AuthservId::new`] | VAL-701, VAL-702 | AR-001, AR-005 |
 /// | `authres.syntax` | [`Syntax`](Self::Syntax) | [`AuthenticationResults::parse`], [`AuthenticationResults::carries_authserv_id`] | VAL-710 to VAL-712, VAL-720 | HDR-009, PAR-001 |
+#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AuthResError {
@@ -190,6 +200,7 @@ pub enum AuthResError {
     Syntax(ParseError),
 }
 
+#[cfg(doc)]
 impl AuthResError {
     /// The error's code, such as `authres.syntax` (STB-001).
     pub fn code(&self) -> &'static str {
@@ -197,10 +208,12 @@ impl AuthResError {
     }
 }
 
+#[cfg(doc)]
 impl core::fmt::Display for AuthResError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         unimplemented!()
     }
 }
 
+#[cfg(doc)]
 impl std::error::Error for AuthResError {}

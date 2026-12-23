@@ -180,7 +180,6 @@
 static ALLOCATOR: assaytrum_test_alloc::Counting = assaytrum_test_alloc::Counting;
 
 mod address;
-#[cfg(doc)]
 mod authres;
 mod base64;
 mod canonical;

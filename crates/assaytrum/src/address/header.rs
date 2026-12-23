@@ -36,6 +36,25 @@ pub(crate) enum Rule {
     AngleAddr,
 }
 
+impl Rule {
+    /// The name of the rule in the ABNF of RFC 5322, or of RFC 6532 for UTF-8.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Rule::Utf8 => "UTF8-non-ascii",
+            Rule::Comment => "comment",
+            Rule::QuotedString => "quoted-string",
+            Rule::LocalPart => "local-part",
+            Rule::AddrSpec => "addr-spec",
+            Rule::Domain => "domain",
+            Rule::DomainLiteral => "domain-literal",
+            Rule::AddressList => "address-list",
+            Rule::Group => "group",
+            Rule::Mailbox => "mailbox",
+            Rule::AngleAddr => "angle-addr",
+        }
+    }
+}
+
 /// Why an address doesn't parse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AddressError {
@@ -330,7 +349,7 @@ fn domain(input: &[u8], at: usize, depth: usize) -> Result<(Host, usize), Addres
 }
 
 /// The offset after the run of atext at `at` (RFC 5322 §3.2.3, RFC 6532 §3.2).
-fn atext(input: &[u8], at: usize) -> usize {
+pub(crate) fn atext(input: &[u8], at: usize) -> usize {
     let mut index = at;
     while let Some(octet) = input.get(index) {
         if !(octet.is_ascii_alphanumeric() || ATEXT.contains(octet) || *octet >= 128) {
@@ -344,7 +363,11 @@ fn atext(input: &[u8], at: usize) -> usize {
 /// Reads a quoted string at `at`, the opening quote, adds its value to `value`, and gives the
 /// offset after the closing quote. The value leaves out the quotes, the backslash of each quoted
 /// pair and the CRLF of each fold (§3.2.4).
-fn quoted_string(input: &[u8], at: usize, value: &mut Vec<u8>) -> Result<usize, AddressError> {
+pub(crate) fn quoted_string(
+    input: &[u8],
+    at: usize,
+    value: &mut Vec<u8>,
+) -> Result<usize, AddressError> {
     let mut index = at + 1;
     loop {
         match input.get(index) {
@@ -381,7 +404,7 @@ fn domain_literal(input: &[u8], at: usize) -> Result<usize, AddressError> {
 }
 
 /// The offset after the CFWS at `at`, if any: white space, folds and comments (§3.2.2).
-fn cfws(input: &[u8], at: usize, depth: usize) -> Result<usize, AddressError> {
+pub(crate) fn cfws(input: &[u8], at: usize, depth: usize) -> Result<usize, AddressError> {
     let mut index = at;
     loop {
         match input.get(index) {
