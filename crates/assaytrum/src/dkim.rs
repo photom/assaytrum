@@ -66,7 +66,8 @@ pub struct DkimResult {
     /// or `dkim.verification`, which summary traces keep.
     pub reason: DkimReason,
     /// The signature counts as testing: a key record that verified it has
-    /// `t=y` (DKV-009, REC-052).
+    /// `t=y`, or when none did, one that assaytrum tried has it (DKV-009,
+    /// REC-052).
     pub testing: bool,
     /// Each key record at the selector that assaytrum tried, with its own
     /// reason, in ascending order of the record's octets, so the order of the
