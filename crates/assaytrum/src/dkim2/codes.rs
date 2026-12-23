@@ -82,6 +82,10 @@ pub(crate) enum Dkim2Code {
     Sign,
     /// `dkim2.sign.instance`: the new Message-Instance field (draft-09 §12.1).
     SignInstance,
+    /// `dkim2.sign.signature`: the new DKIM2-Signature field (draft-09 §12.8).
+    SignSignature,
+    /// `dkim2.sign.sig_set`: what one signer gave for its sig-set (SGN-004).
+    SignSigSet,
     /// `dkim2.hint.quoted_local_part`: two local parts that differ only in quoting.
     QuotedLocalPart,
 }
@@ -357,6 +361,28 @@ pub(crate) const DKIM2_CODES: &[CodeEntry] = &[
         params: &[("number", ParamType::Number), ("field", ParamType::Data)],
     },
     CodeEntry {
+        code: "dkim2.sign.signature",
+        params: &[
+            ("number", ParamType::Number),
+            ("instance", ParamType::Number),
+            ("domain", ParamType::Data),
+            ("hash", ParamType::Hash),
+            ("set", ParamType::Count),
+            ("field", ParamType::Data),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.sign.sig_set",
+        params: &[
+            ("group", ParamType::Count),
+            ("selector", ParamType::Data),
+            ("algorithm", ParamType::Keyword),
+            ("size", ParamType::Count),
+            ("expected", ParamType::Count),
+            ("verified", ParamType::Boolean),
+        ],
+    },
+    CodeEntry {
         code: "dkim2.hint.quoted_local_part",
         params: &[("recorded", ParamType::Data), ("envelope", ParamType::Data)],
     },
@@ -450,6 +476,12 @@ pub(crate) const DKIM2_TEXTS: &[Text] = &[
     Text("dkim2.sign", &[], " The limit is {limit}."),
     Text("dkim2.sign.instance", &[], "The new Message-Instance field {number}: {outcome}."),
     Text("dkim2.sign.instance", &[], " The field to add: {field}"),
+    Text("dkim2.sign.signature", &[], "The new DKIM2-Signature field {number} for Message-Instance {instance} and d={domain}: {outcome}."),
+    Text("dkim2.sign.signature", &[], " The SHA-256 hash of its signing input is {hash}."),
+    Text("dkim2.sign.signature", &[], " Child {set} decided."),
+    Text("dkim2.sign.signature", &[], " The field to add: {field}"),
+    Text("dkim2.sign.sig_set", &[], "The signer {selector} with {algorithm}, in group {group}: {outcome}."),
+    Text("dkim2.sign.sig_set", &[], " The signature has {size} octets, and {expected} are expected."),
     Text("dkim2.hint.quoted_local_part", &[], "The local parts {recorded} and {envelope} differ only in quoting, and RFC 5321 §4.1.2 treats them as one mailbox."),
 ];
 
@@ -490,6 +522,8 @@ impl Code for Dkim2Code {
             Dkim2Code::NotAField => "dkim2.caution.not_a_field",
             Dkim2Code::Sign => "dkim2.sign",
             Dkim2Code::SignInstance => "dkim2.sign.instance",
+            Dkim2Code::SignSignature => "dkim2.sign.signature",
+            Dkim2Code::SignSigSet => "dkim2.sign.sig_set",
             Dkim2Code::QuotedLocalPart => "dkim2.hint.quoted_local_part",
         }
     }
