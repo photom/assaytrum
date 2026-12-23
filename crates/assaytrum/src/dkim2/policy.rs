@@ -4,11 +4,12 @@
 
 use super::custody::digits;
 use super::fields::set::Fields;
-use super::key::{fws, hyphenated_word, version};
+use super::key::{hyphenated_word, version};
 use super::keys::{not_fetched, record_texts};
 use crate::dns::Answer;
 use crate::dns::codes::Lookup;
 use crate::idna::lookup::{NoLookupForm, lookup_form};
+use crate::tags::groups::fws;
 use crate::tags::{Grammar, Rule, TagList, TagListError};
 use crate::{Limit, Limits};
 
@@ -267,11 +268,11 @@ fn read_flags(value: &[u8], start: usize) -> Result<bool, (PolicyRule, usize)> {
         if value.get(at..end) == Some(b"strict".as_slice()) {
             strict = true;
         }
-        let after = fws(value, end);
+        let after = fws(value, end, 1);
         match value.get(after) {
             // The tag list leaves the FWS at the end of a value out of it.
             None => return Ok(strict),
-            Some(b':') => at = fws(value, after + 1),
+            Some(b':') => at = fws(value, after + 1, 1),
             Some(_) => return Err((PolicyRule::Flags, start + after)),
         }
     }
@@ -357,5 +358,20 @@ mod tests {
         }
         let list = policy(&["v=DKIM1;; f=strict"]);
         assert_eq!(list, PolicyRead::Malformed(PolicyRule::List(Rule::Name), 8));
+    }
+
+    /// REC-054, ADR 0083, dns-03 §2.1, §5.2: an FWS holds one fold at most.
+    #[test]
+    fn key_086_one_fold_on_each_side_of_a_colon() {
+        assert!(strict("v=DKIM1; f=a\r\n :\r\n strict"));
+        for (record, offset) in [
+            ("v=DKIM1; f=a\r\n \r\n :strict", 15),
+            ("v=DKIM1; f=a:\r\n \r\n strict", 16),
+        ] {
+            let malformed = PolicyRead::Malformed(PolicyRule::Flags, offset);
+            assert_eq!(policy(&[record]), malformed, "{record:?}");
+        }
+        let folds = policy(&["\r\n \r\n v=DKIM1; f=strict"]);
+        assert_eq!(folds, PolicyRead::Absent);
     }
 }
