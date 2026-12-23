@@ -7,6 +7,9 @@ use crate::{FieldForm, LeadingSpace, LineBreak};
 /// The most characters a line holds, without its line break (RFC 5322 §2.1.1).
 const LINE: usize = 78;
 
+/// The characters of an empty line after a fold: one tab.
+const INDENT: usize = 1;
+
 /// A value being written.
 #[derive(Debug)]
 pub(crate) struct Lines {
@@ -44,9 +47,10 @@ impl Lines {
         self.column = self.column.saturating_add(width(text));
     }
 
-    /// Starts a new line when `characters` more don't fit on the current one.
+    /// Starts a new line when `characters` more don't fit on the current one, unless that line
+    /// is still empty: a new one would hold no more, and one FWS has at most one fold.
     pub(crate) fn fold_before(&mut self, characters: usize) {
-        if !self.fits(characters) {
+        if self.column > INDENT && !self.fits(characters) {
             self.fold();
         }
     }
@@ -92,9 +96,9 @@ impl Lines {
     }
 
     /// Ends the current line with a fold.
-    fn fold(&mut self) {
+    pub(crate) fn fold(&mut self) {
         self.value.extend_from_slice(self.fold);
-        self.column = 1;
+        self.column = INDENT;
     }
 }
 
