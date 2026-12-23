@@ -3,6 +3,9 @@
 //! reading of `dkim2`
 //! ([ADR 0059](https://github.com/photom/assaytrum/blob/main/docs/adr/0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md)).
 
+#[cfg(feature = "unstable-dkim2")]
+mod instances;
+
 use crate::canonical::body::{BodyCanonicalizer, BodyMode, BodyTail};
 use crate::parse::write_parse_error;
 use crate::{Limit, Limits, LimitsError, ParseError};
