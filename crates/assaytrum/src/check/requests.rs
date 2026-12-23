@@ -68,6 +68,34 @@ enum Stored<T> {
     Limited(Limit),
 }
 
+impl Entry {
+    /// The request for the question, which stands at `place` in the table.
+    fn request(&self, place: usize) -> Request {
+        let id = QuestionId::of(crate::trace::wide(place));
+        match self {
+            Entry::Dns {
+                record_type, name, ..
+            } => Request::Question(Question {
+                id,
+                record_type: *record_type,
+                name: name.as_bytes().to_vec(),
+            }),
+            Entry::Suffix { domain, .. } => Request::Suffix(SuffixQuestion {
+                id,
+                domain: domain.as_bytes().to_vec(),
+            }),
+        }
+    }
+
+    /// Whether the question has its answer.
+    fn answered(&self) -> bool {
+        match self {
+            Entry::Dns { answer, .. } => answer.get().is_some(),
+            Entry::Suffix { answer, .. } => answer.get().is_some(),
+        }
+    }
+}
+
 impl Requests {
     /// A table with no request.
     pub(super) fn new() -> Requests {
@@ -120,20 +148,20 @@ impl Requests {
     pub(super) fn take(&mut self) -> Vec<Request> {
         let mut requests = Vec::new();
         for (place, entry) in self.questions.iter().enumerate().skip(self.taken) {
-            let id = QuestionId::of(crate::trace::wide(place));
-            requests.push(match entry {
-                Entry::Dns {
-                    record_type, name, ..
-                } => Request::Question(Question {
-                    id,
-                    record_type: *record_type,
-                    name: name.as_bytes().to_vec(),
-                }),
-                Entry::Suffix { domain, .. } => Request::Suffix(SuffixQuestion {
-                    id,
-                    domain: domain.as_bytes().to_vec(),
-                }),
-            });
+            requests.push(entry.request(place));
+        }
+        self.taken = self.questions.len();
+        requests
+    }
+
+    /// The requests without an answer, waiting or taken, in the order they appeared. They all are
+    /// Taken after it.
+    pub(super) fn take_open(&mut self) -> Vec<Request> {
+        let mut requests = Vec::new();
+        for (place, entry) in self.questions.iter().enumerate() {
+            if !entry.answered() {
+                requests.push(entry.request(place));
+            }
         }
         self.taken = self.questions.len();
         requests
@@ -198,11 +226,7 @@ impl Requests {
     pub(super) fn open(&self) -> Vec<QuestionId> {
         let mut open = Vec::new();
         for (place, entry) in self.questions.iter().enumerate() {
-            let answered = match entry {
-                Entry::Dns { answer, .. } => answer.get().is_some(),
-                Entry::Suffix { answer, .. } => answer.get().is_some(),
-            };
-            if !answered {
+            if !entry.answered() {
                 open.push(QuestionId::of(crate::trace::wide(place)));
             }
         }
