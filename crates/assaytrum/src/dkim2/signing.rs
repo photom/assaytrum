@@ -19,11 +19,13 @@ use super::digests::{Section, computed, earlier};
 use super::fields::instance::MessageInstance;
 use super::fields::set::{Fields, INSTANCE, Invalid, Placed, SIGNATURE, numbered, pick};
 use super::from_check::{NotBuilt, versions};
-use super::hashes::{Digests, Failed, compare, header_fails};
+use super::hashes::{Failed, compare, header_fails};
 use super::header_sets::HeaderSet;
 use super::key::Algorithm;
 use super::recipe::Recipes;
 use super::recipe_writing::json;
+use super::signing_input::signature_input;
+use crate::crypto::{Digest, sha256};
 use crate::header::section::{HeaderLine, HeaderSection, split};
 use crate::limits::as_size;
 use crate::trace::wide;
@@ -55,8 +57,9 @@ pub(crate) enum State {
     Open,
     /// The header section gave the fields to write, and the body comes.
     Planned(Plan, Box<Versions>),
-    /// The message ended, and the new Message-Instance gets these hashes.
-    Hashed(Plan, Digests),
+    /// The message ended, the new Message-Instance gets these hashes, and each signer has its
+    /// request.
+    Asked(Plan, Hashes),
     /// DKIM2 signing writes no field (SGN-004, ADR 0110).
     Stopped(SignatureError),
 }
@@ -78,6 +81,33 @@ pub(crate) struct Versions {
     bodies: Reading,
     /// The highest Message-Instance of the message, or `None` when it has no DKIM2 field.
     highest: Option<Placed<MessageInstance>>,
+}
+
+/// The hashes of a new Message-Instance, both `sha256` (ADR 0110).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Hashes {
+    /// The header hash (draft-09 §6.2).
+    pub(crate) header: [u8; 32],
+    /// The body hash (draft-09 §6.1).
+    pub(crate) body: [u8; 32],
+}
+
+/// Zeros in the place of the hashes, until the message ends.
+const ZEROS: Hashes = Hashes {
+    header: [0; 32],
+    body: [0; 32],
+};
+
+/// The signature that DKIM2 signing asks one signer for (SGN-002, DK2-009).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ask {
+    /// `d=`, in lookup form.
+    pub(crate) domain: String,
+    /// The signer's selector, in lookup form: with `domain`, it names the key record (DNS-008).
+    pub(crate) selector: String,
+    /// What the signer signs: for `mldsa44` the signing input of draft-09 §12.8 (§3.4), and for the
+    /// other two algorithms its SHA-256 hash (§3.2, §3.3).
+    pub(crate) data: Vec<u8>,
 }
 
 /// What the options fix for DKIM2 signing, as `Signing::new` checked it (VAL-230 to VAL-246).
@@ -142,18 +172,27 @@ impl Signing {
         }
     }
 
-    /// Ends the message, whose header section is `section`: hashes it for the new Message-Instance,
-    /// or stops DKIM2 signing as [`hashed`] says.
-    pub(crate) fn end_message(&mut self, section: Section<'_>) {
-        self.state = match core::mem::replace(&mut self.state, State::Open) {
-            State::Planned(plan, versions) => {
-                match hashed(self.checked.recipes.as_ref(), *versions, section) {
-                    Ok(digests) => State::Hashed(plan, digests),
-                    Err(error) => State::Stopped(error),
-                }
+    /// Ends the message, whose header section is `section`: hashes it for the new Message-Instance
+    /// and asks each signer, in the order of `s=`, for a signature (SGN-002), or stops DKIM2 signing
+    /// as [`hashed`] says. `limits` are those of the end of the header section.
+    pub(crate) fn end_message(&mut self, section: Section<'_>, limits: &Limits) -> Vec<Ask> {
+        let (plan, versions) = match core::mem::replace(&mut self.state, State::Open) {
+            State::Planned(plan, versions) => (plan, versions),
+            state => {
+                self.state = state;
+                return Vec::new();
             }
-            state => state,
         };
+        match asked(&self.checked, (&plan, *versions), section, limits) {
+            Ok((hashes, asks)) => {
+                self.state = State::Asked(plan, hashes);
+                asks
+            }
+            Err(error) => {
+                self.state = State::Stopped(error);
+                Vec::new()
+            }
+        }
     }
 
     /// What the options fix.
@@ -204,7 +243,7 @@ fn plan(
         },
         adds_instance,
     };
-    let raw = outgoing(checked, &plan, input);
+    let raw = outgoing(checked, (&plan, &ZEROS), input);
     let lines = split(&raw);
     // The new fields are the first lines. A verifier splits the header section before it reads a
     // field, so this limit comes first.
@@ -250,7 +289,7 @@ fn hashed(
     recipes: Option<&Recipes>,
     versions: Versions,
     (input, lines): Section<'_>,
-) -> Result<Digests, SignatureError> {
+) -> Result<Hashes, SignatureError> {
     let bodies = versions.bodies.finish();
     let [below, Some(sent)] = bodies.versions.as_slice() else {
         return Err(UNREACHED);
@@ -261,11 +300,17 @@ fn hashed(
     let Some(digests) = computed(&set, (input, lines), *sent) else {
         return Err(UNREACHED);
     };
+    let (Digest::Sha256(header), Digest::Sha256(body)) =
+        (digests.sha256.header, digests.sha256.body)
+    else {
+        return Err(UNREACHED);
+    };
+    let hashes = Hashes { header, body };
     let (Some(set), _) = earlier(set, (OUTGOING, recipes), bodies.rejected) else {
         return Err(SignatureError::RevisionMismatch);
     };
     let Some(highest) = &versions.highest else {
-        return Ok(digests.sha256);
+        return Ok(hashes);
     };
     let body = match below {
         Some(below) => below,
@@ -286,8 +331,55 @@ fn hashed(
     };
     match fails {
         true => Err(SignatureError::RevisionMismatch),
-        false => Ok(digests.sha256),
+        false => Ok(hashes),
     }
+}
+
+/// The hashes of the message whose header section is `section`, and what each signer signs under
+/// them, as [`hashed`] and [`asks`] give them for `plan` and `versions`.
+fn asked(
+    checked: &Checked,
+    (plan, versions): (&Plan, Versions),
+    section: Section<'_>,
+    limits: &Limits,
+) -> Result<(Hashes, Vec<Ask>), SignatureError> {
+    let hashes = hashed(checked.recipes.as_ref(), versions, section)?;
+    let asks = asks(checked, (plan, &hashes), section.0, limits)?;
+    Ok((hashes, asks))
+}
+
+/// What each signer signs, in the order of `s=`, for the fields of `plan` with `hashes` above the
+/// header section `input`. The signing input is the one that a verifier with `limits` builds from
+/// the outgoing header section, which empties the signatures (HCN-007, draft-09 §12.8, §14.6).
+fn asks(
+    checked: &Checked,
+    (plan, hashes): (&Plan, &Hashes),
+    input: &[u8],
+    limits: &Limits,
+) -> Result<Vec<Ask>, SignatureError> {
+    let raw = outgoing(checked, (plan, hashes), input);
+    let section = split(&raw);
+    // The same fields passed at the end of the header section, with zeros as their hashes.
+    let signed = match numbered(pick(&raw, &section), limits) {
+        Ok(fields) => signature_input(&raw, section.lines(), &fields, NEW),
+        Err(_) => None,
+    };
+    let Some(signed) = signed else {
+        return Err(UNREACHED);
+    };
+    let hash = sha256(&signed);
+    let mut asks = Vec::new();
+    for signer in checked.groups.iter().flatten() {
+        asks.push(Ask {
+            domain: checked.tags.domain.clone(),
+            selector: signer.selector.clone(),
+            data: match signer.algorithm {
+                Algorithm::RsaSha256 | Algorithm::Ed25519Sha256 => hash.to_vec(),
+                Algorithm::MlDsa44 => signed.clone(),
+            },
+        });
+    }
+    Ok(asks)
 }
 
 /// Checks that the new signature makes the From fields Authentic where it has to: on `i=1`, and on
@@ -353,9 +445,9 @@ fn custody_broken(broken: &Broken, raw: &[u8], fields: &Fields) -> SignatureErro
 }
 
 /// The header section `input` with the fields of `plan` on top, the DKIM2-Signature first, as a
-/// verifier gets them. Zeros stand for the hashes and the signatures, in the sizes that the real
-/// ones have.
-fn outgoing(checked: &Checked, plan: &Plan, input: &[u8]) -> Vec<u8> {
+/// verifier gets them, with `hashes` in a new Message-Instance. Zeros stand for the signatures, in
+/// the sizes that the real ones have.
+fn outgoing(checked: &Checked, (plan, hashes): (&Plan, &Hashes), input: &[u8]) -> Vec<u8> {
     let mut groups = Vec::with_capacity(checked.groups.len());
     for group in &checked.groups {
         let mut signatures = Vec::with_capacity(group.len());
@@ -379,8 +471,8 @@ fn outgoing(checked: &Checked, plan: &Plan, input: &[u8]) -> Vec<u8> {
         };
         let tags = InstanceTags {
             number: plan.numbers.instance,
-            header_hash: &[0; 32],
-            body_hash: &[0; 32],
+            header_hash: &hashes.header,
+            body_hash: &hashes.body,
             recipes: json.as_deref(),
         };
         push_field(INSTANCE, &write_instance(&tags, form), &mut raw);
