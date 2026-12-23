@@ -9,6 +9,8 @@ mod body;
 #[cfg(feature = "unstable-dkim2")]
 mod body_versions;
 mod header;
+#[cfg(feature = "unstable-dkim2")]
+mod header_versions;
 mod json_text;
 mod key_records;
 mod snapshots;
@@ -42,6 +44,8 @@ pub use body::body;
 #[cfg(feature = "unstable-dkim2")]
 pub use body_versions::body_versions;
 pub use header::header_section;
+#[cfg(feature = "unstable-dkim2")]
+pub use header_versions::header_versions;
 pub use json_text::json_text;
 pub use key_records::key_record;
 pub use snapshots::snapshot;
