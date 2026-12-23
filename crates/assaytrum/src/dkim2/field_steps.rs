@@ -353,7 +353,10 @@ fn signature_params((field, base): (&[u8], usize), fault: &SignatureFault, param
 
 /// The rule, the name of the tag and the offset in the value where a tag list breaks draft-09
 /// §8: the rule of the grammar, or a name that occurs again.
-fn list_rule<'a>(field: &'a [u8], error: &TagListError) -> (&'static str, Option<&'a [u8]>, usize) {
+pub(crate) fn list_rule<'a>(
+    field: &'a [u8],
+    error: &TagListError,
+) -> (&'static str, Option<&'a [u8]>, usize) {
     match error {
         TagListError::Syntax(rule, offset) => (rule.keyword(), None, *offset),
         TagListError::Duplicate(name) => ("duplicate", field.get(name.clone()), name.start),
@@ -427,7 +430,7 @@ pub(super) fn path_rule(rule: PathRule) -> &'static str {
 
 /// The keyword of the rule that an `h=` value broke, by the ABNF of draft-09 §9.3, and the
 /// offset in the value where it broke it.
-fn hashes_rule(error: &GroupsError) -> (&'static str, usize) {
+pub(crate) fn hashes_rule(error: &GroupsError) -> (&'static str, usize) {
     match error {
         GroupsError::Algorithm(at) => ("hash-name", *at),
         // `h=` holds no selector, so its decoder gives this rule for no octet.
@@ -465,29 +468,34 @@ fn recipes_params(start: usize, error: &RecipeError, params: &mut Params) {
 /// Pushes the parameters of recipes that break the schema of draft-09 §5 or the rules of §5.1
 /// and §5.2.
 fn recipe_params(fault: &recipe::Fault, params: &mut Params) {
-    let rule = match fault {
-        recipe::Fault::Empty => "no_recipe",
-        recipe::Fault::Header => "header_recipes",
-        recipe::Fault::Body => "body_recipe",
-        recipe::Fault::UppercaseKey => "uppercase_key",
-        recipe::Fault::FieldName => "field_name",
-        recipe::Fault::Unsigned => "unsigned_field",
-        recipe::Fault::Step(_) => "recipe_step",
-        recipe::Fault::StepCount => {
-            params.push(("limit", keyword("recipe_step_count")));
-            params.push(("tag", sender_data(b"r")));
-            return;
-        }
+    let Some(rule) = recipe_rule(fault) else {
+        params.push(("limit", keyword("recipe_step_count")));
+        params.push(("tag", sender_data(b"r")));
+        return;
     };
     params.push(("rule", keyword(rule)));
     params.push(("tag", sender_data(b"r")));
-    if let recipe::Fault::Step(written) = fault {
+    if let recipe::Fault::Step { written, .. } = fault {
         params.push(("step", sender_data(written.as_bytes())));
     }
 }
 
+/// The keyword of the rule that `fault` broke, or `None` for the limit `recipe_step_count`.
+pub(crate) fn recipe_rule(fault: &recipe::Fault) -> Option<&'static str> {
+    match fault {
+        recipe::Fault::Empty => Some("no_recipe"),
+        recipe::Fault::Header => Some("header_recipes"),
+        recipe::Fault::Body => Some("body_recipe"),
+        recipe::Fault::UppercaseKey => Some("uppercase_key"),
+        recipe::Fault::FieldName => Some("field_name"),
+        recipe::Fault::Unsigned => Some("unsigned_field"),
+        recipe::Fault::Step { .. } => Some("recipe_step"),
+        recipe::Fault::StepCount => None,
+    }
+}
+
 /// The offset in the value where `error` broke a rule of the base64 decoder.
-fn base64_offset(error: &Base64Error) -> usize {
+pub(crate) fn base64_offset(error: &Base64Error) -> usize {
     match error {
         Base64Error::Syntax(at) | Base64Error::Padding(at) | Base64Error::PadBits(at) => *at,
     }

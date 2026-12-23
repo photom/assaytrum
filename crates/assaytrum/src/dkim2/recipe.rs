@@ -81,8 +81,9 @@ pub(crate) enum Recipe {
     Body,
 }
 
-/// A `c` step that names a header field past the count of its name, or a body line past the
-/// end of the version it reads (draft-09 §5.1, §5.2, ADR 0096).
+/// A step that breaks a rule: one that the reader refuses, or a `c` step that names a header
+/// field past the count of its name, or a body line past the end of the version it reads
+/// (draft-09 §5.1, §5.2, ADR 0096).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BrokenStep {
     /// The recipe that holds it.
@@ -134,8 +135,13 @@ pub(crate) enum Fault {
     FieldName,
     /// `h` names a field that draft-09 §4 or §6.2 leaves unsigned (§5.1).
     Unsigned,
-    /// A step breaks the schema or §5.1 and §5.2: the step as compact JSON.
-    Step(String),
+    /// A step breaks the schema or §5.1 and §5.2.
+    Step {
+        /// The step's place.
+        broken: BrokenStep,
+        /// The step as compact JSON.
+        written: String,
+    },
 }
 
 /// Reads `members`, the members of the JSON object of `r=`, in order. A key that the schema
@@ -209,7 +215,8 @@ fn read_header(value: &Json, limits: &Limits) -> Result<Vec<(String, Vec<Step>)>
         let Json::Array(steps) = steps else {
             return Err(Fault::Header);
         };
-        header.push((name.clone(), read_steps(steps, limits)?));
+        let recipe = Recipe::Header(header.len());
+        header.push((name.clone(), read_steps(steps, recipe, limits)?));
     }
     Ok(header)
 }
@@ -218,15 +225,15 @@ fn read_header(value: &Json, limits: &Limits) -> Result<Vec<(String, Vec<Step>)>
 fn read_body(value: &Json, limits: &Limits) -> Result<Body, Fault> {
     match value {
         Json::Null => Ok(Body::Null),
-        Json::Array(steps) => Ok(Body::Steps(read_steps(steps, limits)?.into())),
+        Json::Array(steps) => Ok(Body::Steps(read_steps(steps, Recipe::Body, limits)?.into())),
         Json::Bool(_) | Json::Number(_) | Json::String(_) | Json::Object(_) => Err(Fault::Body),
     }
 }
 
-/// Reads each step of `steps`, one recipe, in order: at most `recipe_step_count` of them, counted
-/// before any is read, with each `c` step ending no lower than it starts and starting above the
-/// end of every `c` step before it (draft-09 §5.1, §5.2).
-fn read_steps(steps: &[Json], limits: &Limits) -> Result<Vec<Step>, Fault> {
+/// Reads each step of `steps`, those of `recipe`, in order: at most `recipe_step_count` of them,
+/// counted before any is read, with each `c` step ending no lower than it starts and starting
+/// above the end of every `c` step before it (draft-09 §5.1, §5.2).
+fn read_steps(steps: &[Json], recipe: Recipe, limits: &Limits) -> Result<Vec<Step>, Fault> {
     if steps.len() > size(limits.recipe_step_count) {
         return Err(Fault::StepCount);
     }
@@ -247,7 +254,11 @@ fn read_steps(steps: &[Json], limits: &Limits) -> Result<Vec<Step>, Fault> {
                 }
                 read.push(valid);
             }
-            None => return Err(Fault::Step(compact(step))),
+            None => {
+                let (step, written) = (read.len(), compact(step));
+                let broken = BrokenStep { recipe, step };
+                return Err(Fault::Step { broken, written });
+            }
         }
     }
     Ok(read)

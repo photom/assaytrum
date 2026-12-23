@@ -202,7 +202,7 @@ impl Invalid {
                     | recipe::Fault::UppercaseKey
                     | recipe::Fault::FieldName
                     | recipe::Fault::Unsigned
-                    | recipe::Fault::Step(_),
+                    | recipe::Fault::Step { .. },
                 ..
             }
             | Fault::List(_)
@@ -236,10 +236,10 @@ impl Invalid {
                 owned.as_str()
             }
             Fault::Recipe {
-                fault: recipe::Fault::Step(step),
+                fault: recipe::Fault::Step { written, .. },
                 ..
             } => {
-                owned = format!("recipe {step} is invalid");
+                owned = format!("recipe {written} is invalid");
                 owned.as_str()
             }
             // draft-09 §9.2: r= holds an object of recipes, so JSON that breaks its schema
