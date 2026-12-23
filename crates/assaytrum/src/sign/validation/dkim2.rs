@@ -14,6 +14,7 @@ use crate::dkim2::custody::{form, host_name, relaxed_match};
 use crate::dkim2::fields::signature::nonce_fault;
 use crate::dkim2::key;
 use crate::dkim2::keys::key_name;
+use crate::dkim2::recipe_writing::described;
 use crate::dkim2::signing::fields::{CustodyTags, OptionTags};
 use crate::dkim2::signing::{Checked, SignerTags};
 use crate::idna::lookup::lookup_form;
@@ -82,9 +83,13 @@ pub(super) fn validate(
     {
         return Err(SigningOptionsError::NonceInvalid);
     }
-    if let Some(revision) = &signing.revision {
-        revision::validate(revision, options.field_form.folds)?;
-    }
+    let recipes = match &signing.revision {
+        Some(revision) => {
+            revision::validate(revision, options.field_form.folds)?;
+            described(revision, options.field_form)
+        }
+        None => None,
+    };
     let mut groups = vec![Vec::new(); signing.groups.len()];
     for ((signer, key), selector) in keys.into_iter().zip(selectors) {
         if let Some(group) = groups.get_mut(signer.group) {
@@ -102,7 +107,11 @@ pub(super) fn validate(
         nonce: signing.nonce.clone(),
         flags: signing.flags,
     };
-    Ok(Checked { tags, groups })
+    Ok(Checked {
+        tags,
+        groups,
+        recipes,
+    })
 }
 
 /// The lookup form of `domain`, the `d=` or `nd=` at `place`, or the error when it isn't an

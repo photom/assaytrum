@@ -1,14 +1,6 @@
 //! The recipes of a new Message-Instance, from the changes that a Reviser describes (DK2-014):
 //! their steps, and the JSON object of `r=` that holds them (draft-09 §5).
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "DKIM2 signing writes the recipes in a later change"
-    )
-)]
-
 use std::sync::Arc;
 
 use super::recipe::{Body, LineForm, Recipes, Step, StepNumber};

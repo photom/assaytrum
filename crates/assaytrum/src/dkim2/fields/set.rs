@@ -608,6 +608,8 @@ pub(crate) mod tests {
         let mut limits = Limits::default();
         match limit {
             Limit::HeaderFieldCount => limits.header_field_count = value,
+            Limit::HeaderFieldSize => limits.header_field_size = value,
+            Limit::Dkim2SignatureCount => limits.dkim2_signature_count = value,
             Limit::MessageInstanceCount => limits.message_instance_count = value,
             Limit::RecipeSize => limits.recipe_size = value,
             Limit::RecipeDepth => limits.recipe_depth = value,
