@@ -238,6 +238,24 @@ pub(crate) enum Algorithm {
     MlDsa44,
 }
 
+impl Algorithm {
+    /// The sig-name of `s=` (draft-09 §10.9).
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "DKIM2 signing writes its fields in a later change"
+        )
+    )]
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Algorithm::RsaSha256 => "rsa-sha256",
+            Algorithm::Ed25519Sha256 => "ed25519-sha256",
+            Algorithm::MlDsa44 => "mldsa44",
+        }
+    }
+}
+
 /// A key, decoded for its type, that fits the signature algorithm it was checked for.
 #[derive(Debug, Clone)]
 pub(crate) enum Key {
