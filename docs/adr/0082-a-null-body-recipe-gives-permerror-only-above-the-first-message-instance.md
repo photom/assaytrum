@@ -1,6 +1,6 @@
 # ADR 0082: A null body recipe gives PERMERROR only above the first Message-Instance
 
-- Status: Accepted
+- Status: Superseded by ADR 0120
 - Date: 2026-12-13
 - Affects: the DKIM2 checks across fields, the DKIM2 result, and the trace
 

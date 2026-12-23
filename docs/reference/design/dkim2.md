@@ -20,6 +20,7 @@ The steps of DKIM2 verification and signing (draft-12, behind `unstable-dkim2`):
 - [The hash comparison](#the-hash-comparison)
 - [The From check](#the-from-check)
 - [Output states](#output-states)
+- [Null body recipes](#null-body-recipes)
 - [The text of a result](#the-text-of-a-result)
 - [Signing](#signing)
 - [Trace](#trace)
@@ -47,7 +48,9 @@ flowchart TD
     from -->|"no"| fail5["FAIL"]
     from -->|"a policy question failed"| temp2["TEMPERROR"]
     from -->|"a policy record can't be used, or its question was refused"| perm2["PERMERROR"]
-    from -->|"yes"| pass["PASS"]
+    from -->|"yes"| null{"Any Message-Instance has a null body recipe"}
+    null -->|"no"| pass["PASS"]
+    null -->|"yes"| local["LOCALPASS, with each null body recipe and its signing domain"]
 ```
 
 The key questions and the policy questions go out when the header section ends, and the body hashes and rebuilds run while the body arrives (DNS-005, DK2-006). The check reports the first state that decides the outcome, as draft-12 §14.1 lets a verifier stop once the outcome is known, and the trace keeps every step it ran.
@@ -56,7 +59,7 @@ The key questions and the policy questions go out when the header section ends, 
 
 | Step | Rule | Outcome when it fails | Requirements |
 |---|---|---|---|
-| Fields valid | Each Message-Instance and DKIM2-Signature field parses as a tag list with ASCII values and lowercase tag names, and holds its required tags. No `m=` or `i=` is missing or repeated, no Message-Instance has an `m=` above every signature's, and no hash algorithm or selector repeats. Recipes are valid JSON within the recipe limits and in order, and none is null. `i=1` has no `exploded` flag. The counts stay within `message_instance_count` and `dkim2_signature_count` | PERMERROR, with the string of draft-09 §14.2 where it has one | DK2-003, DK2-007, HDR-006, draft-09 §14.2 |
+| Fields valid | Each Message-Instance and DKIM2-Signature field parses as a tag list with ASCII values and lowercase tag names, and holds its required tags. No `m=` or `i=` is missing or repeated, no Message-Instance has an `m=` above every signature's, and no hash algorithm or selector repeats. Recipes are valid JSON within the recipe limits and in order. `i=1` has no `exploded` flag. The counts stay within `message_instance_count` and `dkim2_signature_count` | PERMERROR, with the string of draft-12 §14.2 where it has one | DK2-003, DK2-007, HDR-006, draft-12 §14.2 |
 | Timestamps | Each `t=` lies from 14 days before to 1 day after the verification time | FAIL, unless time checks are off | TIM-002, draft-12 §14.3 |
 | Chain of custody | The decoded `mf=` and `rt=` of the highest signature match MAIL FROM and RCPT TO. Domains compare in lookup form without regard to case, and local parts as written. A highest signature whose `nd=` names a domain the verifying caller signs as leaves the message awaiting the caller's signature | FAIL, or FAIL with the reason `AwaitingSignature` when that awaiting is all that keeps the message from PASS | ADS-024, draft-12 §14.4, ADR 0086 |
 | Keys | Each selector's key record follows dns-04 §4 | The text of REC-053: TEMPERROR or PERMERROR | DK2-011, REC-053 |
@@ -122,7 +125,6 @@ A message with no Message-Instance and no DKIM2-Signature field gets NONE, with 
 | `m=` numbering | A number from 1 to the count of Message-Instance fields that no field has, or that two have, so a field numbered 0 leaves one without a field. With none of those, `m=1` when the message has no Message-Instance field, then `m=0` when a DKIM2-Signature's `m=` is 0, which names a Message-Instance that no message holds, then one past the count when a DKIM2-Signature's `m=` is higher than it | `PERMERROR: Message-Instance m=<x> missing`, or `is duplicated` | draft-12 §9.1, §10.2, §12.1 |
 | `i=` numbering | A number from 1 to the count of DKIM2-Signature fields that no field has, or that two have, so a field numbered 0 leaves one without a field, or `i=1` when the message has no DKIM2-Signature field | `PERMERROR: DKIM2-Signature i=<x> missing`, or `is duplicated` | draft-12 §10.1 |
 | Signed instances | A Message-Instance whose `m=` is higher than the `m=` of every DKIM2-Signature | `PERMERROR: Message-Instance m=<x> is not signed` | draft-12 §14.2 |
-| Null body recipes | A Message-Instance numbered 2 or above whose body recipe is null, so the body hash of an instance below it can't be checked. In `m=1` a null body recipe stops no check | `PERMERROR: Message-Instance m=<x> has a null recipe` | DK2-007, draft-09 §13, §14.2, [ADR 0082](../../adr/0082-a-null-body-recipe-gives-permerror-only-above-the-first-message-instance.md) |
 
 Draft-12 names the fields by number and states no position for them, so fields out of order pass. RFC 5322 §3.6 says that trace fields aren't reordered, and the newest stands at the top, so the trace adds a caution when a kind doesn't stand in descending order from the top.
 
@@ -282,7 +284,7 @@ Besides the first failure, the check returns each check that passed, in the orde
 stateDiagram-v2
     [*] --> Parsed : r= decodes to JSON within the recipe limits
     Parsed --> Rejected : c steps out of order or overlapping, PERMERROR
-    Parsed --> NullRecipe : the body recipe is null in m=2 or above, PERMERROR
+    Parsed --> NullRecipe : the body recipe is null in m=2 or above
     Parsed --> Streaming : body chunks arrive
     Streaming --> Streaming : copy lines that a c step names, add lines that a d step gives
     Streaming --> Ended : end of body
@@ -298,7 +300,7 @@ stateDiagram-v2
 | Each rebuild keeps only its position in its recipe, never the body | DK2-006, STR-001 |
 | Line numbers count the raw body, before draft-12 §6.1 drops empty lines at the end. A recipe that copies one of those lines gets a trace note | DK2-008, [ADR 0008](../../adr/0008-dkim2-recipe-line-numbers-count-the-raw-body.md) |
 | A recipe that breaks the order is hostile input, and gives PERMERROR with the string of draft-12 §14.2 that names it | DK2-007 |
-| A null body recipe in a Message-Instance numbered 2 or above gives PERMERROR, and the result and the trace say so, because the earlier body that an instance below it hashes can't be rebuilt | DK2-007, [ADR 0082](../../adr/0082-a-null-body-recipe-gives-permerror-only-above-the-first-message-instance.md), draft-09 §13, §14.2 |
+| A null body recipe in a Message-Instance numbered 2 or above ends the rebuilds. Nobody can rebuild the body that an instance below it hashes, so only the header hashes of those instances are compared, and [the result names the recipe](#null-body-recipes) | DK2-007, [ADR 0120](../../adr/0120-a-null-body-recipe-gives-localpass-and-the-result-names-each-one-with-its-signing-domain.md), draft-12 §5.2, §13 |
 | A `c` step emits each line it copies followed by CRLF, also a last line of the body that has none, as `d` and `u` steps do. A copy of such a last line gets a trace note | DK2-008, [ADR 0087](../../adr/0087-a-dkim2-copy-step-emits-each-line-with-crlf-also-a-last-line-that-has-none.md), draft-12 §5.2 |
 
 ### One recipe
@@ -332,7 +334,7 @@ flowchart LR
 | Message-Instance `m=k` has a body recipe with steps | A level rebuilds version `k-1` from the octets of version `k` | draft-12 §5.2, §9.2 |
 | Message-Instance `m=k` has no `r=`, or no `b` in it | Version `k-1` is the body of version `k`, and the chain names that version instead of rebuilding it | draft-12 §5.2 |
 | Message-Instance `m=k` has a null body recipe, and `k` is 2 or more | The chain ends: it has no level for version `k-1` or for any version below, whose bodies nobody can rebuild | draft-12 §5.2, §13 |
-| Message-Instance `m=1` | No level: no version comes before the first instance, and its null body recipe stops no check | ADR 0082 |
+| Message-Instance `m=1` | No level: no version comes before the first instance, so its recipes have none to rebuild | draft-12 §12.1, ADR 0120 |
 | A level's octets | Go to the level below and to the level's own `simple` canonicalizer, whose octets the hashes of draft-12 §6.1 take | DK2-006, draft-12 §6.1 |
 | The end of the body | Each level ends in turn from the top, once the level above has handed out all of its octets | DK2-006 |
 | A `c` step past the end of its version | PERMERROR for the Message-Instance that holds the recipe, with the step, as [The hash comparison](#the-hash-comparison) gives. The versions below aren't built | DK2-007, draft-12 §14.2, [ADR 0096](../../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
@@ -459,7 +461,7 @@ The evaluation runs the From check once the hashes pass, with the answers that t
 | A policy question that the check refused, past `dns_question_count` | `Limit` with the limit | None ([ADR 0098](../../adr/0098-a-dkim2-permerror-that-a-limit-decides-has-the-reason-limit-also-where-the-draft-gives-it-a-string.md)) |
 | Any other policy failure | `AuthenticFrom` | The version's `dkim2.policy`, since a `dns.txt` outcome isn't a DKIM2 state |
 
-`header.i` is the `i=` of the signature that the version is checked against, which the string names. A From check that passes decides the result at once, since it is the last check of §14: PASS, or FAIL with the reason `AwaitingSignature` when the chain of custody awaits the verifying caller's signature ([ADR 0086](../../adr/0086-a-dkim2-message-that-awaits-the-callers-signature-is-fail-with-a-reason-of-its-own-and-the-check-options-name-the-domains-the-caller-signs-as.md)). Until the From check runs, the evaluation has no result. When the version checks are missing although the hashes passed, the From check doesn't run and the evaluation stays without a result.
+`header.i` is the `i=` of the signature that the version is checked against, which the string names. A From check that passes decides the result at once, since it is the last check of §14: FAIL with the reason `AwaitingSignature` when the chain of custody awaits the verifying caller's signature ([ADR 0086](../../adr/0086-a-dkim2-message-that-awaits-the-callers-signature-is-fail-with-a-reason-of-its-own-and-the-check-options-name-the-domains-the-caller-signs-as.md)), LOCALPASS when a Message-Instance has a null body recipe, and PASS otherwise. Until the From check runs, the evaluation has no result. When the version checks are missing although the hashes passed, the From check doesn't run and the evaluation stays without a result.
 
 ## Output states
 
@@ -467,11 +469,32 @@ The evaluation runs the From check once the hashes pass, with the answers that t
 |---|---|---|
 | `NONE` | No DKIM2 field | DK2-013, AR-004 |
 | `PASS` | A Fully Verified DKIM2 Message | DK2-013 |
-| `FAIL` | Verification finished, and the message isn't a Fully Verified DKIM2 Message | DK2-013 |
+| `LOCALPASS` | A Correctly Transported DKIM2 Message that isn't Fully Verified: every check passed, and the message has a null body recipe. It isn't a pass: [Null body recipes](#null-body-recipes) says when to refuse the message | DK2-007, DK2-013, [ADR 0120](../../adr/0120-a-null-body-recipe-gives-localpass-and-the-result-names-each-one-with-its-signing-domain.md) |
+| `FAIL` | Verification finished, and the message isn't a Correctly Transported DKIM2 Message | DK2-013 |
 | `PERMERROR` | A field is absent or malformed, or another error that can't recover | DK2-013 |
 | `TEMPERROR` | A DNS record couldn't be fetched | DK2-013, GEN-005 |
 
 A state other than `PASS` carries the human-readable string of draft-12 §14 with its placeholders filled in, or none where the draft has none (DK2-013). It also carries a text: the same string, or one of assaytrum's own where the draft has none, as [The text of a result](#the-text-of-a-result) lists.
+
+## Null body recipes
+
+`Dkim2Result::null_recipes` has an entry for each Message-Instance with a null body recipe, `m=1` included, in ascending order of `m=` ([ADR 0120](../../adr/0120-a-null-body-recipe-gives-localpass-and-the-result-names-each-one-with-its-signing-domain.md)).
+
+| Field | Value | Requirements |
+|---|---|---|
+| `instance` | The `m=` of the Message-Instance | DK2-007 |
+| `signature` | The `i=` of the signature for the change: the lowest `i=` whose `m=` is at least `instance` | draft-12 §11.2 |
+| `domain` | The signing domain for the change: the `d=` of that signature, as written and in lookup form | DK2-007, ADS-002, draft-12 §11.2 |
+
+| Result | Entries |
+|---|---|
+| `LOCALPASS` | One or more |
+| `FAIL` with the reason `AwaitingSignature` | One for each null body recipe, if the message has any. The caller that `nd=` names decides whether to sign the message (draft-12 §12) |
+| Any other | None, because a signature or a check that didn't pass leaves the domains unproven |
+
+A system that writes a null body recipe can keep the From field (draft-12 §11.2). So anyone who received a signed message can send another body under the same From field, and the result is LOCALPASS (THR-029). The verifying caller refuses the message unless it trusts every signing domain that the result names. One domain that it doesn't trust is enough, because that system could have replaced the whole body. Domains compare in lookup form, without regard to ASCII case (ADS-003).
+
+Draft-12 §14.2 asks a verifier that refuses the message to report PERMERROR with `Message-Instance m=<x> has a null recipe`. The verifying caller writes that string, since assaytrum gives LOCALPASS and no draft string.
 
 ## The text of a result
 
@@ -493,6 +516,7 @@ A state other than `PASS` carries the human-readable string of draft-12 §14 wit
 | A malformed Domain Policy Record | `PERMERROR: DKIM2-Signature i=<x> policy for <value> has a syntax error` | REC-054, [ADR 0027](../../adr/0027-a-malformed-dkim2-domain-policy-record-gives-permerror.md) |
 | A policy question that the check refused, past `dns_question_count` | `PERMERROR: DKIM2-Signature i=<x> policy for <value> not fetched, past the verifier's limit of <limit> distinct DNS queries for the message` | SAF-002 |
 | A message that awaits the verifying caller's signature | `FAIL: DKIM2-Signature i=<x> awaits the signature of <value>`, with the `i=` of the highest signature as `<x>` and its `nd=` as written as `<value>` | [ADR 0086](../../adr/0086-a-dkim2-message-that-awaits-the-callers-signature-is-fail-with-a-reason-of-its-own-and-the-check-options-name-the-domains-the-caller-signs-as.md) |
+| A message whose every check passed and that has a null body recipe | `LOCALPASS: Message-Instance m=<x> has a null recipe from d=<value>`, with the `m=` in decimal as `<x>` and the signing domain for the change as written as `<value>`. For each further null body recipe, `, ` and the words from `Message-Instance` on follow | [ADR 0120](../../adr/0120-a-null-body-recipe-gives-localpass-and-the-result-names-each-one-with-its-signing-domain.md) |
 | More header fields and malformed lines than `header_field_count` | `PERMERROR: header section has more than <limit> fields and malformed lines` | SAF-002 |
 | A header field with more octets than `header_field_size` | `PERMERROR: header section has a field of more than <limit> octets` | SAF-002 |
 | A header section with more octets than `header_section_size` | `PERMERROR: header section has more than <limit> octets` | SAF-002 |
@@ -530,7 +554,7 @@ sequenceDiagram
 | `mf=` and `rt=` hold no source route | RFC 5321 §4.1.2, [ADR 0016](../../adr/0016-dkim2-compares-local-parts-as-written-and-ignores-source-routes.md) |
 | `Signing::new` refuses a MAIL FROM whose domain is neither `d=` nor a subdomain of it, since no verifier passes that signature | draft-12 §10.8, VAL-246 |
 | `exploded` on a message with no DKIM2-Signature yet stops signing | draft-12 §12.5, SIGN-026 |
-| A DKIM2 field of the message that breaks a rule of [the DKIM2 fields](#the-dkim2-fields-of-a-message), or their numbering, stops signing, and so does a header recipe that copies a field past the last one. An earlier null body recipe doesn't | DK2-015, draft-09 §12, §13.1, [ADR 0110](../../adr/0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md), SIGN-078, SIGN-079, SIGN-095 |
+| A DKIM2 field of the message that breaks a rule of [the DKIM2 fields](#the-dkim2-fields-of-a-message), or their numbering, stops signing, and so does a header recipe that copies a field past the last one. An earlier null body recipe doesn't, since the signing caller can have an arrangement with the next system | DK2-015, draft-12 §12, §13.1, [ADR 0110](../../adr/0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md), SIGN-078, SIGN-079, SIGN-095 |
 | A first line of the header section that starts with a space or a tab stops signing, because it would become part of the new field above it | SGN-007, RFC 5322 §2.2.3, [ADR 0115](../../adr/0115-signing-stops-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md), SIGN-094 |
 | A broken link of [the chain of custody](#the-chain-of-custody) stops signing: the checks of `d=` against `mf=` and of the walk, over the earlier signatures and the new one. The outgoing envelope is the one that the new signature records, so nothing else compares it | DK2-015, draft-12 §7.1, §12.2, [ADR 0110](../../adr/0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md), SIGN-080, SIGN-081 |
 | When the new signature is `i=1`, or the revision changes the From fields in the form of §6.2, a From field that fails [the From check](#the-from-check) against `d=` stops signing. When `d=` is a subdomain of the From domain, signing goes ahead, and the signing caller looks at the Domain Policy Record | DK2-015, draft-12 §12.4, [ADR 0110](../../adr/0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md), SIGN-082 to SIGN-084 |
@@ -539,7 +563,7 @@ sequenceDiagram
 | A new Message-Instance holds one hash set, `sha256`, in the order `m=`, `h=`, `r=` | [ADR 0110](../../adr/0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md), SIGN-085 |
 | The DKIM2-Signature holds `i=`, `m=`, `t=`, `d=`, then `mf=` and `rt=` or `nd=`, then `n=` and `f=` when they are set, and `s=` last | [ADR 0110](../../adr/0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md), SIGN-086 |
 | Both fields fold as a [DKIM-Signature field](dkim.md#signing) does. A value folds only where the draft allows FWS: between two characters of one base64 value, and in `s=` also after the `:` of a selector and after a `,` or a `\|`. No fold stands after a `,` of `rt=` or a `:` of `h=` | draft-12 §2.14, §9.3, §10.5, §10.6, §10.9, [ADR 0110](../../adr/0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md), SIGN-086 |
-| Signing stops with an error that names the limit when a new recipe goes over `recipe_step_count`, `recipe_size` or `recipe_depth`, a new field over `header_field_size`, or the fields of its kind over `dkim2_signature_count` or `message_instance_count`, because a verifier with the same limits refuses the message. For a long `rt=`, the signing caller can send the message to fewer recipients at a time. For a long body recipe, it can ask for a null body recipe, but verification then gives PERMERROR, and each receiver decides whether to accept the message ([ADR 0082](../../adr/0082-a-null-body-recipe-gives-permerror-only-above-the-first-message-instance.md)) | DK2-016, SAF-002, SIGN-087 |
+| Signing stops with an error that names the limit when a new recipe goes over `recipe_step_count`, `recipe_size` or `recipe_depth`, a new field over `header_field_size`, or the fields of its kind over `dkim2_signature_count` or `message_instance_count`, because a verifier with the same limits refuses the message. For a long `rt=`, the signing caller can send the message to fewer recipients at a time. For a long body recipe, it can ask for a null body recipe, but verification then gives LOCALPASS, and each receiver decides whether to accept the message ([ADR 0120](../../adr/0120-a-null-body-recipe-gives-localpass-and-the-result-names-each-one-with-its-signing-domain.md)) | DK2-016, SAF-002, SIGN-087 |
 | Each signer of each group gets its own signing request, unhashed for `mldsa44` | SGN-002, DK2-009 |
 | When every request has its answer, DKIM2 signing checks the size of each signature: the octets of the RSA modulus for `rsa-sha256`, 64 octets for `ed25519-sha256` and 2,420 octets for `mldsa44`. With `Dkim2Signing.verify` on, it then checks that the signature verifies with the stated public key over the data of its request. A signer failure, a signature of the wrong size or one that doesn't verify stops DKIM2 signing, and the error names the first such signer in the order of `s=`, whatever the order of the answers | SGN-004, SGN-006, CHK-003, SIGN-101, SIGN-102 |
 | The results hold the DKIM2-Signature first, then the new Message-Instance, both in the form of `SigningOptions.field_form` | DK2-003, STR-009, SIGN-085, SIGN-086 |

@@ -133,12 +133,13 @@ assaytrum never writes `policy.dmarc`: RFC 9989 §9.1 defines it as the policy a
 
 ## DKIM2
 
-The `dkim2` result follows AR-004: one result, the values of authres-02 §3.1, and `header.d` and `header.i` as authres-02 §3.2 says. A result other than `pass` or `none` also has the text of the DKIM2 result in a [comment](#comments), as authres-02 §3.3 asks.
+The `dkim2` result follows AR-004: one result, the values of authres-03 §3.1, and `header.d` and `header.i` as authres-03 §3.2 says. A result other than `pass` or `none` also has the text of the DKIM2 result in a [comment](#comments). authres-03 §3.3 asks for it except with `localpass`, whose comment names each null body recipe and its signing domain.
 
 | `Dkim2Reason` | Result | `reason` |
 |---|---|---|
 | `NoFields` | `none` | `no DKIM2 header fields found` |
 | `Verified` | `pass` | `signatures and chain of custody verified` |
+| `NullRecipe` | `localpass` | `null recipe hides an earlier body` |
 | `Fields` | `permerror` | `DKIM2 header fields not valid` |
 | `Timestamps` | `fail` | `timestamp out of range` |
 | `ChainOfCustody` | `fail` | `chain of custody broken` |
@@ -154,14 +155,14 @@ The `dkim2` result follows AR-004: one result, the values of authres-02 §3.1, a
 | `AuthenticFrom` | `permerror` | `domain policy not usable` |
 | `Limit` | `permerror` | `limit reached` |
 
-The result value is the state (authres-02 §3.1). Four reasons occur with more than one state, and there the state selects the phrase too. With `temperror` or `permerror`, a key, a hash algorithm, a recipe or a policy record kept the check from finishing.
+The result value is the state (authres-03 §3.1). A verifying caller that refuses a message with LOCALPASS still gets `localpass` in the field ([ADR 0120](../../adr/0120-a-null-body-recipe-gives-localpass-and-the-result-names-each-one-with-its-signing-domain.md)). Four reasons occur with more than one state, and there the state selects the phrase too. With `temperror` or `permerror`, a key, a hash algorithm, a recipe or a policy record kept the check from finishing.
 
 | Property | Value | Written when | Requirements |
 |---|---|---|---|
 | `header.d` | `d=` as written | One DKIM2-Signature field within `dkim2_signature_count` has a tag list that parses, an `i=` whose value is 1, and a `d=` that keeps its rule, even if another of its tags breaks | authres-03 §3.2.1, AR-004, [ADR 0099](../../adr/0099-the-dkim2-header-d-and-header-i-of-a-field-failure-come-from-the-tags-that-keep-their-rules.md) |
-| `header.i` | The `i=` of the signature that the failure is attributed to, as the draft string names it (ADR 0080): its digits as written, or the value for a duplicated `i=` | The result isn't `pass` or `none`, and the failure names one signature | authres-02 §3.2.2, AR-004, [ADR 0099](../../adr/0099-the-dkim2-header-d-and-header-i-of-a-field-failure-come-from-the-tags-that-keep-their-rules.md) |
+| `header.i` | The `i=` of the signature that the failure is attributed to, as the draft string names it (ADR 0080): its digits as written, or the value for a duplicated `i=` | The result isn't `pass`, `localpass` or `none`, and the failure names one signature | authres-03 §3.2.2, AR-004, [ADR 0099](../../adr/0099-the-dkim2-header-d-and-header-i-of-a-field-failure-come-from-the-tags-that-keep-their-rules.md) |
 
-`header.d` appears with every result, as for DKIM1. Only with `pass` is it an authenticated identity (authres-02 §3.2.1). A header section that a header limit stopped gives neither property, since DKIM2 reads no field of it.
+`header.d` appears with every result, as for DKIM1. With `pass`, it is an authenticated identity. With `localpass`, the signature of the domain verified too, but the body as received belongs to the system that wrote the null body recipe. With any other result, nothing proves the domain (authres-03 §3.2.1). A header section that a header limit stopped gives neither property, since DKIM2 reads no field of it.
 
 A failure of draft-12 §14.2 names a signature as follows. Each DKIM2-Signature field within `dkim2_signature_count` is read as far as its tag list, and its `i=` and `m=` count only where they keep their rule.
 
@@ -169,7 +170,7 @@ A failure of draft-12 §14.2 names a signature as follows. Each DKIM2-Signature 
 |---|---|
 | A DKIM2-Signature field fails its own checks | That field, if its `i=` keeps its rule |
 | Two DKIM2-Signature fields have the same `i=` | That `i=` |
-| A Message-Instance field fails its own checks with an `m=` that keeps its rule, is missing, is duplicated, or has a null body recipe | The one DKIM2-Signature field whose `m=` has that value, if its `i=` keeps its rule. None when two fields or none have it, or when the `m=` is too large to hold |
+| A Message-Instance field fails its own checks with an `m=` that keeps its rule, is missing, or is duplicated | The one DKIM2-Signature field whose `m=` has that value, if its `i=` keeps its rule. None when two fields or none have it, or when the `m=` is too large to hold |
 | More fields of a kind than its count limit, a missing `i=`, or a Message-Instance field that no signature covers | None |
 
 A timestamp failure of draft-12 §14.3 names the signature that its draft string names, the lowest `i=` whose `t=` fails. A failure of the chain of custody of draft-12 §14.4 names the signature that follows `DKIM2-Signature` in its draft string: the highest signature for the envelope, the signature whose `d=` doesn't match its `mf=`, the signature with `nd=` for an `nd=` that the signature above doesn't match, and the upper signature of the other links. A message that awaits the verifying caller's signature names the highest signature. The checks of draft-12 §14.5 to §14.8 name their signature with their steps. A failure of the hashes of §14.7 names the one DKIM2-Signature whose `m=` has the value of the Message-Instance that decides, and none when two or none have it. A failure of the From check of §14.8 names the signature that the deciding version is checked against, which its draft string names.
@@ -203,7 +204,7 @@ Each comment but the one of a `dkim2` result is a fixed text. The only values in
 | `(test mode)` | After the result value of a `dmarc` result | The record asks for test mode | DMC-007 |
 | `(pass rests on testing keys)` | After the result value of a `dmarc` result | DMC-008 applies | DMC-008 |
 | `(policy p=reject)`, with the tag and keyword that applied | After the result value of a `dmarc` result | The policy tag that applied holds `none`, `quarantine` or `reject`, written in lowercase | DMC-006 |
-| `(FAIL: DKIM2-Signature i=1 signature expired)`, or another `Dkim2Result::text` | After the result value of a `dkim2` result | The result isn't `pass` or `none`, and `text` isn't `None` | AR-004, authres-02 §3.3 |
+| `(FAIL: DKIM2-Signature i=1 signature expired)`, or another `Dkim2Result::text` | After the result value of a `dkim2` result | The result isn't `pass` or `none`, and `text` isn't `None` | AR-004, authres-03 §3.3 |
 
 The text of a DKIM2 result can hold values from the message, the envelope and DNS, so the writer changes it for the comment ([ADR 0117](../../adr/0117-a-dkim2-result-other-than-pass-carries-a-text-and-its-authentication-results-comment-shows-it-in-ascii-up-to-400-characters.md)):
 
