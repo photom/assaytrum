@@ -1,7 +1,6 @@
 //! The signing requests of a signing, in the order they appeared, each with
 //! the signer's answer in a write-once slot (SGN-002, SGN-004, CHK-006).
 
-use crate::dkim::signing::Ask;
 use crate::trace::wide;
 use crate::write_once::{AlreadySet, WriteOnce};
 use crate::{
@@ -38,17 +37,23 @@ impl Requests {
         }
     }
 
-    /// Adds the request of `kind` that `ask` gives, for the signer of
-    /// `statement`.
-    pub(super) fn add(&mut self, kind: SigningKind, statement: SignerStatement, ask: Ask) {
+    /// Adds the request of `kind` for the signer of `statement` to sign
+    /// `data`, under `domain` and `selector`, both in lookup form.
+    pub(super) fn add(
+        &mut self,
+        kind: SigningKind,
+        statement: SignerStatement,
+        (domain, selector): (String, String),
+        data: Vec<u8>,
+    ) {
         let id = RequestId::of(wide(self.requests.len()));
         let request = SigningRequest {
             id,
             kind,
             statement,
-            domain: ask.domain,
-            selector: ask.selector.into_bytes(),
-            data: ask.data.to_vec(),
+            domain,
+            selector: selector.into_bytes(),
+            data,
         };
         self.requests.push(Entry {
             request,

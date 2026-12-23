@@ -89,12 +89,25 @@ impl Signings {
             let asks = dkim.end_message(split, recorder);
             // DKIM signing asks once for each entry, in order, or not at all.
             for (ask, entry) in asks.into_iter().zip(&options.dkim) {
-                requests.add(SigningKind::Dkim, entry.statement.clone(), ask);
+                let names = (ask.domain, ask.selector);
+                let data = ask.data.to_vec();
+                requests.add(SigningKind::Dkim, entry.statement.clone(), names, data);
             }
         }
         #[cfg(feature = "unstable-dkim2")]
-        if let Some(dkim2) = &mut self.dkim2 {
-            dkim2.end_message((header.raw(), header.section().lines()));
+        if let (Some(dkim2), Some(asked)) = (&mut self.dkim2, &options.dkim2) {
+            let section = (header.raw(), header.section().lines());
+            let asks = dkim2.end_message(section, &options.limits);
+            // DKIM2 signing asks each signer once, in the order of `s=`, or not at all.
+            for (ask, signer) in asks.into_iter().zip(asked.groups.iter().flatten()) {
+                let names = (ask.domain, ask.selector);
+                requests.add(
+                    SigningKind::Dkim2,
+                    signer.statement.clone(),
+                    names,
+                    ask.data,
+                );
+            }
         }
     }
 
@@ -135,7 +148,10 @@ impl Signings {
 #[cfg(feature = "unstable-dkim2")]
 mod tests {
     use crate::base64::encode;
+    use crate::crypto::ed25519::tests::hex;
+    use crate::crypto::rsa::tests::key;
     use crate::dkim::signing::Header;
+    use crate::dkim2;
     use crate::dkim2::custody::tests::{envelope, header};
     use crate::dkim2::fields::set::tests::{instance, limited, null_instance, section, signature};
     use crate::dkim2::fields::set::{INSTANCE, SIGNATURE, read};
@@ -152,7 +168,7 @@ mod tests {
     };
     use crate::{
         Algorithm, DkimSigning, FieldForm, HeaderLimit, Limit, Limits, SignatureError,
-        SignerStatement, Signing, SigningOptions, VerificationTime,
+        SignerStatement, Signing, SigningKind, SigningOptions, VerificationTime,
     };
 
     /// The fields that DKIM2 signing writes, or the error that stops it.
@@ -203,7 +219,7 @@ mod tests {
     /// The plan that DKIM2 signing has in `signing`, or the error that stopped it.
     fn planned(signing: &Signing) -> Planned {
         match signing.signings.dkim2().unwrap().state() {
-            State::Planned(plan, _) | State::Hashed(plan, _) => Ok(plan.clone()),
+            State::Planned(plan, _) | State::Asked(plan, _) => Ok(plan.clone()),
             State::Stopped(error) => Err(error.clone()),
             State::Open => panic!("the header section hasn't ended"),
         }
@@ -232,6 +248,9 @@ mod tests {
         let (limits, none) = (Limits::default(), section(&[]));
         let stopped = Err(SignatureError::ExplodedFirstSignature);
         assert_eq!(ended(signing.clone(), &none, &limits), stopped);
+        let mut finished = message(signing.clone(), &none, &[]);
+        assert_eq!(planned(&finished), stopped);
+        assert_eq!(finished.take_requests().len(), 1);
         let raw = section(&[signature("1", "1"), instance("1")]);
         assert_eq!(ended(signing, &raw, &limits), plan(2, 1, false));
     }
@@ -572,6 +591,18 @@ mod tests {
         lines
     }
 
+    /// The signing with `dkim2` after the message with the header section `raw` and the body
+    /// `lines`, each ending in CRLF.
+    fn message(dkim2: Dkim2Signing, raw: &str, lines: &[String]) -> Signing {
+        let mut signing = read_header(dkim2, raw, &Limits::default());
+        for line in lines {
+            signing.body_chunk(line.as_bytes()).unwrap();
+            signing.body_chunk(b"\r\n").unwrap();
+        }
+        signing.end_of_message().unwrap();
+        signing
+    }
+
     /// What a message gives DKIM2 signing with `revision`: the plan with the base64 of its header
     /// and body hash, or the error that stops it. The message has the Subject `subject` and the body
     /// `lines`, each ending in CRLF. With `hashes`, `h=` of its Message-Instance, it is signed as
@@ -588,20 +619,18 @@ mod tests {
         }
         let mut dkim2 = signing("void.test", "<a@void.test>");
         dkim2.revision = revision;
-        let mut signing = read_header(dkim2, &raw, &Limits::default());
-        for line in lines {
-            signing.body_chunk(line.as_bytes()).unwrap();
-            signing.body_chunk(b"\r\n").unwrap();
-        }
-        signing.end_of_message().unwrap();
-        let plan = planned(&signing)?;
-        let State::Hashed(_, digests) = signing.signings.dkim2().unwrap().state() else {
+        let mut signing = message(dkim2, &raw, lines);
+        // DKIM signing asks its signer, and DKIM2 signing asks its own unless it stopped.
+        let planned = planned(&signing);
+        assert_eq!(signing.take_requests().len(), 1 + planned.iter().len());
+        let plan = planned?;
+        let State::Asked(_, hashes) = signing.signings.dkim2().unwrap().state() else {
             panic!("the message has no hashes");
         };
         let mut texts = [String::new(), String::new()];
-        for (text, digest) in texts.iter_mut().zip([digests.header, digests.body]) {
+        for (text, hash) in texts.iter_mut().zip([hashes.header, hashes.body]) {
             let mut octets = Vec::new();
-            encode(digest.as_bytes(), &mut octets);
+            encode(&hash, &mut octets);
             *text = String::from_utf8(octets).unwrap();
         }
         Ok((plan, texts))
@@ -747,5 +776,110 @@ mod tests {
         let revision = runs(vec![unchanged(1, 3)]);
         let described = hashed(revision, ("Old", None), &lines[..2]);
         assert_eq!(described, Err(SignatureError::RevisionMismatch));
+    }
+
+    /// `mf=` and `rt=` that [`signing`] gives for `<a@void.test>` and `<c@next.test>`.
+    const ENVELOPE: &str = "mf=PGFAdm9pZC50ZXN0Pg==;rt=PGNAbmV4dC50ZXN0Pg==";
+
+    /// SIGN-003, SGN-002 and draft-09 §3.4, §12.8: an `mldsa44` signer gets the signing input
+    /// unhashed.
+    #[test]
+    fn sign_003_mldsa44_signs_the_input_unhashed() {
+        let statement = SignerStatement::new(Algorithm::Mldsa44, vec![0; 1312]);
+        let mut dkim2 = signing("void.test", "<a@void.test>");
+        dkim2.groups = vec![vec![signer("sel", &statement)]];
+        let mut signing = message(dkim2, "From: a@void.test\r\nSubject: Old\r\n", &ten(None));
+        let requests = signing.take_requests();
+        let [_, request] = requests.as_slice() else {
+            panic!("DKIM2 signing asks for one signature");
+        };
+        assert_eq!(request.kind, SigningKind::Dkim2);
+        assert_eq!(request.statement, statement);
+        let expected = format!(
+            "message-instance:m=1;h=sha256:{OLD}:{TEN}\r\n\
+             dkim2-signature:i=1;m=1;t=0;d=void.test;{ENVELOPE};s=sel:mldsa44:\r\n"
+        );
+        assert_eq!(str::from_utf8(&request.data), Ok(expected.as_str()));
+    }
+
+    /// CAN-243, HCN-007, SGN-002 and draft-09 §12.8: the signing input holds the earlier DKIM2
+    /// fields with their signature values, by ascending `m=` and `i=`, then the new field.
+    #[test]
+    fn can_243_the_input_of_a_third_signature() {
+        let tags = "t=1700000000; d=void.test; mf=PD4=; rt=PGJAdm9pZC50ZXN0Pg==";
+        let raw = format!(
+            "DKIM2-Signature: i=2; m=2; {tags};\r\n s=sel2:ed25519-sha256:DDDD\r\n\
+             Message-Instance: m=2; h=sha256:QVPXIxG+3r8b+L2QN0A3tN\r\n \
+             gR8Q9JS/iQ4x6QITXfY2Q=:j+uJ1+KwQjMpdNiCngwvlv2FTzZnzkokoCYASnN36NE=\r\n\
+             DKIM2-Signature: i=1; m=1; {tags}; s=sel1:ed25519-sha256:CCCC\r\n\
+             Message-Instance: m=1; h=sha256:AAAA:BBBB\r\nFrom: a@void.test\r\n"
+        );
+        let mut dkim2 = signing("void.test", "<a@void.test>");
+        dkim2.groups[0][0].selector = b"sel3".to_vec();
+        let mut signing = message(dkim2, &raw, &["Hi".to_owned()]);
+        assert_eq!(planned(&signing), plan(3, 2, false));
+        let hash = hex("8377755640fcb5ee70fbe669224ef997c01f01a535d7132ef2fc5ec7c9a7b578");
+        assert_eq!(signing.take_requests()[1].data, hash);
+    }
+
+    /// The signer with the selector `selector` that states `statement`.
+    fn signer(selector: &str, statement: &SignerStatement) -> Dkim2Signer {
+        Dkim2Signer::new(selector.as_bytes().to_vec(), statement.clone())
+    }
+
+    /// SIGN-100, SGN-002, DK2-009 and draft-09 §3, §12.8: one request for each signer, in the order
+    /// of `s=`, over a Message-Instance with recipes.
+    #[test]
+    fn sign_100_one_request_for_each_signer() {
+        let modulus = key(&[0xff; 256], &[1, 0, 1]);
+        let rsa = SignerStatement::new(Algorithm::RsaSha256, modulus);
+        let ed25519 = SignerStatement::new(Algorithm::Ed25519Sha256, vec![0; 32]);
+        let mldsa = SignerStatement::new(Algorithm::Mldsa44, vec![0; 1312]);
+        let mut dkim2 = signing("void.test", "<a@void.test>");
+        dkim2.groups = vec![
+            vec![signer("ü", &rsa), signer("two", &ed25519)],
+            vec![signer("three", &mldsa)],
+        ];
+        dkim2.revision = earlier("Subject", " Old");
+        let mut signing = message(dkim2, "From: a@void.test\r\nSubject: New\r\n", &ten(None));
+        let requests = signing.take_requests();
+        assert_eq!(requests.len(), 4);
+        assert_eq!(requests[0].kind, SigningKind::Dkim);
+        let input = format!(
+            "message-instance:m=1;h=sha256:{NEW}:{TEN};\
+             r=eyJoIjp7InN1YmplY3QiOlt7ImQiOlsiIE9sZCJdfV19fQ==\r\n\
+             dkim2-signature:i=1;m=1;t=0;d=void.test;{ENVELOPE};\
+             s=xn--tda:rsa-sha256:,two:ed25519-sha256:|three:mldsa44:\r\n"
+        );
+        let hash = hex("5eb2c04fb410ca532aa64d3a8ed0dec1f583ccaec1b6dd0a5edec497939caf41");
+        for (request, (selector, statement, data)) in requests[1..].iter().zip([
+            ("xn--tda", rsa, hash.clone()),
+            ("two", ed25519, hash),
+            ("three", mldsa, input.into_bytes()),
+        ]) {
+            assert_eq!(request.kind, SigningKind::Dkim2);
+            assert_eq!(request.domain, "void.test");
+            assert_eq!(request.selector, selector.as_bytes());
+            assert_eq!((&request.statement, &request.data), (&statement, &data));
+        }
+    }
+
+    /// ADR 0004: a new field over a limit at the end of the message, which no input gives because the
+    /// end of the header section checks the same limits, stops DKIM2 signing and asks nobody.
+    #[test]
+    fn other_limits_at_the_end_of_the_message_stop_signing() {
+        let options = signing("void.test", "<a@void.test>");
+        let raw = "From: a@void.test\r\n";
+        let read = read_header(options, raw, &Limits::default());
+        let checked = read.signings.dkim2().unwrap().checked().clone();
+        let mut dkim2 = dkim2::signing::Signing::new(checked);
+        let section = split(raw.as_bytes());
+        let header = (raw.as_bytes(), &section);
+        dkim2.end_header(header, None, &Limits::default());
+        let limits = limited(Limit::Dkim2SignatureCount, 0);
+        let asks = dkim2.end_message((raw.as_bytes(), section.lines()), &limits);
+        assert_eq!(asks, []);
+        let error = SignatureError::HeaderLimit(HeaderLimit::HeaderSectionSize);
+        assert!(matches!(dkim2.state(), State::Stopped(stop) if *stop == error));
     }
 }
