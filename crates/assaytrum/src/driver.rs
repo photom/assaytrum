@@ -51,7 +51,9 @@ pub trait SuffixSource: Send + Sync {
 /// in a hardware security module or in a remote key service, and can answer
 /// at once or later. The trait requires `Send` and `Sync`, and its method
 /// returns a future that is `Send` (ADR 0048). [`MemorySigner`] implements
-/// it.
+/// it. The guide
+/// [Sign with a key in a key service](https://github.com/photom/assaytrum/blob/main/docs/how-to/sign-with-a-key-service.md)
+/// implements it for a key that the program doesn't hold.
 pub trait Signer: Send + Sync {
     /// Signs one request. The future gives the signature, or the signer's
     /// failure.
