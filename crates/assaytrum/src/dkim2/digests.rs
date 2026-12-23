@@ -5,7 +5,7 @@
 
 use super::bodies::{Bodies, BodyHashes};
 use super::fields::set::Fields;
-use super::hashes::{Computed, Digests, InstanceHashes, Version};
+use super::hashes::{Computed, InstanceHashes, Version};
 use super::header_sets::HeaderSet;
 use super::recipe::{BrokenStep, Recipe, Recipes};
 use super::versions::Rejected;
@@ -34,14 +34,13 @@ pub(crate) fn instance_hashes<'f>(
         let body = bodies.versions.get(place).copied().flatten();
         let version = match (set.take(), body) {
             (Some(current), Some(body)) => {
-                let computed = computed(&current, (raw, lines), body)?;
+                let computed = computed(&current, (raw, lines), Some(body))?;
                 let recipes = instance.recipes.as_ref();
                 let (below, broken) = earlier(current.clone(), (number, recipes), bodies.rejected);
                 set = below;
                 Version::Built {
                     computed: Box::new(computed),
                     header: current,
-                    octets: body.octets,
                     broken,
                 }
             }
@@ -87,26 +86,22 @@ pub(crate) fn earlier<'f>(
     }
 }
 
-/// The digests of the version whose header set is `set`, from the header section `raw`, split
-/// into `lines`, and whose body hashes are `body`. `None` when a field lies outside `raw`.
+/// The hashes of the version whose header set is `set`, from the header section `raw`, split into
+/// `lines`, and whose body hashes are `body`, if they are known. `None` when a field lies outside
+/// `raw`.
 pub(crate) fn computed(
     set: &HeaderSet<'_>,
     (raw, lines): Section<'_>,
-    body: BodyHashes,
+    body: Option<BodyHashes>,
 ) -> Option<Computed> {
     let mut input = Vec::new();
     if !set.hash_input(raw, lines, &mut input) {
         return None;
     }
     Some(Computed {
-        sha256: Digests {
-            header: digest(HashAlgorithm::Sha256, &input),
-            body: body.sha256,
-        },
-        sha512: Digests {
-            header: digest(HashAlgorithm::Sha512, &input),
-            body: body.sha512,
-        },
+        sha256: digest(HashAlgorithm::Sha256, &input),
+        sha512: digest(HashAlgorithm::Sha512, &input),
+        body,
     })
 }
 
@@ -121,10 +116,10 @@ fn digest(algorithm: HashAlgorithm, input: &[u8]) -> Digest {
 mod tests {
     use super::instance_hashes;
     use crate::crypto::HashAlgorithm;
-    use crate::dkim2::bodies::Reading;
+    use crate::dkim2::bodies::{BodyHashes, Reading};
     use crate::dkim2::fields::set::Fields;
     use crate::dkim2::hashes::tests::hash;
-    use crate::dkim2::hashes::{Computed, Digests, InstanceHashes, Version};
+    use crate::dkim2::hashes::{Computed, InstanceHashes, Version};
     use crate::dkim2::header_sets::tests::current_input;
     use crate::dkim2::recipe::{BrokenStep, Recipe};
     use crate::dkim2::versions::tests::section;
@@ -133,9 +128,9 @@ mod tests {
     /// The header fields above the DKIM2 fields of DV2-065.
     const HEAD: &str = "From: a@void.test\r\nSubject: New\r\n";
 
-    /// What one Message-Instance holds: `m=`, and for a built version its digests, its octets
-    /// and its broken step.
-    type Outline = (usize, Option<(Computed, u64, Option<BrokenStep>)>);
+    /// What one Message-Instance holds: `m=`, and for a built version its hashes and its broken
+    /// step.
+    type Outline = (usize, Option<(Computed, Option<BrokenStep>)>);
 
     /// The outline of the digests that `recipes` give for the current body `body`.
     fn outline(recipes: &[Option<&str>], body: &str) -> Vec<Outline> {
@@ -145,11 +140,8 @@ mod tests {
         for hashes in built {
             let version = match hashes.version {
                 Version::Built {
-                    computed,
-                    octets,
-                    broken,
-                    ..
-                } => Some((*computed, octets, broken)),
+                    computed, broken, ..
+                } => Some((*computed, broken)),
                 Version::NotBuilt => None,
             };
             outline.push((hashes.number, version));
@@ -173,16 +165,13 @@ mod tests {
         let input = current_input(&raw);
         let body = body.as_bytes();
         Computed {
-            sha256: digests(HashAlgorithm::Sha256, &input, body),
-            sha512: digests(HashAlgorithm::Sha512, &input, body),
-        }
-    }
-
-    /// The `algorithm` digests of the header hash input `header` and the canonical body `body`.
-    fn digests(algorithm: HashAlgorithm, header: &[u8], body: &[u8]) -> Digests {
-        Digests {
-            header: hash(algorithm, header),
-            body: hash(algorithm, body),
+            sha256: hash(HashAlgorithm::Sha256, &input),
+            sha512: hash(HashAlgorithm::Sha512, &input),
+            body: Some(BodyHashes {
+                sha256: hash(HashAlgorithm::Sha256, body),
+                sha512: hash(HashAlgorithm::Sha512, body),
+                octets: u64::try_from(body.len()).unwrap(),
+            }),
         }
     }
 
@@ -195,9 +184,9 @@ mod tests {
         let now = computed(HEAD, body);
         let old = computed("From: a@void.test\r\nSubject: Old\r\n", "A\r\n");
         let expected = vec![
-            (3, Some((now, 6, None))),
-            (2, Some((old, 3, None))),
-            (1, Some((old, 3, None))),
+            (3, Some((now, None))),
+            (2, Some((old, None))),
+            (1, Some((old, None))),
         ];
         assert_eq!(outline(&[None, None, both], body), expected);
         let header = Some(r#"{"h":{"subject":[{"c":[2,2]}]}}"#);
@@ -205,7 +194,7 @@ mod tests {
             recipe: Recipe::Header(0),
             step: 0,
         };
-        let expected = vec![(3, Some((now, 6, Some(at_header)))), (2, None), (1, None)];
+        let expected = vec![(3, Some((now, Some(at_header)))), (2, None), (1, None)];
         assert_eq!(outline(&[None, None, header], body), expected);
         let past = Some(r#"{"b":[{"c":[5,5]}]}"#);
         let at_body = BrokenStep {
@@ -213,15 +202,15 @@ mod tests {
             step: 0,
         };
         let expected = vec![
-            (3, Some((now, 6, None))),
-            (2, Some((now, 6, Some(at_body)))),
+            (3, Some((now, None))),
+            (2, Some((now, Some(at_body)))),
             (1, None),
         ];
         assert_eq!(outline(&[None, past, None], body), expected);
         let broken = Some(r#"{"h":{"subject":[{"c":[2,2]}]},"b":[{"c":[5,5]}]}"#);
-        let expected = vec![(3, Some((now, 6, Some(at_header)))), (2, None), (1, None)];
+        let expected = vec![(3, Some((now, Some(at_header)))), (2, None), (1, None)];
         assert_eq!(outline(&[None, None, broken], body), expected);
         let first = outline(&[header, None, None], body);
-        assert_eq!(first.last(), Some(&(1, Some((now, 6, None)))));
+        assert_eq!(first.last(), Some(&(1, Some((now, None)))));
     }
 }

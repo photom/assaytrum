@@ -2,8 +2,8 @@
 //! `dkim2.body_hash`, with the `body.*` steps of the body as received under the highest
 //! Message-Instance.
 
+use super::bodies::BodyHashes;
 use super::codes::{Dkim2Code, step};
-use super::hashes::Computed;
 use crate::Value;
 use crate::canonical::codes::record_body_facts;
 use crate::canonical::places::BodyFacts;
@@ -16,13 +16,13 @@ const BODY_HASH: u64 = 2;
 const HASH_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-09 §6.1"];
 
 /// Records the body hash of a version at child 2 of its `dkim2.instance` at `instance`, which
-/// `decided` puts on the decided path or not: the body digests of `computed` over `octets`
-/// canonical octets, and the `body.*` steps of `facts`, the facts of the body as received, which
-/// only the highest instance has.
+/// `decided` puts on the decided path or not: the digests of `body` with their canonical octets,
+/// and the `body.*` steps of `facts`, the facts of the body as received, which only the highest
+/// instance has.
 pub(crate) fn record_body_hash(
     recorder: &mut Recorder,
     (instance, decided): (&[u64], bool),
-    (computed, octets): (&Computed, u64),
+    body: &BodyHashes,
     facts: Option<&BodyFacts>,
 ) {
     if !recorder.records() {
@@ -32,9 +32,9 @@ pub(crate) fn record_body_hash(
     if let Some(facts) = facts {
         record_body_facts(recorder, (&body_hash, &HASH_CITES, &[]), facts);
     }
-    let sha256 = Value::Hash(computed.sha256.body.as_bytes().to_vec());
-    let sha512 = Value::Hash(computed.sha512.body.as_bytes().to_vec());
-    let octets = Value::Count(octets);
+    let sha256 = Value::Hash(body.sha256.as_bytes().to_vec());
+    let sha512 = Value::Hash(body.sha512.as_bytes().to_vec());
+    let octets = Value::Count(body.octets);
     let params = [("sha256", sha256), ("sha512", sha512), ("octets", octets)];
     let (code, cites) = (&Dkim2Code::BodyHash, &HASH_CITES);
     recorder.record(&step(&body_hash, code, None, &params, cites, decided));
@@ -48,7 +48,7 @@ mod tests {
     use crate::canonical::body::{BodyCanonicalizer, BodyMode};
     use crate::dkim2::codes::{Dkim2Code, step};
     use crate::dkim2::field_steps::tests::{Events, at, events, has_step, holds};
-    use crate::dkim2::hashes::tests::both;
+    use crate::dkim2::hashes::tests::body;
     use crate::trace::recorder::Recorder;
 
     /// The body of STEP-225: `A`, a bare CR, `B`, then two CRLFs.
@@ -69,8 +69,9 @@ mod tests {
         while !tail.drain(&mut output).complete {}
         let facts = if current { tail.facts() } else { None };
         let mut recorder = Recorder::new(level, None, 1 << 20);
-        let hashed = (&both(), tail.canonical_len());
-        record_body_hash(&mut recorder, (INSTANCE.as_slice(), decided), hashed, facts);
+        let hashes = body(tail.canonical_len());
+        let place = (INSTANCE.as_slice(), decided);
+        record_body_hash(&mut recorder, place, &hashes, facts);
         if level == Level::Summary {
             for end in 1..=3 {
                 let above = step(&INSTANCE[..end], &Dkim2Code::Tag, None, &[], &[], true);
@@ -85,12 +86,12 @@ mod tests {
         [BODY_HASH.as_slice(), &[child]].concat()
     }
 
-    /// The parameters of `dkim2.body_hash` with the body digests of [`both`] over `octets`.
+    /// The parameters of `dkim2.body_hash` with the digests of [`body`] over `octets`.
     fn digests(octets: u64) -> String {
-        let computed = both();
+        let hashes = body(octets);
         let (mut sha256, mut sha512) = (Vec::new(), Vec::new());
-        base64::encode(computed.sha256.body.as_bytes(), &mut sha256);
-        base64::encode(computed.sha512.body.as_bytes(), &mut sha512);
+        base64::encode(hashes.sha256.as_bytes(), &mut sha256);
+        base64::encode(hashes.sha512.as_bytes(), &mut sha512);
         let sha256 = String::from_utf8(sha256).unwrap();
         let sha512 = String::from_utf8(sha512).unwrap();
         format!(r#"{{"sha256":"{sha256}","sha512":"{sha512}","octets":{octets}}}"#)

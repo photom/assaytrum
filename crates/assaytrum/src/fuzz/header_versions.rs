@@ -170,7 +170,6 @@ impl Message {
         let Version::Built {
             computed: digests,
             header,
-            octets,
             broken: named,
         } = version
         else {
@@ -188,8 +187,8 @@ impl Message {
             octets: wide(body.len()),
         };
         let set = HeaderSet::current(&raw, written.lines())?;
-        let expected = computed(&set, (&raw, written.lines()), hashes)?;
-        let mut same = **digests == expected && *octets == hashes.octets && *named == broken;
+        let expected = computed(&set, (&raw, written.lines()), Some(hashes))?;
+        let mut same = **digests == expected && *named == broken;
         // The From check reads the values of one name, and their `relaxed` forms.
         for name in NAMES {
             let values = values(&self.fields, name);

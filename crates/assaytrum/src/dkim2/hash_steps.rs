@@ -14,7 +14,7 @@ use super::hashes::{
 };
 use super::header_steps::record_header_hash;
 use super::rebuild::Note;
-use super::recipe::{BrokenStep, Recipe};
+use super::recipe::Recipe;
 use super::recipe_steps::record_recipes;
 use crate::Value;
 use crate::canonical::places::BodyFacts;
@@ -96,6 +96,9 @@ pub(crate) fn record_hashes(
             // The chain gave no note for the body recipe of this instance.
             None => &[],
         };
+        // ADR 0082: no instance describes the version before m=1, so its recipes rebuild none that
+        // the check compares.
+        let own = (hashes.number >= 2).then_some(own);
         let read = ((raw, lines), (body, own));
         let checked = (*hashes, check.result.as_ref());
         record_instance(recorder, (*place, deciding && names), checked, read);
@@ -116,32 +119,38 @@ pub(crate) fn record_hashes(
 /// when its version was built, its header hash from `section`, the header section split into
 /// lines, its body hash with `body`, the facts of the body as received for the highest instance,
 /// a `dkim2.hash_set` for each of its hash-sets, and its recipes with `notes`, the chain's notes
-/// of its body recipe. `decided` says whether it decides the hashes.
+/// of its body recipe, or `None` when no recipe of it ran. `decided` says whether it decides the
+/// hashes.
 fn record_instance(
     recorder: &mut Recorder,
     (place, decided): (Instance<'_>, bool),
     (hashes, result): (&InstanceHashes<'_>, Option<&Result<(), Failed>>),
-    (section, (body, notes)): (Section<'_>, (Option<&BodyFacts>, &[Note])),
+    (section, (body, notes)): (Section<'_>, (Option<&BodyFacts>, Option<&[Note]>)),
 ) {
+    let (field, instance) = place;
     let position = [SLOT, HASHES, wide(hashes.number)];
     if let Version::Built {
         computed,
         header,
-        octets,
         broken,
     } = &hashes.version
     {
         let (header_differs, body_differs) = differing(place, computed);
         let header_hash = (position.as_slice(), decided && header_differs);
         record_header_hash(recorder, header_hash, section, header, computed);
-        let body_hash = (position.as_slice(), decided && body_differs);
-        record_body_hash(recorder, body_hash, (computed, *octets), body);
+        if let Some(hashes) = &computed.body {
+            let body_hash = (position.as_slice(), decided && body_differs);
+            record_body_hash(recorder, body_hash, hashes, body);
+        }
         record_hash_sets(recorder, (&position, decided), place, computed);
-        let recipe = decided && matches!(result, Some(Err(Failed::Recipe { .. })));
-        let holder = (place, hashes.number);
-        record_holder_recipes(recorder, (&position, recipe), holder, (*broken, notes));
+        if let (Some(notes), Some(recipes)) = (notes, &instance.recipes) {
+            // Only the PERMERROR of a step past the end puts a recipe on the decided path
+            // (ADR 0096).
+            let decided = decided && matches!(result, Some(Err(Failed::Recipe { .. })));
+            let recipes = (set_count(instance), recipes);
+            record_recipes(recorder, (&position, decided), recipes, (*broken, notes));
+        }
     }
-    let (field, instance) = place;
     let mut params = Vec::new();
     if let Some(digits) = instance.number.digits(field) {
         params.push(("number", Value::Number(digits.to_owned())));
@@ -166,32 +175,6 @@ fn record_instance(
     let code = &Dkim2Code::Instance;
     let step = step(&position, code, Some(outcome), &params, cites, decided);
     recorder.record(&step);
-}
-
-/// Records the recipes of `instance`, numbered `number`, after the hash-sets of its
-/// `dkim2.instance` at `position`, with `broken`, its step past the end, if any, and `notes`, the
-/// chain's notes of its body recipe. `decided` says whether the instance decides the hashes with
-/// the PERMERROR of `broken` (ADR 0096).
-fn record_holder_recipes(
-    recorder: &mut Recorder,
-    (position, decided): (&[u64], bool),
-    ((_, instance), number): (Instance<'_>, usize),
-    (broken, notes): (Option<BrokenStep>, &[Note]),
-) {
-    // ADR 0082: no instance describes the version before m=1, so its recipes rebuild none that
-    // the check compares.
-    if number < 2 {
-        return;
-    }
-    let Some(recipes) = &instance.recipes else {
-        return;
-    };
-    record_recipes(
-        recorder,
-        (position, decided),
-        (set_count(instance), recipes),
-        (broken, notes),
-    );
 }
 
 /// The position of the step that decides the hashes with `failed`, the failure of the instance
@@ -320,15 +303,15 @@ fn differing((field, instance): Instance<'_>, computed: &Computed) -> (bool, boo
         let named = named(field, sets, computed);
         for set in sets {
             let SetHashes::Compared {
-                header: same_header,
-                body: same_body,
+                header: matches, ..
             } = set_hashes(field, set, computed)
             else {
                 continue;
             };
+            // A set that decides has a hash that differs: the body hash if the header hash matches.
             if decides(&combined, set, named.as_ref()) {
-                header |= !same_header;
-                body |= same_header && !same_body;
+                header |= !matches;
+                body |= matches;
             }
         }
     }
@@ -361,7 +344,9 @@ fn record_set(
     let hashes = set_hashes(field, set, computed);
     if let SetHashes::Compared { header, body } = hashes {
         params.push(("header", keyword(matched(header))));
-        params.push(("body", keyword(matched(body))));
+        if let Some(body) = body {
+            params.push(("body", keyword(matched(body))));
+        }
     }
     let outcome = match hashes.result(&set.algorithm) {
         Ok(()) => "passed",
@@ -395,8 +380,8 @@ mod tests {
     use crate::dkim2::field_steps::tests::{Events, at, events, has, has_step, holds};
     use crate::dkim2::fields::instance::read;
     use crate::dkim2::fields::set::{self, Fields};
-    use crate::dkim2::hashes::tests::{bad_body, bad_header, both, good};
-    use crate::dkim2::hashes::{Failed, InstanceFailed, InstanceHashes, Version};
+    use crate::dkim2::hashes::tests::{bad_body, bad_header, body, both, good};
+    use crate::dkim2::hashes::{Computed, Failed, InstanceFailed, InstanceHashes, Version};
     use crate::dkim2::header_sets::HeaderSet;
     use crate::dkim2::rebuild::Note;
     use crate::dkim2::recipe::{BrokenStep, Recipe};
@@ -575,7 +560,7 @@ mod tests {
         (raw, fields)
     }
 
-    /// A version that was built, with the digests of [`both`], `octets` canonical octets and
+    /// A version that was built, with the hashes of [`both`], `octets` canonical octets and
     /// `broken`, a `c` step past the end, if any. Its header set depends only on the field names
     /// of [`section`], which are the same for any `h=` and `r=`.
     fn built(octets: u64, broken: Option<BrokenStep>) -> Version<'static> {
@@ -583,11 +568,13 @@ mod tests {
         let section = split(raw.as_bytes());
         let lines = section.lines();
         let header = HeaderSet::current(raw.as_bytes(), lines).unwrap();
-        let computed = Box::new(both());
+        let computed = Computed {
+            body: Some(body(octets)),
+            ..both()
+        };
         Version::Built {
-            computed,
+            computed: Box::new(computed),
             header,
-            octets,
             broken,
         }
     }
