@@ -9,7 +9,7 @@ mod spf;
 mod values;
 mod writer;
 
-use self::parser::payload;
+use self::parser::{authserv_id, payload};
 use self::values::{reached, value};
 use self::writer::field;
 use crate::header::rebuild::{lf_offset, push_lf_value};
@@ -28,6 +28,8 @@ use std::borrow::Cow;
 pub struct AuthservId {
     /// The authserv-id as written, with the quotes of a quoted-string.
     id: Vec<u8>,
+    /// The authserv-id without quotes and the backslash of each quoted-pair.
+    name: String,
 }
 
 impl AuthservId {
@@ -67,7 +69,10 @@ impl AuthservId {
         if end != id.len() || unicode_form(name).is_none() {
             return Err(invalid);
         }
-        Ok(AuthservId { id: id.to_vec() })
+        Ok(AuthservId {
+            id: id.to_vec(),
+            name: name.to_owned(),
+        })
     }
 
     /// The authserv-id as [`AuthservId::new`] took it.
@@ -75,6 +80,38 @@ impl AuthservId {
     /// Requirements: AR-001.
     pub fn as_bytes(&self) -> &[u8] {
         &self.id
+    }
+
+    /// Whether `other`, an authserv-id without its quotes, is this one: it has the same labels,
+    /// where an A-label counts as its U-label and ASCII letters have no case (ADR 0116).
+    fn is(&self, other: &[u8]) -> bool {
+        // The parser gives an authserv-id only in UTF-8.
+        let Ok(other) = core::str::from_utf8(other) else {
+            return false;
+        };
+        let (mut own, mut others) = (self.name.split('.'), other.split('.'));
+        loop {
+            match (own.next(), others.next()) {
+                (None, None) => return true,
+                (Some(label), Some(other)) if same_label(label, other) => {}
+                _ => return false,
+            }
+        }
+    }
+}
+
+/// Whether `one` and `other` are the same label without regard to the case of ASCII letters, where
+/// an A-label counts as its U-label.
+fn same_label(one: &str, other: &str) -> bool {
+    u_label(one).eq_ignore_ascii_case(&u_label(other))
+}
+
+/// The U-label that `label` encodes, when `label` is an A-label (RFC 8601 §5), or `label` as
+/// written.
+fn u_label(label: &str) -> String {
+    match unicode_form(label) {
+        Some(form) => form,
+        None => label.to_owned(),
     }
 }
 
@@ -97,7 +134,7 @@ impl AuthservId {
 /// | [`generate`](Self::generate) builds each `reason` and comment from the typed reasons, so it works at every trace level | AR-002 |
 /// | [`generate`](Self::generate) writes `dkim2=none` for a message without DKIM2 fields, when the results hold DKIM2 | AR-004 |
 /// | [`generate`](Self::generate) adds a comment that says time checks were off, when they were | TIM-005 |
-/// | [`carries_authserv_id`](Self::carries_authserv_id) compares after converting A-labels to U-labels, as RFC 8601 §5 asks for internationalized messages, so a field that names the verifying caller's ID in either form matches | AR-005 |
+/// | [`carries_authserv_id`](Self::carries_authserv_id) compares after converting A-labels to U-labels, as RFC 8601 §5 asks for internationalized messages, and without regard to the case of ASCII letters, so a field that names the verifying caller's ID in any of these forms matches | AR-005, [ADR 0116](https://github.com/photom/assaytrum/blob/main/docs/adr/0116-an-authentication-results-field-carries-an-authserv-id-that-is-equal-without-regard-to-ascii-case-and-a-labels.md) |
 /// | assaytrum deletes no field. The verifying caller decides whether to delete a field that carries its authserv-id | AR-005, GEN-006 |
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -189,15 +226,8 @@ impl AuthenticationResults {
         form: FieldForm,
         limits: &Limits,
     ) -> Result<AuthenticationResults, AuthResError> {
-        if let Err(error) = limits.validate() {
-            return Err(AuthResError::LimitsInvalid(error));
-        }
-        let size = as_size(limits.header_field_size);
-        if value.len() > size {
-            let error = reached("authres-payload", size, Limit::HeaderFieldSize);
-            return Err(AuthResError::Syntax(error));
-        }
-        match payload(&crlf_folds(value, form), as_size(limits.comment_depth)) {
+        let depth = depth_within(value, limits)?;
+        match payload(&crlf_folds(value, form), depth) {
             Ok(results) => Ok(results),
             Err(error) => Err(AuthResError::Syntax(as_given(error, value, form))),
         }
@@ -206,9 +236,16 @@ impl AuthenticationResults {
     /// Tells whether one Authentication-Results field carries the verifying
     /// caller's authserv-id.
     ///
+    /// Two authserv-ids match when they have the same labels, where an A-label
+    /// counts as its U-label and the case of ASCII letters doesn't count
+    /// ([ADR 0116](https://github.com/photom/assaytrum/blob/main/docs/adr/0116-an-authentication-results-field-carries-an-authserv-id-that-is-equal-without-regard-to-ascii-case-and-a-labels.md)).
+    /// The field is read up to its authserv-id, so a field that breaks the
+    /// grammar after it still matches.
+    ///
     /// A field whose authserv-id doesn't parse can't be matched. The error says
     /// so, and the verifying caller decides what to do with the field
-    /// (GEN-006).
+    /// (GEN-006). Keeping such a field lets a sender put in a field that a more
+    /// tolerant reader trusts.
     ///
     /// # Parameters
     ///
@@ -221,18 +258,35 @@ impl AuthenticationResults {
     ///
     /// | ID | Input | Rule | Error code | Requirement | Scenario |
     /// |---|---|---|---|---|---|
-    /// | VAL-720 | `limits`, `value` | The rules of VAL-709 to VAL-712, up to the authserv-id | [`authres.limits_invalid`](AuthResError::LimitsInvalid) or [`authres.syntax`](AuthResError::Syntax) | AR-005 | API-720 |
+    /// | VAL-720 | `limits`, `value` | The rules of VAL-709 and VAL-710, and those of VAL-711 and VAL-712 up to the authserv-id | [`authres.limits_invalid`](AuthResError::LimitsInvalid) or [`authres.syntax`](AuthResError::Syntax) | AR-005 | API-720 |
     ///
     /// Requirements: AR-005.
-    #[cfg(doc)]
     pub fn carries_authserv_id(
         value: &[u8],
         form: FieldForm,
         id: &AuthservId,
         limits: &Limits,
     ) -> Result<bool, AuthResError> {
-        unimplemented!()
+        let depth = depth_within(value, limits)?;
+        match authserv_id(&crlf_folds(value, form), depth) {
+            Ok((written, _)) => Ok(id.is(&written)),
+            Err(error) => Err(AuthResError::Syntax(as_given(error, value, form))),
+        }
     }
+}
+
+/// The levels that comments may nest under `limits`, once `limits` hold their own rules and
+/// `value` is no longer than a field may be (VAL-709, VAL-710).
+fn depth_within(value: &[u8], limits: &Limits) -> Result<usize, AuthResError> {
+    if let Err(error) = limits.validate() {
+        return Err(AuthResError::LimitsInvalid(error));
+    }
+    let size = as_size(limits.header_field_size);
+    if value.len() > size {
+        let error = reached("authres-payload", size, Limit::HeaderFieldSize);
+        return Err(AuthResError::Syntax(error));
+    }
+    Ok(as_size(limits.comment_depth))
 }
 
 /// `value`, given in the form `form`, with CRLF for each fold, as the parser reads it (STR-008).
@@ -357,6 +411,12 @@ mod tests {
     #[cfg(feature = "unstable-dkim2")]
     use crate::{Dkim2Reason, Dkim2Result, Dkim2State, Position};
 
+    /// The form of a value that a milter gets, with its leading space.
+    const MILTER: FieldForm = FieldForm {
+        folds: LineBreak::Lf,
+        leading_space: LeadingSpace::Kept,
+    };
+
     /// The error of `value` with `limits`, whose text starts with its code.
     fn error(value: &[u8], limits: &Limits) -> AuthResError {
         let error = AuthenticationResults::parse(value, FieldForm::default(), limits).unwrap_err();
@@ -429,6 +489,10 @@ mod tests {
         let error = error(b"mx.void.test; none", &limits);
         let expected = AuthResError::LimitsInvalid(LimitsError::OutOfRange { limit });
         assert_eq!(error, expected);
+        let id = AuthservId::new(b"mx.void.test").unwrap();
+        let value = b"mx.void.test; none";
+        let carries = AuthenticationResults::carries_authserv_id(value, MILTER, &id, &limits);
+        assert_eq!(carries, Err(expected));
         assert_eq!(error.code(), "authres.limits_invalid");
         let source = std::error::Error::source(&error).unwrap();
         assert!(source.to_string().contains("comment_depth"), "{source}");
@@ -472,10 +536,6 @@ mod tests {
     #[test]
     fn arh_058_fields_from_a_milter() {
         let limits = Limits::default();
-        let milter = FieldForm {
-            folds: LineBreak::Lf,
-            ..FieldForm::default()
-        };
         for (value, count) in [
             (" void.test;\r\n spf=pass smtp.mailfrom=sender.test", 1),
             (
@@ -492,11 +552,11 @@ mod tests {
             let expected = folded.unwrap();
             assert_eq!(expected.results.len(), count);
             let value = value.replace("\r\n", "\n");
-            let read = AuthenticationResults::parse(value.as_bytes(), milter, &limits);
+            let read = AuthenticationResults::parse(value.as_bytes(), MILTER, &limits);
             assert_eq!(read.unwrap(), expected);
             let removed = FieldForm {
                 leading_space: LeadingSpace::Removed,
-                ..milter
+                ..MILTER
             };
             let read =
                 AuthenticationResults::parse(value.trim_start().as_bytes(), removed, &limits);
@@ -506,8 +566,8 @@ mod tests {
         let crlf = lf.replace('\n', "\r\n");
         for (value, form, rule, offset) in [
             (lf, FieldForm::default(), "comment", 12),
-            (lf, milter, "methodspec", 22),
-            (crlf.as_str(), milter, "comment", 12),
+            (lf, MILTER, "methodspec", 22),
+            (crlf.as_str(), MILTER, "comment", 12),
             (crlf.as_str(), FieldForm::default(), "methodspec", 24),
         ] {
             let error = AuthenticationResults::parse(value.as_bytes(), form, &limits).unwrap_err();
@@ -516,6 +576,59 @@ mod tests {
                 AuthResError::Syntax(broken(rule, offset)),
                 "{value:?}"
             );
+        }
+    }
+
+    /// Whether the field value `value` in the form of a milter carries the authserv-id `id`.
+    fn carries(value: &[u8], id: &str) -> Result<bool, AuthResError> {
+        let id = AuthservId::new(id.as_bytes()).unwrap();
+        AuthenticationResults::carries_authserv_id(value, MILTER, &id, &Limits::default())
+    }
+
+    /// AR-005, ADR 0116, RFC 8601 §5 and RFC 4343 §3: the case of ASCII letters, the form of an
+    /// IDN label and what follows the authserv-id make no difference.
+    #[test]
+    fn arh_010_011_059_fields_that_carry_the_own_authserv_id() {
+        let (own, idn) = ("mx.void.test", "mx.xn--r8jz45g.test");
+        let cases: [(&[u8], &str, bool); 15] = [
+            (b" mx.void.test; none", own, true),
+            (b" other.test; none", own, false),
+            (b"MX.Void.TEST; none", own, true),
+            (b" (a)\n \"mx.\\void.test\" 1; none", own, true),
+            (b"mx.void.test; spf", own, true),
+            (b"mx.void.test; \xFF", own, true),
+            (b"mx.void.test.; none", own, false),
+            (b"void.test; none", own, false),
+            (b"mx.void; none", own, false),
+            (b"mx.void.test.other.test; none", own, false),
+            (b"xn--.void.test; none", own, false),
+            ("\"MX.例え.test\"; none".as_bytes(), idn, true),
+            (b"mx.XN--R8JZ45G.test; none", idn, true),
+            (b"mx.xn--r8jz45g.test; none", "\"mx.例え.test\"", true),
+            (b"mx.void.test; none", "\"mx.void.test\"", true),
+        ];
+        for (value, id, expected) in cases {
+            let shown = String::from_utf8_lossy(value);
+            assert_eq!(carries(value, id), Ok(expected), "{shown}");
+        }
+    }
+
+    /// AR-005, SAF-002 and PAR-001: a field with no readable authserv-id gives an error.
+    #[test]
+    fn api_720_a_field_with_no_authserv_id() {
+        let utf8 = AuthResError::Syntax(broken("UTF8-non-ascii", 10));
+        for (value, expected) in [
+            (
+                &b"; none"[..],
+                AuthResError::Syntax(broken("authserv-id", 0)),
+            ),
+            (b"(a\n b) \"\xC3\xA9\xFF\"; none", utf8),
+            (
+                &[b'a'; 65_537],
+                reached("authres-payload", 65_536, Limit::HeaderFieldSize),
+            ),
+        ] {
+            assert_eq!(carries(value, "mx.void.test"), Err(expected));
         }
     }
 
