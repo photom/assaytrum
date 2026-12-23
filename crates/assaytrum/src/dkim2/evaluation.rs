@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use super::authentic::{FromFailed, combine};
 use super::bodies::{Bodies, Reading};
 use super::custody::{self, Chain, Envelope, Passed, Walk, awaiting_text, digits};
-use super::custody_steps::{ENVELOPE, broken_step, record_custody};
+use super::custody_steps::{CUSTODY, Chained, ENVELOPE, broken_step, record_custody};
 use super::digests::instance_hashes;
 use super::field_steps::{FIELDS, decided_step, record_fields};
 use super::fields::set::{Fields, pick, read};
@@ -479,7 +479,12 @@ impl Checking {
             Err(broken) => broken,
         };
         // No check runs after a broken rule, so none of them passes.
-        record_custody(recorder, ((raw, &fields), &envelope.sent()), &walk, false);
+        let chained = Chained::Received {
+            sent: &envelope.sent(),
+            later_passed: false,
+        };
+        let source = ((raw, &fields), chained);
+        record_custody(recorder, &[SLOT, CUSTODY], source, &walk);
         let text = broken.draft_text(raw, &fields);
         let decision = Decision {
             state: Dkim2State::Fail,
@@ -637,13 +642,12 @@ impl Checking {
             passed: self.passed,
             chain: Ok(self.chain),
         };
-        let sent = self.envelope.sent();
-        record_custody(
-            recorder,
-            ((raw, &self.fields), &sent),
-            &walk,
-            decided.is_none(),
-        );
+        let chained = Chained::Received {
+            sent: &self.envelope.sent(),
+            later_passed: decided.is_none(),
+        };
+        let source = ((raw, &self.fields), chained);
+        record_custody(recorder, &[SLOT, CUSTODY], source, &walk);
         let decision = match (decided, self.chain) {
             (Some(decision), _) => decision,
             (None, Chain::Awaiting { at }) => Decision {

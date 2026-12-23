@@ -4,14 +4,14 @@
 
 use core::ops::Range;
 
-use super::codes::{Dkim2Code, count, keyword, sender_data, step};
+use super::codes::{Dkim2Code, FROM_SENDER, count, keyword, sender_data, step};
 use super::fields::set::Fields;
 use super::key::{Key, KeyFault, KeyRule, Problem, discarded};
 use super::keys::{KeyFailure, record_texts};
 use crate::dns::codes::{Lookup, dns_data, record_lookup};
 use crate::dns::{Answer, QuestionType};
 use crate::trace::recorder::Recorder;
-use crate::{Limit, Parties, Value};
+use crate::{Limit, Value};
 
 /// `dkim2.key`, child 1 of `dkim2.sig_set`, and `dns.txt`, child 1 of `dkim2.key`
 /// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim2-tree)).
@@ -31,14 +31,6 @@ const RECORD_CITES: [&str; 3] = [
     "draft-ietf-dkim-dkim2-spec-09 §14.5",
 ];
 const EXPONENT_CITE: &str = "draft-ietf-dkim-dkim2-spec-09 §3.2";
-
-/// The parties of a key name, which `s=` and `d=` of the sender build, or of a policy name,
-/// which the From domain builds (DNS-008).
-pub(super) const FROM_SENDER: Parties = Parties {
-    caller: false,
-    dns: false,
-    sender: true,
-};
 
 /// The parameters of a step, in the order its entry lists them.
 type Params = Vec<(&'static str, Value)>;
@@ -156,6 +148,7 @@ fn record_answer(
         Lookup::Answer(_) | Lookup::Limited(_) => &[],
     };
     // With no records, the answer explains the missing key.
+    // DNS-008: `s=` and `d=` of the sender build the key name.
     let asked = (QuestionType::Txt, name.as_bytes(), FROM_SENDER);
     let answer_decides = decided && records.is_empty();
     record_lookup(

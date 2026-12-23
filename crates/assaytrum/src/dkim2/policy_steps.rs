@@ -2,8 +2,7 @@
 //! `dkim2.policy` at child 1 of `dkim2.from_version`, the `dns.txt` question under it, and a
 //! `dkim2.policy_record` for each TXT record of the answer (REC-054).
 
-use super::codes::{Dkim2Code, count, keyword, step};
-use super::key_steps::FROM_SENDER;
+use super::codes::{Dkim2Code, FROM_SENDER, count, keyword, step};
 use super::keys::record_texts;
 use super::policy::{Authorized, PolicyFailure, PolicyRule, applies, authorized};
 use crate::dns::codes::{Lookup, dns_data, record_lookup};
@@ -139,6 +138,7 @@ fn record_answer(
         Lookup::Answer(_) | Lookup::Limited(_) => &[],
     };
     // With no records, the answer explains a policy that decides.
+    // DNS-008: the From domain builds the policy name.
     let asked = (QuestionType::Txt, name.as_bytes(), FROM_SENDER);
     let answer_decides = decided && records.is_empty();
     record_lookup(recorder, (policy, FIRST), asked, lookup, answer_decides);
