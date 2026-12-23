@@ -1,11 +1,6 @@
 //! The `dmarc` result of an Authentication-Results field (RFC 9989 §9, RFC 7489 §11). Each typed
 //! reason selects a fixed phrase (AR-002, ADR 0056).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the function that writes the results comes later")
-)]
-
 use super::writer::ResultItems;
 use crate::address::header::domain;
 use crate::address::parts::Host;

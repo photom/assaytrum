@@ -11,12 +11,11 @@ mod writer;
 
 use self::parser::payload;
 use self::values::{reached, value};
+use self::writer::field;
 use crate::idna::lookup::unicode_form;
 use crate::limits::as_size;
 use crate::parse::write_parse_error;
-#[cfg(doc)]
-use crate::{CheckResults, FieldForm, HeaderFieldOut};
-use crate::{Limit, Limits, LimitsError, ParseError};
+use crate::{CheckResults, FieldForm, HeaderFieldOut, Limit, Limits, LimitsError, ParseError};
 
 /// The verifying caller's authserv-id (AR-001).
 ///
@@ -125,9 +124,29 @@ impl AuthenticationResults {
     /// - `form`: the form of the value.
     ///
     /// Requirements: AR-001, AR-002, AR-004, AR-006, TIM-005, STR-009.
-    #[cfg(doc)]
     pub fn generate(results: &CheckResults, id: &AuthservId, form: FieldForm) -> HeaderFieldOut {
-        unimplemented!()
+        let mut written = Vec::new();
+        if let Some(result) = &results.spf_helo {
+            written.push(spf::spf(result));
+        }
+        if let Some(result) = &results.spf_mail_from {
+            written.push(spf::spf(result));
+        }
+        if let Some(results) = &results.dkim {
+            written.extend(dkim::dkim(results));
+        }
+        #[cfg(feature = "unstable-dkim2")]
+        if let Some(result) = &results.dkim2 {
+            written.push(dkim2::dkim2(result));
+        }
+        if let Some(result) = &results.dmarc {
+            written.push(dmarc::dmarc(result));
+        }
+        let comment = match results.time_checks {
+            true => None,
+            false => Some("time checks off"),
+        };
+        field(id, comment, &written, form)
     }
 
     /// Reads one Authentication-Results field.

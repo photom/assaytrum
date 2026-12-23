@@ -3,11 +3,6 @@
 //! ([Authentication-Results](https://github.com/photom/assaytrum/blob/main/docs/reference/design/authentication-results.md)).
 //! What a sender controls can't end the field or its line (THR-023).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the function that writes the results comes later")
-)]
-
 use super::AuthservId;
 use super::values::{address, value};
 use crate::header::lines::{Lines, width};
