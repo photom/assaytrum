@@ -18,9 +18,12 @@ use super::fields::set::{Fields, INSTANCE, Invalid, SIGNATURE, numbered, pick};
 use super::from_check::{NotBuilt, versions};
 use super::hashes::Failed;
 use super::key::Algorithm;
+use super::recipe::Recipes;
+use super::recipe_writing::json;
 use crate::header::section::{HeaderLine, HeaderSection, split};
+use crate::limits::as_size;
 use crate::trace::wide;
-use crate::{FieldForm, HeaderLimit, Limits, SignatureError};
+use crate::{FieldForm, HeaderLimit, Limit, Limits, SignatureError};
 use fields::{InstanceTags, Numbers, OptionTags, SignatureSet, write_instance, write_signature};
 
 /// The place of the new DKIM2-Signature among those of the outgoing header section, whose top it
@@ -68,6 +71,8 @@ pub(crate) struct Checked {
     pub(crate) tags: OptionTags,
     /// `s=`: the signers of each group.
     pub(crate) groups: Vec<Vec<SignerTags>>,
+    /// The recipes of the new Message-Instance, when the revision describes a change (DK2-014).
+    pub(crate) recipes: Option<Recipes>,
 }
 
 /// What one signer gives `s=` besides its signature (draft-09 §10.9).
@@ -128,8 +133,7 @@ impl Signing {
 /// stops DKIM2 signing. The new fields go on top of `input` with placeholders for what the header
 /// section doesn't show yet, and pass three checks of a verifier with the limits `limits`: that of
 /// the DKIM2 fields, with their counts, that of the chain of custody, and the From check
-/// (DK2-015, DK2-016).
-/// Nothing checks the size of a new field against `header_field_size` yet.
+/// (DK2-015, DK2-016). No new field goes over `header_field_size`.
 fn plan(
     checked: &Checked,
     (input, section): (&[u8], &HeaderSection),
@@ -147,8 +151,9 @@ fn plan(
     if signatures == 0 && checked.tags.flags.exploded {
         return Err(SignatureError::ExplodedFirstSignature);
     }
-    // Valid fields have the numbers from 1 to their count (draft-09 §9.1, §10.1).
-    let adds_instance = instances == 0;
+    // §12.1: the first signature describes the message, and a Reviser its changes. Valid fields
+    // have the numbers from 1 to their count (§9.1, §10.1).
+    let adds_instance = instances == 0 || checked.recipes.is_some();
     let plan = Plan {
         numbers: Numbers {
             sequence: signatures + 1,
@@ -158,6 +163,13 @@ fn plan(
     };
     let raw = outgoing(checked, &plan, input);
     let lines = split(&raw);
+    // The new fields are the first lines. A verifier splits the header section before it reads a
+    // field, so this limit comes first.
+    for line in lines.lines().iter().take(1 + usize::from(adds_instance)) {
+        if line.raw.len() > as_size(limits.header_field_size) {
+            return Err(SignatureError::Limit(Limit::HeaderFieldSize));
+        }
+    }
     let fields = match numbered(pick(&raw, &lines), limits) {
         Ok(fields) => fields,
         Err(invalid) => {
@@ -257,11 +269,15 @@ fn outgoing(checked: &Checked, plan: &Plan, input: &[u8]) -> Vec<u8> {
     let value = write_signature(plan.numbers, &checked.tags, &groups, form);
     push_field(SIGNATURE, &value, &mut raw);
     if plan.adds_instance {
+        let json = match &checked.recipes {
+            Some(recipes) => Some(json(recipes)),
+            None => None,
+        };
         let tags = InstanceTags {
             number: plan.numbers.instance,
             header_hash: &[0; 32],
             body_hash: &[0; 32],
-            recipes: None,
+            recipes: json.as_deref(),
         };
         push_field(INSTANCE, &write_instance(&tags, form), &mut raw);
     }

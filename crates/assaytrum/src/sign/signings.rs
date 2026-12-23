@@ -128,16 +128,20 @@ impl Signings {
 mod tests {
     use crate::dkim::signing::Header as DkimHeader;
     use crate::dkim2::custody::tests::{envelope, header};
-    use crate::dkim2::fields::set::read;
-    use crate::dkim2::fields::set::tests::{instance, null_instance, section, signature};
+    use crate::dkim2::fields::set::tests::{instance, limited, null_instance, section, signature};
+    use crate::dkim2::fields::set::{INSTANCE, SIGNATURE, read};
     use crate::dkim2::from_check::tests::{PAST, two_versions};
-    use crate::dkim2::signing::fields::Numbers;
+    use crate::dkim2::key::Algorithm as Dkim2Algorithm;
+    use crate::dkim2::recipe_writing::{described, json};
+    use crate::dkim2::signing::fields::{
+        InstanceTags, Numbers, SignatureSet, write_instance, write_signature,
+    };
     use crate::dkim2::signing::{Header, Plan};
     use crate::header::section::split;
-    use crate::sign::dkim2_signing::{Dkim2Signer, Dkim2Signing};
+    use crate::sign::dkim2_signing::{Dkim2Signer, Dkim2Signing, FieldRevision, Revision};
     use crate::{
-        Algorithm, DkimSigning, HeaderLimit, Limit, Limits, SignatureError, SignerStatement,
-        Signing, SigningOptions, VerificationTime,
+        Algorithm, DkimSigning, FieldForm, HeaderLimit, Limit, Limits, SignatureError,
+        SignerStatement, Signing, SigningOptions, VerificationTime,
     };
 
     /// DKIM2 signing for `domain` with the MAIL FROM `mail_from`.
@@ -318,22 +322,72 @@ mod tests {
         assert_eq!(ended(above, &raw, &limits), broken(text));
     }
 
-    /// SIGN-087, DK2-016 and SAF-002: a message with as many DKIM2-Signature fields as
-    /// `dkim2_signature_count` gets no other.
+    /// The octets of the field `name` with `value`, as a verifier counts them: with the colon and
+    /// the CRLF that ends the field.
+    fn octets(name: &str, value: &[u8]) -> u32 {
+        u32::try_from(name.len() + 1 + value.len() + 2).unwrap()
+    }
+
+    /// SIGN-087, DK2-016 and SAF-002: a new field at each limit of a verifier is written, and one
+    /// over it stops signing with the limit.
     #[test]
-    fn sign_087_a_new_signature_over_the_count_stops_signing() {
+    fn sign_087_a_new_field_over_a_limit_stops_signing() {
+        // A recipe of two steps, `d` and `u`, in JSON that nests five deep.
+        let mut revision = earlier("Subject", &"a".repeat(600)).unwrap();
+        revision.header_fields[0].earlier_values.push(vec![0xff]);
+        let recipes = json(&described(&revision, FieldForm::default()).unwrap());
+        let tags = InstanceTags {
+            number: 2,
+            header_hash: &[0; 32],
+            body_hash: &[0; 32],
+            recipes: Some(&recipes),
+        };
+        let instance_octets = octets(INSTANCE, &write_instance(&tags, FieldForm::default()));
+        let recipe_octets = u32::try_from(recipes.len()).unwrap();
         let raw = section(&[signature("1", "1"), instance("1")]);
-        let mut limits = Limits::default();
-        for (count, expected) in [
-            (
-                1,
-                Header::Stopped(SignatureError::Limit(Limit::Dkim2SignatureCount)),
-            ),
-            (2, plan(2, 1, false)),
+        let mut revised = signing("void.test", "<a@void.test>");
+        revised.revision = Some(revision);
+        for (limit, fits) in [
+            (Limit::RecipeStepCount, 2),
+            (Limit::RecipeSize, recipe_octets),
+            (Limit::RecipeDepth, 5),
+            (Limit::HeaderFieldSize, instance_octets),
+            (Limit::MessageInstanceCount, 2),
+            (Limit::Dkim2SignatureCount, 2),
         ] {
-            limits.dkim2_signature_count = count;
-            let signing = signing("void.test", "<a@void.test>");
-            assert_eq!(ended(signing, &raw, &limits), expected);
+            let stopped = Header::Stopped(SignatureError::Limit(limit));
+            for (value, expected) in [(fits, plan(2, 2, true)), (fits - 1, stopped)] {
+                let limits = limited(limit, value);
+                assert_eq!(ended(revised.clone(), &raw, &limits), expected, "{limit:?}");
+            }
+        }
+    }
+
+    /// SIGN-087, DK2-016 and draft-09 §10.6: a long `rt=` takes the DKIM2-Signature over
+    /// `header_field_size`.
+    #[test]
+    fn sign_087_a_new_signature_over_the_field_size_stops_signing() {
+        let raw = section(&[signature("1", "1"), instance("1")]);
+        let mut signing = signing("void.test", "<a@void.test>");
+        signing.rcpt_to = vec![b"<c@next.test>".to_vec(); 50];
+        let read = read_header(signing.clone(), &raw, &Limits::default());
+        let tags = &read.signings.dkim2().unwrap().checked().tags;
+        let set = SignatureSet {
+            selector: "sel",
+            algorithm: Dkim2Algorithm::Ed25519Sha256,
+            signature: vec![0; 64],
+        };
+        let numbers = Numbers {
+            sequence: 2,
+            instance: 1,
+        };
+        let value = write_signature(numbers, tags, &[vec![set]], FieldForm::default());
+        let fits = octets(SIGNATURE, &value);
+        let limit = Limit::HeaderFieldSize;
+        let stopped = Header::Stopped(SignatureError::Limit(limit));
+        for (value, expected) in [(fits, plan(2, 1, false)), (fits - 1, stopped)] {
+            let limits = limited(limit, value);
+            assert_eq!(ended(signing.clone(), &raw, &limits), expected);
         }
     }
 
@@ -404,6 +458,51 @@ mod tests {
             let signing = signing("lists.test", "<list@lists.test>");
             let planned = ended(signing, &raw, &Limits::default());
             assert_eq!(planned, plan(2, 1, false), "{from}");
+        }
+    }
+
+    /// The revision that gives the field `name` the earlier value `value`.
+    fn earlier(name: &str, value: &str) -> Option<Revision> {
+        let field = FieldRevision {
+            name: name.to_owned(),
+            earlier_values: vec![value.as_bytes().to_vec()],
+        };
+        let mut revision = Revision::default();
+        revision.header_fields.push(field);
+        Some(revision)
+    }
+
+    /// SIGN-084, DK2-015, draft-09 §12.4 and ADR 0092: the signature of a Reviser that changed the
+    /// From field has to make it Authentic.
+    #[test]
+    fn sign_084_a_changed_from_field_has_to_be_authentic() {
+        let first = envelope("<a@void.test>", &["<list@lists.test>"]);
+        let raw = header(&[("1", "void.test", first)]);
+        let text = "FAIL: DKIM2-Signature i=2 matching From is not authentic".to_owned();
+        let stopped = Header::Stopped(SignatureError::FromNotAuthentic { text });
+        for (from, expected) in [
+            ("list@lists.test", plan(2, 2, true)),
+            ("a@other.test", stopped),
+        ] {
+            let raw = raw.replace("From: a@void.test", &format!("From: {from}"));
+            let mut signing = signing("lists.test", "<list@lists.test>");
+            signing.revision = earlier("From", " a@void.test");
+            assert_eq!(ended(signing, &raw, &Limits::default()), expected, "{from}");
+        }
+    }
+
+    /// SIGN-096, DK2-014 and draft-09 §9.1, §12.1: a revision gives the message a Message-Instance
+    /// with the next number, which is `m=1` on a message that has none.
+    #[test]
+    fn sign_096_a_revision_adds_a_message_instance() {
+        let earlier_fields = [signature("1", "1"), instance("1")];
+        for (fields, expected) in [
+            (section(&[]), plan(1, 1, true)),
+            (section(&earlier_fields), plan(2, 2, true)),
+        ] {
+            let mut signing = signing("void.test", "<a@void.test>");
+            signing.revision = earlier("Subject", " Old");
+            assert_eq!(ended(signing, &fields, &Limits::default()), expected);
         }
     }
 
