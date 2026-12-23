@@ -2,6 +2,8 @@
 //! reader sits in the application layer
 //! ([ADR 0111](https://github.com/photom/assaytrum/blob/main/docs/adr/0111-each-area-lists-the-parameter-types-of-its-trace-codes-and-event-parse-sits-in-the-application-layer.md)).
 
+use crate::canonical::codes::BODY_CODES;
+use crate::header::steps::HEADER_CODES;
 use crate::json::Json;
 use crate::trace::codes::{CodeEntry, ParamType};
 use crate::trace::recorder::TRACE_CODES;
@@ -161,11 +163,7 @@ fn entry(code: &str) -> Option<&'static CodeEntry> {
         Some((area, _)) => area,
         None => code,
     };
-    let entries = match area {
-        "trace" => TRACE_CODES,
-        _ => return None,
-    };
-    for entry in entries {
+    for entry in table(area) {
         if entry.code == code {
             return Some(entry);
         }
@@ -173,8 +171,20 @@ fn entry(code: &str) -> Option<&'static CodeEntry> {
     None
 }
 
+/// The entries of the codes of `area`, which its owner lists.
+fn table(area: &str) -> &'static [CodeEntry] {
+    match area {
+        "trace" => TRACE_CODES,
+        "header" => HEADER_CODES,
+        "body" => BODY_CODES,
+        _ => &[],
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::table;
+    use crate::trace::page;
     use crate::{
         DocumentLimits, Event, EventKind, Limit, LimitsError, Position, TraceError, Value, Version,
     };
@@ -293,6 +303,14 @@ mod tests {
         assert_eq!(step.params, []);
         let hint = parse(&ROOT.replace("fact", "hint")).unwrap();
         assert_eq!(hint.kind, EventKind::Hint);
+    }
+
+    /// TRC-011 and ADR 0034: the table of each area against its entries on the page.
+    #[test]
+    fn step_059_the_tables_hold_what_the_page_lists() {
+        for area in ["trace", "header", "body"] {
+            page::check_table(area, table(area));
+        }
     }
 
     /// TRC-007 and ADR 0111: a parameter that no table lists keeps its JSON text.

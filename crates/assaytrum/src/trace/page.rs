@@ -1,0 +1,225 @@
+//! The page
+//! [Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md), for
+//! the unit tests: `event` compares the table of each area with it (STEP-059), and the recorder
+//! compares each step (STEP-263).
+
+use super::EventKind;
+use super::codes::{CodeEntry, ParamType};
+use super::writer::Step;
+use crate::json;
+use std::sync::OnceLock;
+
+/// The start of each type on the page, a longer one before a shorter one that starts it.
+const TYPES: [(&str, ParamType); 15] = [
+    (
+        "list of lists of data",
+        ParamType::List(&ParamType::List(&ParamType::Data)),
+    ),
+    ("list of data", ParamType::List(&ParamType::Data)),
+    ("list of counts", ParamType::List(&ParamType::Count)),
+    ("list of keywords", ParamType::List(&ParamType::Keyword)),
+    ("list of addresses", ParamType::List(&ParamType::Address)),
+    ("list of places", ParamType::List(&ParamType::Place)),
+    ("count", ParamType::Count),
+    ("number", ParamType::Number),
+    ("keyword", ParamType::Keyword),
+    ("boolean", ParamType::Boolean),
+    ("position", ParamType::Position),
+    ("hash", ParamType::Hash),
+    ("address", ParamType::Address),
+    ("place", ParamType::Place),
+    ("data", ParamType::Data),
+];
+
+/// The entry of one code on the page.
+#[derive(Default)]
+struct PageEntry {
+    code: String,
+    /// The cell of its kind.
+    kind: String,
+    params: Vec<(String, ParamType)>,
+    /// The cell of its outcomes, which is `none` for a code without them.
+    outcomes: String,
+}
+
+/// The entries of the page.
+fn page() -> &'static [PageEntry] {
+    static PAGE: OnceLock<Vec<PageEntry>> = OnceLock::new();
+    if PAGE.get().is_none() {
+        // Another test may have set the same entries since.
+        let _ = PAGE.set(read_page());
+    }
+    PAGE.get().unwrap()
+}
+
+/// Reads the page: a table under a heading that names one code or several, with a row for each
+/// field, and the tables of cautions, with a row for each code.
+fn read_page() -> Vec<PageEntry> {
+    let path = "/../../docs/reference/trace-codes.md";
+    let path = format!("{}{path}", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(path).unwrap();
+    let mut entries: Vec<PageEntry> = Vec::new();
+    // The codes of the heading above the line have the last `named` entries.
+    let mut named = 0;
+    for line in text.lines() {
+        let cells = cells(line);
+        if line.starts_with('#') {
+            named = 0;
+            for (code, _) in quoted(line) {
+                named += 1;
+                entries.push(PageEntry {
+                    code: code.to_owned(),
+                    ..PageEntry::default()
+                });
+            }
+        } else if let [code, _, params, _, _, _] = cells[..]
+            && let [(code, "")] = quoted(code)[..]
+        {
+            entries.push(PageEntry {
+                code: code.to_owned(),
+                kind: "`caution`".to_owned(),
+                params: params_of(params),
+                outcomes: "none".to_owned(),
+            });
+        } else if let [field, values @ ..] = &cells[..] {
+            let start = entries.len() - named;
+            read_row(&mut entries[start..], field, values);
+        }
+    }
+    entries
+}
+
+/// Reads the row of `field` into the entries of one table. The row has a value for each entry, or
+/// one for all.
+fn read_row(entries: &mut [PageEntry], field: &str, values: &[&str]) {
+    let each = values.len() == entries.len();
+    for (index, entry) in entries.iter_mut().enumerate() {
+        let value = if each { values[index] } else { values[0] };
+        match field {
+            "Kind" => value.clone_into(&mut entry.kind),
+            "Parameters" => entry.params = params_of(value),
+            "Outcomes" => value.clone_into(&mut entry.outcomes),
+            _ => {}
+        }
+    }
+}
+
+/// The cells of a row, or none for another line.
+fn cells(line: &str) -> Vec<&str> {
+    let mut cells = Vec::new();
+    if let Some(row) = line.strip_prefix('|')
+        && let Some(row) = row.strip_suffix('|')
+    {
+        for cell in row.split('|') {
+            cells.push(cell.trim());
+        }
+    }
+    cells
+}
+
+/// Each word that `text` holds between backquotes, with the text after it.
+fn quoted(text: &str) -> Vec<(&str, &str)> {
+    let mut words = Vec::new();
+    let mut rest = text;
+    while let Some((_, after)) = rest.split_once('`')
+        && let Some((word, after)) = after.split_once('`')
+    {
+        words.push((word, after));
+        rest = after;
+    }
+    words
+}
+
+/// The parameters that a cell names: each name with a colon and a type after it, or after the
+/// names that follow it, as in "`label` and `code_point`: counts".
+fn params_of(cell: &str) -> Vec<(String, ParamType)> {
+    let mut params = Vec::new();
+    let mut names = Vec::new();
+    for (word, after) in quoted(cell) {
+        names.push(word);
+        if after.starts_with(", `") || after.starts_with(" and `") {
+            continue;
+        }
+        if let Some(param_type) = type_of(after) {
+            for name in &names {
+                params.push(((*name).to_owned(), param_type));
+            }
+        }
+        names.clear();
+    }
+    params
+}
+
+/// The type that `text` names after a colon.
+fn type_of(text: &str) -> Option<ParamType> {
+    let text = text.strip_prefix(": ")?;
+    for (start, param_type) in TYPES {
+        if text.starts_with(start) {
+            return Some(param_type);
+        }
+    }
+    None
+}
+
+/// Checks a step against its entry on the page: the kind, the outcome, and each parameter with its
+/// type, in the order of the page (STEP-263). The recorder's own tests use codes under `test.`.
+pub(super) fn check(step: &Step<'_>) {
+    let code = step.code.text();
+    if code.starts_with("test.") {
+        return;
+    }
+    let mut found = None;
+    for entry in page() {
+        if entry.code == code {
+            found = Some(entry);
+        }
+    }
+    let Some(entry) = found else {
+        panic!("{code} isn't on the page");
+    };
+    let kind = match step.kind {
+        EventKind::Fact => "`fact`",
+        EventKind::Caution => "`caution`",
+        EventKind::Hint => "`hint`",
+    };
+    assert_eq!(entry.kind, kind, "{code}");
+    match step.outcome {
+        None => assert_eq!(entry.outcomes, "none", "{code}"),
+        Some(outcome) => {
+            let quoted = format!("`{outcome}`");
+            assert!(entry.outcomes.contains(&quoted), "{code}: {outcome}");
+        }
+    }
+    let mut listed = entry.params.iter();
+    for (name, value) in step.params {
+        let param_type = loop {
+            match listed.next() {
+                Some((listed, param_type)) if listed == name => break param_type,
+                Some(_) => {}
+                None => panic!("{code}: {name}, or its place"),
+            }
+        };
+        let mut text = Vec::new();
+        value.write_json(&mut text);
+        let read = param_type.read(&json::read(&text, 16).unwrap());
+        assert_eq!(read.as_ref(), Some(value), "{code}: {name}");
+    }
+}
+
+/// Checks that `entries` holds the codes of `area` on the page, in the order of the page, each
+/// with its parameters and their types (STEP-059).
+pub(crate) fn check_table(area: &str, entries: &[CodeEntry]) {
+    let mut entries = entries.iter();
+    for entry in page() {
+        if entry.code.split('.').next() == Some(area) {
+            let listed = entries.next().unwrap();
+            assert_eq!(listed.code, entry.code);
+            let mut params = Vec::new();
+            for (name, param_type) in listed.params {
+                params.push(((*name).to_owned(), *param_type));
+            }
+            assert_eq!(params, entry.params, "{}", entry.code);
+        }
+    }
+    assert!(entries.next().is_none(), "{area}");
+}

@@ -221,7 +221,7 @@ mod tests {
         let found = look_up_key(&Lookup::Answer(&answer), &field, &Limits::default());
         let mut recorder = Recorder::new(level, None, 1 << 20);
         for parent in [&[3_u64][..], &[3, 1]] {
-            recorder.record(&step(parent, &DkimCode::Key, None, &[], &[], true));
+            recorder.record(&step(parent, &DkimCode::Tag, None, &[], &[], true));
         }
         let signed = (tags.as_bytes(), &field);
         record_verification(&mut recorder, &[3, 1], signed, &found, checked);

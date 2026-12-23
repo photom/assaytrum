@@ -323,7 +323,7 @@ mod tests {
         record_key(&mut recorder, (&SET, deciding), selector, (asked, &found));
         if level == Level::Summary {
             for (end, decided) in [(1, false), (2, true), (3, true), (4, deciding)] {
-                let above = step(&SET[..end], &Dkim2Code::Key, None, &[], &[], decided);
+                let above = step(&SET[..end], &Dkim2Code::Tag, None, &[], &[], decided);
                 recorder.record(&above);
             }
         }

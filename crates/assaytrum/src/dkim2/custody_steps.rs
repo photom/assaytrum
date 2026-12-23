@@ -528,7 +528,7 @@ mod tests {
         let mut recorder = Recorder::new(level, None, 1 << 20);
         record_custody(&mut recorder, source, &walk, later_passed);
         // A stand-in for dkim2.verify, the top step that the evaluation records.
-        recorder.record(&step(&[SLOT], &Dkim2Code::Custody, None, &[], &[], false));
+        recorder.record(&step(&[SLOT], &Dkim2Code::Tag, None, &[], &[], false));
         events(&mut recorder)
     }
 

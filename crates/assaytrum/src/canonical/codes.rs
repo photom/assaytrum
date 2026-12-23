@@ -4,6 +4,7 @@
 //! They hold places, counts and flags, never body content.
 
 use super::places::{BodyFacts, Places};
+use crate::trace::codes::{CodeEntry, ParamType};
 use crate::trace::recorder::{Code, Recorder};
 use crate::trace::writer::Step;
 use crate::{EventKind, Value};
@@ -36,6 +37,47 @@ pub(crate) enum BodyCode {
     /// `body.bare_cr_lf`: the bare CR and LF octets, a caution.
     BareCrLf,
 }
+
+/// The entries of the `body` codes, in the order of the page.
+pub(crate) const BODY_CODES: &[CodeEntry] = &[
+    CodeEntry {
+        code: "body.cut",
+        params: &[("place", ParamType::Place)],
+    },
+    CodeEntry {
+        code: "body.empty_lines",
+        params: &[("place", ParamType::Place), ("lines", ParamType::Count)],
+    },
+    CodeEntry {
+        code: "body.crlf_added",
+        params: &[],
+    },
+    CodeEntry {
+        code: "body.wsp_runs",
+        params: &[
+            ("count", ParamType::Count),
+            ("places", ParamType::List(&ParamType::Place)),
+            ("cut_short", ParamType::Boolean),
+        ],
+    },
+    CodeEntry {
+        code: "body.wsp_trailing",
+        params: &[
+            ("count", ParamType::Count),
+            ("places", ParamType::List(&ParamType::Place)),
+            ("cut_short", ParamType::Boolean),
+        ],
+    },
+    CodeEntry {
+        code: "body.bare_cr_lf",
+        params: &[
+            ("cr", ParamType::Count),
+            ("lf", ParamType::Count),
+            ("places", ParamType::List(&ParamType::Place)),
+            ("cut_short", ParamType::Boolean),
+        ],
+    },
+];
 
 impl Code for BodyCode {
     fn text(&self) -> &'static str {

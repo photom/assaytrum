@@ -211,7 +211,7 @@ mod tests {
         let facts = (tail.facts().unwrap(), tail.canonical_len());
         let mut recorder = Recorder::new(level, None, 1 << 20);
         for parent in [&[3_u64][..], &[3, 1]] {
-            recorder.record(&step(parent, &DkimCode::Key, None, &[], &[], true));
+            recorder.record(&step(parent, &DkimCode::Tag, None, &[], &[], true));
         }
         let signed = (text.as_bytes(), &field);
         record_body_hash(&mut recorder, &[3, 1], signed, facts, (&computed, outcome));

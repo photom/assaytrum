@@ -321,7 +321,7 @@ mod tests {
         );
         if level == Level::Summary {
             for end in 1..=3 {
-                let above = step(&INSTANCE[..end], &Dkim2Code::Key, None, &[], &[], true);
+                let above = step(&INSTANCE[..end], &Dkim2Code::Tag, None, &[], &[], true);
                 recorder.record(&above);
             }
         }

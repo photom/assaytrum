@@ -196,7 +196,7 @@ pub(crate) mod tests {
         let found = look_up_key(lookup, &checked, limits);
         let mut recorder = Recorder::new(level, None, 1 << 20);
         for parent in [&[3_u64][..], &[3, 1]] {
-            recorder.record(&step(parent, &DkimCode::Key, None, &[], &[], true));
+            recorder.record(&step(parent, &DkimCode::Tag, None, &[], &[], true));
         }
         record_key_lookup(&mut recorder, &[3, 1], (&checked, lookup), &found);
         recorder.finish();

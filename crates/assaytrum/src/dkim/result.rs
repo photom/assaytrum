@@ -501,7 +501,7 @@ mod tests {
     /// parameters.
     fn recorded(level: Level, results: &[DkimResult]) -> Events {
         let mut recorder = Recorder::new(level, None, 1 << 20);
-        recorder.record(&step(&[3], &DkimCode::Verify, None, &[], &[], true));
+        recorder.record(&step(&[3], &DkimCode::Tag, None, &[], &[], true));
         for result in results {
             record_signature(&mut recorder, result);
         }

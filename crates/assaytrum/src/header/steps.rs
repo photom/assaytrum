@@ -2,6 +2,7 @@
 //! ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#header-section)).
 
 use super::section::{HeaderSection, LineKind};
+use crate::trace::codes::{CodeEntry, ParamType};
 use crate::trace::recorder::{Code, Recorder};
 use crate::trace::writer::Step;
 use crate::{
@@ -67,6 +68,44 @@ pub(crate) enum HeaderCode {
     /// `header.rebuilt`: the fields came from a milter, one at a time.
     Rebuilt,
 }
+
+/// The entries of the `header` codes, in the order of the page.
+pub(crate) const HEADER_CODES: &[CodeEntry] = &[
+    CodeEntry {
+        code: "header.section",
+        params: &[
+            ("input", ParamType::Keyword),
+            ("fields", ParamType::Count),
+            ("malformed", ParamType::Count),
+            ("limit", ParamType::Keyword),
+        ],
+    },
+    CodeEntry {
+        code: "header.bare_cr_lf",
+        params: &[
+            ("cr", ParamType::Count),
+            ("lf", ParamType::Count),
+            ("places", ParamType::List(&ParamType::Place)),
+            ("cut_short", ParamType::Boolean),
+        ],
+    },
+    CodeEntry {
+        code: "header.no_line_ending",
+        params: &[("line", ParamType::Count)],
+    },
+    CodeEntry {
+        code: "header.rebuilt",
+        params: &[
+            ("folds", ParamType::Keyword),
+            ("leading_space", ParamType::Keyword),
+            ("assumed", ParamType::Count),
+        ],
+    },
+    CodeEntry {
+        code: "header.malformed",
+        params: &[("raw", ParamType::Data), ("line", ParamType::Count)],
+    },
+];
 
 impl Code for HeaderCode {
     fn text(&self) -> &'static str {

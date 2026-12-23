@@ -73,7 +73,7 @@ mod tests {
         record_body_hash(&mut recorder, (INSTANCE.as_slice(), decided), hashed, facts);
         if level == Level::Summary {
             for end in 1..=3 {
-                let above = step(&INSTANCE[..end], &Dkim2Code::Key, None, &[], &[], true);
+                let above = step(&INSTANCE[..end], &Dkim2Code::Tag, None, &[], &[], true);
                 recorder.record(&above);
             }
         }

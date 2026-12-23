@@ -238,7 +238,7 @@ mod tests {
         record_header_hash(&mut recorder, place, (input, lines), &set, &both());
         if level == Level::Summary {
             for end in 1..=3 {
-                let above = step(&INSTANCE[..end], &Dkim2Code::Key, None, &[], &[], true);
+                let above = step(&INSTANCE[..end], &Dkim2Code::Tag, None, &[], &[], true);
                 recorder.record(&above);
             }
         }
