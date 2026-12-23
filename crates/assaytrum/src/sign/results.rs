@@ -51,6 +51,7 @@ pub enum SigningOutcome {
 /// | `signature.not_verified` | [`NotVerified`](Self::NotVerified) | [`Signing::answer`], with `verify` on in the signing options | VAL-143 | SGN-006 | SIGN-016 |
 /// | `signature.header_limit` | [`HeaderLimit`](Self::HeaderLimit) | The end of the header section | | SAF-002 | SIGN-027 |
 /// | `signature.from_count` | [`FromCount`](Self::FromCount) | The end of the header section, for DKIM signing | | DKS-003, ADR 0105 | SIGN-043 |
+/// | `signature.dkim2_fields_invalid` | [`Dkim2FieldsInvalid`](Self::Dkim2FieldsInvalid) | The end of the header section | | DK2-015, ADR 0110 | SIGN-078 |
 /// | `signature.exploded_first_signature` | [`ExplodedFirstSignature`](Self::ExplodedFirstSignature) | The end of the header section | | draft-09 §12.5 | SIGN-026 |
 /// | `signature.revision_mismatch` | [`RevisionMismatch`](Self::RevisionMismatch) | The end of the message | | DK2-014 | SIGN-022, SIGN-023 |
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +96,14 @@ pub enum SignatureError {
         /// The From fields in the header section.
         count: usize,
     },
+    /// `signature.dkim2_fields_invalid`: a DKIM2 field of the message, or
+    /// their numbering, breaks a rule of draft-09 §14.2, so the message can't
+    /// become a Fully Verified DKIM2 Message (draft-09 §13.1).
+    Dkim2FieldsInvalid {
+        /// The text that a check gives for the same fields, such as
+        /// `PERMERROR: DKIM2-Signature i=2 missing`.
+        text: String,
+    },
     /// `signature.exploded_first_signature`: the `exploded` flag on a message
     /// with no DKIM2-Signature yet.
     ExplodedFirstSignature,
@@ -112,6 +121,7 @@ impl SignatureError {
             SignatureError::NotVerified { .. } => "signature.not_verified",
             SignatureError::HeaderLimit(_) => "signature.header_limit",
             SignatureError::FromCount { .. } => "signature.from_count",
+            SignatureError::Dkim2FieldsInvalid { .. } => "signature.dkim2_fields_invalid",
             SignatureError::ExplodedFirstSignature => "signature.exploded_first_signature",
             SignatureError::RevisionMismatch => "signature.revision_mismatch",
         }
@@ -119,9 +129,9 @@ impl SignatureError {
 }
 
 /// The message names a signer by its domain and its selector, and escapes
-/// each octet of the selector outside printable ASCII. It holds the domain
-/// and a signer's description as given, so the signing caller escapes them
-/// for its log, as for the values of the trace (TRC-013).
+/// each octet of the selector outside printable ASCII. It holds the domain,
+/// a signer's description and the text of a check as given, so the signing
+/// caller escapes them for its log, as for the values of the trace (TRC-013).
 impl core::fmt::Display for SignatureError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "{}: ", self.code())?;
@@ -157,6 +167,9 @@ impl core::fmt::Display for SignatureError {
             }
             SignatureError::FromCount { count } => {
                 write!(f, "the header section holds {count} From fields, not one")
+            }
+            SignatureError::Dkim2FieldsInvalid { text } => {
+                write!(f, "the DKIM2 fields of the message are invalid: {text}")
             }
             SignatureError::ExplodedFirstSignature => {
                 f.write_str("the exploded flag on a message with no DKIM2-Signature field")
@@ -229,6 +242,13 @@ mod tests {
                 SignatureError::FromCount { count: 2 },
                 "signature.from_count",
                 "the header section holds 2 From fields, not one",
+            ),
+            (
+                SignatureError::Dkim2FieldsInvalid {
+                    text: "PERMERROR: DKIM2-Signature i=2 missing".to_owned(),
+                },
+                "signature.dkim2_fields_invalid",
+                "the DKIM2 fields of the message are invalid: PERMERROR: DKIM2-Signature i=2 missing",
             ),
             (
                 SignatureError::ExplodedFirstSignature,
