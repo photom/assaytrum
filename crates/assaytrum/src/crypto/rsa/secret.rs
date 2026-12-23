@@ -69,7 +69,7 @@ pub(crate) struct PrivateKeyData<'a> {
 
 /// An RSA private key with two primes, held for signing. `rsa` zeroes the parts of a dropped
 /// key (SEC-001), but leaves copies of the primes when it makes, uses and drops the key (ADR
-/// 0109). Its `Debug` output shows none of them.
+/// 0122). Its `Debug` output shows none of them.
 pub(crate) struct SecretKey(rsa::PrivateKey);
 
 impl<'a> PrivateKeyData<'a> {
@@ -219,7 +219,7 @@ fn build(data: &PrivateKeyData<'_>, width: PrimeWidth) -> Result<SecretKey, Priv
     let key = &data.key;
     // The private exponent and the primes move into `rsa`, which zeroes them in the key it
     // builds. When it refuses them before building one, it drops them without zeroing
-    // (ADR 0109).
+    // (ADR 0122).
     let (Some(n), Some(public_exponent), Some(private_exponent)) = (
         uint(key.modulus.as_bytes()),
         uint(key.public_exponent.as_bytes()),

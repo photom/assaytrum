@@ -12,7 +12,7 @@ pub(crate) const KEY_LEN: usize = 32;
 pub(crate) const SIGNATURE_LEN: usize = 64;
 
 /// Octets of the stack that are zeroed after `ed25519-dalek` has worked with a secret key (ADR
-/// 0109). In a debug build on x86-64, it uses less than 16 KiB. SIGN-069 fails if it uses more
+/// 0122). In a debug build on x86-64, it uses less than 16 KiB. SIGN-069 fails if it uses more
 /// than this.
 const STACK: usize = 32 << 10;
 
@@ -31,7 +31,7 @@ pub(crate) enum PublicKeyError {
 pub(crate) struct PublicKey(VerifyingKey);
 
 /// An Ed25519 secret key, held for signing. The key is zeroed when dropped, and the stack is
-/// zeroed after each call to `ed25519-dalek` that works with it (SEC-001, ADR 0109). Its `Debug`
+/// zeroed after each call to `ed25519-dalek` that works with it (SEC-001, ADR 0122). Its `Debug`
 /// output shows none of it.
 ///
 /// It holds the 32 octets on the heap, so moving it copies none of them. A `SigningKey` holds
@@ -290,7 +290,7 @@ pub(crate) mod tests {
         assert_ne!(signature, [0; SIGNATURE_LEN]);
     }
 
-    /// SEC-001 and ADR 0109: `ed25519-dalek` uses no more of the stack than is zeroed after it.
+    /// SEC-001 and ADR 0122: `ed25519-dalek` uses no more of the stack than is zeroed after it.
     #[test]
     fn sign_069_the_zeroed_stack_covers_ed25519_dalek() {
         if alone("crypto::ed25519::tests::sign_069_the_zeroed_stack_covers_ed25519_dalek") {

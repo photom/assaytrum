@@ -90,7 +90,7 @@ This page defines the words that assaytrum's documents, doc comments and test sc
 | Field form | How a header field value from a milter is laid out: LF or CRLF between folded lines, and whether a leading space was removed | `FieldForm` | [header-section.md](design/header-section.md#fields-from-a-milter) |
 | Malformed line | A line of the header section that isn't a header field | | [header-section.md](design/header-section.md#what-a-line-becomes), [ADR 0029](../adr/0029-the-dkim2-header-hash-leaves-out-lines-that-are-not-header-fields.md) |
 | Limit | A bound on a size, a count or a depth, with a default and a range. Limits keep hostile input from using memory or time without bound | `Limit`, `Limits`, `DocumentLimits` | [limits.md](design/limits.md) |
-| Zeroed | Overwritten with zeros before the memory is freed, so that nobody can read the old value from it. assaytrum zeroes its own copies of a private key, and the stack after a call that worked with an Ed25519 or ML-DSA-44 key | | SEC-001, [ADR 0109](../adr/0109-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-or-ml-dsa-44-key.md) |
+| Zeroed | Overwritten with zeros before the memory is freed, so that nobody can read the old value from it. assaytrum zeroes its own copies of a private key, and the stack after a call that worked with an Ed25519, P-384 or ML-DSA-44 key | | SEC-001, [ADR 0122](../adr/0122-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-p-384-or-ml-dsa-44-key.md) |
 
 ## Checks
 
