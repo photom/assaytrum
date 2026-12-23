@@ -80,6 +80,21 @@ pub enum SignaturePlace {
     /// with the `unstable-dkim2` feature.
     #[cfg(feature = "unstable-dkim2")]
     Dkim2,
+    /// The next domain of the DKIM2 signature, its `nd=` (draft-09 §10.7).
+    /// Available with the `unstable-dkim2` feature.
+    #[cfg(feature = "unstable-dkim2")]
+    Dkim2NextDomain,
+    /// The outgoing MAIL FROM of the DKIM2 signature, its `mf=` (draft-09
+    /// §10.5). Available with the `unstable-dkim2` feature.
+    #[cfg(feature = "unstable-dkim2")]
+    Dkim2MailFrom,
+    /// An outgoing RCPT TO of the DKIM2 signature, a path of its `rt=`
+    /// (draft-09 §10.6). Available with the `unstable-dkim2` feature.
+    #[cfg(feature = "unstable-dkim2")]
+    Dkim2RcptTo {
+        /// The path's place among the outgoing RCPT TO paths, from 0.
+        index: usize,
+    },
     /// A signer of the DKIM2 signature (DK2-009). Available with the
     /// `unstable-dkim2` feature.
     #[cfg(feature = "unstable-dkim2")]
@@ -114,6 +129,12 @@ impl core::fmt::Display for SignaturePlace {
             SignaturePlace::Dkim { index } => write!(f, "dkim[{index}]"),
             #[cfg(feature = "unstable-dkim2")]
             SignaturePlace::Dkim2 => write!(f, "dkim2"),
+            #[cfg(feature = "unstable-dkim2")]
+            SignaturePlace::Dkim2NextDomain => write!(f, "dkim2.next_domain"),
+            #[cfg(feature = "unstable-dkim2")]
+            SignaturePlace::Dkim2MailFrom => write!(f, "dkim2.mail_from"),
+            #[cfg(feature = "unstable-dkim2")]
+            SignaturePlace::Dkim2RcptTo { index } => write!(f, "dkim2.rcpt_to[{index}]"),
             #[cfg(feature = "unstable-dkim2")]
             SignaturePlace::Dkim2Signer { group, signer } => {
                 write!(f, "dkim2.groups[{group}][{signer}]")
@@ -272,21 +293,25 @@ pub enum SigningOptionsError {
     /// `signing_options.dkim2_envelope_invalid`: `nd=` together with `mf=` or
     /// `rt=`, or neither (DK2-003). Available with the `unstable-dkim2`
     /// feature.
-    #[cfg(all(doc, feature = "unstable-dkim2"))]
+    #[cfg(feature = "unstable-dkim2")]
     Dkim2EnvelopeInvalid,
     /// `signing_options.path_invalid`: an outgoing path that isn't a
-    /// Reverse-path or a Forward-path (ADS-020, ADS-021). Available with the
-    /// `unstable-dkim2` feature.
-    #[cfg(all(doc, feature = "unstable-dkim2"))]
-    PathInvalid,
+    /// Reverse-path or a Forward-path (ADS-020, ADS-021), that is longer than
+    /// `address_size`, or whose domain has no lookup form (draft-09 §18).
+    /// Available with the `unstable-dkim2` feature.
+    #[cfg(feature = "unstable-dkim2")]
+    PathInvalid {
+        /// The outgoing path that breaks the rule.
+        place: SignaturePlace,
+    },
     /// `signing_options.rcpt_to_limit`: more outgoing RCPT TO paths than
     /// `rcpt_to_count` (SAF-004). Available with the `unstable-dkim2` feature.
-    #[cfg(all(doc, feature = "unstable-dkim2"))]
+    #[cfg(feature = "unstable-dkim2")]
     RcptToLimit,
     /// `signing_options.nonce_invalid`: an `n=` over 64 characters, or with a
     /// character outside printable ASCII or a `;` (DK2-003). Available with
     /// the `unstable-dkim2` feature.
-    #[cfg(all(doc, feature = "unstable-dkim2"))]
+    #[cfg(feature = "unstable-dkim2")]
     NonceInvalid,
     /// `signing_options.revision_invalid`: a revision that no recipe can hold
     /// (DK2-014, draft-09 §5.1, §5.2). Its unchanged lines overlap or don't
@@ -324,6 +349,14 @@ impl SigningOptionsError {
             #[cfg(feature = "unstable-dkim2")]
             SigningOptionsError::NoSigner { .. } => "signing_options.no_signer",
             #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::Dkim2EnvelopeInvalid => "signing_options.dkim2_envelope_invalid",
+            #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::PathInvalid { .. } => "signing_options.path_invalid",
+            #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::RcptToLimit => "signing_options.rcpt_to_limit",
+            #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::NonceInvalid => "signing_options.nonce_invalid",
+            #[cfg(feature = "unstable-dkim2")]
             SigningOptionsError::RevisionInvalid { .. } => "signing_options.revision_invalid",
             SigningOptionsError::PublicKeyInvalid { .. } => "signing_options.public_key_invalid",
             SigningOptionsError::RsaKeyTooSmall { .. } => "signing_options.rsa_key_too_small",
@@ -337,6 +370,10 @@ impl SigningOptionsError {
 }
 
 impl core::fmt::Display for SigningOptionsError {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each error, and the match shows that none lacks a text"
+    )]
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let code = self.code();
         match self {
@@ -382,6 +419,28 @@ impl core::fmt::Display for SigningOptionsError {
             #[cfg(feature = "unstable-dkim2")]
             SigningOptionsError::NoSigner { group: None } => {
                 write!(f, "{code}: dkim2 has no group of signers")
+            }
+            #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::Dkim2EnvelopeInvalid => {
+                let text = "mail_from with rcpt_to or next_domain alone";
+                write!(f, "{code}: dkim2 needs either {text}")
+            }
+            #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::PathInvalid { place } => {
+                let text = "isn't an SMTP path whose domain has a lookup form";
+                write!(f, "{code}: {place} {text}")
+            }
+            #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::RcptToLimit => {
+                write!(f, "{code}: more outgoing RCPT TO paths than rcpt_to_count")
+            }
+            #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::NonceInvalid => {
+                let text = "a character other than printable ASCII without ;";
+                write!(
+                    f,
+                    "{code}: dkim2 has a nonce over 64 characters or with {text}"
+                )
             }
             #[cfg(feature = "unstable-dkim2")]
             SigningOptionsError::RevisionInvalid { place } => {
@@ -440,6 +499,10 @@ impl std::error::Error for SigningOptionsError {
             | SigningOptionsError::SelectorRepeated { .. }
             | SigningOptionsError::RsaExponentNot65537 { .. }
             | SigningOptionsError::NoSigner { .. }
+            | SigningOptionsError::Dkim2EnvelopeInvalid
+            | SigningOptionsError::PathInvalid { .. }
+            | SigningOptionsError::RcptToLimit
+            | SigningOptionsError::NonceInvalid
             | SigningOptionsError::RevisionInvalid { .. } => None,
         }
     }

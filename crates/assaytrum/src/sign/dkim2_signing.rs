@@ -22,9 +22,15 @@ pub struct Dkim2Signing {
     pub groups: Vec<Vec<Dkim2Signer>>,
     /// `mf=`: the reverse-path of the outgoing SMTP transaction, with its
     /// angle brackets. Default `None` (draft-09 §10.5).
+    ///
+    /// assaytrum leaves a source route, such as `@a.test:` in
+    /// `<@a.test:b@void.test>`, out of the field, as RFC 5321 §4.1.2 has
+    /// systems ignore it. The signing caller leaves it out of MAIL FROM too,
+    /// or a verifier that doesn't ignore it finds no match (draft-09 §14.4).
     pub mail_from: Option<Vec<u8>>,
     /// `rt=`: the forward-paths of the outgoing SMTP transaction, each with
-    /// its angle brackets. Default empty (draft-09 §10.6).
+    /// its angle brackets. Default empty (draft-09 §10.6). A source route
+    /// stays out, as in [`Dkim2Signing::mail_from`].
     pub rcpt_to: Vec<Vec<u8>>,
     /// `nd=`, which replaces `mf=` and `rt=`. Default `None` (draft-09 §10.7).
     pub next_domain: Option<String>,

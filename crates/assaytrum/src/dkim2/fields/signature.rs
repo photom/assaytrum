@@ -393,15 +393,23 @@ fn read_signatures(value: &[u8], start: usize) -> Result<Groups<SignatureValue>,
     Ok(groups)
 }
 
-/// Checks `n=`, `*64(%x21-3A / %x3C-7E)` (draft-09 §10.3), whose value starts at `start` in
-/// the field.
-fn check_nonce(value: &[u8], start: usize) -> Result<(), Fault> {
+/// The first octet of `value` that breaks `nonce-value`, `*64(%x21-3A / %x3C-7E)` (draft-09
+/// §10.3), or `None` when `value` is one.
+pub(crate) fn nonce_fault(value: &[u8]) -> Option<usize> {
     for (at, octet) in value.iter().enumerate() {
         if at == NONCE_SIZE || !matches!(octet, 0x21..=0x3a | 0x3c..=0x7e) {
-            return Err(Fault::Nonce(start + at));
+            return Some(at);
         }
     }
-    Ok(())
+    None
+}
+
+/// Checks `n=`, whose value starts at `start` in the field.
+fn check_nonce(value: &[u8], start: usize) -> Result<(), Fault> {
+    match nonce_fault(value) {
+        Some(at) => Err(Fault::Nonce(start + at)),
+        None => Ok(()),
+    }
 }
 
 /// Reads `f=` (draft-09 §10.10), whose value starts at `start` in the field, and gives whether
