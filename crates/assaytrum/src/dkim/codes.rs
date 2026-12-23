@@ -2,6 +2,7 @@
 //! ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#dkim-verification),
 //! [ADR 0061](https://github.com/photom/assaytrum/blob/main/docs/adr/0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md)).
 
+use crate::trace::codes::{CodeEntry, ParamType};
 use crate::trace::recorder::Code;
 use crate::{Data, Parties, Value};
 
@@ -72,6 +73,216 @@ pub(crate) enum DkimCode {
     /// `dkim.sign.field`: the DKIM-Signature field to add.
     SignField,
 }
+
+/// The entries of the `dkim` codes, in the order of the page.
+pub(crate) const DKIM_CODES: &[CodeEntry] = &[
+    CodeEntry {
+        code: "dkim.verify",
+        params: &[
+            ("signatures", ParamType::Count),
+            ("limit", ParamType::Keyword),
+        ],
+    },
+    CodeEntry {
+        code: "dkim.signature",
+        params: &[
+            ("domain", ParamType::Data),
+            ("selector", ParamType::Data),
+            ("algorithm", ParamType::Data),
+            ("limit", ParamType::Keyword),
+        ],
+    },
+    CodeEntry {
+        code: "dkim.tags",
+        params: &[
+            ("rule", ParamType::Keyword),
+            ("tag", ParamType::Data),
+            ("offset", ParamType::Count),
+        ],
+    },
+    CodeEntry {
+        code: "dkim.tag",
+        params: &[
+            ("name", ParamType::Data),
+            ("value", ParamType::Data),
+            ("start", ParamType::Count),
+            ("end", ParamType::Count),
+        ],
+    },
+    CodeEntry {
+        code: "dkim.fields",
+        params: &[
+            ("check", ParamType::Keyword),
+            ("unrecognized", ParamType::Data),
+            ("start", ParamType::Count),
+            ("end", ParamType::Count),
+        ],
+    },
+    CodeEntry {
+        code: "dkim.expiration",
+        params: &[
+            ("x", ParamType::Number),
+            ("time", ParamType::Count),
+            ("would", ParamType::Keyword),
+        ],
+    },
+    CodeEntry {
+        code: "dkim.timestamp",
+        params: &[
+            ("t", ParamType::Number),
+            ("time", ParamType::Count),
+            ("would", ParamType::Keyword),
+        ],
+    },
+    CodeEntry {
+        code: "dkim.key",
+        params: &[
+            ("selected", ParamType::Count),
+            ("limit", ParamType::Keyword),
+        ],
+    },
+    CodeEntry {
+        code: "dkim.key_record",
+        params: &[
+            ("record", ParamType::Data),
+            ("flags", ParamType::List(&ParamType::Keyword)),
+            ("form", ParamType::Keyword),
+            ("bits", ParamType::Count),
+            ("reason", ParamType::Keyword),
+            ("limit", ParamType::Keyword),
+            ("rule", ParamType::Keyword),
+            ("offset", ParamType::Count),
+            ("identity", ParamType::Data),
+            ("domain", ParamType::Data),
+        ],
+    },
+    CodeEntry {
+        code: "dkim.header_hash",
+        params: &[
+            ("canonicalization", ParamType::Keyword),
+            ("hash", ParamType::Hash),
+        ],
+    },
+    CodeEntry {
+        code: "dkim.h_name",
+        params: &[
+            ("name", ParamType::Data),
+            ("instance", ParamType::Count),
+            ("field", ParamType::Data),
+        ],
+    },
+    CodeEntry {
+        code: "dkim.signature_field",
+        params: &[("field", ParamType::Data)],
+    },
+    CodeEntry {
+        code: "dkim.body_hash",
+        params: &[
+            ("canonicalization", ParamType::Keyword),
+            ("computed", ParamType::Hash),
+            ("stated", ParamType::Data),
+            ("octets", ParamType::Count),
+            ("l", ParamType::Number),
+            ("unsigned", ParamType::Count),
+        ],
+    },
+    CodeEntry {
+        code: "dkim.l_exceeds",
+        params: &[
+            ("l", ParamType::Number),
+            ("octets", ParamType::Count),
+            ("excess", ParamType::Count),
+        ],
+    },
+    CodeEntry {
+        code: "dkim.verification",
+        params: &[("key", ParamType::Position)],
+    },
+    CodeEntry {
+        code: "dkim.header_changed",
+        params: &[],
+    },
+    CodeEntry {
+        code: "dkim.caution.short_key",
+        params: &[("bits", ParamType::Count)],
+    },
+    CodeEntry {
+        code: "dkim.caution.l_tag",
+        params: &[("unsigned", ParamType::Count)],
+    },
+    CodeEntry {
+        code: "dkim.caution.from_not_oversigned",
+        params: &[],
+    },
+    CodeEntry {
+        code: "dkim.caution.several_key_records",
+        params: &[("records", ParamType::Count)],
+    },
+    CodeEntry {
+        code: "dkim.caution.own_field",
+        params: &[],
+    },
+    CodeEntry {
+        code: "dkim.sign",
+        params: &[
+            ("signatures", ParamType::Count),
+            ("error", ParamType::Keyword),
+            ("limit", ParamType::Keyword),
+        ],
+    },
+    CodeEntry {
+        code: "dkim.sign.signature",
+        params: &[
+            ("domain", ParamType::Data),
+            ("selector", ParamType::Data),
+            ("algorithm", ParamType::Keyword),
+            ("error", ParamType::Keyword),
+        ],
+    },
+    CodeEntry {
+        code: "dkim.sign.h",
+        params: &[
+            ("names", ParamType::List(&ParamType::Data)),
+            ("oversigned", ParamType::Count),
+        ],
+    },
+    CodeEntry {
+        code: "dkim.sign.body_hash",
+        params: &[
+            ("canonicalization", ParamType::Keyword),
+            ("hash", ParamType::Hash),
+            ("octets", ParamType::Count),
+        ],
+    },
+    CodeEntry {
+        code: "dkim.sign.request",
+        params: &[("algorithm", ParamType::Keyword), ("hash", ParamType::Hash)],
+    },
+    CodeEntry {
+        code: "dkim.sign.check",
+        params: &[
+            ("size", ParamType::Count),
+            ("expected", ParamType::Count),
+            ("verified", ParamType::Boolean),
+        ],
+    },
+    CodeEntry {
+        code: "dkim.sign.field",
+        params: &[("field", ParamType::Data)],
+    },
+    CodeEntry {
+        code: "dkim.hint.body_changed",
+        params: &[],
+    },
+    CodeEntry {
+        code: "dkim.hint.list_header_change",
+        params: &[("fields", ParamType::List(&ParamType::Keyword))],
+    },
+    CodeEntry {
+        code: "dkim.hint.simple_header_change",
+        params: &[],
+    },
+];
 
 impl Code for DkimCode {
     fn text(&self) -> &'static str {

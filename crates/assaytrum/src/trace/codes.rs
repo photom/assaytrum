@@ -1,11 +1,6 @@
 //! The parameters of trace codes and their types (TRC-011,
 //! [ADR 0111](https://github.com/photom/assaytrum/blob/main/docs/adr/0111-each-area-lists-the-parameter-types-of-its-trace-codes-and-event-parse-sits-in-the-application-layer.md)).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the tables of the parameters come later")
-)]
-
 use super::{Data, Place, Value, count, member, position};
 use crate::base64;
 use crate::json::Json;
