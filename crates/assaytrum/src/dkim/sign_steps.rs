@@ -178,7 +178,8 @@ fn record_answer(
             | SignatureError::HeaderLimit(_)
             | SignatureError::FromCount { .. }
             | SignatureError::ExplodedFirstSignature
-            | SignatureError::RevisionMismatch,
+            | SignatureError::RevisionMismatch
+            | SignatureError::Dkim2FieldsInvalid { .. },
         ) => ("passed", Some(true), false),
     };
     if let (true, Some(verified)) = (tags.verify, verified) {

@@ -132,6 +132,13 @@ pub(crate) struct Picked<'a> {
     pub(crate) signatures: Vec<(usize, Range<usize>, &'a [u8])>,
 }
 
+impl Picked<'_> {
+    /// Whether the message has no DKIM2 field.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.instances.is_empty() && self.signatures.is_empty()
+    }
+}
+
 /// Picks the DKIM2 fields of `section`, which splits `raw`, by their names.
 pub(crate) fn pick<'a>(raw: &'a [u8], section: &HeaderSection) -> Picked<'a> {
     let mut picked = Picked {
@@ -163,10 +170,20 @@ pub(crate) fn read(
     limits: &Limits,
 ) -> Result<Option<Fields>, Invalid> {
     let picked = pick(raw, section);
-    let (instance_values, signature_values) = (picked.instances, picked.signatures);
-    if instance_values.is_empty() && signature_values.is_empty() {
+    if picked.is_empty() {
         return Ok(None);
     }
+    let fields = numbered(picked, limits)?;
+    match lowest_null(&fields.instances) {
+        Some(number) => Err(Invalid::NullRecipe(number)),
+        None => Ok(Some(fields)),
+    }
+}
+
+/// Reads the DKIM2 fields `picked`, one or more, with the limits of `limits`, under each check of
+/// [`read`] but the last, on null body recipes, which DKIM2 signing leaves out (ADR 0110).
+pub(crate) fn numbered(picked: Picked<'_>, limits: &Limits) -> Result<Fields, Invalid> {
+    let (instance_values, signature_values) = (picked.instances, picked.signatures);
     // SAF-002: the counts are checked before any field is read.
     if instance_values.len() > size(limits.message_instance_count) {
         return Err(Invalid::Limit(CountLimit::MessageInstanceCount));
@@ -210,7 +227,7 @@ pub(crate) fn read(
 fn numbering(
     instances: Vec<Placed<MessageInstance>>,
     signatures: Vec<Placed<Signature>>,
-) -> Result<Option<Fields>, Invalid> {
+) -> Result<Fields, Invalid> {
     let mut instance_numbers = Vec::new();
     for instance in &instances {
         instance_numbers.push(instance.field.number.value);
@@ -249,17 +266,14 @@ fn numbering(
     {
         return Err(Invalid::NotSigned(signed + 1));
     }
-    if let Some(number) = lowest_null(&instances) {
-        return Err(Invalid::NullRecipe(number));
-    }
-    Ok(Some(Fields {
+    Ok(Fields {
         instances,
         signatures,
         instances_in_order: descending(&instance_numbers),
         signatures_in_order: descending(&sequences),
         signature_order: ascending(&sequences),
         instance_order: ascending(&instance_numbers),
-    }))
+    })
 }
 
 /// The lowest `m=` of 2 or above whose Message-Instance has a null body recipe (ADR 0082).
