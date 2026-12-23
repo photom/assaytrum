@@ -117,6 +117,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0111](0111-each-area-lists-the-parameter-types-of-its-trace-codes-and-event-parse-sits-in-the-application-layer.md) | Each area lists the parameter types of its trace codes, and `Event::parse` sits in the application layer | Accepted |
 | [0112](0112-each-context-owns-its-trace-codes-and-a-table-of-their-english-texts-and-the-english-renderer-sits-in-the-application-layer.md) | Each context owns its trace codes and a table of their English texts, and the English renderer sits in the application layer | Accepted |
 | [0113](0113-the-english-text-of-a-trace-event-shows-each-value-from-outside-in-quotes-with-escapes.md) | The English text of a trace event shows each value from outside in quotes, with escapes | Accepted |
+| [0114](0114-a-generated-authentication-results-field-has-one-result-for-the-dkim-signatures-past-the-limit-and-no-value-over-320-octets.md) | A generated Authentication-Results field has one result for the DKIM signatures past the limit and no value over 320 octets | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

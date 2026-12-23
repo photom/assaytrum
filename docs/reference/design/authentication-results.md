@@ -64,7 +64,7 @@ The value never holds the local part, because assaytrum can't tell whether a rec
 
 ## DKIM
 
-One result for each DKIM-Signature field, in header order (RFC 8601 §2.7.1). A message with no DKIM-Signature field gives `dkim=none`. A header limit that stops DKIM before any signature gives one `dkim=permerror` with the reason `header limit reached` and no properties.
+One result for each DKIM-Signature field up to `dkim_signature_count`, in header order (RFC 8601 §2.7.1). The signatures after them share one result, `dkim=permerror (signatures not checked: N) reason="limit reached"`, without properties ([ADR 0114](../../adr/0114-a-generated-authentication-results-field-has-one-result-for-the-dkim-signatures-past-the-limit-and-no-value-over-320-octets.md)). A message with no DKIM-Signature field gives `dkim=none`. A header limit that stops DKIM before any signature gives one `dkim=permerror` with the reason `header limit reached` and no properties.
 
 | `DkimReason` | Result | `reason` |
 |---|---|---|
@@ -98,11 +98,11 @@ Where RFC 6376 §6.1 names the failure, the phrase is its text. RFC 8601 §2.7.1
 | Property | Value | Written when | Requirements |
 |---|---|---|---|
 | `header.d` | `d=` as written | The field has a `d=` whose value keeps its rule, even one whose labels don't fit | RFC 8601 §2.7.1 |
-| `header.i` | `i=` after dkim-quoted-printable decoding | The field has `i=` | RFC 8601 §2.7.1, ADS-013 |
+| `header.i` | `i=` after dkim-quoted-printable decoding | The field has an `i=` whose value keeps its rule | RFC 8601 §2.7.1, ADS-013 |
 | `header.a` | `a=` as written | The field has `a=` | RFC 8601 §6.3.1 |
 | `header.s` | `s=` as written | The field has `s=` | RFC 8601 §6.3.2 |
 
-The properties appear with every result, as in RFC 8601 Appendix B.6, so a reader can tell the signatures apart.
+The properties appear with every result of a signature that the check read, as in RFC 8601 Appendix B.6, so a reader can tell the signatures apart.
 
 ## DMARC
 
@@ -161,7 +161,8 @@ A timestamp failure of draft-09 §14.3 names the signature that its draft string
 | A domain, or `local-part@domain` | Bare when it matches `domain-name` of RFC 6376 §3.5, or `[local-part] "@" domain-name` with the local part of RFC 5322 §3.4.1. The local part may hold UTF-8, and the domain U-labels. An email identity has to use this form | RFC 8601 §1.5.2, §2.2, §2.7.1, RFC 6531 §3.3 |
 | `header.a`, `header.s` | Bare when it is a token of RFC 2045 §5.1 | RFC 8601 §2.2 |
 | Any other value | A quoted-string, with `"` and `\` as quoted-pairs, and UTF-8 as RFC 6532 §3.2 allows. A fold in the value loses its CRLF | RFC 8601 §2.2, RFC 5322 §2.2.3, §3.2.4, RFC 6532 §3.2 |
-| A value that no quoted-string can hold, because it isn't UTF-8 or has a control character besides the tab, or whose line would pass 998 octets | The property is left out. A changed value would name something that the message doesn't | RFC 5322 §2.1.1, §4, RFC 6532 §3.4 |
+| A value that no quoted-string can hold, because it isn't UTF-8 or has a control character besides the tab | The property is left out. A changed value would name something that the message doesn't | RFC 5322 §4, RFC 6532 §3.2 |
+| A value over 320 octets before quoting | The property is left out | [ADR 0114](../../adr/0114-a-generated-authentication-results-field-has-one-result-for-the-dkim-signatures-past-the-limit-and-no-value-over-320-octets.md), RFC 5321 §4.5.3.1 |
 | Between two properties | One space. That is valid both under `1*propspec` of RFC 8601 §2.2, whose `pvalue` ends in CFWS, and under Reported erratum 6026 | RFC 8601 §2.2 |
 
 No value holds CR or LF, and a value that a sender controls can't end the field or a comment (THR-023).
@@ -174,7 +175,8 @@ Each comment is a fixed text. The only values in it are a count and a policy key
 |---|---|---|---|
 | `(time checks off)` | After the authserv-id | The check ran with time checks off | TIM-005 |
 | `(key in test mode)` | After the result value of a `dkim` result | The signature counts as testing | DKV-009 |
-| `(N body octets unsigned)` | After the result value of a `dkim` result | `l=` left N octets unsigned | DKV-006 |
+| `(N body octets unsigned)` | After the result value of a `dkim` result | `l=` left N octets unsigned, and N isn't 0 | DKV-006 |
+| `(signatures not checked: N)` | After the result value of the `dkim` result for the signatures after `dkim_signature_count` | There are N such signatures | DKV-004, [ADR 0114](../../adr/0114-a-generated-authentication-results-field-has-one-result-for-the-dkim-signatures-past-the-limit-and-no-value-over-320-octets.md) |
 | `(test mode)` | After the result value of a `dmarc` result | The record asks for test mode | DMC-007 |
 | `(pass rests on testing keys)` | After the result value of a `dmarc` result | DMC-008 applies | DMC-008 |
 | `(policy p=reject)`, with the tag and keyword that applied | After the result value of a `dmarc` result | The policy tag that applied holds `none`, `quarantine` or `reject`, written in lowercase | DMC-006 |
