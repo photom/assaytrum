@@ -108,3 +108,10 @@ path = "fuzz_targets/key_record.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "body"
+path = "fuzz_targets/body.rs"
+test = false
+doc = false
+bench = false
