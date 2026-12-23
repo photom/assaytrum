@@ -15,7 +15,7 @@ use super::fields::instance::MessageInstance;
 use super::fields::set::{Fields, INSTANCE, Invalid, Placed, SIGNATURE, numbered, pick};
 use super::from_check::{NotBuilt, VersionCheck, versions};
 use super::from_steps::{record_new, record_unbuilt};
-use super::hashes::{Failed, compare, header_fails};
+use super::hashes::{Failed, compare};
 use super::header_sets::HeaderSet;
 use super::key::Algorithm;
 use super::recipe::Recipes;
@@ -470,12 +470,10 @@ fn hashed(
     let Some(set) = HeaderSet::current(input, lines) else {
         return Err(UNREACHED);
     };
-    let Some(digests) = computed(&set, (input, lines), *sent) else {
+    let Some(digests) = computed(&set, (input, lines), Some(*sent)) else {
         return Err(UNREACHED);
     };
-    let (Digest::Sha256(header), Digest::Sha256(body)) =
-        (digests.sha256.header, digests.sha256.body)
-    else {
+    let (Digest::Sha256(header), Digest::Sha256(body)) = (digests.sha256, sent.sha256) else {
         return Err(UNREACHED);
     };
     let hashes = Hashes { header, body };
@@ -485,26 +483,15 @@ fn hashed(
     let Some(highest) = highest else {
         return Ok(hashes);
     };
-    let body = match below {
-        Some(below) => below,
-        None => sent,
-    };
-    let Some(rebuilt) = computed(&set, (input, lines), *body) else {
+    let Some(rebuilt) = computed(&set, (input, lines), *below) else {
         return Err(UNREACHED);
     };
     let Some(field) = input.get(highest.value.clone()) else {
         return Err(UNREACHED);
     };
-    let fails = match below {
-        Some(_) => match compare(field, &highest.field, &rebuilt) {
-            Ok(()) => false,
-            Err(failed) => failed.fails(),
-        },
-        None => header_fails(field, &highest.field, &rebuilt),
-    };
-    match fails {
-        true => Err(SignatureError::RevisionMismatch),
-        false => Ok(hashes),
+    match compare(field, &highest.field, &rebuilt) {
+        Err(failed) if failed.fails() => Err(SignatureError::RevisionMismatch),
+        Ok(()) | Err(_) => Ok(hashes),
     }
 }
 

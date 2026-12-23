@@ -4,29 +4,24 @@
 
 use core::ops::Range;
 
+use super::bodies::BodyHashes;
 use super::fields::instance::MessageInstance;
 use super::header_sets::HeaderSet;
 use super::recipe::BrokenStep;
 use crate::crypto::{Digest, HashAlgorithm};
 use crate::tags::groups::{HashValues, OneOrMore};
 
-/// The header and body digests of one version for one algorithm (draft-09 §6.1, §6.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Digests {
-    /// The digest of the header hash input.
-    pub(crate) header: Digest,
-    /// The digest of the canonical body.
-    pub(crate) body: Digest,
-}
-
-/// The digests of the version of one Message-Instance, for both hashes of draft-09 §3.1, which
+/// The hashes of the version of one Message-Instance, for both algorithms of draft-09 §3.1, which
 /// every verifier implements (§3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Computed {
-    /// The `sha256` digests.
-    pub(crate) sha256: Digests,
-    /// The `sha512` digests.
-    pub(crate) sha512: Digests,
+    /// The `sha256` digest of the header hash input (§6.2).
+    pub(crate) sha256: Digest,
+    /// The `sha512` digest of the header hash input.
+    pub(crate) sha512: Digest,
+    /// The hashes of the canonical body (§6.1), or `None` for the version below a null body
+    /// recipe, whose body nobody can rebuild (§5.2).
+    pub(crate) body: Option<BodyHashes>,
 }
 
 /// Why a Message-Instance doesn't give PASS in the hash check (draft-09 §14.7, ADR 0088,
@@ -80,14 +75,12 @@ pub(crate) struct InstanceHashes<'f> {
 /// long as `'f`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Version<'f> {
-    /// The version was built: `computed` holds its digests, boxed as they outweigh the other
-    /// variant, `header` the fields its header hash took (HCN-009), `octets` the canonical
-    /// octets its body hash took (§6.1), and `broken` the `c` step of the instance's recipes
-    /// that went past the end of the version it reads, if any (ADR 0096).
+    /// The version was built: `computed` holds its hashes, boxed as they outweigh the other
+    /// variant, `header` the fields its header hash took (HCN-009), and `broken` the `c` step of
+    /// the instance's recipes that went past the end of the version it reads, if any (ADR 0096).
     Built {
         computed: Box<Computed>,
         header: HeaderSet<'f>,
-        octets: u64,
         broken: Option<BrokenStep>,
     },
     /// A recipe of a higher instance went past the end, so the version isn't built (ADR 0096).
@@ -103,11 +96,12 @@ pub(crate) struct InstanceFailed {
     pub(crate) failed: Failed,
 }
 
-/// What a hash-set compares with the digests of its version (draft-09 §14.7).
+/// What a hash-set compares with the hashes of its version (draft-09 §14.7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SetHashes {
     /// `sha256` or `sha512`: whether its header hash and its body hash match the computed ones.
-    Compared { header: bool, body: bool },
+    /// `body` is `None` when the version's body isn't known.
+    Compared { header: bool, body: Option<bool> },
     /// Another hash-name, which names no hash of draft-09 §3.1.
     Unknown,
 }
@@ -134,6 +128,7 @@ pub(crate) fn algorithm(field: &[u8], set: &HashValues) -> Option<HashAlgorithm>
 
 /// Compares the hash-sets of `instance`, read from `field`, with `computed`. `h=` passes when any
 /// group passes, and fails when any group fails. Any other result is PERMERROR (draft-09 §14.7).
+/// Without the hashes of the body, the header hashes alone decide.
 pub(crate) fn compare(
     field: &[u8],
     instance: &MessageInstance,
@@ -154,26 +149,6 @@ pub(crate) fn compare(
         Verdict::Fail(failed) => Err(failed),
         Verdict::Unknown(algorithm) => Err(Failed::Unknown { algorithm }),
     }
-}
-
-/// Whether the header hashes in `h=` of `instance`, read from `field`, fail against `computed`, as
-/// [`compare`] combines them. The body hashes take no part, for a version whose body isn't known.
-pub(crate) fn header_fails(field: &[u8], instance: &MessageInstance, computed: &Computed) -> bool {
-    let mut any_fails = false;
-    for sets in &instance.hashes {
-        let (mut fails, mut unknown) = (false, false);
-        for set in sets {
-            match set_hashes(field, set, computed) {
-                SetHashes::Compared { header, .. } => fails |= !header,
-                SetHashes::Unknown => unknown = true,
-            }
-        }
-        if !fails && !unknown {
-            return false;
-        }
-        any_fails |= fails;
-    }
-    any_fails
 }
 
 /// The result of a Message-Instance whose own hashes give `hashes`, and one of whose recipes holds
@@ -237,14 +212,19 @@ fn set_verdict(field: &[u8], set: &HashValues, computed: &Computed) -> Verdict {
 
 /// What `set`, read from `field`, compares with `computed`.
 pub(crate) fn set_hashes(field: &[u8], set: &HashValues, computed: &Computed) -> SetHashes {
-    let digests = match algorithm(field, set) {
-        Some(HashAlgorithm::Sha256) => &computed.sha256,
-        Some(HashAlgorithm::Sha512) => &computed.sha512,
-        None => return SetHashes::Unknown,
+    let (header, body) = match (algorithm(field, set), &computed.body) {
+        (Some(HashAlgorithm::Sha256), Some(body)) => (&computed.sha256, Some(&body.sha256)),
+        (Some(HashAlgorithm::Sha512), Some(body)) => (&computed.sha512, Some(&body.sha512)),
+        (Some(HashAlgorithm::Sha256), None) => (&computed.sha256, None),
+        (Some(HashAlgorithm::Sha512), None) => (&computed.sha512, None),
+        (None, _) => return SetHashes::Unknown,
     };
     SetHashes::Compared {
-        header: set.header.as_slice() == digests.header.as_bytes(),
-        body: set.body.as_slice() == digests.body.as_bytes(),
+        header: set.header.as_slice() == header.as_bytes(),
+        body: match body {
+            Some(body) => Some(set.body.as_slice() == body.as_bytes()),
+            None => None,
+        },
     }
 }
 
@@ -287,12 +267,14 @@ impl SetHashes {
     pub(crate) fn result(self, algorithm: &Range<usize>) -> Result<(), Failed> {
         let algorithm = algorithm.clone();
         match self {
-            SetHashes::Compared {
-                header: true,
-                body: true,
-            } => Ok(()),
             SetHashes::Compared { header: false, .. } => Err(Failed::HeaderMismatch { algorithm }),
-            SetHashes::Compared { body: false, .. } => Err(Failed::BodyMismatch { algorithm }),
+            SetHashes::Compared {
+                body: Some(false), ..
+            } => Err(Failed::BodyMismatch { algorithm }),
+            SetHashes::Compared {
+                body: Some(true) | None,
+                ..
+            } => Ok(()),
             SetHashes::Unknown => Err(Failed::Unknown { algorithm }),
         }
     }
@@ -358,12 +340,11 @@ fn written<'a>(field: &'a [u8], range: &Range<usize>) -> Option<&'a str> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{
-        Computed, Digests, Failed, InstanceCheck, combine_instances, compare, header_fails, holder,
-    };
+    use super::{Computed, Failed, InstanceCheck, combine_instances, compare, holder};
     use crate::Limits;
     use crate::base64;
     use crate::crypto::{Digest, HashAlgorithm, HashState};
+    use crate::dkim2::bodies::BodyHashes;
     use crate::dkim2::fields::instance::{MessageInstance, read};
     use crate::dkim2::recipe::{BrokenStep, Recipe};
 
@@ -374,23 +355,25 @@ pub(crate) mod tests {
         state.finish()
     }
 
-    /// The digests that the verifier computed for `algorithm`.
-    fn digests(algorithm: HashAlgorithm) -> Digests {
-        Digests {
-            header: hash(algorithm, b"header"),
-            body: hash(algorithm, b"body"),
-        }
-    }
-
-    /// The digests of both algorithms.
+    /// The hashes of a version whose body has 4 canonical octets.
     pub(crate) fn both() -> Computed {
         Computed {
-            sha256: digests(HashAlgorithm::Sha256),
-            sha512: digests(HashAlgorithm::Sha512),
+            sha256: hash(HashAlgorithm::Sha256, b"header"),
+            sha512: hash(HashAlgorithm::Sha512, b"header"),
+            body: Some(body(4)),
         }
     }
 
-    /// A digest that differs from both of `digests`.
+    /// The body hashes of [`both`], with `octets` canonical octets.
+    pub(crate) fn body(octets: u64) -> BodyHashes {
+        BodyHashes {
+            sha256: hash(HashAlgorithm::Sha256, b"body"),
+            sha512: hash(HashAlgorithm::Sha512, b"body"),
+            octets,
+        }
+    }
+
+    /// A digest that differs from the header and body digests of [`both`].
     fn other(algorithm: HashAlgorithm) -> Vec<u8> {
         hash(algorithm, b"other").as_bytes().to_vec()
     }
@@ -404,22 +387,22 @@ pub(crate) mod tests {
         String::from_utf8(text).unwrap()
     }
 
-    /// The hash-set `name` with the digests that the verifier computed for `algorithm`.
+    /// The hash-set `name` with the digests of [`both`] for `algorithm`.
     pub(crate) fn good(name: &str, algorithm: HashAlgorithm) -> String {
-        let computed = digests(algorithm);
-        set(name, computed.header.as_bytes(), computed.body.as_bytes())
+        let (header, body) = (hash(algorithm, b"header"), hash(algorithm, b"body"));
+        set(name, header.as_bytes(), body.as_bytes())
     }
 
     /// The hash-set of `algorithm` with another header hash.
     pub(crate) fn bad_header(name: &str, algorithm: HashAlgorithm) -> String {
-        let computed = digests(algorithm);
-        set(name, &other(algorithm), computed.body.as_bytes())
+        let body = hash(algorithm, b"body");
+        set(name, &other(algorithm), body.as_bytes())
     }
 
     /// The hash-set of `algorithm` with another body hash.
     pub(crate) fn bad_body(name: &str, algorithm: HashAlgorithm) -> String {
-        let computed = digests(algorithm);
-        set(name, computed.header.as_bytes(), &other(algorithm))
+        let header = hash(algorithm, b"header");
+        set(name, header.as_bytes(), &other(algorithm))
     }
 
     /// The Message-Instance `m=<number>; h=<hashes>` compared with `computed`, with the string
@@ -458,8 +441,7 @@ pub(crate) mod tests {
         assert_eq!(check("1", &bad_body("sha256", sha256), &computed), body);
         let neither = set("sha256", &other(sha256), &other(sha256));
         assert_eq!(check("1", &neither, &computed), header);
-        let body_digest = digests(sha256).body;
-        let short = set("sha256", &[0; 31], body_digest.as_bytes());
+        let short = set("sha256", &[0; 31], hash(sha256, b"body").as_bytes());
         assert_eq!(check("1", &short, &computed), header);
     }
 
@@ -501,19 +483,27 @@ pub(crate) mod tests {
         assert_eq!(check("1", &hashes, &computed), expected);
     }
 
-    /// SIGN-098, DK2-014 and draft-09 §14.7: the header hashes of a group, without its body hashes.
+    /// SIGN-098, DK2-014 and draft-09 §14.7: the hash-sets of a version whose body isn't known.
     #[test]
     fn sign_098_header_hashes_without_body_hashes() {
         let (sha256, sha512) = (HashAlgorithm::Sha256, HashAlgorithm::Sha512);
-        for (first, second, fails) in [
-            (bad_body("sha256", sha256), good("sha512", sha512), false),
-            (bad_header("sha256", sha256), good("sha512", sha512), true),
-            (good("sha256", sha256), bad_header("sha512", sha512), true),
-        ] {
-            let field = format!(" m=1; h={first},{second}");
-            let instance = read(field.as_bytes(), &Limits::default()).unwrap();
-            assert_eq!(header_fails(field.as_bytes(), &instance, &both()), fails);
-        }
+        let computed = Computed {
+            body: None,
+            ..both()
+        };
+        let hashes = format!("{},{}", bad_body("sha256", sha256), good("sha512", sha512));
+        assert_eq!(check("1", &hashes, &computed), Ok(()));
+        let first = bad_header("sha256", sha256);
+        let hashes = format!("{first},{}", good("sha512", sha512));
+        let expected = fail("header hash sha256 mismatch");
+        assert_eq!(check("1", &hashes, &computed), expected);
+        let hashes = format!(
+            "{},{}",
+            good("sha256", sha256),
+            bad_header("sha512", sha512)
+        );
+        let expected = fail("header hash sha512 mismatch");
+        assert_eq!(check("1", &hashes, &computed), expected);
     }
 
     /// DV2-020, DK2-010, draft-09 §14.7: several groups.

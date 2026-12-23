@@ -68,8 +68,8 @@ pub(crate) fn record_header_hash(
     };
     let place = (header_hash.as_slice(), taken);
     record_left_out_lines(recorder, place, (input, lines), (set.left_out(), &fields));
-    let sha256 = Value::Hash(computed.sha256.header.as_bytes().to_vec());
-    let sha512 = Value::Hash(computed.sha512.header.as_bytes().to_vec());
+    let sha256 = Value::Hash(computed.sha256.as_bytes().to_vec());
+    let sha512 = Value::Hash(computed.sha512.as_bytes().to_vec());
     let params = [("sha256", sha256), ("sha512", sha512)];
     let (code, cites) = (&Dkim2Code::HeaderHash, &HASH_CITES);
     recorder.record(&step(&header_hash, code, None, &params, cites, decided));
@@ -275,8 +275,8 @@ mod tests {
     fn digests() -> String {
         let computed = both();
         let (mut sha256, mut sha512) = (Vec::new(), Vec::new());
-        base64::encode(computed.sha256.header.as_bytes(), &mut sha256);
-        base64::encode(computed.sha512.header.as_bytes(), &mut sha512);
+        base64::encode(computed.sha256.as_bytes(), &mut sha256);
+        base64::encode(computed.sha512.as_bytes(), &mut sha512);
         let sha256 = String::from_utf8(sha256).unwrap();
         let sha512 = String::from_utf8(sha512).unwrap();
         format!(r#"{{"sha256":"{sha256}","sha512":"{sha512}"}}"#)
