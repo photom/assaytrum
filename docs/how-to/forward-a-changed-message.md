@@ -12,6 +12,7 @@ In the examples, `void.test` sent a message to `news@lists.test`, and the list s
 - [Describe your changes](#describe-your-changes)
 - [Choose the domain and the envelope](#choose-the-domain-and-the-envelope)
 - [Sign the message](#sign-the-message)
+- [Sign outgoing mail at a gateway](#sign-outgoing-mail-at-a-gateway)
 - [Handle an error](#handle-an-error)
 - [Related](#related)
 
@@ -105,7 +106,7 @@ A mail program shows the From address, so with the address of the list a reader 
 
 The footer suits a body of plain text. In a multipart or base64 body, it has to go into a part of its own, or into the encoded text.
 
-If you can't give the earlier body, use `BodyRevision::NullRecipe`. A check then gives `Permerror` for the message, so agree on it with your receivers first (§13).
+If you can't give the earlier body, use `BodyRevision::NullRecipe`. A check then gives `Permerror` for the message, so agree on it with your receivers first (§13). Another system may refuse the message even then, when one of your receivers forwards it (§20).
 
 ## Choose the domain and the envelope
 
@@ -173,6 +174,14 @@ pub async fn sign(
 Pass the current time as `time`. The `signer` can be a `MemorySigner`, or one that [signs with a key in a key service](sign-with-a-key-service.md).
 
 The code expects header values with the space after the colon, and with CRLF in folded lines. If your milter library gives them in another form, set `options.field_form` to that form, and change `FROM` and ` [news]` to match.
+
+## Sign outgoing mail at a gateway
+
+A gateway that changes your own outgoing mail, for example to add a disclaimer, doesn't need a `Revision`. Make all its changes first, and then add the first signature (`i=1`), with a key for the From domain (§12.4) and `flags.exploded` false. A receiver then checks the message with the disclaimer as the original one.
+
+This works only when no system in front of the gateway signs with DKIM2. If one does, move the signing to the gateway.
+
+Don't sign first and let the gateway record its change with a null body recipe. Receivers that don't know the system that changed the message may refuse it, also when someone forwards it further (§20).
 
 ## Handle an error
 
