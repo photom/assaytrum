@@ -1,0 +1,165 @@
+//! The scenarios of DKIM2.
+
+use super::{Fixed, below, check, encoded, events, sign, txt};
+use crate::crypto::rsa::secret::tests::generate;
+use crate::crypto::rsa::tests::key as rsa_key;
+use crate::{
+    Answer, Dkim2Signer, Dkim2Signing, Dkim2State, Kind, MemorySigner, RsaPrimeWidth,
+    SignerStatement, SigningOptions, VerificationTime,
+};
+
+/// `message` below the DKIM2 fields of a signing for `void.test` with the selector `sel` and
+/// the key of `statement`.
+fn signed(keys: &MemorySigner, statement: &SignerStatement, message: &str) -> Vec<u8> {
+    let signer = Dkim2Signer::new(b"sel".to_vec(), statement.clone());
+    let mut dkim2 = Dkim2Signing::new("void.test".to_owned(), vec![vec![signer]]);
+    dkim2.mail_from = Some(b"<a@void.test>".to_vec());
+    dkim2.rcpt_to = vec![b"<b@next.test>".to_vec()];
+    let mut options = SigningOptions::new(VerificationTime::from_unix_seconds(1_000).unwrap());
+    options.dkim2 = Some(dkim2);
+    let results = sign(keys, options, message);
+    below(&results.dkim2.unwrap(), message)
+}
+
+/// The keys of the tests, and their statements: Ed25519, ML-DSA-44 and RSA of 2,048 bits.
+fn keys() -> (MemorySigner, [SignerStatement; 3]) {
+    let mut keys = MemorySigner::with_random(Box::new(Fixed));
+    let ed25519 = keys.add_ed25519_key(&[1; 32]).unwrap();
+    let mldsa44 = keys.add_mldsa44_key(&[2; 32]).unwrap();
+    let rsa = keys.add_rsa_key(&generate(2_048, 1), RsaPrimeWidth::Half);
+    (keys, [ed25519, mldsa44, rsa.unwrap()])
+}
+
+/// The outcome of a message that the key of `statement` signs, whose key question gets
+/// `answer`: `PASS`, or the string of the draft up to the selector `sel`, then the trace.
+fn verified(
+    (keys, statement): (&MemorySigner, &SignerStatement),
+    answer: Answer,
+) -> (String, String) {
+    let message = signed(keys, statement, "From: a@void.test\r\n\r\nHi\r\n");
+    let answers = [("sel._domainkey.void.test", answer)];
+    let (results, trace) = check(vec![Kind::Dkim2], &message, &answers);
+    let result = results.dkim2.unwrap();
+    let text = match (result.state, result.draft_text) {
+        (Dkim2State::Pass, None) => "PASS".to_owned(),
+        (Dkim2State::Temperror | Dkim2State::Permerror, Some(text)) => text,
+        other => panic!("{other:?}"),
+    };
+    (text, trace)
+}
+
+/// The string of draft-09 §14.5 for the key of the selector `sel`, which starts with `state`
+/// and ends with `problem`.
+fn key_text(state: &str, problem: &str) -> String {
+    format!("{state}: DKIM2-Signature i=1 public key sel {problem}")
+}
+
+/// REC-053, draft-09 §14.5, dns-03 §3, §4.1, §4.3: answers with no key for the signature.
+#[test]
+fn key_050_to_055_answers_with_no_key() {
+    let (keys, [ed25519, mldsa44, _]) = keys();
+    let key = encoded(&ed25519.public_key);
+    let valid = format!("v=DKIM1; k=ed25519; p={key}");
+    let timeout = Answer::TemporaryFailure(Some(b"timeout".to_vec()));
+    let (found, _) = verified((&keys, &ed25519), timeout);
+    assert_eq!(found, key_text("TEMPERROR", "could not be fetched"));
+    let other_version = txt(&[&format!("v=DKIM2; p={key}")]);
+    let version_place = txt(&[&format!("k=ed25519; v=DKIM1; p={key}")]);
+    let short = txt(&[&format!("k=mldsa44; p={}", encoded(&[1; 1_311]))]);
+    for (statement, answer, problem) in [
+        (&ed25519, txt(&[&valid, &valid]), "has multiple records"),
+        (&ed25519, Answer::NameNotFound, "does not exist"),
+        (&ed25519, other_version, "does not exist"),
+        (&ed25519, version_place, "has a syntax error"),
+        (
+            &ed25519,
+            txt(&["v=DKIM1; k=ed25519; p="]),
+            "has been revoked",
+        ),
+        (&mldsa44, short, "is malformed"),
+    ] {
+        let (found, _) = verified((&keys, statement), answer);
+        assert_eq!(found, key_text("PERMERROR", problem));
+    }
+}
+
+/// REC-053, DK2-011, ADR 0026, ADR 0043, draft-09 §3.2, §14.5, dns-03 §4: the tags and the key
+/// type of a record that holds a key.
+#[test]
+fn key_056_to_059_the_key_of_a_record() {
+    let (keys, [ed25519, mldsa44, rsa]) = keys();
+    let key = encoded(&ed25519.public_key);
+    let tags = txt(&[&format!(
+        "v=DKIM1; k=ed25519; h=sha1; s=other; t=y; p={key}"
+    )]);
+    assert_eq!(verified((&keys, &ed25519), tags).0, "PASS");
+    // The public key of an RSA statement is a SubjectPublicKeyInfo.
+    let info = txt(&[&format!("p={}", encoded(&rsa.public_key))]);
+    assert_eq!(verified((&keys, &rsa), info).0, "PASS");
+    let other_type = txt(&[&format!("k=ed25519; p={key}")]);
+    let three = txt(&[&format!("p={}", encoded(&rsa_key(&[0xc5; 256], &[3])))]);
+    for (statement, answer, problem, cites) in [
+        (&mldsa44, other_type, "key_type", false),
+        (&rsa, three, "exponent", true),
+    ] {
+        let (found, trace) = verified((&keys, statement), answer);
+        assert_eq!(found, key_text("PERMERROR", "algorithm mismatch"));
+        let steps = events(&trace, "dkim2.key_record");
+        assert_eq!(steps.len(), 1);
+        let step = steps[0];
+        assert!(
+            step.contains(&format!("\"problem\":\"{problem}\"")),
+            "{step}"
+        );
+        let exponent = "\"draft-ietf-dkim-dkim2-spec-09 §3.2\"";
+        assert_eq!(step.contains(exponent), cites, "{step}");
+    }
+}
+
+/// HCN-009, draft-09 §4.1, §6.2: the full trace of a message lists the fields that the header
+/// hash took, in canonical form, then the ones it left out.
+#[test]
+fn can_227_the_fields_of_the_header_hash() {
+    let (keys, [ed25519, ..]) = keys();
+    let header = "Received: from mx.void.test\r\nSubject: Hi\r\nFrom: a@void.test\r\n\
+                  To: b@void.test\r\n\r\nHi\r\n";
+    let message = signed(&keys, &ed25519, header);
+    let record = format!("k=ed25519; p={}", encoded(&ed25519.public_key));
+    let answers = [("sel._domainkey.void.test", txt(&[&record]))];
+    let (results, trace) = check(vec![Kind::Dkim2], &message, &answers);
+    assert_eq!(results.dkim2.unwrap().state, Dkim2State::Pass);
+    let taken = events(&trace, "dkim2.taken_field");
+    let left_out = events(&trace, "dkim2.left_out_line");
+    assert_eq!((taken.len(), left_out.len()), (3, 3));
+    for (step, part, section) in [
+        (taken[0], r"from:a@void.test\r\n", "§6.2"),
+        (taken[1], r"subject:Hi\r\n", "§6.2"),
+        (taken[2], r"to:b@void.test\r\n", "§6.2"),
+        (left_out[0], "DKIM2-Signature", "§6.2"),
+        (left_out[1], "Message-Instance", "§6.2"),
+        (left_out[2], "Received", "§4.1"),
+    ] {
+        assert!(step.contains(&format!("\"text\":\"{part}\"")), "{step}");
+        assert!(step.contains(section), "{section}: {step}");
+    }
+}
+
+/// TRC-011, DK2-013, draft-09 §14.2: the step of a field that doesn't read holds the string of
+/// the draft.
+#[test]
+fn step_012_the_string_of_a_syntax_error() {
+    let message = b"DKIM2-Signature: i=1; m=1; t=now; d=void.test; s=sel:ed25519-sha256:AAAA; \
+                    mf=PD4=; rt=PGJAdm9pZC50ZXN0Pg==\r\nMessage-Instance: m=1; \
+                    h=sha256:AAAA:BBBB\r\nFrom: a@void.test\r\n\r\nHi\r\n";
+    let (_, trace) = check(vec![Kind::Dkim2], message, &[]);
+    let text = "PERMERROR: DKIM2-Signature i=1 syntax error";
+    let member = format!("\"draft_text\":{{\"text\":\"{text}\"");
+    let mut found = 0;
+    for step in events(&trace, "dkim2.field") {
+        if step.contains(&member) {
+            assert!(step.contains("\"outcome\":\"permerror\""), "{step}");
+            found += 1;
+        }
+    }
+    assert_eq!(found, 1, "{trace}");
+}

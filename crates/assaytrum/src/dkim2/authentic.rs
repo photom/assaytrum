@@ -669,6 +669,17 @@ mod tests {
         assert_eq!(text(&over), expected);
     }
 
+    /// DK2-012, ADS-002, ADS-003, draft-09 §11, §14.8: a From field that doesn't parse, and a
+    /// domain whose U-label has an uppercase letter, which the match can't drop.
+    #[test]
+    fn addr_101_from_fields_with_no_domain_to_match() {
+        let expected = "FAIL: DKIM2-Signature i=1 matching From is not authentic";
+        for from in [" <a@void.test", " a@Bücher.void.test"] {
+            let reason = checked(&[from], "void.test").unwrap_err();
+            assert_eq!(text(&reason), expected, "{from}");
+        }
+    }
+
     /// DV2-038, draft-09 §11, §14.8, RFC 6854 §2.1, ADR 0092: more than one address.
     #[test]
     fn dv2_038_more_than_one_address() {
@@ -818,6 +829,14 @@ mod tests {
         assert_eq!(question, PolicyQuestion::Ask(name));
         let none = Lookup::Answer(&Answer::NoRecords);
         assert_eq!(policy_of(from, signing, &none), Ok(Authorized::Absent));
+    }
+
+    /// DNS-008, dns-03 §5: the question of a From check that needs the Domain Policy Record.
+    #[test]
+    fn res_011_the_policy_question() {
+        let question = policy_question(&subdomain(" a@void.test", "mail.void.test"));
+        let name = "_domainkey.void.test".to_owned();
+        assert_eq!(question, PolicyQuestion::Ask(name));
     }
 
     /// KEY-092, DNS-008, ADS-002, REC-054, draft-09 §14.8: the From domain in lookup form, its

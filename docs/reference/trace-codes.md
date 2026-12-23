@@ -951,7 +951,7 @@ Each keyword names the row of [DKIM2 key records](design/dkim2.md#dkim2-key-reco
 | Position | Child 1 + j of `dkim2.key`, for the j-th TXT record in ascending order of its octets |
 | Parameters | `record`: data, from DNS, the record with its strings joined (DNS-006); `problem`: keyword, when the outcome is `permerror`, as [DKIM2 key problems](#dkim2-key-problems) names it: `syntax`, `revoked`, `key_type`, `exponent` or `malformed`; `rule`: keyword, for `syntax`, the rule that the record broke: a keyword of [DKIM2 field rules](#dkim2-field-rules) for the tag list or a tag named twice, or `key-v-tag`, `key-k-tag` or `key-p-tag` of dns-03 §4; `offset`: count, with the rule, the byte offset in the record (PAR-001) |
 | Outcomes | `dropped`, when its first tag is `v=` with another value than `DKIM1`; `multiple`, one of more than one record left, none of which is read; `passed`, the one record left, whose key fits the signature's algorithm; `permerror`, the one record left, with a problem |
-| Cites | `draft-ietf-dkim-dkim2-dns-03 §3`, `draft-ietf-dkim-dkim2-dns-03 §4`, `draft-ietf-dkim-dkim2-spec-09 §14.5` |
+| Cites | `draft-ietf-dkim-dkim2-dns-03 §3`, `draft-ietf-dkim-dkim2-dns-03 §4`, `draft-ietf-dkim-dkim2-spec-09 §14.5`, and `draft-ietf-dkim-dkim2-spec-09 §3.2` for `exponent` |
 | English | "The key record {record}: {outcome}." |
 | Requirement | REC-053, DNS-006, [ADR 0043](../adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md) |
 
