@@ -14,7 +14,7 @@ pub(crate) const MESSAGE_ID_SIZE: usize = 256;
 /// A trace code. Each code owner implements it on its own crate-private enum,
 /// so a context records only its own codes and the kernel depends on no
 /// context
-/// ([ADR 0061](https://github.com/photom/assaytrum/blob/main/docs/adr/0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md)).
+/// ([ADR 0112](https://github.com/photom/assaytrum/blob/main/docs/adr/0112-each-context-owns-its-trace-codes-and-a-table-of-their-english-texts-and-the-english-renderer-sits-in-the-application-layer.md)).
 pub(crate) trait Code {
     /// The code as the trace writes it, such as `spf.term`.
     fn text(&self) -> &'static str;
