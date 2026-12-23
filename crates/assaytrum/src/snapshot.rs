@@ -7,15 +7,14 @@ use crate::sort_trace;
 use crate::trace::{LF, RS, count, counts, json_text, member, split_records, wide};
 use crate::{
     Answer, Data, DocumentLimits, Limit, LimitsError, ParseError, Question, QuestionType, Record,
-    SuffixAnswer, SuffixQuestion, TraceError,
+    Resolver, SuffixAnswer, SuffixQuestion, SuffixSource, TraceError,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 mod pasted;
-// The doc comments and the items not implemented yet use these.
 #[cfg(doc)]
-use crate::{Resolver, SuffixSource, drive_check};
+use crate::drive_check;
 
 /// The key of an answer: its name in ASCII lowercase and its type keyword, in VAL-907's order.
 type AnswerKey = (Vec<u8>, &'static str);
@@ -418,19 +417,17 @@ fn add_with_ancestors(names: &mut BTreeSet<Vec<u8>>, name: &[u8]) {
     }
 }
 
-#[cfg(doc)]
 impl Resolver for SnapshotResolver {
     /// Gives the answer of [`SnapshotResolver::answer`] at once.
     async fn resolve(&self, question: Question) -> Answer {
-        unimplemented!()
+        self.answer(&question)
     }
 }
 
-#[cfg(doc)]
 impl SuffixSource for SnapshotResolver {
     /// Gives the answer of [`SnapshotResolver::answer_suffix`] at once.
     async fn suffix(&self, question: SuffixQuestion) -> SuffixAnswer {
-        unimplemented!()
+        self.answer_suffix(&question)
     }
 }
 
