@@ -28,6 +28,7 @@ assaytrum has no release yet, and its API can change until the first one. The tu
 - [Architecture](docs/explanation/architecture.md): how the parts fit together, and why, in an external view for callers and an internal view of the code
 - [Detailed design](docs/reference/design/README.md): modules, domain model, lifecycles, concurrency, limits and threat model
 - [API reference](https://photom.github.io/assaytrum/api/assaytrum/): each type and method, its validation rules and its error codes
+- [Answer DNS questions with your DNS client](docs/how-to/answer-dns-questions.md): how a check gets its records
 - [Handle DMARC test modes](docs/how-to/handle-dmarc-test-modes.md): what to do with a DMARC result when the domain is testing
 - [Handle DMARC threats](docs/how-to/handle-dmarc-threats.md): what to do with a message whose From fields give DMARC no single domain
 - [Architecture decision records](docs/adr/README.md)
