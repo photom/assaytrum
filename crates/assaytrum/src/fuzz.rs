@@ -5,6 +5,7 @@
 //! it returns, and a panic, an overflow or a loop that never ends shows in the target itself.
 
 mod addresses;
+mod body;
 mod header;
 mod key_records;
 
@@ -32,6 +33,7 @@ use crate::{AuthResError, AuthenticationResults, AuthservId, Limit, Limits};
 use crate::{DocumentError, DocumentLimits, Level, PastedRecords, Snapshot};
 
 pub use addresses::{domain_name, envelope_addresses, header_addresses};
+pub use body::body;
 pub use header::header_section;
 pub use key_records::key_record;
 
