@@ -11,7 +11,7 @@ use crate::{
 
 /// A message with DKIM signatures of the selectors `one` and `two`, and the answers of their key
 /// questions.
-fn two_signatures() -> (Vec<u8>, [(&'static str, Answer); 2]) {
+pub(super) fn two_signatures() -> (Vec<u8>, [(&'static str, Answer); 2]) {
     let mut keys = MemorySigner::with_random(Box::new(Fixed));
     let mut options = SigningOptions::new(VerificationTime::from_unix_seconds(1_000).unwrap());
     let mut records = Vec::new();

@@ -1676,7 +1676,7 @@ mod tests {
 
     /// RFC 7208 §5.4, REC-017, TRC-012: `mx` asks for the addresses of each
     /// exchange in the order of the MX answer, and gives the same result and
-    /// trace whatever order the answers come in (STEP-084).
+    /// trace whatever order the answers come in (STEP-084, RES-005).
     #[test]
     fn step_084_mx_asks_for_each_exchange() {
         let answers = [
