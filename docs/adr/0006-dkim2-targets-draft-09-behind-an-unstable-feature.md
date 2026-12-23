@@ -1,6 +1,6 @@
 # ADR 0006: DKIM2 targets draft-09 behind an unstable feature
 
-- Status: Accepted
+- Status: Superseded by ADR 0119
 - Date: 2026-11-13
 - Affects: the DKIM2 code, the Cargo features of `crates/assaytrum`, and the public API's semver promise
 
