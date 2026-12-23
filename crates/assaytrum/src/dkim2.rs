@@ -188,9 +188,10 @@ pub enum Dkim2Reason {
         /// The trace step that decided the state.
         step: Position,
     },
-    /// The body or header hashes didn't match, for `Fail`, or `h=` names a
-    /// hash algorithm that assaytrum doesn't implement, for `Permerror`
-    /// (draft-09 §14.7).
+    /// The body or header hashes didn't match, for `Fail`. For `Permerror`,
+    /// `h=` names a hash algorithm that assaytrum doesn't implement, or a
+    /// step of a recipe copies past the end, so an earlier version can't be
+    /// rebuilt (draft-09 §14.2, §14.7, ADR 0096).
     Hashes {
         /// The trace step that decided the state.
         step: Position,
