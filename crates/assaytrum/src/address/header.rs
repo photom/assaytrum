@@ -320,7 +320,7 @@ fn word(input: &[u8], at: usize, value: &mut Vec<u8>) -> Result<usize, AddressEr
 
 /// Reads a domain at `at`: a domain literal, or `atom *("." atom)` with CFWS around each atom
 /// (§3.4.1, §4.4). Gives it and the offset after the CFWS that follows it.
-fn domain(input: &[u8], at: usize, depth: usize) -> Result<(Host, usize), AddressError> {
+pub(crate) fn domain(input: &[u8], at: usize, depth: usize) -> Result<(Host, usize), AddressError> {
     let start = cfws(input, at, depth)?;
     if input.get(start) == Some(&b'[') {
         let end = domain_literal(input, start)?;

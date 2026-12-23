@@ -127,7 +127,7 @@ RFC 9989 §9.2 and RFC 7489 §11.2 register no result for a message that DMARC c
 
 | Property | Value | Written when | Requirements |
 |---|---|---|---|
-| `header.from` | The author domain as written in the From field | The result has an author domain | RFC 9989 §9.1, RFC 7489 §11.1 |
+| `header.from` | The author domain as written in the From field, without the comments and white space inside it, so that a comment can't pass for a part of the domain | The result has an author domain | RFC 9989 §9.1, RFC 7489 §11.1, RFC 5322 §4.4 |
 
 assaytrum never writes `policy.dmarc`: RFC 9989 §9.1 defines it as the policy applied after policy options, and the verifying caller decides that (GEN-006).
 
