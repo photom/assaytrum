@@ -985,14 +985,16 @@ When no key comes out, the steps that explain why decide: the `dkim2.key_record`
 | Field | `dkim2.hashes` | `dkim2.instance` |
 |---|---|---|
 | Kind | `fact` | `fact` |
-| Position | Child 5 of `dkim2.verify`, when the check compared the hashes, which run while the body arrives | Child k of `dkim2.hashes`, for the Message-Instance field with `m=k`, which §14.2 makes the field with the k-th lowest `m=` |
+| Position | Child 5 of `dkim2.verify`, when the check compared the hashes, which run while the body arrives | Child k of `dkim2.hashes`, for the Message-Instance field with `m=k`, which §14.2 makes the field with the k-th lowest `m=`, or child 4 of `dkim2.sign`, for the field with the highest `m=`, once the message to sign has ended |
 | Parameters | `instance`: count, when the outcome isn't `passed`, the child number of the `dkim2.instance` that decided: the highest `m=` whose result is the combined one ([ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md)) | `number`: number, `m=` as written. When the outcome is `fail` or `permerror`: `set`: count, the child number of the `dkim2.hash_set` that the result names, which a FAIL with several groups and a recipe's PERMERROR don't have; `draft_text`: data, from the sender, the string of draft-09 §14.7, or of §14.2 for a recipe step past the end |
-| Outcomes | `passed`, `fail`, `permerror` | `passed`, `fail`, `permerror`; `skipped`, when a recipe of a higher instance went past the end, so the version that this one describes wasn't built |
+| Outcomes | `passed`, `fail`, `permerror` | `passed`, `fail`, `permerror`; `skipped`, when a recipe of a higher instance, in a signing the new one, went past the end, so the version that this one describes wasn't built |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §13`, `draft-ietf-dkim-dkim2-spec-09 §14.7` | `draft-ietf-dkim-dkim2-spec-09 §14.7`, and `draft-ietf-dkim-dkim2-spec-09 §14.2` for a recipe step past the end |
 | English | "The DKIM2 hashes: {outcome}."; " Child {instance} decided." | "A recipe of a higher Message-Instance went past the end, so this version wasn't built." when the outcome is `skipped`; "The Message-Instance field {number}: {outcome}."; " Child {set} decided." |
 | Requirement | DK2-006, DK2-010, [ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) | DK2-007, DK2-010, [ADR 0088](../adr/0088-a-dkim2-hash-string-names-the-hash-name-and-only-a-single-group-names-its-first-failing-hash-set.md), [ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
 
 Every Message-Instance field gets its `dkim2.instance`, whichever one decides. The instances combine as `hash-all`: FAIL when one fails, and PERMERROR otherwise. An instance with the outcome `skipped` has no child and takes no part. A result of the hashes that isn't PASS is on the decided path once every check before the hashes passed, even when the hashes finished before the signatures (draft-09 §14.1). Below it, the instance that decided is on the path, with the sets that its result names. Its `dkim2.header_hash` joins them when one of those sets has a header hash that differs, and its `dkim2.body_hash` when one has a matching header hash and a body hash that differs. The children of the two hash steps stay off the path.
+
+A signing compares only the instance with the highest `m=`. It takes the message to sign as the version that this instance describes, or the version that the revision rebuilds from the message (DK2-014). Signing compares no version below that one, so the instance has no `dkim2.recipe`. A `fail` stops signing. The instance is then on the decided path, with the same children as in a check that it decides. A `permerror` doesn't stop it: the hash-set that decided has a hash-name other than `sha256` and `sha512`, and no hash that assaytrum can compare differs.
 
 ### `dkim2.header_hash`
 
@@ -1014,7 +1016,7 @@ Each `dkim2.header_hash` records its own whole input (HCN-009): the fields it to
 |---|---|---|
 | Kind | `fact` | `fact` |
 | Position | Child t of `dkim2.header_hash`, for the t-th field that the hash took | Child T + j of `dkim2.header_hash`, for the j-th line of the header section that the hash left out, counted from the top, where T is the count of fields taken |
-| Parameters | `source`: keyword, `header` for a field of the header section, or `recipe` for a field that a `d` or `u` step of a header recipe gave; `line`: count, with `header`, the field's line in the header section, from 1; `field`: data, from the sender, the field in the `relaxed` form that the hash took | `line`: count, the line in the header section, from 1; `rule`: keyword, `unsigned` for a field that draft-09 §4.1 lists, `dkim2_field` for a Message-Instance or DKIM2-Signature field, `not_a_field` for a line that isn't a header field (HCN-006), or `recipe` for a field that header recipes replaced or removed, so an earlier version has no such field (draft-09 §5.1); `name`: data, from the sender, the field name as written, for every rule but `not_a_field` |
+| Parameters | `source`: keyword, `header` for a field of the header section, or `recipe` for a field that a `d` or `u` step of a header recipe gave; `line`: count, with `header`, the field's line in the header section, from 1; `field`: data, from the sender, or from the caller for a field that the revision of a signing gave, the field in the `relaxed` form that the hash took | `line`: count, the line in the header section, from 1; `rule`: keyword, `unsigned` for a field that draft-09 §4.1 lists, `dkim2_field` for a Message-Instance or DKIM2-Signature field, `not_a_field` for a line that isn't a header field (HCN-006), or `recipe` for a field that header recipes replaced or removed, so an earlier version has no such field (draft-09 §5.1); `name`: data, from the sender, the field name as written, for every rule but `not_a_field` |
 | Outcomes | none | none |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §6.2`, and `draft-ietf-dkim-dkim2-spec-09 §5.1` for `recipe` | `draft-ietf-dkim-dkim2-spec-09 §4.1` for `unsigned`, `draft-ietf-dkim-dkim2-spec-09 §5.1` for `recipe`, and `draft-ietf-dkim-dkim2-spec-09 §6.2` for the other rules |
 | English | "The header hash took {field}" | "Line {line} stays out of the header hash by the rule {rule}." |
@@ -1027,7 +1029,7 @@ A field counts as one line, folds included, as the header section splits into li
 | Field | Value |
 |---|---|
 | Kind | `fact` |
-| Position | Child 2 of `dkim2.instance`, when the instance's version was built |
+| Position | Child 2 of `dkim2.instance`, when the instance's version was built and its body is known |
 | Parameters | `sha256`: hash, the SHA-256 hash of the canonical body of the instance's version; `sha512`: hash, the SHA-512 hash of that body; `octets`: count, the canonical octets hashed |
 | Outcomes | none |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §6.1` |
@@ -1036,13 +1038,15 @@ A field counts as one line, folds included, as the header section splits into li
 
 The instance with the highest `m=` describes the body as received, and only its `dkim2.body_hash` has the steps of [Body](#body) as children. The bodies of lower versions come from body recipes, whose steps explain them. DKIM2 hashes the body like `simple` and has no `l=` (draft-09 §6.1), so only `body.empty_lines`, `body.crlf_added` and `body.bare_cr_lf` occur there.
 
+In a signing without a revision, the instance describes the message to sign, and the step has the same children. A revision that asks for a null body recipe says that nobody can rebuild the earlier body (draft-09 §5.2), so the instance has no `dkim2.body_hash` then.
+
 ### `dkim2.hash_set`
 
 | Field | Value |
 |---|---|
 | Kind | `fact` |
 | Position | Child 2 + s of `dkim2.instance`, for the s-th hash-set of `h=`, in the order of the field, when the instance's version was built |
-| Parameters | `group`: count, the `hash-any` group that holds the set, counted from 1 in the order of `h=`; `algorithm`: data, from the sender, the hash-name as written. When the hash-name is `sha256` or `sha512`: `header` and `body`: keywords, `match` or `mismatch`, the set's header hash and body hash against the ones the check computed for the instance's version. Then `draft_text`: data, from the sender, the string of draft-09 §14.7 for the set's own result, when the outcome isn't `passed` |
+| Parameters | `group`: count, the `hash-any` group that holds the set, counted from 1 in the order of `h=`; `algorithm`: data, from the sender, the hash-name as written. When the hash-name is `sha256` or `sha512`: `header` and `body`: keywords, `match` or `mismatch`, the set's header hash and body hash against the ones computed for the instance's version, without `body` when the body isn't known. Then `draft_text`: data, from the sender, the string of draft-09 §14.7 for the set's own result, when the outcome isn't `passed` |
 | Outcomes | `passed`, `fail`, `permerror`: the intermediate result of draft-09 §14.7, which is PERMERROR for a hash-name other than `sha256` and `sha512` |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §14.7` |
 | English | "The hash-set {algorithm}, in group {group}: {outcome}." |
@@ -1524,7 +1528,7 @@ The trace leaves out the signer's description of a failure, which only the `Sign
 
 ## DKIM2 signing
 
-The steps of DKIM2 signing (draft-09 §12), as [DKIM2](design/dkim2.md#signing) describes them. STEP-269 to STEP-274 and the signing scenarios check them. No step holds a byte of a private key (SEC-002).
+The steps of DKIM2 signing (draft-09 §12), as [DKIM2](design/dkim2.md#signing) describes them. STEP-269 to STEP-276 and the signing scenarios check them. No step holds a byte of a private key (SEC-002).
 
 ### The DKIM2 signing tree
 
@@ -1535,6 +1539,7 @@ The checks that signing shares with verification have the codes and the children
 | `dkim2.sign` | 1 | `dkim2.fields`, the DKIM2 fields of the message as the signing caller gave it, when it has any. A null body recipe breaks no rule here (DK2-015) |
 | `dkim2.sign` | 2 | `dkim2.custody`, the chain of custody over the earlier signatures and the new one, which has the highest `i=`. The new signature records the outgoing envelope, so there is no envelope to compare it with, and no step has the child number 1 |
 | `dkim2.sign` | 3 | `dkim2.from`, the From check of the version that the new signature covers, when signing adds a Message-Instance. It also appears when a header recipe of the message can't be undone |
+| `dkim2.sign` | 4 | `dkim2.instance`, the hashes of the Message-Instance with the highest `m=` in the message, compared with those of the message to sign, or of the version that the revision rebuilds from it (DK2-014). It appears once the message has ended, unless signing stopped before |
 
 A check that finds a fault stops signing, and is then on the decided path with the child that found the fault.
 

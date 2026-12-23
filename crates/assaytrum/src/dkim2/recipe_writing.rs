@@ -357,7 +357,7 @@ mod tests {
     /// The bodies of `body`, the outgoing one, and of the version that `recipes` rebuild from it,
     /// with the last line of `body`, both read `chunk` octets at a time.
     fn rebuilt(recipes: &Recipes, body: &[u8], chunk: usize) -> (Bodies, OpenLine) {
-        let mut reading = Reading::outgoing(Some(recipes));
+        let mut reading = Reading::outgoing(Some(recipes), None);
         let mut open = OpenLine::new(16);
         for piece in body.chunks(chunk) {
             reading.body(piece);

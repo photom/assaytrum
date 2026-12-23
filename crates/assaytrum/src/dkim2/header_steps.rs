@@ -2,14 +2,14 @@
 //! `dkim2.taken_field` for each field it took, a `dkim2.left_out_line` for each line it left out,
 //! with `dkim2.caution.not_a_field` under a line that isn't a header field (HCN-006).
 
-use super::codes::{Dkim2Code, count, keyword, sender_data, step};
+use super::codes::{Dkim2Code, FROM_SENDER, count, data, keyword, sender_data, step};
 use super::hashes::Computed;
 use super::header_hash::{LeftOut, Rule};
 use super::header_sets::{Field, HeaderSet, write};
 use crate::header::section::{HeaderLine, LineKind};
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
-use crate::{EventKind, Value};
+use crate::{EventKind, Parties, Value};
 
 /// The child of `dkim2.instance` that `dkim2.header_hash` is.
 const HEADER_HASH: u64 = 1;
@@ -49,13 +49,15 @@ const NOT_A_FIELD_CITES: [&str; 2] = [
 
 /// Records the header hash of a version at child 1 of its `dkim2.instance` at `instance`, which
 /// `decided` puts on the decided path or not: `set`, the version's fields, read from the current
-/// header section `input` split into `lines`, and the header digests of `computed`. The children
-/// are never on the path, apart from the cautions, which the summary keeps anyway.
+/// header section `input` split into `lines`, and the header digests of `computed`. `given` names who
+/// gave the values of its header recipes: the sender, or the signing caller for a revision (ADR
+/// 0118). The children are never on the path, apart from the cautions, which the summary keeps
+/// anyway.
 pub(crate) fn record_header_hash(
     recorder: &mut Recorder,
     (instance, decided): (&[u64], bool),
     (input, lines): (&[u8], &[HeaderLine]),
-    set: &HeaderSet<'_>,
+    (set, given): (&HeaderSet<'_>, Parties),
     computed: &Computed,
 ) {
     if !recorder.records() {
@@ -63,7 +65,8 @@ pub(crate) fn record_header_hash(
     }
     let header_hash = [instance, &[HEADER_HASH]].concat();
     let fields = set.taken();
-    let Some(taken) = record_taken(recorder, &header_hash, (input, lines), &fields) else {
+    let taken = record_taken(recorder, &header_hash, (input, lines), (&fields, given));
+    let Some(taken) = taken else {
         return;
     };
     let place = (header_hash.as_slice(), taken);
@@ -76,12 +79,13 @@ pub(crate) fn record_header_hash(
 }
 
 /// Records a `dkim2.taken_field` under `header_hash` for each of `fields`, and gives their count,
-/// or `None` when a field doesn't write from the header section `input` split into `lines`.
+/// or `None` when a field doesn't write from the header section `input` split into `lines`. The
+/// values of the header recipes come from `given`.
 fn record_taken(
     recorder: &mut Recorder,
     header_hash: &[u64],
     (input, lines): (&[u8], &[HeaderLine]),
-    fields: &[Field<'_>],
+    (fields, given): (&[Field<'_>], Parties),
 ) -> Option<u64> {
     let mut child = 0;
     let mut form = Vec::new();
@@ -93,18 +97,18 @@ fn record_taken(
             return None;
         }
         let mut params = Vec::new();
-        let cites: &[&str] = match *field {
+        let (from, cites): (Parties, &[&str]) = match *field {
             Field::Line(index) => {
                 params.push(("source", keyword("header")));
                 params.push(("line", count(index + 1)));
-                &HASH_CITES
+                (FROM_SENDER, &HASH_CITES)
             }
             Field::Given { .. } => {
                 params.push(("source", keyword("recipe")));
-                &RECIPE_CITES
+                (given, &RECIPE_CITES)
             }
         };
-        params.push(("field", sender_data(&form)));
+        params.push(("field", data(&form, from)));
         let position = [header_hash, &[child]].concat();
         let code = &Dkim2Code::TakenField;
         recorder.record(&step(&position, code, None, &params, cites, false));
@@ -194,7 +198,7 @@ mod tests {
     use super::record_header_hash;
     use crate::Level;
     use crate::base64;
-    use crate::dkim2::codes::{Dkim2Code, step};
+    use crate::dkim2::codes::{Dkim2Code, FROM_SENDER, step};
     use crate::dkim2::field_steps::tests::{Events, at, events, has_step};
     use crate::dkim2::hashes::tests::both;
     use crate::dkim2::header_sets::HeaderSet;
@@ -235,7 +239,8 @@ mod tests {
         }
         let mut recorder = Recorder::new(level, None, 1 << 20);
         let place = (INSTANCE.as_slice(), decided);
-        record_header_hash(&mut recorder, place, (input, lines), &set, &both());
+        let set = (&set, FROM_SENDER);
+        record_header_hash(&mut recorder, place, (input, lines), set, &both());
         if level == Level::Summary {
             for end in 1..=3 {
                 let above = step(&INSTANCE[..end], &Dkim2Code::Tag, None, &[], &[], true);
