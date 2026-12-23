@@ -37,6 +37,9 @@ const NO_SUFFIX: &[u8] = b"the snapshot holds no public suffix answer for this d
 /// [Trace format](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-format.md#snapshots)
 /// defines a snapshot's bytes
 /// ([ADR 0035](https://github.com/photom/assaytrum/blob/main/docs/adr/0035-dns-snapshots-and-demo-cases-are-documents-in-the-trace-formats-conventions.md)).
+/// The guide
+/// [Run a check again from its trace](https://github.com/photom/assaytrum/blob/main/docs/how-to/run-a-check-again.md)
+/// uses one for a replay.
 /// Demo cases get their API with the demo, which settles their options.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {

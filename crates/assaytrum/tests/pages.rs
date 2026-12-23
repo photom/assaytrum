@@ -10,6 +10,8 @@
 #[expect(dead_code, reason = "the test calls what `main` calls")]
 #[path = "../examples/check.rs"]
 mod check;
+#[path = "pages/replay.rs"]
+mod replay;
 #[path = "pages/resolver.rs"]
 mod resolver;
 #[expect(dead_code, reason = "the test calls what `main` calls")]
@@ -23,9 +25,10 @@ use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
 use assaytrum::{
-    Check, CheckOptions, Envelope, Kind, Level, NoSuffixSource, QuestionType, Record, SpfOutcome,
-    VerificationTime, drive_check,
+    Check, CheckOptions, DocumentLimits, Envelope, Kind, Level, NoSuffixSource, PastedRecords,
+    QuestionType, Record, Snapshot, SpfOutcome, VerificationTime, drive_check,
 };
+use replay::{Kept, changed_steps, replay, with_the_new_record};
 use resolver::{Client, ClientResolver, Response};
 
 /// The code blocks of `page` that start with a fence of `language`.
@@ -209,4 +212,45 @@ fn assert_step(step: &str, outcome: &str, reason: Option<&str>) {
         }
         None => assert!(!step.contains("\"description\""), "{step}"),
     }
+}
+
+/// DNS-004, TRC-008, CHK-003: the guide shows the code of `pages/replay.rs`, whose replay gives the
+/// results and the trace of the check, and whose list of steps leads to a changed answer.
+#[test]
+fn run_042_the_guide_to_a_replay() {
+    let page = include_str!("../../../docs/how-to/run-a-check-again.md");
+    let code = include_str!("pages/replay.rs");
+    let shown = blocks(page, "rust");
+    assert_eq!(shown.len(), 4);
+    for block in shown {
+        assert!(code.contains(&block), "{block}");
+    }
+    let limits = DocumentLimits::default();
+    let records = "void.test. TXT \"v=spf1 ip4:192.0.2.1 -all\"\n\
+                   _dmarc.void.test. TXT \"v=DMARC1; p=reject\"\n";
+    let time = VerificationTime::from_unix_seconds(1_800_000_000).unwrap();
+    let mut options = CheckOptions::new(vec![Kind::SpfMailFrom, Kind::Dkim, Kind::Dmarc], time);
+    options.trace_level = Level::Full;
+    let mut envelope = Envelope::default();
+    envelope.client_ip = Some("192.0.2.7".parse().unwrap());
+    envelope.helo = Some(b"mx.void.test".into());
+    envelope.mail_from = Some(b"<a@void.test>".into());
+    let mut kept = Kept {
+        message: b"From: a@void.test\r\n\r\nHi\r\n".to_vec(),
+        envelope,
+        options,
+        trace: Vec::new(),
+    };
+    let live = PastedRecords::parse(records, &limits).unwrap();
+    let (results, trace) = replay(&kept, live).unwrap();
+    assert_eq!(
+        results.spf_mail_from.as_ref().unwrap().outcome,
+        SpfOutcome::Fail
+    );
+    kept.trace = trace;
+    let snapshot = Snapshot::from_trace(&kept.trace, &limits).unwrap();
+    let (again, trace) = replay(&kept, snapshot).unwrap();
+    assert_eq!(again, results);
+    assert_eq!(changed_steps(&kept.trace, &trace).unwrap(), "");
+    assert_eq!(blocks(page, "text"), [with_the_new_record(&kept).unwrap()]);
 }
