@@ -19,6 +19,10 @@ use crate::{Check, Signing, SigningOptions};
 /// Message, or an out-of-band arrangement covers it. Signing stops when the
 /// earlier fields or the chain of custody break a rule, but it verifies
 /// neither the earlier signatures nor their timestamps (DK2-015).
+///
+/// The guide
+/// [Forward a changed message with DKIM2](https://github.com/photom/assaytrum/blob/main/docs/how-to/forward-a-changed-message.md)
+/// shows the steps of a mailing list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Dkim2Signing {

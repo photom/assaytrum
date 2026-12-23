@@ -30,6 +30,7 @@ assaytrum has no release yet, and its API can change until the first one. The tu
 - [API reference](https://photom.github.io/assaytrum/api/assaytrum/): each type and method, its validation rules and its error codes
 - [Answer DNS questions with your DNS client](docs/how-to/answer-dns-questions.md): how a check gets its records
 - [Sign with a key in a key service](docs/how-to/sign-with-a-key-service.md): how to sign when your program doesn't hold the private key
+- [Forward a changed message with DKIM2](docs/how-to/forward-a-changed-message.md): what a mailing list does before it sends a message on
 - [Run a check again from its trace](docs/how-to/run-a-check-again.md): what another DNS record would have done for a message
 - [Handle DMARC test modes](docs/how-to/handle-dmarc-test-modes.md): what to do with a DMARC result when the domain is testing
 - [Handle DMARC threats](docs/how-to/handle-dmarc-threats.md): what to do with a message whose From fields give DMARC no single domain
