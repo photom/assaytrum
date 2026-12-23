@@ -1,12 +1,7 @@
-//! The values of an Authentication-Results field (RFC 8601 §2.2): tokens and quoted-strings,
-//! property values and the CFWS between them. The `CFWS` and the quoted-strings of that ABNF come
-//! from RFC 5322, so the header address parser reads them. Nothing here repairs its input
-//! (ADR 0010).
-
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the parser of the field comes later")
-)]
+//! The words and values of an Authentication-Results field (RFC 8601 §2.2): keywords, digits,
+//! tokens and quoted-strings, property values and the CFWS between them. The `CFWS` and the
+//! quoted-strings of that ABNF come from RFC 5322, so the header address parser reads them.
+//! Nothing here repairs its input (ADR 0010).
 
 use crate::address::dkim::signing_domain;
 use crate::address::envelope::{Octets, PathError};
@@ -167,6 +162,17 @@ pub(super) fn keyword(input: &[u8], at: usize, rule: &str) -> Result<(String, us
         return Err(broken(rule, index));
     }
     Ok((text, index))
+}
+
+/// Reads `1*DIGIT` at `at`, and gives it and the offset after it. `None` when no digit is there.
+pub(super) fn digits(input: &[u8], at: usize) -> Option<(String, usize)> {
+    let mut text = String::new();
+    let mut index = at;
+    while let Some(octet @ b'0'..=b'9') = input.get(index) {
+        text.push(char::from(*octet));
+        index += 1;
+    }
+    (index > at).then_some((text, index))
 }
 
 /// The offset after `sign` at `at` and the CFWS that follows it. Without it, the error names

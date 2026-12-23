@@ -218,7 +218,8 @@ mod write_once;
 
 pub use address::Domain;
 #[cfg(doc)]
-pub use authres::{AuthResError, AuthenticationResults, AuthservId, MethodResult, Property};
+pub use authres::{AuthResError, AuthservId};
+pub use authres::{AuthenticationResults, MethodResult, Property};
 pub use canonicalizer::{
     Canonicalizer, CanonicalizerError, CanonicalizerMode, Finish, Progress, Rebuild,
 };
