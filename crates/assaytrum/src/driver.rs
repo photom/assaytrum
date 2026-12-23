@@ -18,7 +18,9 @@ use std::collections::VecDeque;
 /// is `Send`, so the driver can hold a shared reference across an await and
 /// its own future is `Send`
 /// ([ADR 0048](https://github.com/photom/assaytrum/blob/main/docs/adr/0048-the-resolver-the-suffix-source-and-the-signer-return-futures-that-are-send.md)).
-/// [`SnapshotResolver`] implements it.
+/// [`SnapshotResolver`] implements it. The guide
+/// [Answer DNS questions with your DNS client](https://github.com/photom/assaytrum/blob/main/docs/how-to/answer-dns-questions.md)
+/// implements it for a DNS client.
 pub trait Resolver: Send + Sync {
     /// Resolves one question. The future gives its answer.
     ///
