@@ -4,6 +4,8 @@
 mod dkim;
 #[cfg(feature = "unstable-dkim2")]
 mod dkim2;
+mod dmarc;
+mod spf;
 mod trace;
 
 use crate::{
@@ -17,7 +19,11 @@ use crate::{
 fn check(kinds: Vec<Kind>, message: &[u8], answers: &[(&str, Answer)]) -> (CheckResults, String) {
     let mut options = options(kinds);
     options.trace_level = Level::Full;
-    let mut check = started(options, message);
+    finished(started(options, message), answers)
+}
+
+/// The results of `check` once it has the `answers`, and its sorted trace.
+fn finished(mut check: Check, answers: &[(&str, Answer)]) -> (CheckResults, String) {
     answer(&mut check, answers, false);
     let results = check.take_results().unwrap();
     let trace = sort_trace(&read_trace(&mut check), &DocumentLimits::default()).unwrap();
@@ -40,11 +46,16 @@ fn started(options: CheckOptions, message: &[u8]) -> Check {
 /// A check with `options` of a message from `<a@void.test>` to `<b@next.test>`, which 192.0.2.1
 /// sends.
 fn enveloped(options: CheckOptions) -> Check {
+    enveloped_from(options, "<a@void.test>")
+}
+
+/// The check of [`enveloped`] with `mail_from` for MAIL FROM.
+fn enveloped_from(options: CheckOptions, mail_from: &str) -> Check {
     let mut check = Check::new(options).unwrap();
     let envelope = Envelope {
         client_ip: Some("192.0.2.1".parse().unwrap()),
         helo: Some(b"mx.void.test".to_vec()),
-        mail_from: Some(b"<a@void.test>".to_vec()),
+        mail_from: Some(mail_from.as_bytes().to_vec()),
         rcpt_to: vec![b"<b@next.test>".to_vec()],
     };
     check.envelope(envelope).unwrap();
