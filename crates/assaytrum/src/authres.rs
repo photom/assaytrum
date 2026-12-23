@@ -1,5 +1,6 @@
 //! Authentication-Results header fields (RFC 8601).
 
+mod parser;
 mod values;
 
 #[cfg(doc)]
@@ -50,6 +51,11 @@ impl AuthservId {
 /// [`AuthenticationResults::parse`] builds the value, and the verifying caller
 /// reads its fields. Comments don't appear in these types.
 ///
+/// Whoever wrote the field chose these values. `authserv_id`, each `reason`
+/// and each property value can hold control characters, CR and LF included,
+/// because a quoted-string takes any ASCII character after a backslash (RFC
+/// 5322 §4.1). Escape a value before you write it to a log or a header field.
+///
 /// | Rule | Requirements |
 /// |---|---|
 /// | [`generate`](Self::generate) writes one result for each SPF identity, each DKIM signature, DKIM2 and each DMARC author domain, and maps each typed reason to one result value | AR-006, [ADR 0056](https://github.com/photom/assaytrum/blob/main/docs/adr/0056-authentication-results-map-each-typed-reason-to-one-result-value.md) |
@@ -58,7 +64,6 @@ impl AuthservId {
 /// | [`generate`](Self::generate) adds a comment that says time checks were off, when they were | TIM-005 |
 /// | [`carries_authserv_id`](Self::carries_authserv_id) compares after converting A-labels to U-labels, as RFC 8601 §5 asks for internationalized messages, so a field that names the verifying caller's ID in either form matches | AR-005 |
 /// | assaytrum deletes no field. The verifying caller decides whether to delete a field that carries its authserv-id | AR-005, GEN-006 |
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct AuthenticationResults {
@@ -149,8 +154,8 @@ impl AuthenticationResults {
     }
 }
 
-/// One result of an Authentication-Results field (RFC 8601 §2.2).
-#[cfg(doc)]
+/// One result of an Authentication-Results field (RFC 8601 §2.2). The names are as the field
+/// writes them, in any case.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct MethodResult {
@@ -166,8 +171,8 @@ pub struct MethodResult {
     pub properties: Vec<Property>,
 }
 
-/// One property of a result (RFC 8601 §2.2).
-#[cfg(doc)]
+/// One property of a result (RFC 8601 §2.2). The names are as the field writes them, in any
+/// case.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Property {
@@ -175,7 +180,8 @@ pub struct Property {
     pub ptype: String,
     /// The property, such as `d`.
     pub property: String,
-    /// The value, without the quotes of a quoted-string.
+    /// The value, without the quotes of a quoted-string. An address keeps the
+    /// quotes of its local part, as in `"a b"@void.test`.
     pub value: Vec<u8>,
 }
 
