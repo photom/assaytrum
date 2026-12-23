@@ -1,10 +1,6 @@
 //! The Message-Instance values that a rebuild of the public canonicalizer reads: the recipes on
 //! the way to the version asked for, and the error for a value that can't be used (draft-09 §5.2,
 //! §9, DK2-006, DK2-007).
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the dkim2 mode of the canonicalizer comes later")
-)]
 
 use std::collections::BTreeMap;
 
@@ -142,12 +138,13 @@ fn limited(limit: Limit) -> CanonicalizerError {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{JSON, VALUE, above, read_all};
-    use crate::{CanonicalizerError, Limit, Limits, ParseError, base64};
+pub(super) mod tests {
+    use super::{JSON, VALUE};
+    use crate::CanonicalizerMode::Dkim2;
+    use crate::{Canonicalizer, CanonicalizerError, Limit, Limits, ParseError, Rebuild, base64};
 
     /// The Message-Instance value with `m=<number>` and the recipes `json`, or no `r=`.
-    fn value(number: usize, json: Option<&str>) -> Vec<u8> {
+    pub(crate) fn value(number: usize, json: Option<&str>) -> Vec<u8> {
         let mut value = format!("m={number}; h=sha256:AAAA:BBBB").into_bytes();
         if let Some(json) = json {
             value.extend_from_slice(b"; r=");
@@ -157,7 +154,7 @@ mod tests {
     }
 
     /// The Message-Instance values whose `m=k` has the recipes of entry `k-1` of `recipes`.
-    fn values(recipes: &[Option<&str>]) -> Vec<Vec<u8>> {
+    pub(crate) fn values(recipes: &[Option<&str>]) -> Vec<Vec<u8>> {
         let mut values = Vec::new();
         for (at, json) in recipes.iter().enumerate() {
             values.push(value(at + 1, *json));
@@ -165,13 +162,14 @@ mod tests {
         values
     }
 
-    /// Reads `instances` within `limits` to rebuild `version`.
+    /// Makes a canonicalizer that rebuilds `version` from `instances` within `limits`.
     fn within(
         version: u64,
         instances: &[Vec<u8>],
         limits: &Limits,
     ) -> Result<(), CanonicalizerError> {
-        above(&read_all(instances, limits)?, version)?;
+        let rebuild = Rebuild::new(version, instances.to_vec());
+        Canonicalizer::new(Dkim2, None, Some(rebuild), limits)?;
         Ok(())
     }
 

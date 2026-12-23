@@ -5,7 +5,11 @@
 
 #[cfg(feature = "unstable-dkim2")]
 mod instances;
+#[cfg(feature = "unstable-dkim2")]
+mod rebuild;
 
+#[cfg(feature = "unstable-dkim2")]
+use self::rebuild::Rebuilt;
 use crate::canonical::body::{BodyCanonicalizer, BodyMode, BodyTail};
 use crate::parse::write_parse_error;
 use crate::{Limit, Limits, LimitsError, ParseError};
@@ -23,10 +27,10 @@ use crate::{Limit, Limits, LimitsError, ParseError};
 ///
 /// | Rule | Requirements |
 /// |---|---|
-/// | Between calls, the canonicalizer holds counts, flags and at most one octet of output, all of fixed size, and no reference to an input chunk | STR-001, STR-007 |
+/// | Between calls, the canonicalizer holds counts, flags and at most one octet of output, all of fixed size, and no reference to an input chunk. A rebuild also holds its recipes and, for each version on the way, a buffer of fixed size | STR-001, STR-007, DK2-006 |
 /// | The output doesn't depend on where the chunks are cut | STR-005 |
 /// | A bare CR or LF is an octet of the body | STR-011 |
-/// | A call that returns an error changes nothing. A canonicalizer that has reported a recipe error gives that error from then on | DK2-007 |
+/// | A call that returns an error changes nothing, except a `finish` that finds a recipe error: the canonicalizer is in Ended from then on, and each later `finish` gives the same error | DK2-007 |
 #[derive(Debug)]
 pub struct Canonicalizer {
     /// Where the canonicalizer is in its lifecycle.
@@ -40,6 +44,9 @@ enum State {
     Streaming(BodyCanonicalizer),
     /// `finish` has run, and the rest of the canonical body waits for room.
     Ended(BodyTail),
+    /// An earlier DKIM2 version, in Streaming or in Ended.
+    #[cfg(feature = "unstable-dkim2")]
+    Rebuilding(Rebuilt),
 }
 
 impl Canonicalizer {
@@ -61,15 +68,18 @@ impl Canonicalizer {
     /// | VAL-600 | `limits` | Each limit within its range, and `header_field_size` at most `header_section_size`, as [`Limits::validate`](crate::Limits::validate) checks them | [`canonicalizer.limits_invalid`](CanonicalizerError::LimitsInvalid), which carries the [`LimitsError`](crate::LimitsError) | PAR-004 | API-600 |
     /// | VAL-601 | `length` | `Some` only with `Simple` or `Relaxed` | [`canonicalizer.length_not_allowed`](CanonicalizerError::LengthNotAllowed) | STR-012, draft-09 §6.1 | API-601 |
     /// | VAL-602 | `rebuild` | `Some` only with `Dkim2` | [`canonicalizer.rebuild_not_allowed`](CanonicalizerError::RebuildNotAllowed) | STR-012 | API-602 |
-    /// | VAL-603 | `rebuild` | Each Message-Instance value parses, at most `message_instance_count` of them | [`canonicalizer.instance_invalid`](CanonicalizerError::InstanceInvalid), with the parse error | DK2-006, SAF-002 | API-603 |
+    /// | VAL-603 | `rebuild` | Each Message-Instance value parses, at most `message_instance_count` of them, and each has an `m=` of its own of at least 1 | [`canonicalizer.instance_invalid`](CanonicalizerError::InstanceInvalid), with the parse error | DK2-006, SAF-002, draft-09 §9.1 | API-603, API-607, API-608, API-612 |
     /// | VAL-604 | `rebuild` | `version` is below the highest instance, and every instance from the highest down to `version` is given | [`canonicalizer.instance_missing`](CanonicalizerError::InstanceMissing), which names the instance | DK2-006 | API-604 |
     /// | VAL-605 | `rebuild` | No recipe on the way is a null body recipe | [`canonicalizer.null_recipe`](CanonicalizerError::NullRecipe) | DK2-007 | API-605 |
-    /// | VAL-606 | `rebuild` | Each recipe keeps its `c` steps in ascending order without overlap, and stays within `recipe_step_count`, `recipe_size` and `recipe_depth` | [`canonicalizer.recipe_invalid`](CanonicalizerError::RecipeInvalid), with the step or the limit | DK2-007, SAF-002, draft-09 §5.2 | API-606 |
+    /// | VAL-606 | `rebuild` | Each recipe keeps its `c` steps in ascending order without overlap, and stays within `recipe_step_count`, `recipe_size` and `recipe_depth` | [`canonicalizer.recipe_invalid`](CanonicalizerError::RecipeInvalid), with the step or the limit | DK2-007, SAF-002, draft-09 §5.2 | API-606, API-609 |
     ///
     /// Requirements: STR-012.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "the dkim2 mode, not implemented yet, keeps the rebuild's values, and simple and relaxed only refuse a rebuild (VAL-602)"
+    #[cfg_attr(
+        not(feature = "unstable-dkim2"),
+        expect(
+            clippy::needless_pass_by_value,
+            reason = "only the dkim2 mode reads the rebuild (VAL-602)"
+        )
     )]
     pub fn new(
         mode: CanonicalizerMode,
@@ -80,14 +90,38 @@ impl Canonicalizer {
         if let Err(error) = limits.validate() {
             return Err(CanonicalizerError::LimitsInvalid(error));
         }
-        if rebuild.is_some() {
-            return Err(CanonicalizerError::RebuildNotAllowed);
-        }
         let mode = match mode {
             CanonicalizerMode::Simple => BodyMode::Simple,
             CanonicalizerMode::Relaxed => BodyMode::Relaxed,
+            #[cfg(feature = "unstable-dkim2")]
+            CanonicalizerMode::Dkim2 => return Canonicalizer::dkim2(length, rebuild, limits),
         };
+        if rebuild.is_some() {
+            return Err(CanonicalizerError::RebuildNotAllowed);
+        }
         let body = BodyCanonicalizer::new(mode, length);
+        Ok(Canonicalizer {
+            state: State::Streaming(body),
+        })
+    }
+
+    /// A canonicalizer for the DKIM2 body hash input, which has the `simple` form (draft-09 §6.1).
+    #[cfg(feature = "unstable-dkim2")]
+    fn dkim2(
+        length: Option<u64>,
+        rebuild: Option<Rebuild>,
+        limits: &Limits,
+    ) -> Result<Canonicalizer, CanonicalizerError> {
+        if length.is_some() {
+            return Err(CanonicalizerError::LengthNotAllowed);
+        }
+        if let Some(rebuild) = rebuild
+            && let Some(rebuilt) = Rebuilt::new(&rebuild, limits)?
+        {
+            let state = State::Rebuilding(rebuilt);
+            return Ok(Canonicalizer { state });
+        }
+        let body = BodyCanonicalizer::new(BodyMode::Simple, None);
         Ok(Canonicalizer {
             state: State::Streaming(body),
         })
@@ -118,8 +152,11 @@ impl Canonicalizer {
         chunk: &[u8],
         output: &mut [u8],
     ) -> Result<Progress, CanonicalizerError> {
-        let State::Streaming(body) = &mut self.state else {
-            return Err(CanonicalizerError::Ended);
+        let body = match &mut self.state {
+            State::Streaming(body) => body,
+            State::Ended(_) => return Err(CanonicalizerError::Ended),
+            #[cfg(feature = "unstable-dkim2")]
+            State::Rebuilding(rebuilt) => return rebuilt.canonicalize(chunk, output),
         };
         if output.is_empty() {
             return Err(CanonicalizerError::BufferEmpty);
@@ -156,6 +193,8 @@ impl Canonicalizer {
         }
         match &mut self.state {
             State::Ended(tail) => Ok(drain(tail, output)),
+            #[cfg(feature = "unstable-dkim2")]
+            State::Rebuilding(rebuilt) => rebuilt.finish(output),
             State::Streaming(body) => {
                 // The body canonicalizer keeps no places here, so the copy
                 // holds only counts and flags, and allocates nothing.
@@ -191,7 +230,7 @@ pub enum CanonicalizerMode {
     /// The DKIM2 body hash input of draft-09 §6.1, of the current body or of
     /// the version that `rebuild` names (STR-012, DK2-006). Available with the
     /// `unstable-dkim2` feature.
-    #[cfg(all(doc, feature = "unstable-dkim2"))]
+    #[cfg(feature = "unstable-dkim2")]
     Dkim2,
 }
 
@@ -206,7 +245,8 @@ pub struct Rebuild {
     /// The `m=` of the Message-Instance whose body to rebuild.
     pub version: u64,
     /// Message-Instance field values, each without the field name and the
-    /// final CRLF, from the highest down to `version`.
+    /// final CRLF: those from the highest `m=` down to `version`, in any
+    /// order. Others, such as those below `version`, may be there too.
     pub instances: Vec<Vec<u8>>,
 }
 
@@ -218,14 +258,16 @@ impl Rebuild {
     ///
     /// - `version`: the `m=` of the Message-Instance whose body to rebuild.
     /// - `instances`: Message-Instance field values, each without the field
-    ///   name and the final CRLF, from the highest down to `version`.
+    ///   name and the final CRLF: those from the highest `m=` down to
+    ///   `version`, in any order. Others, such as those below `version`, may be
+    ///   there too.
     ///
     /// Building a rebuild checks nothing. [`Canonicalizer::new`] checks it.
     ///
     /// Requirements: DK2-006.
-    #[cfg(all(doc, feature = "unstable-dkim2"))]
+    #[cfg(feature = "unstable-dkim2")]
     pub fn new(version: u64, instances: Vec<Vec<u8>>) -> Rebuild {
-        unimplemented!()
+        Rebuild { version, instances }
     }
 }
 
@@ -272,7 +314,8 @@ pub enum CanonicalizerError {
     /// `canonicalizer.rebuild_not_allowed`: a rebuild outside `Dkim2` mode.
     RebuildNotAllowed,
     /// `canonicalizer.instance_invalid`: a Message-Instance value that doesn't
-    /// parse, or too many.
+    /// parse, or whose `m=` is 0, over 64 bits or that of another value, or too
+    /// many values.
     InstanceInvalid(ParseError),
     /// `canonicalizer.instance_missing`: the version asked for, or an instance
     /// on the way to it, is missing.
@@ -284,8 +327,9 @@ pub enum CanonicalizerError {
     /// `canonicalizer.null_recipe`: a null body recipe on the way to the
     /// version asked for.
     NullRecipe,
-    /// `canonicalizer.recipe_invalid`: a recipe that breaks the order of
-    /// draft-09 §5.2, a recipe limit, or the end of the body.
+    /// `canonicalizer.recipe_invalid`: a body recipe with a step that breaks
+    /// draft-09 §5.2 or names a line past the end of the body, or a recipe that
+    /// reaches a limit.
     RecipeInvalid {
         /// The step that broke the rule, counted from 1.
         step: Option<u64>,
@@ -338,7 +382,7 @@ impl core::fmt::Display for CanonicalizerError {
                 "{code}: a null body recipe on the way to the version asked for"
             ),
             CanonicalizerError::RecipeInvalid { step, limit } => {
-                write!(f, "{code}: a body recipe is invalid")?;
+                write!(f, "{code}: a recipe is invalid")?;
                 if let Some(step) = step {
                     write!(f, " at step {step}")?;
                 }
@@ -500,15 +544,11 @@ mod tests {
     }
 
     /// STR-012: only the DKIM2 mode takes a rebuild. A caller builds one only
-    /// with `unstable-dkim2`. `Rebuild::new` comes with the DKIM2 mode, so the
-    /// test builds the rebuild inside the crate.
+    /// with `unstable-dkim2`.
     #[cfg(feature = "unstable-dkim2")]
     #[test]
     fn api_602_a_rebuild_outside_the_dkim2_mode() {
-        let rebuild = super::Rebuild {
-            version: 1,
-            instances: vec![b"m=2".to_vec(), b"m=1".to_vec()],
-        };
+        let rebuild = super::Rebuild::new(1, vec![b"m=2".to_vec(), b"m=1".to_vec()]);
         let limits = Limits::default();
         let error = Canonicalizer::new(Relaxed, None, Some(rebuild), &limits).unwrap_err();
         assert_eq!(error, CanonicalizerError::RebuildNotAllowed);

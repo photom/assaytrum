@@ -338,6 +338,8 @@ flowchart LR
 
 Each level holds one buffer of rebuilt octets, which the level below and the canonicalizer both read before the level writes more, so the chain holds one buffer and one stage for each level, never a whole version. The caller takes canonical octets of each version as the body pipeline hands out its forms.
 
+The DKIM2 mode of the public `Canonicalizer` runs the same chain (STR-012, DK2-006). Its caller names a version and gives the Message-Instance values from the highest `m=` down to that version. The chain then has levels only for the versions above and for the one named, and the canonicalizer hands out the octets of that version alone. A version that no body recipe changes streams from the version whose body it is, or from the current body.
+
 The evaluation reads the body as it arrives, while the key questions are still open (DNS-005, DK2-006). The current version goes through a `simple` form of the body pipeline, which also gives the facts of the body as received for the trace (TRC-010), and the earlier versions go through the chain. Each version's canonical octets go to a `sha256` and a `sha512` hash as they come, so no version is held whole:
 
 | Version | Body hashes when the body ends | Requirements |
