@@ -5,19 +5,13 @@
 //! ([ADR 0104](https://github.com/photom/assaytrum/blob/main/docs/adr/0104-dkim-signing-writes-d-and-s-in-u-labels-only-when-the-header-section-already-holds-utf-8.md)),
 //! and its header hash input (HCN-003).
 
+use crate::FieldForm;
 use crate::base64::encode;
 use crate::dkim::field::SigningAlgorithm;
 use crate::dkim::header_hash::{Pick, created_input};
+use crate::header::lines::{Lines, width};
 use crate::header::section::HeaderLine;
 use crate::tags::canon::Algorithm;
-use crate::{FieldForm, LeadingSpace, LineBreak};
-
-/// The most characters a line holds, without its line break (RFC 5322 §2.1.1).
-const LINE: usize = 78;
-
-/// The characters of `DKIM-Signature: `, which start the first line in the message whether
-/// or not the value holds the leading space (STR-009).
-const FIRST_COLUMN: usize = 16;
 
 /// The values of the tags of a DKIM-Signature field to write.
 #[derive(Debug)]
@@ -129,7 +123,7 @@ pub(crate) fn header_hash_input(
 /// break that ends the field. An empty `signature` gives the field that the header hash
 /// takes, with `b=` empty (RFC 6376 §3.7).
 pub(crate) fn write_value(tags: &FieldTags<'_>, signature: &[u8], form: FieldForm) -> Vec<u8> {
-    let mut lines = Lines::new(form);
+    let mut lines = Lines::new("DKIM-Signature", form);
     lines.push(b"v=1;");
     lines.tag(&[b"a=", tags.algorithm.name().as_bytes(), b";"]);
     let (header, body) = tags.canonicalization;
@@ -143,7 +137,7 @@ pub(crate) fn write_value(tags: &FieldTags<'_>, signature: &[u8], form: FieldFor
         let expiration = expiration.to_string();
         lines.tag(&[b"x=", expiration.as_bytes(), b";"]);
     }
-    lines.names(tags.names);
+    write_names(tags.names, &mut lines);
     // 44 characters of base64, so `bh=` fits on a line of its own and never breaks.
     let mut body_hash = Vec::new();
     encode(tags.body_hash, &mut body_hash);
@@ -153,8 +147,9 @@ pub(crate) fn write_value(tags: &FieldTags<'_>, signature: &[u8], form: FieldFor
     encode(signature, &mut value);
     lines.start(2);
     lines.push(b"b=");
+    // RFC 6376 §3.5 allows FWS between any two symbols of `b=`.
     lines.fill(&value);
-    lines.value
+    lines.into_value()
 }
 
 /// The name of `algorithm` in `c=`.
@@ -165,119 +160,25 @@ fn canonicalization(algorithm: Algorithm) -> &'static [u8] {
     }
 }
 
-/// The characters of `text`, which is UTF-8: each octet but a continuation octet starts one
-/// (RFC 3629 §3).
-fn width(text: &[u8]) -> usize {
-    let mut characters: usize = 0;
-    for octet in text {
-        if !matches!(octet, 0x80..=0xBF) {
-            characters = characters.saturating_add(1);
-        }
+/// Appends `h=` with `names` to `lines`, folding after a colon before a name that doesn't fit with
+/// the `:` or `;` after it (RFC 6376 §3.5). A name never breaks.
+fn write_names(names: &[String], lines: &mut Lines) {
+    // `h=`, each name with the `:` or `;` after it.
+    let mut characters: usize = 2;
+    for name in names {
+        characters = characters.saturating_add(width(name.as_bytes()).saturating_add(1));
     }
-    characters
-}
-
-/// A value being written, line by line.
-struct Lines {
-    /// The value so far.
-    value: Vec<u8>,
-    /// The characters of the current line so far.
-    column: usize,
-    /// A fold: the line break of the form, then one tab.
-    fold: &'static [u8],
-}
-
-impl Lines {
-    /// An empty value in `form`, which holds the leading space when `form` keeps it.
-    fn new(form: FieldForm) -> Lines {
-        let mut value = Vec::new();
-        match form.leading_space {
-            LeadingSpace::Kept => value.push(b' '),
-            LeadingSpace::Removed => {}
+    lines.start(characters);
+    lines.push(b"h=");
+    for (index, name) in names.iter().enumerate() {
+        let name = name.as_bytes();
+        if index > 0 {
+            lines.push(b":");
+            lines.fold_before(width(name).saturating_add(1));
         }
-        let fold: &'static [u8] = match form.folds {
-            LineBreak::Crlf => b"\r\n\t",
-            LineBreak::Lf => b"\n\t",
-        };
-        Lines {
-            value,
-            column: FIRST_COLUMN,
-            fold,
-        }
+        lines.push(name);
     }
-
-    /// Appends `text` to the current line.
-    fn push(&mut self, text: &[u8]) {
-        self.value.extend_from_slice(text);
-        self.column = self.column.saturating_add(width(text));
-    }
-
-    /// Ends the current line with a fold.
-    fn fold(&mut self) {
-        self.value.extend_from_slice(self.fold);
-        self.column = 1;
-    }
-
-    /// Whether `characters` more fit on the current line.
-    fn fits(&self, characters: usize) -> bool {
-        self.column.saturating_add(characters) <= LINE
-    }
-
-    /// Starts a tag of `characters`: after one space when it fits on the current line, and
-    /// after a fold otherwise.
-    fn start(&mut self, characters: usize) {
-        if self.fits(characters.saturating_add(1)) {
-            self.push(b" ");
-        } else {
-            self.fold();
-        }
-    }
-
-    /// Appends the tag whose text is `parts`, which never breaks.
-    fn tag(&mut self, parts: &[&[u8]]) {
-        let mut characters: usize = 0;
-        for part in parts {
-            characters = characters.saturating_add(width(part));
-        }
-        self.start(characters);
-        for part in parts {
-            self.push(part);
-        }
-    }
-
-    /// Appends `h=` with `names`, folding after a colon before a name that doesn't fit with
-    /// the `:` or `;` after it (RFC 6376 §3.5). A name never breaks.
-    fn names(&mut self, names: &[String]) {
-        // `h=`, each name with the `:` or `;` after it.
-        let mut characters: usize = 2;
-        for name in names {
-            characters = characters.saturating_add(width(name.as_bytes()).saturating_add(1));
-        }
-        self.start(characters);
-        self.push(b"h=");
-        for (index, name) in names.iter().enumerate() {
-            let name = name.as_bytes();
-            if index > 0 {
-                self.push(b":");
-            }
-            if index > 0 && !self.fits(width(name).saturating_add(1)) {
-                self.fold();
-            }
-            self.push(name);
-        }
-        self.push(b";");
-    }
-
-    /// Appends `symbols` one by one, folding before one that doesn't fit, as RFC 6376 §3.5
-    /// allows in the value of `b=`.
-    fn fill(&mut self, symbols: &[u8]) {
-        for symbol in symbols {
-            if !self.fits(1) {
-                self.fold();
-            }
-            self.push(core::slice::from_ref(symbol));
-        }
-    }
+    lines.push(b";");
 }
 
 #[cfg(test)]
