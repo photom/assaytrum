@@ -177,7 +177,7 @@ impl Signing {
     ///
     /// Requirements: CHK-006, PAR-004.
     pub fn new(options: SigningOptions) -> Result<Signing, SigningOptionsError> {
-        let tags = validate(&options)?;
+        let checked = validate(&options)?;
         let recorder = Recorder::new(
             options.trace_level,
             options.message_id.as_deref(),
@@ -188,7 +188,7 @@ impl Signing {
             true => Some(as_size(options.limits.trace_place_count)),
             false => None,
         };
-        let signings = Signings::new(tags, place_count);
+        let signings = Signings::new(checked, place_count);
         Ok(Signing {
             options,
             state: State::Created,

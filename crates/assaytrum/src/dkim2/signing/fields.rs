@@ -2,14 +2,6 @@
 //! fixed order, folded at 78 characters where draft-09 allows FWS
 //! ([ADR 0110](https://github.com/photom/assaytrum/blob/main/docs/adr/0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md)).
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "DKIM2 signing writes its fields in a later change"
-    )
-)]
-
 use crate::FieldForm;
 use crate::base64::encode;
 use crate::dkim2::key::Algorithm;

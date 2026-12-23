@@ -15,6 +15,8 @@ use crate::crypto::rsa::KeyData;
 use crate::dkim::field::{SigningAlgorithm, key_name};
 use crate::dkim::key_check::RSA_FEWEST_BITS;
 use crate::dkim::signing::field::{EntryTags, KeyNames};
+#[cfg(feature = "unstable-dkim2")]
+use crate::dkim2::signing::fields::OptionTags;
 use crate::header::is_field_name;
 use crate::idna::lookup::lookup_form;
 use crate::tags::canon::Algorithm as Canon;
@@ -26,10 +28,20 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
+/// What the options fix for each kind of signing, as the rules checked it.
+#[derive(Debug)]
+pub(super) struct Checked {
+    /// The tag values of each entry of `dkim`, in order.
+    pub(super) dkim: Vec<EntryTags>,
+    /// The tag values of `dkim2` other than those of `s=`, when the signing caller asked for it.
+    #[cfg(feature = "unstable-dkim2")]
+    pub(super) dkim2: Option<OptionTags>,
+}
+
 /// Checks the rules of `options` in the order of the validation table of
-/// [`Signing::new`], and gives the tag values they checked for each entry of
-/// `dkim`, in order, or the error of the first rule broken.
-pub(super) fn validate(options: &SigningOptions) -> Result<Vec<EntryTags>, SigningOptionsError> {
+/// [`Signing::new`], and gives what they checked, or the error of the first
+/// rule broken.
+pub(super) fn validate(options: &SigningOptions) -> Result<Checked, SigningOptionsError> {
     if let Err(error) = options.limits.validate() {
         return Err(SigningOptionsError::LimitsInvalid(error));
     }
@@ -57,11 +69,16 @@ pub(super) fn validate(options: &SigningOptions) -> Result<Vec<EntryTags>, Signi
     let expirations = check_expirations(&options.dkim, options.time)?;
     check_oversign(&options.dkim)?;
     #[cfg(feature = "unstable-dkim2")]
-    if let Some(signing) = &options.dkim2 {
-        dkim2::validate(signing, &options.limits, options.field_form.folds)?;
-    }
+    let dkim2 = match &options.dkim2 {
+        Some(signing) => Some(dkim2::validate(signing, options)?),
+        None => None,
+    };
     let checked = (keys, names, expirations);
-    Ok(entry_tags(&options.dkim, options.time, checked))
+    Ok(Checked {
+        dkim: entry_tags(&options.dkim, options.time, checked),
+        #[cfg(feature = "unstable-dkim2")]
+        dkim2,
+    })
 }
 
 /// Whether `options` ask for neither a DKIM nor a DKIM2 signature (VAL-250).
