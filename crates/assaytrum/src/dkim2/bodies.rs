@@ -76,6 +76,11 @@ impl Reading {
     /// The reading of the body of each version that `fields` describe, whose pipeline keeps
     /// `place_count` places for the trace, if given.
     pub(crate) fn new(fields: &Fields, place_count: Option<usize>) -> Self {
+        Reading::over(fields.instances.len(), Chain::new(fields), place_count)
+    }
+
+    /// The reading of the current version, whose `m=` is `count`, and of those of `chain`.
+    fn over(count: usize, chain: Chain, place_count: Option<usize>) -> Self {
         let mut forms = Forms::new();
         let form = forms.add(Form {
             mode: BodyMode::Simple,
@@ -85,13 +90,12 @@ impl Reading {
             Some(count) => BodyPipeline::with_place_count(&forms, count),
             None => BodyPipeline::new(&forms),
         };
-        let chain = Chain::new(fields);
         let mut rebuilt = BTreeMap::new();
         for version in chain.rebuilt() {
             rebuilt.insert(version, Hashing::new());
         }
         Reading {
-            count: fields.instances.len(),
+            count,
             pipeline,
             form,
             hashing: Hashing::new(),

@@ -40,16 +40,16 @@ const UNREACHED: SignatureError = SignatureError::HeaderLimit(HeaderLimit::Heade
 pub(crate) struct Signing {
     /// What the options fix.
     checked: Checked,
-    /// What the end of the header section gave.
-    header: Header,
+    /// Where the signing stands.
+    state: State,
 }
 
-/// What the end of the header section gave DKIM2 signing.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Header {
+/// Where the DKIM2 signing of a message stands.
+#[derive(Debug)]
+pub(crate) enum State {
     /// The header section hasn't ended.
     Open,
-    /// The fields to write.
+    /// The header section gave the fields to write.
     Planned(Plan),
     /// DKIM2 signing writes no field (SGN-004, ADR 0110).
     Stopped(SignatureError),
@@ -93,7 +93,7 @@ impl Signing {
     pub(crate) fn new(checked: Checked) -> Signing {
         Signing {
             checked,
-            header: Header::Open,
+            state: State::Open,
         }
     }
 
@@ -110,9 +110,9 @@ impl Signing {
             Some(limit) => Err(SignatureError::HeaderLimit(limit)),
             None => plan(&self.checked, (input, section), limits),
         };
-        self.header = match planned {
-            Ok(plan) => Header::Planned(plan),
-            Err(error) => Header::Stopped(error),
+        self.state = match planned {
+            Ok(plan) => State::Planned(plan),
+            Err(error) => State::Stopped(error),
         };
     }
 
@@ -122,10 +122,10 @@ impl Signing {
         &self.checked
     }
 
-    /// What the end of the header section gave.
+    /// Where the signing stands.
     #[cfg(test)]
-    pub(crate) fn header(&self) -> &Header {
-        &self.header
+    pub(crate) fn state(&self) -> &State {
+        &self.state
     }
 }
 
