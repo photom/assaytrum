@@ -72,10 +72,18 @@ pub(crate) fn body_inside(raw: &[u8]) -> bool {
 /// Where the first empty line of `message` starts: the empty line that ends
 /// its header section (HDR-001).
 pub(crate) fn empty_line(message: &[u8]) -> Option<usize> {
+    empty_line_after(message, 0)
+}
+
+/// As [`empty_line`], for a message whose first `searched` octets hold no
+/// complete empty line.
+pub(crate) fn empty_line_after(message: &[u8], searched: usize) -> Option<usize> {
     if message.starts_with(b"\r\n") {
         return Some(0);
     }
-    for (index, window) in message.windows(4).enumerate() {
+    // The CRLF before the empty line and the first octet of its own CRLF may lie before the rest.
+    let first = searched.saturating_sub(3);
+    for (index, window) in message.windows(4).enumerate().skip(first) {
         if window == b"\r\n\r\n" {
             return Some(index + 2);
         }
