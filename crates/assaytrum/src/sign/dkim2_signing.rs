@@ -11,7 +11,7 @@ use crate::{Signing, SigningOptions};
 ///
 /// The signing caller builds it with [`Dkim2Signing::new`] and sets the other
 /// public fields, and [`SigningOptions::dkim2`] holds it. [`Signing::new`]
-/// checks it (VAL-230 to VAL-245).
+/// checks it (VAL-230 to VAL-246).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Dkim2Signing {
@@ -21,7 +21,8 @@ pub struct Dkim2Signing {
     /// when any group does (draft-09 §10.9, DK2-009).
     pub groups: Vec<Vec<Dkim2Signer>>,
     /// `mf=`: the reverse-path of the outgoing SMTP transaction, with its
-    /// angle brackets. Default `None` (draft-09 §10.5).
+    /// angle brackets. Its domain is [`Dkim2Signing::domain`] or a subdomain
+    /// of it, unless the path is `<>`. Default `None` (draft-09 §10.5, §10.8).
     ///
     /// assaytrum leaves a source route, such as `@a.test:` in
     /// `<@a.test:b@void.test>`, out of the field, as RFC 5321 §4.1.2 has
