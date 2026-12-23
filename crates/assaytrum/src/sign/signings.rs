@@ -650,10 +650,11 @@ mod tests {
         let planned = planned(&signing);
         assert_eq!(signing.take_requests().len(), 1 + planned.iter().len());
         let plan = planned?;
-        let State::Asked(_, hashes) = signing.signings.dkim2().unwrap().state() else {
+        let State::Asked(_, contents) = signing.signings.dkim2().unwrap().state() else {
             panic!("the message has no hashes");
         };
         let mut texts = [String::new(), String::new()];
+        let hashes = contents.hashes;
         for (text, hash) in texts.iter_mut().zip([hashes.header, hashes.body]) {
             let mut octets = Vec::new();
             encode(&hash, &mut octets);
@@ -804,6 +805,68 @@ mod tests {
         assert_eq!(described, Err(SignatureError::RevisionMismatch));
     }
 
+    /// The Message-Instance that DKIM2 signing writes under `limits` for a message with no DKIM2 field
+    /// and the body `body`, which `revision` describes, without its folds, or the limit that stops it
+    /// at the end of the message.
+    fn described_by(
+        revision: Option<Revision>,
+        body: &str,
+        limits: &Limits,
+    ) -> Result<String, SignatureError> {
+        let mut dkim2 = signing("void.test", "<a@void.test>");
+        dkim2.revision = revision;
+        let mut signing = read_header(dkim2, "From: a@void.test\r\n", limits);
+        assert_eq!(planned(&signing), plan(1, 1, true));
+        signing.body_chunk(body.as_bytes()).unwrap();
+        signing.end_of_message().unwrap();
+        let answers = vec![octets_of(64); planned(&signing).iter().len()];
+        let fields = outcome(signing, answers)?;
+        let value = String::from_utf8(fields[1].value().to_vec()).unwrap();
+        Ok(value.split_whitespace().collect())
+    }
+
+    /// Checks that DKIM2 signing writes `recipe` for the message that ends with `body`, which
+    /// `revision` describes, up to the limits that this recipe reaches, and stops past them.
+    #[track_caller]
+    fn counts(revision: &Option<Revision>, body: &str, recipe: &str) {
+        let tags = InstanceTags {
+            number: 1,
+            header_hash: &[0; 32],
+            body_hash: &[0; 32],
+            recipes: Some(recipe.as_bytes()),
+        };
+        let instance = octets(INSTANCE, &write_instance(&tags, FieldForm::default()));
+        let recipe_octets = u32::try_from(recipe.len()).unwrap();
+        let mut text = Vec::from(b"r=");
+        encode(recipe.as_bytes(), &mut text);
+        let written = String::from_utf8(text).unwrap();
+        for (limit, value, fits) in [
+            (Limit::RecipeSize, recipe_octets, true),
+            (Limit::RecipeSize, recipe_octets - 1, false),
+            (Limit::RecipeSize, recipe_octets / 2, false),
+            (Limit::HeaderFieldSize, instance, true),
+            (Limit::HeaderFieldSize, instance - 1, false),
+        ] {
+            let given = described_by(revision.clone(), body, &limited(limit, value));
+            match fits {
+                true => assert!(given.unwrap().ends_with(&written), "{limit:?}"),
+                false => assert_eq!(given, Err(SignatureError::Limit(limit))),
+            }
+        }
+    }
+
+    /// SIGN-103, SIGN-104, DK2-014, DK2-016 and STR-001: the empty lines at the end of the body
+    /// count against the limits of the recipe that gives them.
+    #[test]
+    fn sign_104_empty_lines_count_against_the_limits() {
+        let x = EarlierLines::Replaced(vec![b"X".to_vec()]);
+        let empties = runs(vec![unchanged(1, 201), x]);
+        let body = format!("A\r\n{}", "\r\n".repeat(200));
+        let lines = r#""","#.repeat(200);
+        let recipe = format!(r#"{{"b":[{{"c":[1,1]}},{{"d":[{lines}"X"]}}]}}"#);
+        counts(&empties, &body, &recipe);
+    }
+
     /// `mf=` and `rt=` that [`signing`] gives for `<a@void.test>` and `<c@next.test>`.
     const ENVELOPE: &str = "mf=PGFAdm9pZC50ZXN0Pg==;rt=PGNAbmV4dC50ZXN0Pg==";
 
@@ -904,8 +967,8 @@ mod tests {
         }
     }
 
-    /// ADR 0004: a new field over a limit at the end of the message, which no input gives because the
-    /// end of the header section checks the same limits, stops DKIM2 signing and asks nobody.
+    /// SAF-002: a new field over a limit at the end of the message stops DKIM2 signing with this
+    /// limit, and asks nobody.
     #[test]
     fn other_limits_at_the_end_of_the_message_stop_signing() {
         let options = signing("void.test", "<a@void.test>");
@@ -919,7 +982,7 @@ mod tests {
         let limits = limited(Limit::Dkim2SignatureCount, 0);
         let asks = dkim2.end_message((raw.as_bytes(), section.lines()), &limits);
         assert_eq!(asks, []);
-        let error = SignatureError::HeaderLimit(HeaderLimit::HeaderSectionSize);
+        let error = SignatureError::Limit(Limit::Dkim2SignatureCount);
         assert!(matches!(dkim2.state(), State::Stopped(stop) if *stop == error));
     }
 

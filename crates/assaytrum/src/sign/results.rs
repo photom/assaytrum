@@ -58,7 +58,7 @@ pub enum SigningOutcome {
 /// | `signature.dkim2_fields_invalid` | [`Dkim2FieldsInvalid`](Self::Dkim2FieldsInvalid) | The end of the header section | | DK2-015, DK2-016, ADR 0110 | SIGN-078, SIGN-094, SIGN-095 |
 /// | `signature.custody_broken` | [`CustodyBroken`](Self::CustodyBroken) | The end of the header section | | DK2-015, ADR 0110 | SIGN-080, SIGN-081 |
 /// | `signature.from_not_authentic` | [`FromNotAuthentic`](Self::FromNotAuthentic) | The end of the header section, for DKIM2 signing | | DK2-015, ADR 0110 | SIGN-082, SIGN-084 |
-/// | `signature.limit` | [`Limit`](Self::Limit) | The end of the header section, for DKIM2 signing | | DK2-016 | SIGN-087 |
+/// | `signature.limit` | [`Limit`](Self::Limit) | The end of the header section or of the message, for DKIM2 signing | | DK2-016 | SIGN-087, SIGN-104 |
 /// | `signature.exploded_first_signature` | [`ExplodedFirstSignature`](Self::ExplodedFirstSignature) | The end of the header section | | draft-09 §12.5 | SIGN-026 |
 /// | `signature.revision_mismatch` | [`RevisionMismatch`](Self::RevisionMismatch) | The end of the message, for DKIM2 signing | | DK2-014 | SIGN-022, SIGN-023, SIGN-097 to SIGN-099 |
 #[derive(Debug, Clone, PartialEq, Eq)]
