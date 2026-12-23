@@ -140,6 +140,7 @@ Three cases need something else:
 ## Related
 
 - [Sign a message and check it](../tutorials/sign-and-check-a-message.md), the tutorial
+- [Run a check again from its trace](run-a-check-again.md), with the answers that your client gave
 - [`Resolver`](https://photom.github.io/assaytrum/api/assaytrum/trait.Resolver.html), [`drive_check`](https://photom.github.io/assaytrum/api/assaytrum/fn.drive_check.html) and [`Answer`](https://photom.github.io/assaytrum/api/assaytrum/enum.Answer.html) in the API reference
 - [Requirements: DNS](../reference/requirements.md#dns)
 - [Trace codes: DNS](../reference/trace-codes.md#dns)
