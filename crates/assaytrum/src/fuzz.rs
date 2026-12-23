@@ -24,7 +24,8 @@ use crate::tags::recipe::{self, RecipeError};
 use crate::tags::{Grammar, TagList, TagListError};
 use crate::trace::recorder::Recorder;
 use crate::trace::wide;
-use crate::{DocumentError, DocumentLimits, Level, Limits, PastedRecords, Snapshot};
+use crate::{AuthResError, AuthenticationResults, AuthservId, Limit, Limits};
+use crate::{DocumentError, DocumentLimits, Level, PastedRecords, Snapshot};
 
 /// The grammars of a tag list (HDR-006).
 const GRAMMARS: [Grammar; 3] = [Grammar::Dkim, Grammar::DkimUtf8, Grammar::Dkim2];
@@ -219,6 +220,53 @@ pub fn ipv6_address(input: &[u8]) -> bool {
         }
     }
     kept
+}
+
+/// Runs the parser of Authentication-Results fields on `input`, as the value of a field and as an
+/// authserv-id (ARH-009). Returns whether each error names a rule and an offset within `input`,
+/// whether the parts of a field that parses are no longer than `input` together, and whether a
+/// field with each authserv-id that `AuthservId::new` accepts parses.
+pub fn authentication_results(input: &[u8]) -> bool {
+    let limits = Limits::default();
+    let mut kept = match AuthenticationResults::parse(input, &limits) {
+        Ok(read) => size_of_parts(&read) <= input.len(),
+        Err(AuthResError::Syntax(error)) => {
+            !error.rule.is_empty() && error.offset <= wide(input.len())
+        }
+        Err(_) => false,
+    };
+    if let Ok(id) = AuthservId::new(input) {
+        let mut field = id.as_bytes().to_vec();
+        field.extend_from_slice(b"; none");
+        kept &= match AuthenticationResults::parse(&field, &limits) {
+            Ok(read) => read.results.is_empty(),
+            // The six octets more can pass the limit.
+            Err(AuthResError::Syntax(error)) => error.limit == Some(Limit::HeaderFieldSize),
+            Err(_) => false,
+        };
+    }
+    kept
+}
+
+/// The octets of all parts of `read` together.
+fn size_of_parts(read: &AuthenticationResults) -> usize {
+    let mut size = read.authserv_id.len();
+    if let Some(version) = &read.version {
+        size += version.len();
+    }
+    for result in &read.results {
+        size += result.method.len() + result.result.len();
+        if let Some(version) = &result.method_version {
+            size += version.len();
+        }
+        if let Some(reason) = &result.reason {
+            size += reason.len();
+        }
+        for property in &result.properties {
+            size += property.ptype.len() + property.property.len() + property.value.len();
+        }
+    }
+    size
 }
 
 /// Whether every range that `parsed` holds lies within the input after `v=spf1 `, with a

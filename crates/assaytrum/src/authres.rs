@@ -45,6 +45,10 @@ impl AuthservId {
                 return Err(invalid);
             }
         }
+        // The octets of a character stay together (RFC 6532 §3.2), so no quoted-pair parts them.
+        if core::str::from_utf8(id).is_err() {
+            return Err(invalid);
+        }
         let Ok(Some((unquoted, end))) = value(id, 0) else {
             return Err(invalid);
         };
@@ -309,7 +313,7 @@ mod tests {
             let made = AuthservId::new(id.as_bytes()).unwrap();
             assert_eq!(made.as_bytes(), id.as_bytes());
         }
-        let invalid: [&[u8]; 9] = [
+        let invalid: [&[u8]; 10] = [
             b"",
             b"mx void.test",
             b" mx.void.test",
@@ -318,6 +322,7 @@ mod tests {
             b"\"mx\r\n void.test\"",
             b"\"mx\\\n\"",
             b"\"mx\xFF\"",
+            b"\"\xC3\\\xA9\"",
             "例え.test".as_bytes(),
         ];
         for id in invalid {
