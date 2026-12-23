@@ -9,10 +9,11 @@ use crate::trace::recorder::Recorder;
 /// The trace slot of DKIM2 signing.
 const SLOT: u64 = 7;
 
-/// `dkim2.fields` of the message to sign, and `dkim2.custody` with the new signature
+/// `dkim2.fields` of the message to sign, and `dkim2.custody` and `dkim2.from` with the new signature
 /// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim2-signing-tree)).
 pub(crate) const FIELDS: [u64; 2] = [SLOT, 1];
 pub(crate) const CUSTODY: [u64; 2] = [SLOT, 2];
+pub(crate) const FROM: [u64; 2] = [SLOT, 3];
 
 /// Records `dkim2.sign` for DKIM2 signing with `signers` signers, which `stopped` stopped if it
 /// is given. It names the limit of an error that comes from one.
@@ -55,7 +56,8 @@ pub(crate) fn record_sign(
 mod tests {
     use crate::dkim2::field_steps::tests::{Events, at, has, holds};
     use crate::dkim2::fields::set::tests::{instance, null_instance, section, signature};
-    use crate::sign::dkim2_signing::{Dkim2Signer, Dkim2Signing};
+    use crate::dkim2::from_check::tests::{PAST, two_versions};
+    use crate::sign::dkim2_signing::{BodyRevision, Dkim2Signer, Dkim2Signing, Revision};
     use crate::trace::{event_position, split_records};
     use crate::{
         Algorithm, Level, Limits, Signature, SignerFailure, SignerStatement, Signing,
@@ -281,5 +283,78 @@ mod tests {
         let text = "FAIL: DKIM2-Signature i=2 mf= does not match the rt= of i=1";
         holds(&events, &[7, 2, 4], &["dkim2.link", text], &[]);
         assert!(at(&events, &[7, 2, 3]).is_none());
+    }
+
+    /// STEP-273, TRC-002, DK2-015, draft-09 §11, §12.4, ADR 0110: the From fields that the new
+    /// signature covers, and a `d=` below the From domain.
+    #[test]
+    fn step_273_the_from_check() {
+        let limits = Limits::default();
+        let mode = (&limits, Level::Full);
+        let (from, version) = ("dkim2.from", "dkim2.from_version");
+        for (domain, outcomes, matched) in [
+            (
+                "void.test",
+                ("passed", "authentic"),
+                r#""match":"from_domain","removed":0"#,
+            ),
+            (
+                "mail.void.test",
+                ("undecided", "undecided"),
+                r#""match":"subdomain","removed":1"#,
+            ),
+        ] {
+            let signing = signing(domain, &format!("<a@{domain}>"), "<list@lists.test>");
+            let (outcome, events) = signed(signing, FROM, mode, &answered());
+            assert!(matches!(outcome, SigningOutcome::Written(_)));
+            has(&events, &[7, 3], (from, outcomes.0), "{}");
+            let sender = r#"{"text":"void.test","from":["sender"]}"#;
+            let params = format!(
+                r#"{{"number":"1","signing_domain":{{"text":"{domain}","from":["caller"]}},"domain":{sender},{matched}}}"#
+            );
+            has(&events, &[7, 3, 1], (version, outcomes.1), &params);
+        }
+        let raw = first();
+        let (_, events) = signed(later(), &raw, mode, &answered());
+        assert!(at(&events, &[7, 3]).is_none());
+        let mut revised = later();
+        revised.revision = Some(Revision {
+            body: Some(BodyRevision::NullRecipe),
+            ..Revision::default()
+        });
+        let (outcome, events) = signed(revised, &raw, mode, &answered());
+        assert!(matches!(outcome, SigningOutcome::Written(_)));
+        has(&events, &[7, 3], (from, "passed"), "{}");
+        assert!(at(&events, &[7, 3, 1]).is_none());
+        has(&events, &[7, 3, 2], (version, "unchanged"), "{}");
+    }
+
+    /// STEP-274, TRC-004, DK2-015, draft-09 §5.1, §14.2, §14.8, ADR 0096: a From domain that `d=`
+    /// doesn't match, and a header recipe past the end.
+    #[test]
+    fn step_274_a_from_check_that_stops_signing() {
+        let limits = Limits::default();
+        let mode = (&limits, Level::Summary);
+        let other = signing("other.test", "<a@other.test>", "<list@lists.test>");
+        let (_, events) = signed(other, FROM, mode, &answered());
+        let error = r#"{"signers":1,"error":"signature.from_not_authentic"}"#;
+        has(&events, &[7], ("dkim2.sign", "stopped"), error);
+        has(&events, &[7, 3], ("dkim2.from", "fail"), r#"{"version":1}"#);
+        let text = "FAIL: DKIM2-Signature i=1 matching From is not authentic";
+        let problem = r#""problem":"no_match""#;
+        let parts = ["dkim2.from_version", problem, "void.test", text];
+        holds(&events, &[7, 3, 1], &parts, &[]);
+        let raw = two_versions("void.test", PAST, ("void.test", "mail.void.test"));
+        let third = signing("void.test", "<b@void.test>", "<c@next.test>");
+        for level in [Level::Summary, Level::Full] {
+            let (_, events) = signed(third.clone(), &raw, (&limits, level), &answered());
+            let error = r#"{"signers":1,"error":"signature.dkim2_fields_invalid"}"#;
+            has(&events, &[7], ("dkim2.sign", "stopped"), error);
+            let text = r#"PERMERROR: Message-Instance m=2 recipe {\"c\":[2,2]} is invalid"#;
+            holds(&events, &[7, 3], &["dkim2.from", "permerror", text], &[]);
+            for version in 1..=2 {
+                assert!(at(&events, &[7, 3, version]).is_none(), "{version}");
+            }
+        }
     }
 }

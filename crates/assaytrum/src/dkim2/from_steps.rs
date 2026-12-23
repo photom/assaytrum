@@ -1,19 +1,23 @@
 //! The trace steps of the From check of draft-09 §11 and §14.8: `dkim2.from`, and a
-//! `dkim2.from_version` for each version (ADR 0092).
+//! `dkim2.from_version` for each version (ADR 0092), or in DKIM2 signing for the version that the
+//! new signature covers (ADR 0118).
 
 use std::collections::BTreeMap;
 
 use super::authentic::{FromCheck, FromFailed, Matched, NotAuthentic, Unauthentic};
-use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
+use super::codes::{
+    Dkim2Code, FROM_CALLER, FROM_SENDER, SLOT, count, data, keyword, sender_data, step,
+};
 use super::custody::digits;
 use super::fields::set::Fields;
+use super::from_check::VersionCheck;
 use super::policy_steps::{Asked, failed_step as policy_step, record_policy};
 use super::signature_steps::state_outcome;
 use crate::address::header::AddressError;
 use crate::tags::groups::OneOrMore;
 use crate::trace::recorder::Recorder;
 use crate::trace::wide;
-use crate::{Limit, Value};
+use crate::{Limit, Parties, Value};
 
 /// The child number of `dkim2.from` under `dkim2.verify`.
 const FROM: u64 = 6;
@@ -45,6 +49,15 @@ const PARSE_CITES: [&str; 4] = [
     "RFC 5322 §3.6.2",
 ];
 
+/// The cites of `dkim2.from` when a header recipe copies past the end.
+const UNBUILT_CITES: [&str; 2] = [
+    "draft-ietf-dkim-dkim2-spec-09 §11",
+    "draft-ietf-dkim-dkim2-spec-09 §14.2",
+];
+
+/// The outcome in DKIM2 signing when the Domain Policy Record of the From domain decides.
+const UNDECIDED: &str = "undecided";
+
 /// The parameters of a step.
 type Params = Vec<(&'static str, Value)>;
 
@@ -65,6 +78,8 @@ enum Direction {
 enum Read<'c> {
     /// It checked the version.
     Checked(&'c FromCheck),
+    /// DKIM2 signing checked the version, which the new signature covers.
+    ToSign(&'c VersionCheck),
     /// The version has the From fields of the version before.
     Unchanged,
     /// The version comes before the one that the `m=` of `i=1` names.
@@ -125,6 +140,51 @@ pub(crate) fn record_from(
     recorder.record(&step);
 }
 
+/// Records `dkim2.from` at `position` for DKIM2 signing with a new Message-Instance, which describes
+/// `version`, and the `dkim2.from_version` of that version. `check` is the check of its From fields
+/// against the new signature in the DKIM2 fields of `source`, or `None` when they are those of the
+/// version before.
+pub(crate) fn record_new(
+    recorder: &mut Recorder,
+    position: &[u64],
+    source: Source<'_>,
+    (version, check): (u64, Option<&VersionCheck>),
+) {
+    if !recorder.records() {
+        return;
+    }
+    let mut params = Vec::new();
+    let (what, outcome, decided) = match check {
+        None => (Read::Unchanged, "passed", false),
+        Some(check) => match &check.matched {
+            Ok(Matched::Authentic { .. }) => (Read::ToSign(check), "passed", false),
+            Ok(Matched::Subdomain { .. }) => (Read::ToSign(check), UNDECIDED, false),
+            Err(_) => {
+                params.push(("version", Value::Count(version)));
+                (Read::ToSign(check), "fail", true)
+            }
+        },
+    };
+    let child = [position, &[version]].concat();
+    record_version(recorder, (&child, decided), source, what);
+    let code = &Dkim2Code::From;
+    let step = step(position, code, Some(outcome), &params, &FROM_CITES, decided);
+    recorder.record(&step);
+}
+
+/// Records `dkim2.from` at `position` for DKIM2 signing of a message with a header recipe that
+/// copies past the end, so the check has no earlier version to read. `text` is the string of
+/// draft-09 §14.2 for the recipe (ADR 0096).
+pub(crate) fn record_unbuilt(recorder: &mut Recorder, position: &[u64], text: &str) {
+    if !recorder.records() {
+        return;
+    }
+    let params = [("draft_text", sender_data(text.as_bytes()))];
+    let (code, outcome) = (&Dkim2Code::From, Some("permerror"));
+    let step = step(position, code, outcome, &params, &UNBUILT_CITES, true);
+    recorder.record(&step);
+}
+
 /// The step that decided the From check that `failed` gives, with `policies`, the policy
 /// question of each version whose `d=` matched the From domain as its subdomain: the version's
 /// `dkim2.from_version` for From fields that don't match, or the step of its policy that
@@ -151,6 +211,7 @@ fn record_version(
     let mut params = Vec::new();
     let (outcome, cites) = match what {
         Read::Checked(check) => checked(&mut params, source, check),
+        Read::ToSign(check) => to_sign(&mut params, source, check),
         Read::Unchanged => ("unchanged", VERSION_CITES.as_slice()),
         Read::Unsigned => ("unsigned", VERSION_CITES.as_slice()),
     };
@@ -166,15 +227,7 @@ fn checked(
     check: &FromCheck,
 ) -> (&'static str, &'static [&'static str]) {
     let at = check.relevant.at;
-    if let Some(digits) = digits(raw, fields, at) {
-        params.push(("number", Value::Number(digits.to_owned())));
-    }
-    if let Some(placed) = fields.signatures.get(at)
-        && let Some(value) = raw.get(placed.value.clone())
-        && let Some(signing) = value.get(placed.field.domain.written.clone())
-    {
-        params.push(("signing_domain", sender_data(signing)));
-    }
+    push_signature(params, (raw, fields), at, FROM_SENDER);
     let why = match &check.result {
         Ok(Matched::Authentic { removed, domain }) => {
             let cites = push_match(params, (Direction::FromDomain, *removed, domain));
@@ -196,6 +249,49 @@ fn checked(
         params.push(("draft_text", sender_data(text.as_bytes())));
     }
     (state_outcome(why.state()), cites)
+}
+
+/// Adds the parameters of the version that the new signature of DKIM2 signing covers, which `check`
+/// read, and gives its outcome and cites. A `d=` that is a subdomain of the From domain leaves the
+/// version undecided, because signing doesn't ask for the Domain Policy Record (ADR 0110).
+fn to_sign(
+    params: &mut Params,
+    (raw, fields): Source<'_>,
+    check: &VersionCheck,
+) -> (&'static str, &'static [&'static str]) {
+    let at = check.relevant.at;
+    push_signature(params, (raw, fields), at, FROM_CALLER);
+    match &check.matched {
+        Ok(Matched::Authentic { removed, domain }) => {
+            let cites = push_match(params, (Direction::FromDomain, *removed, domain));
+            ("authentic", cites)
+        }
+        Ok(Matched::Subdomain { removed, domain }) => {
+            let cites = push_match(params, (Direction::Subdomain, *removed, domain));
+            (UNDECIDED, cites)
+        }
+        Err(reason) => {
+            let cites = push_problem(params, reason);
+            if let Some(text) = reason.draft_text(raw, fields, at) {
+                params.push(("draft_text", sender_data(text.as_bytes())));
+            }
+            ("fail", cites)
+        }
+    }
+}
+
+/// Adds `number`, `i=` of the signature at `at` as written, and `signing_domain`, its `d=`, which
+/// `from` controls.
+fn push_signature(params: &mut Params, (raw, fields): Source<'_>, at: usize, from: Parties) {
+    if let Some(digits) = digits(raw, fields, at) {
+        params.push(("number", Value::Number(digits.to_owned())));
+    }
+    if let Some(placed) = fields.signatures.get(at)
+        && let Some(value) = raw.get(placed.value.clone())
+        && let Some(signing) = value.get(placed.field.domain.written.clone())
+    {
+        params.push(("signing_domain", data(signing, from)));
+    }
 }
 
 /// Adds `domain`, the From domain, `match` for `direction`, and `removed`, the labels gone, and
