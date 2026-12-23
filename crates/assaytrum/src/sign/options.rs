@@ -211,8 +211,8 @@ pub enum SigningOptionsError {
         /// That signer's place in its group, from 0.
         signer: usize,
     },
-    /// `signing_options.algorithm_not_allowed`: `Mldsa44` for DKIM (DKS-001).
-    /// Available with the `unstable-dkim2` feature.
+    /// `signing_options.algorithm_not_allowed`: `Nistp384Sha384` or `Mldsa44`
+    /// for DKIM (DKS-001). Available with the `unstable-dkim2` feature.
     #[cfg(feature = "unstable-dkim2")]
     AlgorithmNotAllowed {
         /// The entry of [`SigningOptions::dkim`] that breaks the rule, from 0.

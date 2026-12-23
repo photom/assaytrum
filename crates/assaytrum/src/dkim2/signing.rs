@@ -29,7 +29,7 @@ use super::sign_steps::{
 use super::signing_input::signature_input;
 use crate::canonical::places::BodyFacts;
 use crate::crypto::rsa::{self, KeyData};
-use crate::crypto::{Digest, ed25519, mldsa, sha256, sha384};
+use crate::crypto::{Digest, ed25519, mldsa, nistp384, sha256, sha384};
 use crate::header::section::{HeaderLine, HeaderSection, first_line_folded, split};
 use crate::limits::as_size;
 use crate::trace::recorder::Recorder;
@@ -70,8 +70,8 @@ pub(crate) enum State {
     /// The header section gave the fields to write, and the body comes.
     Planned(Plan, Box<Versions>),
     /// The message ended, a new Message-Instance gets these contents, and each signer has its
-    /// request.
-    Asked(Plan, Contents),
+    /// request for the signing input with this SHA-256 hash.
+    Asked(Plan, Contents, [u8; 32]),
     /// DKIM2 signing writes no field (SGN-004, ADR 0110).
     Stopped(SignatureError),
 }
@@ -129,8 +129,9 @@ pub(crate) struct Ask {
     pub(crate) domain: String,
     /// The signer's selector, in lookup form: with `domain`, it names the key record (DNS-008).
     pub(crate) selector: String,
-    /// What the signer signs: for `mldsa44` the signing input of draft-12 §12.8 (§3.5), and for the
-    /// other two algorithms its SHA-256 hash (§3.2, §3.3).
+    /// What the signer signs: for `mldsa44` the signing input of draft-12 §12.8 (§3.5), for
+    /// `nistp384-sha384` its SHA-384 hash (§3.4), and for the other two algorithms its SHA-256 hash
+    /// (§3.2, §3.3).
     pub(crate) data: Vec<u8>,
 }
 
@@ -159,8 +160,8 @@ pub(crate) struct SignerTags {
     /// The algorithm.
     pub(crate) algorithm: Algorithm,
     /// The size of each signature that the stated key gives, in octets: the octets of the RSA
-    /// modulus (RFC 8017 §8.2.1), 64 for Ed25519 (RFC 8032 §5.1.6) or 2,420 for ML-DSA-44
-    /// (FIPS 204 Table 2).
+    /// modulus (RFC 8017 §8.2.1), 64 for Ed25519 (RFC 8032 §5.1.6), 96 for P-384 (draft-12 §3.4)
+    /// or 2,420 for ML-DSA-44 (FIPS 204 Table 2).
     pub(crate) signature_size: usize,
 }
 
@@ -234,8 +235,8 @@ impl Signing {
         let planned = (&plan, versions.open_line.string());
         let read = (&bodies, versions.highest.as_ref());
         match asked(&self.checked, planned, read, (section, limits), recorder) {
-            Ok((contents, asks)) => {
-                self.state = State::Asked(plan, contents);
+            Ok((contents, (hash, asks))) => {
+                self.state = State::Asked(plan, contents, hash);
                 asks
             }
             Err(error) => {
@@ -264,7 +265,9 @@ impl Signing {
         recorder: &mut Recorder,
     ) -> Result<Vec<HeaderFieldOut>, SignatureError> {
         let outcome = match &self.state {
-            State::Asked(plan, contents) => self.signed((plan, contents), answers, form, recorder),
+            State::Asked(plan, contents, hash) => {
+                self.signed((plan, contents, hash), answers, form, recorder)
+            }
             State::Stopped(error) => Err(error.clone()),
             State::Open | State::Planned(..) => Err(UNREACHED),
         };
@@ -278,10 +281,10 @@ impl Signing {
 
     /// The fields of `plan` with `contents` and the signatures in `answers`, or the error of the
     /// first signer that gave none, as [`Signing::outcome`] says. The recorder gets the steps of
-    /// both fields.
+    /// both fields, with `hash`, the SHA-256 hash of the signing input.
     fn signed(
         &self,
-        (plan, contents): (&Plan, &Contents),
+        (plan, contents, hash): (&Plan, &Contents, &[u8; 32]),
         answers: &[Answered<'_>],
         form: FieldForm,
         recorder: &mut Recorder,
@@ -308,7 +311,7 @@ impl Signing {
         }
         record_new_signature(
             recorder,
-            (&self.checked, plan.numbers),
+            (&self.checked, plan.numbers, hash),
             (answers, &taken),
             signature,
         );
@@ -394,8 +397,9 @@ fn signature_of<'a>(
 
 /// Whether `signature` verifies with the public key that `request` states, over the request's data:
 /// the SHA-256 hash of the signing input for `rsa-sha256` and `ed25519-sha256` (draft-12 §3.2,
-/// §3.3), and the input itself for `mldsa44` (§3.5). `Signing::new` decoded the key (VAL-234), so a
-/// key that doesn't decode here, which no input gives, verifies nothing.
+/// §3.3), its SHA-384 hash for `nistp384-sha384` (§3.4), and the input itself for `mldsa44` (§3.5).
+/// `Signing::new` decoded the key (VAL-234), so a key that doesn't decode here, which no input
+/// gives, verifies nothing.
 fn verifies(request: &SigningRequest, signature: &[u8]) -> bool {
     let (key, data) = (&request.statement.public_key, request.data.as_slice());
     match request.statement.algorithm {
@@ -415,6 +419,15 @@ fn verifies(request: &SigningRequest, signature: &[u8]) -> bool {
             Ok(key) => key.verify(data, signature),
             Err(_) => false,
         },
+        StatedAlgorithm::Nistp384Sha384 => {
+            let Ok(digest) = <&[u8; nistp384::HASH_LEN]>::try_from(data) else {
+                return false;
+            };
+            match nistp384::PublicKey::from_bytes(key) {
+                Ok(key) => key.verify_sha384(digest, signature),
+                Err(_) => false,
+            }
+        }
         StatedAlgorithm::Mldsa44 => match mldsa::PublicKey::from_bytes(key) {
             Ok(key) => key.verify(data, signature),
             Err(_) => false,
@@ -616,7 +629,7 @@ fn compare_below(
 }
 
 /// The contents of a new Message-Instance for the header section `section` and the bodies of
-/// `read`, and what each signer signs over them. `open` is the last line of the outgoing body, if a
+/// `read`, and what [`asks`] gives for them. `open` is the last line of the outgoing body, if a
 /// string of a recipe can hold it. DKIM2 signing stops as [`hashed`] says, or when the recipes as
 /// [`settled`] writes them break a limit of `limits`.
 fn asked(
@@ -625,7 +638,7 @@ fn asked(
     read: (&Bodies, Option<&Placed<MessageInstance>>),
     (section, limits): (Section<'_>, &Limits),
     recorder: &mut Recorder,
-) -> Result<(Contents, Vec<Ask>), SignatureError> {
+) -> Result<(Contents, Asks), SignatureError> {
     let recipes = checked.recipes.as_ref();
     let hashes = hashed((plan.adds_instance, recipes), read, section, recorder)?;
     let contents = match recipes {
@@ -640,15 +653,18 @@ fn asked(
     Ok((contents, asks))
 }
 
-/// What each signer signs, in the order of `s=`, for the fields of `plan` with `contents` above the
-/// header section `input`. The signing input is the one that a verifier with `limits` builds from
-/// the outgoing header section, which empties the signatures (HCN-007, draft-12 §12.8, §14.6).
+/// The SHA-256 hash of the signing input, and what each signer signs, in the order of `s=`.
+type Asks = ([u8; 32], Vec<Ask>);
+
+/// What to ask the signers for the fields of `plan` with `contents` above the header section
+/// `input`. The signing input is the one that a verifier with `limits` builds from the outgoing
+/// header section, which empties the signatures (HCN-007, draft-12 §12.8, §14.6).
 fn asks(
     checked: &Checked,
     (plan, contents): (&Plan, &Contents),
     input: &[u8],
     limits: &Limits,
-) -> Result<Vec<Ask>, SignatureError> {
+) -> Result<Asks, SignatureError> {
     let raw = outgoing(checked, (plan, contents), input);
     let section = split(&raw);
     let fields = accepted(plan, (&raw, &section), limits)?;
@@ -668,7 +684,7 @@ fn asks(
             },
         });
     }
-    Ok(asks)
+    Ok((hash, asks))
 }
 
 /// Checks that the new signature makes the From fields Authentic where it has to: on `i=1`, and on

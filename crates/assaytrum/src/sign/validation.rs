@@ -184,14 +184,17 @@ fn check_selectors(
     Ok(all)
 }
 
-/// Checks that no entry of `dkim` states ML-DSA-44, which DKIM doesn't
-/// define, and gives the error with the place of the first that does
-/// (VAL-222, DKS-001).
+/// Checks that no entry of `dkim` states `nistp384-sha384` or `mldsa44`, with
+/// which only DKIM2 signs, and gives the error with the place of the first
+/// that does (VAL-222, DKS-001, ADR 0121).
 #[cfg(feature = "unstable-dkim2")]
 fn check_algorithms(dkim: &[DkimSigning]) -> Result<(), SigningOptionsError> {
     for (index, signing) in dkim.iter().enumerate() {
-        if signing.statement.algorithm == Algorithm::Mldsa44 {
-            return Err(SigningOptionsError::AlgorithmNotAllowed { index });
+        match signing.statement.algorithm {
+            Algorithm::RsaSha256 | Algorithm::Ed25519Sha256 => {}
+            Algorithm::Nistp384Sha384 | Algorithm::Mldsa44 => {
+                return Err(SigningOptionsError::AlgorithmNotAllowed { index });
+            }
         }
     }
     Ok(())
@@ -223,7 +226,9 @@ fn stated_key(statement: &SignerStatement, index: usize) -> Result<StatedKey, Si
         },
         // VAL-222 has refused it already.
         #[cfg(feature = "unstable-dkim2")]
-        Algorithm::Mldsa44 => Err(SigningOptionsError::AlgorithmNotAllowed { index }),
+        Algorithm::Nistp384Sha384 | Algorithm::Mldsa44 => {
+            Err(SigningOptionsError::AlgorithmNotAllowed { index })
+        }
     }
 }
 

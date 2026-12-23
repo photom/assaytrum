@@ -179,7 +179,7 @@ mod tests {
     use crate::crypto::ed25519::tests::hex;
     use crate::crypto::rsa::secret::tests::{Counter, signer as rsa_signer};
     use crate::crypto::rsa::tests::key;
-    use crate::crypto::{ed25519, mldsa};
+    use crate::crypto::{ed25519, mldsa, nistp384, sha384};
     use crate::dkim::signing::Header;
     use crate::dkim2;
     use crate::dkim2::custody::tests::{envelope, header};
@@ -200,7 +200,7 @@ mod tests {
     use crate::{
         Algorithm, DkimSigning, FieldForm, HeaderFieldOut, HeaderLimit, LeadingSpace, Level, Limit,
         Limits, LineBreak, Signature, SignatureError, SignerFailure, SignerStatement, Signing,
-        SigningKind, SigningOptions, SigningOutcome, VerificationTime,
+        SigningKind, SigningOptions, SigningOutcome, SigningRequest, VerificationTime,
     };
 
     /// The fields that DKIM2 signing writes, or the error that stops it.
@@ -251,7 +251,7 @@ mod tests {
     /// The plan that DKIM2 signing has in `signing`, or the error that stopped it.
     fn planned(signing: &Signing) -> Planned {
         match signing.signings.dkim2().unwrap().state() {
-            State::Planned(plan, _) | State::Asked(plan, _) => Ok(plan.clone()),
+            State::Planned(plan, _) | State::Asked(plan, ..) => Ok(plan.clone()),
             State::Stopped(error) => Err(error.clone()),
             State::Open => panic!("the header section hasn't ended"),
         }
@@ -671,7 +671,7 @@ mod tests {
         let planned = planned(&signing);
         assert_eq!(signing.take_requests().len(), 1 + planned.iter().len());
         let plan = planned?;
-        let State::Asked(_, contents) = signing.signings.dkim2().unwrap().state() else {
+        let State::Asked(_, contents, _) = signing.signings.dkim2().unwrap().state() else {
             panic!("the message has no hashes");
         };
         let mut texts = [String::new(), String::new()];
@@ -941,6 +941,35 @@ mod tests {
         assert_eq!(str::from_utf8(&request.data), Ok(expected.as_str()));
     }
 
+    /// DKIM2 signing of a message that nobody signed, by a signer with the public key of RFC 6979
+    /// Appendix A.2.6, and its request. `verify` says whether the signature has to verify.
+    fn with_p384(verify: bool) -> (Signing, SigningRequest) {
+        let statement =
+            SignerStatement::new(Algorithm::Nistp384Sha384, nistp384::tests::public_key());
+        let mut dkim2 = signing("void.test", "<a@void.test>");
+        dkim2.groups = vec![vec![signer("sel", &statement)]];
+        dkim2.verify = verify;
+        let raw = "From: a@void.test\r\nSubject: Old\r\n";
+        let request = message(dkim2.clone(), raw, &ten(None))
+            .take_requests()
+            .remove(1);
+        assert_eq!(request.statement, statement);
+        (message(dkim2, raw, &ten(None)), request)
+    }
+
+    /// SIGN-112, SGN-002, DK2-009 and draft-12 §3.4, §12.8: a `nistp384-sha384` signer gets the
+    /// SHA-384 hash of the signing input.
+    #[test]
+    fn sign_112_nistp384_signs_the_sha384_hash() {
+        let (_, request) = with_p384(false);
+        assert_eq!(request.kind, SigningKind::Dkim2);
+        let input = format!(
+            "message-instance:m=1;h=sha256:{OLD}:{TEN}\r\n\
+             dkim2-signature:i=1;m=1;t=0;d=void.test;{ENVELOPE};s=sel:nistp384-sha384:\r\n"
+        );
+        assert_eq!(request.data, sha384(input.as_bytes()));
+    }
+
     /// CAN-243, HCN-007, SGN-002 and draft-12 §12.8: the signing input holds the earlier DKIM2
     /// fields with their signature values, by ascending `m=` and `i=`, then the new field.
     #[test]
@@ -1191,6 +1220,8 @@ mod tests {
     /// The statement of the key of `algorithm` that `seed` gives, and its signature of `data`.
     fn signs(algorithm: Algorithm, seed: u8, data: &[u8]) -> (SignerStatement, Answer) {
         let (public_key, signature) = match algorithm {
+            // SIGN-113 has the signatures with the example key of RFC 6979.
+            Algorithm::Nistp384Sha384 => panic!("{algorithm:?}"),
             Algorithm::RsaSha256 => {
                 let (key, public_key) = rsa_signer(1024, seed.into());
                 let digest = data.try_into().unwrap();
@@ -1210,6 +1241,41 @@ mod tests {
         };
         let statement = SignerStatement::new(algorithm, public_key);
         (statement, Ok(Signature::new(signature)))
+    }
+
+    /// SIGN-113, SGN-004, SGN-006, DK2-009 and draft-12 §3.4: with `verify` on, DKIM2 signing takes
+    /// a signature of the hash in the request, with r before s, and no other.
+    #[test]
+    fn sign_113_a_p384_signature_has_to_verify() {
+        let (_, request) = with_p384(true);
+        let hash = <&[u8; 48]>::try_from(request.data.as_slice()).unwrap();
+        let good = nistp384::tests::sign(hash);
+        let (domain, selector) = (request.domain.clone(), request.selector.clone());
+        let not_verified = SignatureError::NotVerified {
+            domain: domain.clone(),
+            selector: selector.clone(),
+        };
+        let wrong_size = SignatureError::WrongSize {
+            domain,
+            selector,
+            expected: 96,
+            actual: 97,
+        };
+        let hashed_again = nistp384::tests::sign(&sha384(hash));
+        let swapped = [&good[48..], &good[..48]].concat();
+        let longer = [&good[..], &[0]].concat();
+        for (signature, error) in [
+            (good, None),
+            (hashed_again, Some(not_verified.clone())),
+            (swapped, Some(not_verified)),
+            (longer, Some(wrong_size)),
+        ] {
+            let answers = vec![Ok(Signature::new(signature))];
+            match (outcome(with_p384(true).0, answers), error) {
+                (Ok(fields), None) => assert_eq!(fields.len(), 2),
+                (outcome, error) => assert_eq!(outcome.err(), error),
+            }
+        }
     }
 
     /// SIGN-102, SGN-006, VAL-143 and draft-12 §3.2, §3.3, §3.5: with `verify` on, a signature from

@@ -6,9 +6,9 @@ use crate::{DkimSigning, MemorySigner, SignatureError, Signing};
 
 /// A signature algorithm.
 ///
-/// `Mldsa44` exists only with the `unstable-dkim2` feature, so the enum is
-/// `#[non_exhaustive]`: a crate that turns the feature on can't break a
-/// `match` elsewhere.
+/// `Nistp384Sha384` and `Mldsa44` exist only with the `unstable-dkim2` feature,
+/// so the enum is `#[non_exhaustive]`: a crate that turns the feature on can't
+/// break a `match` elsewhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Algorithm {
@@ -16,6 +16,9 @@ pub enum Algorithm {
     RsaSha256,
     /// `ed25519-sha256` (DKS-001, RFC 8463).
     Ed25519Sha256,
+    /// `nistp384-sha384` (DK2-009). Available with the `unstable-dkim2` feature.
+    #[cfg(feature = "unstable-dkim2")]
+    Nistp384Sha384,
     /// `mldsa44` (DK2-009). Available with the `unstable-dkim2` feature.
     #[cfg(feature = "unstable-dkim2")]
     Mldsa44,
@@ -45,7 +48,8 @@ impl SignerStatement {
     /// - `algorithm`: the algorithm the signer signs with.
     /// - `public_key`: the public key. For RSA, an RSAPublicKey or a
     ///   SubjectPublicKeyInfo that holds one, in DER. For Ed25519, 32 octets.
-    ///   For ML-DSA-44, 1,312 octets.
+    ///   For P-384, 97 octets: 0x04, then x and y of 48 octets each. For
+    ///   ML-DSA-44, 1,312 octets.
     ///
     /// Building a statement checks nothing. [`Signing::new`] checks it.
     ///
@@ -88,6 +92,7 @@ pub enum SigningKind {
 /// |---|---|---|---|
 /// | `RsaSha256` | The SHA-256 hash, for RSASSA-PKCS1-v1_5 | The modulus size in octets | SGN-002, RFC 8017 §8.2.1 |
 /// | `Ed25519Sha256` | The SHA-256 hash, which Ed25519 takes as its message | 64 octets | SGN-002, RFC 8032 §5.1.6 |
+/// | `Nistp384Sha384` | The SHA-384 hash, for ECDSA on P-384 | 96 octets: r, then s, each a big-endian number of 48 octets | SGN-002, draft-12 §3.4 |
 /// | `Mldsa44` | The whole signing input, unhashed, signed with the context string `DKIM2` | 2,420 octets | SGN-002, draft-12 §3.5 |
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -140,7 +145,8 @@ impl Signature {
     ///
     /// # Parameters
     ///
-    /// - `bytes`: the signature value, before base64.
+    /// - `bytes`: the signature value, before base64, in the form of the table
+    ///   at [`SigningRequest`]. A DER ECDSA-Sig-Value isn't in that form.
     ///
     /// Requirements: SGN-004.
     pub fn new(bytes: Vec<u8>) -> Signature {

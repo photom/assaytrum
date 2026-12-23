@@ -20,9 +20,15 @@ Get the public key from the service when your program starts, and make a `Signer
 |---|---|---|
 | `Algorithm::RsaSha256` | An RSAPublicKey or a SubjectPublicKeyInfo, in DER | It signs with RSASSA-PKCS1-v1_5. The data is a SHA-256 hash already, so the service must not hash it again |
 | `Algorithm::Ed25519Sha256` | The 32 octets of the key | It signs the data as a message with Ed25519, not with Ed25519ph (RFC 8463 §3) |
+| `Algorithm::Nistp384Sha384`, with the feature `unstable-dkim2` | The 97 octets of the key: 0x04, then x and y of 48 octets each | It signs with ECDSA on the curve P-384. The data is a SHA-384 hash already, so the service must not hash it again. The signature is r and then s, each a big-endian number of 48 octets |
 | `Algorithm::Mldsa44`, with the feature `unstable-dkim2` | The 1,312 octets of the key | It signs the data as a message with ML-DSA-44 and the context string `DKIM2` |
 
 Some devices take a DigestInfo for RSASSA-PKCS1-v1_5, where the hash comes after 19 fixed octets. Note 1 of RFC 8017 §9.2 gives these octets for SHA-256.
+
+For a P-384 key, a service may use the DER forms of RFC 5480, which you have to convert:
+
+- A public key comes in a SubjectPublicKeyInfo. Take its last 97 octets, after you check that the first of them is 0x04 (RFC 5480 §2.2).
+- A signature comes as an ECDSA-Sig-Value, which holds r and s as INTEGERs (RFC 5480 Appendix A). Drop the zero octet that DER puts before a number whose first bit is set, and fill up a shorter number with zeros in front until it has 48 octets.
 
 ```rust
 use std::error::Error;
@@ -155,7 +161,7 @@ When a signature is missing or wrong, signing stops with a `SignatureError` and 
 | Error | Cause |
 |---|---|
 | `SignatureError::SignerFailed` | Your signer gave a `SignerFailure`. The error holds its description, and the trace doesn't. Write it to your log, and keep credentials out of it |
-| `SignatureError::WrongSize` | The signature doesn't have the size that the key gives, for example because the service encoded it in base64 |
+| `SignatureError::WrongSize` | The signature doesn't have the size that the key gives, for example because the service encoded it in base64, or in DER for a P-384 key |
 | `SignatureError::NotVerified` | The service used another key, or hashed the data again |
 
 Your program then decides about the message. It can send the message without a signature, or keep it and sign it later with a new `Signing`.

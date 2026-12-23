@@ -8,7 +8,7 @@ use crate::address::envelope::{
 };
 use crate::address::parts::Host;
 use crate::crypto::rsa::KeyData;
-use crate::crypto::{ed25519, mldsa};
+use crate::crypto::{ed25519, mldsa, nistp384};
 use crate::dkim::key_check::RSA_FEWEST_BITS;
 use crate::dkim2::custody::{form, host_name, relaxed_match};
 use crate::dkim2::fields::signature::nonce_fault;
@@ -215,6 +215,10 @@ fn stated_key(signer: &Placed<'_>) -> Result<StatedKey, SigningOptionsError> {
             Ok(_) => Some((key::Algorithm::Ed25519Sha256, ed25519::SIGNATURE_LEN)),
             Err(_) => None,
         },
+        Algorithm::Nistp384Sha384 => match nistp384::PublicKey::from_bytes(key) {
+            Ok(_) => Some((key::Algorithm::NistP384Sha384, nistp384::SIGNATURE_LEN)),
+            Err(_) => None,
+        },
         Algorithm::Mldsa44 => match mldsa::PublicKey::from_bytes(key) {
             Ok(_) => Some((key::Algorithm::MlDsa44, mldsa::SIGNATURE_LEN)),
             Err(_) => None,
@@ -357,6 +361,7 @@ fn recorded(path: &[u8], mailbox: &Mailbox, limit: usize) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use crate::crypto::nistp384::tests::public_key;
     use crate::crypto::rsa::tests::key as rsa_key;
     use crate::dkim2::key;
     use crate::dkim2::signing::fields::{CustodyTags, OptionTags};
@@ -534,7 +539,9 @@ mod tests {
         let ed25519 = SignerStatement::new(Algorithm::Ed25519Sha256, vec![0; 32]);
         let mldsa = SignerStatement::new(Algorithm::Mldsa44, vec![0; 1312]);
         let one = vec![signer("ü", rsa(256, &[1, 0, 1])), signer("two", ed25519)];
-        let signing = created("void.test", vec![one, vec![signer("three", mldsa)]]).unwrap();
+        let p384 = SignerStatement::new(Algorithm::Nistp384Sha384, public_key());
+        let two = vec![signer("three", mldsa), signer("four", p384)];
+        let signing = created("void.test", vec![one, two]).unwrap();
         let mut kept = Vec::new();
         for group in &signing.signings.dkim2().unwrap().checked().groups {
             let mut signers = Vec::new();
@@ -547,7 +554,8 @@ mod tests {
         let first = ("xn--tda", key::Algorithm::RsaSha256, 256);
         let second = ("two", key::Algorithm::Ed25519Sha256, 64);
         let third = ("three", key::Algorithm::MlDsa44, 2_420);
-        assert_eq!(kept, [vec![first, second], vec![third]]);
+        let fourth = ("four", key::Algorithm::NistP384Sha384, 96);
+        assert_eq!(kept, [vec![first, second], vec![third, fourth]]);
     }
 
     /// API-232, VAL-232, DNS-008 and dns-04 §3: a selector matches `selector`, in A-labels or
@@ -592,16 +600,15 @@ mod tests {
     /// API-234, VAL-234, DK2-011 and dns-04 §4: a stated key decodes for its algorithm.
     #[test]
     fn api_234_a_stated_key_decodes_for_its_algorithm() {
-        let sizes = [
-            (Algorithm::Mldsa44, 1311),
-            (Algorithm::Ed25519Sha256, 31),
-            (Algorithm::RsaSha256, 32),
-        ];
-        for (algorithm, size) in sizes {
-            let error = refused(signer(
-                "two",
-                SignerStatement::new(algorithm, vec![0; size]),
-            ));
+        let mut compressed = public_key()[..49].to_vec();
+        compressed[0] = 2;
+        for (algorithm, public_key) in [
+            (Algorithm::Mldsa44, vec![0; 1311]),
+            (Algorithm::Nistp384Sha384, compressed),
+            (Algorithm::Ed25519Sha256, vec![0; 31]),
+            (Algorithm::RsaSha256, vec![0; 32]),
+        ] {
+            let error = refused(signer("two", SignerStatement::new(algorithm, public_key)));
             let place = SECOND;
             assert_eq!(error, SigningOptionsError::PublicKeyInvalid { place });
             let message = "signing_options.public_key_invalid: dkim2.groups[0][1] ";
@@ -609,9 +616,10 @@ mod tests {
         }
         let mldsa = SignerStatement::new(Algorithm::Mldsa44, vec![0; 1312]);
         let ed25519 = SignerStatement::new(Algorithm::Ed25519Sha256, vec![0; 32]);
+        let p384 = SignerStatement::new(Algorithm::Nistp384Sha384, public_key());
         let groups = vec![
             vec![first(), signer("two", mldsa)],
-            vec![signer("three", ed25519)],
+            vec![signer("three", ed25519), signer("four", p384)],
         ];
         assert!(created("void.test", groups).is_ok());
     }
