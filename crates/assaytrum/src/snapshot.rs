@@ -1960,14 +1960,14 @@ pub(crate) mod tests {
     }
 
     /// The root event of a trace at `level`, cut short or not, that counts `events` other events.
-    fn root(level: &str, cut_short: bool, events: usize) -> String {
+    pub(crate) fn root(level: &str, cut_short: bool, events: usize) -> String {
         let params =
             format!(r#","params":{{"level":"{level}","events":{events},"cut_short":{cut_short}}}"#);
         event("", "trace", &params)
     }
 
     /// The events whose steps record the answers of `FIXED`, each with its own position.
-    fn answer_events() -> Vec<String> {
+    pub(crate) fn answer_events() -> Vec<String> {
         let steps = [
             (
                 "dns.ptr",

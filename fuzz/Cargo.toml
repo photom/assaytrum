@@ -129,3 +129,10 @@ path = "fuzz_targets/snapshot.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "trace"
+path = "fuzz_targets/trace.rs"
+test = false
+doc = false
+bench = false

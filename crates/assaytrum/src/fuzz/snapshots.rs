@@ -43,7 +43,7 @@ pub fn snapshot(input: &[u8]) -> bool {
 }
 
 /// Whether `snapshot` reads back from its bytes, and writes the same bytes again.
-fn reads_back(snapshot: &Snapshot, limits: &DocumentLimits) -> bool {
+pub(super) fn reads_back(snapshot: &Snapshot, limits: &DocumentLimits) -> bool {
     match Snapshot::parse(&snapshot.to_bytes(), limits) {
         Ok(again) => again == *snapshot && again.to_bytes() == snapshot.to_bytes(),
         Err(_) => false,
@@ -53,7 +53,7 @@ fn reads_back(snapshot: &Snapshot, limits: &DocumentLimits) -> bool {
 /// Whether `given` holds each value of `written`. The two may differ in the version, in the order
 /// of the parties of a value, in the notation of an address, and in the encoding of text, which
 /// `given` may hold as base64url.
-fn contained(written: &Json, given: &Json) -> bool {
+pub(super) fn contained(written: &Json, given: &Json) -> bool {
     let mut kept = true;
     match (written, given) {
         (Json::Object(written), Json::Object(given)) => {
@@ -97,7 +97,7 @@ fn same_parties(written: &Json, given: &Json) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::collections::BTreeSet;
 
     use super::snapshot;
@@ -139,7 +139,7 @@ mod tests {
 
     /// `text` with up to two of `CHANGES`, and for one text in four with up to two octets
     /// changed, added or cut off with the rest.
-    fn changed(random: &mut Random, mut text: String) -> Vec<u8> {
+    pub(crate) fn changed(random: &mut Random, mut text: String) -> Vec<u8> {
         for _ in 0..random.below(3) {
             let (from, to) = CHANGES[random.below(CHANGES.len())];
             text = text.replacen(from, to, 1);
