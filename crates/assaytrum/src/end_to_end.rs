@@ -4,19 +4,42 @@
 mod dkim;
 #[cfg(feature = "unstable-dkim2")]
 mod dkim2;
+mod trace;
 
 use crate::{
-    Algorithm, Answer, Check, CheckOptions, CheckResults, Envelope, Kind, Level, MemorySigner,
-    RandomFailure, RandomSource, Record, Request, Signing, SigningOptions, SigningOutcome,
-    SigningResults, VerificationTime, base64, sort_trace,
+    Algorithm, Answer, Check, CheckOptions, CheckResults, DocumentLimits, Envelope, Kind, Level,
+    MemorySigner, Question, RandomFailure, RandomSource, Record, Request, Signing, SigningOptions,
+    SigningOutcome, SigningResults, VerificationTime, base64, sort_trace,
 };
 
 /// The results of a check of `kinds` over `message` at the full trace level, and its sorted trace.
-/// The message goes from `<a@void.test>` to `<b@next.test>`, and only the names of `answers` exist.
+/// Only the names of `answers` exist.
 fn check(kinds: Vec<Kind>, message: &[u8], answers: &[(&str, Answer)]) -> (CheckResults, String) {
-    let time = VerificationTime::from_unix_seconds(1_000).unwrap();
-    let mut options = CheckOptions::new(kinds, time);
+    let mut options = options(kinds);
     options.trace_level = Level::Full;
+    let mut check = started(options, message);
+    answer(&mut check, answers, false);
+    let results = check.take_results().unwrap();
+    let trace = sort_trace(&read_trace(&mut check), &DocumentLimits::default()).unwrap();
+    (results, String::from_utf8(trace).unwrap())
+}
+
+/// The options of a check of `kinds` at the time of the signatures of this module.
+fn options(kinds: Vec<Kind>) -> CheckOptions {
+    CheckOptions::new(kinds, VerificationTime::from_unix_seconds(1_000).unwrap())
+}
+
+/// A check with `options` that has `message` after the envelope of [`enveloped`], and no answer
+/// yet.
+fn started(options: CheckOptions, message: &[u8]) -> Check {
+    let mut check = enveloped(options);
+    check.whole_message(message).unwrap();
+    check
+}
+
+/// A check with `options` of a message from `<a@void.test>` to `<b@next.test>`, which 192.0.2.1
+/// sends.
+fn enveloped(options: CheckOptions) -> Check {
     let mut check = Check::new(options).unwrap();
     let envelope = Envelope {
         client_ip: Some("192.0.2.1".parse().unwrap()),
@@ -25,11 +48,20 @@ fn check(kinds: Vec<Kind>, message: &[u8], answers: &[(&str, Answer)]) -> (Check
         rcpt_to: vec![b"<b@next.test>".to_vec()],
     };
     check.envelope(envelope).unwrap();
-    check.whole_message(message).unwrap();
+    check
+}
+
+/// Answers the questions of `check` from `answers` until it has no more, and gives them as it
+/// asked them. When several wait, the last one gets its answer first if `reversed` says so.
+fn answer(check: &mut Check, answers: &[(&str, Answer)], reversed: bool) -> Vec<Question> {
+    let mut asked = Vec::new();
     loop {
-        let requests = check.take_requests();
+        let mut requests = check.take_requests();
         if requests.is_empty() {
-            break;
+            return asked;
+        }
+        if reversed {
+            requests.reverse();
         }
         for request in requests {
             let Request::Question(question) = request else {
@@ -37,19 +69,21 @@ fn check(kinds: Vec<Kind>, message: &[u8], answers: &[(&str, Answer)]) -> (Check
             };
             let answer = answer_to(&question.name, answers);
             check.answer(question.id, answer).unwrap();
+            asked.push(question);
         }
     }
-    let results = check.take_results().unwrap();
+}
+
+/// The octets of the trace that `check` has now.
+fn read_trace(check: &mut Check) -> Vec<u8> {
     let (mut trace, mut buffer) = (Vec::new(), [0; 4_096]);
     loop {
         let read = check.read_trace(&mut buffer).unwrap();
         if read.written == 0 {
-            break;
+            return trace;
         }
         trace.extend_from_slice(&buffer[..read.written]);
     }
-    let trace = sort_trace(&trace, &crate::DocumentLimits::default()).unwrap();
-    (results, String::from_utf8(trace).unwrap())
 }
 
 /// The answer that `answers` has for `name`, or that the name doesn't exist.
