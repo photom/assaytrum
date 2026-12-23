@@ -27,6 +27,19 @@ pub(super) struct Terms {
     next: usize,
 }
 
+/// The `redirect` of a record whose mechanisms didn't match and that holds no `all` (RFC 7208
+/// §6.1).
+pub(super) struct Redirect {
+    /// The record as selected, which the ranges point into.
+    pub(super) text: Vec<u8>,
+    /// The range of the whole term.
+    pub(super) span: Range<usize>,
+    /// The range of its `domain-spec`.
+    pub(super) value: Range<usize>,
+    /// Where the step of the term goes.
+    pub(super) position: Vec<u64>,
+}
+
 /// The counts of RFC 7208 §4.6.4 so far: the terms that caused DNS lookups,
 /// and the lookups that found no name or no records. The `spf.term` steps
 /// give them.
@@ -104,7 +117,7 @@ impl Terms {
 
     /// The place of `redirect=` among the terms, the range of the whole term
     /// in the record, and the range of its `domain-spec`.
-    pub(super) fn redirect_term(&self) -> Option<(usize, Range<usize>, Range<usize>)> {
+    fn redirect_term(&self) -> Option<(usize, Range<usize>, Range<usize>)> {
         let value = self.record.redirect.as_ref()?;
         for (index, term) in self.order.iter().enumerate() {
             if term.kind == TermKind::Redirect {
@@ -147,8 +160,16 @@ impl Evaluation {
         }
         // `redirect` applies after the mechanisms, in a record without `all`
         // (RFC 7208 §6.1).
-        if terms.record.redirect.is_some() && !terms.has_all() {
-            return self.start_redirect(terms, recorder);
+        if !terms.has_all()
+            && let Some((index, span, value)) = terms.redirect_term()
+        {
+            let redirect = Redirect {
+                text: terms.text,
+                span,
+                value,
+                position: self.frame.at(&[term_child(index)]),
+            };
+            return self.start_redirect(redirect, recorder);
         }
         if recorder.records() {
             let n = wide(terms.order.len());

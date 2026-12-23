@@ -1578,6 +1578,8 @@ mod tests {
         assert_eq!(result.reason, refused_at_first_term());
         let step = r#""pos":[2,1,5,1],"kind":"fact","code":"spf.limit.check""#;
         assert!(trace.contains(step), "{trace}");
+        let whole = r#""outcome":"permerror","params":{"text":{"text":"redirect=%{p}.void.test""#;
+        assert!(trace.contains(whole), "{trace}");
     }
 
     /// SAF-002, RFC 7208 §6.2: a refused question of `%{p}` in an explanation,
