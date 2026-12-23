@@ -4,7 +4,7 @@
 //! They hold places, counts and flags, never body content.
 
 use super::places::{BodyFacts, Places};
-use crate::trace::codes::{CodeEntry, ParamType};
+use crate::trace::codes::{CodeEntry, ParamType, Text};
 use crate::trace::recorder::{Code, Recorder};
 use crate::trace::writer::Step;
 use crate::{EventKind, Value};
@@ -77,6 +77,17 @@ pub(crate) const BODY_CODES: &[CodeEntry] = &[
             ("cut_short", ParamType::Boolean),
         ],
     },
+];
+
+/// The English texts of the `body` codes, in the order of the page.
+#[rustfmt::skip]
+pub(crate) const BODY_TEXTS: &[Text] = &[
+    Text("body.cut", &[], "l= cuts the body at {place}."),
+    Text("body.empty_lines", &[], "The empty lines at the end, from {place}, aren't hashed. Their number: {lines}."),
+    Text("body.crlf_added", &[], "Canonicalization added a CRLF at the end of the body."),
+    Text("body.wsp_runs", &[], "Relaxed canonicalization turned each run of white space into one space. Runs: {count}."),
+    Text("body.wsp_trailing", &[], "Relaxed canonicalization removed the white space at the end of lines. Lines: {count}."),
+    Text("body.bare_cr_lf", &[], "The body holds bare CR and LF octets, which canonicalization keeps as octets. CR: {cr}, LF: {lf}."),
 ];
 
 impl Code for BodyCode {

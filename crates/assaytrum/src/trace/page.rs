@@ -4,7 +4,7 @@
 //! compares each step (STEP-263).
 
 use super::EventKind;
-use super::codes::{CodeEntry, ParamType};
+use super::codes::{CodeEntry, ParamType, Text};
 use super::writer::Step;
 use crate::json;
 use std::sync::OnceLock;
@@ -40,6 +40,25 @@ struct PageEntry {
     params: Vec<(String, ParamType)>,
     /// The cell of its outcomes, which is `none` for a code without them.
     outcomes: String,
+    /// The cell of its English texts.
+    english: String,
+}
+
+impl PageEntry {
+    /// The type of the parameter `name`, or of the outcome for `outcome`, that a step of the code
+    /// can have.
+    fn type_of(&self, name: &str) -> Option<ParamType> {
+        for (param, param_type) in &self.params {
+            if param == name {
+                return Some(*param_type);
+            }
+        }
+        if name == "outcome" && self.outcomes != "none" {
+            Some(ParamType::Keyword)
+        } else {
+            None
+        }
+    }
 }
 
 /// The entries of the page.
@@ -72,7 +91,7 @@ fn read_page() -> Vec<PageEntry> {
                     ..PageEntry::default()
                 });
             }
-        } else if let [code, _, params, _, _, _] = cells[..]
+        } else if let [code, _, params, _, english, _] = cells[..]
             && let [(code, "")] = quoted(code)[..]
         {
             entries.push(PageEntry {
@@ -80,6 +99,7 @@ fn read_page() -> Vec<PageEntry> {
                 kind: "`caution`".to_owned(),
                 params: params_of(params),
                 outcomes: "none".to_owned(),
+                english: english.to_owned(),
             });
         } else if let [field, values @ ..] = &cells[..] {
             let start = entries.len() - named;
@@ -99,6 +119,7 @@ fn read_row(entries: &mut [PageEntry], field: &str, values: &[&str]) {
             "Kind" => value.clone_into(&mut entry.kind),
             "Parameters" => entry.params = params_of(value),
             "Outcomes" => value.clone_into(&mut entry.outcomes),
+            "English" => value.clone_into(&mut entry.english),
             _ => {}
         }
     }
@@ -222,4 +243,50 @@ pub(crate) fn check_table(area: &str, entries: &[CodeEntry]) {
         }
     }
     assert!(entries.next().is_none(), "{area}");
+}
+
+/// Checks that `texts` holds the English texts of the codes of `area` on the page, in the order of
+/// the page, with their conditions. Each name in a text is a parameter or `outcome`, and each name
+/// in a condition is a keyword or a boolean (STEP-268).
+pub(crate) fn check_texts(area: &str, texts: &[Text]) {
+    let mut texts = texts.iter();
+    for entry in page() {
+        if entry.code.split('.').next() != Some(area) {
+            continue;
+        }
+        for (conditions, on_page) in texts_of(&entry.english) {
+            let Text(code, when, text) = texts.next().unwrap();
+            assert_eq!((*code, *text), (entry.code.as_str(), on_page));
+            assert_eq!(**when, conditions, "{code}: {text}");
+            for part in text.split('{').skip(1) {
+                let (name, _) = part.split_once('}').unwrap();
+                assert!(entry.type_of(name).is_some(), "{code}: {name}");
+            }
+            for (name, _) in conditions {
+                let of = entry.type_of(name);
+                let words = matches!(of, Some(ParamType::Keyword | ParamType::Boolean));
+                assert!(words, "{code}: {name}");
+            }
+        }
+    }
+    assert!(texts.next().is_none(), "{area}");
+}
+
+/// The texts of an English cell, each with the conditions after it, such as "when the outcome is
+/// `split`" or "when `cut_short` is `true`".
+fn texts_of(cell: &str) -> Vec<(Vec<(&str, &str)>, &str)> {
+    let mut texts = Vec::new();
+    let mut parts = cell.split('"').skip(1);
+    while let (Some(text), Some(after)) = (parts.next(), parts.next()) {
+        let mut conditions = Vec::new();
+        for condition in after.split(" and ") {
+            match quoted(condition)[..] {
+                [(word, _)] => conditions.push(("outcome", word)),
+                [(name, _), (word, _)] => conditions.push((name, word)),
+                _ => {}
+            }
+        }
+        texts.push((conditions, text));
+    }
+    texts
 }
