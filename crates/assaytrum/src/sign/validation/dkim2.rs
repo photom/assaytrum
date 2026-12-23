@@ -68,7 +68,8 @@ pub(super) fn validate(
     check_rsa_keys(&keys, limits.rsa_key_bits)?;
     check_custody(signing)?;
     // The count comes first, so it bounds the paths that the next rule parses (SAF-004).
-    if signing.rcpt_to.len() > as_size(limits.rcpt_to_count) {
+    let most = limits.rcpt_to_count.min(limits.rt_entry_count);
+    if signing.rcpt_to.len() > as_size(most) {
         return Err(SigningOptionsError::RcptToLimit);
     }
     if let Some(sender) = check_paths(signing, as_size(limits.address_size))? {
@@ -632,23 +633,26 @@ mod tests {
         assert_eq!(error, SigningOptionsError::PathInvalid { place });
     }
 
-    /// API-239, VAL-239 and SAF-004: at most `rcpt_to_count` outgoing RCPT TO paths, counted
-    /// before any path is read.
+    /// API-239, VAL-239, SAF-004 and DK2-016: at most `rcpt_to_count` and `rt_entry_count`
+    /// outgoing RCPT TO paths, counted before any path is read.
     #[test]
     fn api_239_the_count_of_outgoing_recipients() {
         let mut signing = signing("void.test", vec![vec![first()]]);
         signing.rcpt_to = vec![b"b".to_vec(); 3];
-        let mut three = options(signing.clone());
-        three.limits.rcpt_to_count = 2;
-        let error = Signing::new(three).unwrap_err();
-        assert_eq!(error, SigningOptionsError::RcptToLimit);
-        assert_eq!(error.code(), "signing_options.rcpt_to_limit");
-        let message = "signing_options.rcpt_to_limit: more outgoing RCPT TO paths than ";
-        assert!(error.to_string().starts_with(message));
-        signing.rcpt_to = vec![b"<b@void.test>".to_vec(); 2];
-        let mut two = options(signing);
-        two.limits.rcpt_to_count = 2;
-        assert!(Signing::new(two).is_ok());
+        let mut envelope = options(signing.clone());
+        envelope.limits.rcpt_to_count = 2;
+        let mut field = options(signing);
+        field.limits.rt_entry_count = 2;
+        for mut options in [envelope, field] {
+            let error = Signing::new(options.clone()).unwrap_err();
+            assert_eq!(error, SigningOptionsError::RcptToLimit);
+            assert_eq!(error.code(), "signing_options.rcpt_to_limit");
+            let message = "signing_options.rcpt_to_limit: more outgoing RCPT TO paths than ";
+            assert!(error.to_string().starts_with(message));
+            let signing = options.dkim2.as_mut().unwrap();
+            signing.rcpt_to = vec![b"<b@void.test>".to_vec(); 2];
+            assert!(Signing::new(options).is_ok());
+        }
     }
 
     /// API-240, VAL-240 and draft-09 §10.7: `nd=` is a Domain with a lookup form.

@@ -174,7 +174,7 @@ impl core::fmt::Display for SignaturePlace {
 /// | `signing_options.dkim2_envelope_invalid` | `Dkim2EnvelopeInvalid`, with `unstable-dkim2` | [`Signing::new`] | VAL-237 | DK2-003 |
 /// | `signing_options.path_invalid` | `PathInvalid`, with `unstable-dkim2` | [`Signing::new`] | VAL-238 | ADS-020, ADS-021 |
 /// | `signing_options.mail_from_mismatch` | `MailFromMismatch`, with `unstable-dkim2` | [`Signing::new`] | VAL-246 | DK2-003 |
-/// | `signing_options.rcpt_to_limit` | `RcptToLimit`, with `unstable-dkim2` | [`Signing::new`] | VAL-239 | SAF-004 |
+/// | `signing_options.rcpt_to_limit` | `RcptToLimit`, with `unstable-dkim2` | [`Signing::new`] | VAL-239 | SAF-004, DK2-016 |
 /// | `signing_options.nonce_invalid` | `NonceInvalid`, with `unstable-dkim2` | [`Signing::new`] | VAL-241 | DK2-003 |
 /// | `signing_options.revision_invalid` | `RevisionInvalid`, with `unstable-dkim2` | [`Signing::new`] | VAL-242 to VAL-245 | DK2-014 |
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -312,7 +312,8 @@ pub enum SigningOptionsError {
     #[cfg(feature = "unstable-dkim2")]
     MailFromMismatch,
     /// `signing_options.rcpt_to_limit`: more outgoing RCPT TO paths than
-    /// `rcpt_to_count` (SAF-004). Available with the `unstable-dkim2` feature.
+    /// `rcpt_to_count` (SAF-004) or `rt_entry_count` (DK2-016). Available
+    /// with the `unstable-dkim2` feature.
     #[cfg(feature = "unstable-dkim2")]
     RcptToLimit,
     /// `signing_options.nonce_invalid`: an `n=` over 64 characters, or with a
@@ -446,7 +447,8 @@ impl core::fmt::Display for SigningOptionsError {
             }
             #[cfg(feature = "unstable-dkim2")]
             SigningOptionsError::RcptToLimit => {
-                write!(f, "{code}: more outgoing RCPT TO paths than rcpt_to_count")
+                let text = "more outgoing RCPT TO paths than rcpt_to_count or rt_entry_count";
+                write!(f, "{code}: {text}")
             }
             #[cfg(feature = "unstable-dkim2")]
             SigningOptionsError::NonceInvalid => {

@@ -31,7 +31,7 @@ Ordered as the components will be built:
 | [dkim-verification.md](dkim-verification.md) | The checks on a DKIM-Signature field before its key is looked up | `VER` |
 | [dkim2-verification.md](dkim2-verification.md) | The checks on the DKIM2 fields of a message as a whole: count limits, fault order, numbering, unsigned instances, the timestamps, the chain of custody across signatures, the signatures and the hash comparison | `DV2` |
 | [test-modes.md](test-modes.md) | Test modes and the published policy in DKIM and DMARC results | `POL` |
-| [signing.md](signing.md) | Signers, the verification of the signatures they return, the library's signer for keys in memory, and the changes a DKIM2 Reviser describes | `SIGN` |
+| [signing.md](signing.md) | Signers, the verification of the signatures they return, the library's signer for keys in memory, DKIM2 signing, and the changes a DKIM2 Reviser describes | `SIGN` |
 | [demo.md](demo.md) | The browser demo: line endings of pasted text and loaded files, values shown as text, and keys left out of saved cases | `DEMO` |
 | [api.md](api.md) | The validation rules of the API reference: input order, envelope parts, answers, options, limits, keys, trace and snapshot documents, the canonicalizer, Authentication-Results and the driver | `API` |
 

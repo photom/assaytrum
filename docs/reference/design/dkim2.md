@@ -501,7 +501,7 @@ sequenceDiagram
     participant Signing
     participant Caller as Signing caller
     Note over Signing: options checked at Signing::new (VAL-230 to VAL-246)
-    Signing->>Signing: header section ends: check the exploded flag against the earlier signatures
+    Signing->>Signing: header section ends: check the earlier DKIM2 fields, the exploded flag, the chain of custody and the From field
     Signing->>Signing: body streams: body hash, and the rebuild from the revision
     Signing->>Signing: message ends: compare the rebuild with the highest Message-Instance
     Signing->>Signing: write the Message-Instance, then the DKIM2-Signature with empty signature values
@@ -521,7 +521,15 @@ sequenceDiagram
 | `mf=` and `rt=` hold no source route | RFC 5321 §4.1.2, [ADR 0016](../../adr/0016-dkim2-compares-local-parts-as-written-and-ignores-source-routes.md) |
 | `Signing::new` refuses a MAIL FROM whose domain is neither `d=` nor a subdomain of it, since no verifier passes that signature | draft-09 §10.8, VAL-246 |
 | `exploded` on a message with no DKIM2-Signature yet stops signing | draft-09 §12.5, SIGN-026 |
+| A DKIM2 field of the message that breaks a rule of [the DKIM2 fields](#the-dkim2-fields-of-a-message), or their numbering, stops signing. An earlier null body recipe doesn't | DK2-015, draft-09 §12, §13.1, [ADR 0110](../../adr/0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md), SIGN-078, SIGN-079 |
+| A broken link of [the chain of custody](#the-chain-of-custody) stops signing: the checks of `d=` against `mf=` and of the walk, over the earlier signatures and the new one. The outgoing envelope is the one that the new signature records, so nothing else compares it | DK2-015, draft-09 §7.1, §12.2, [ADR 0110](../../adr/0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md), SIGN-080, SIGN-081 |
+| When the new signature is `i=1`, or the revision changes the From fields in the form of §6.2, a From field that fails [the From check](#the-from-check) against `d=` stops signing. When `d=` is a subdomain of the From domain, signing goes ahead, and the signing caller looks at the Domain Policy Record | DK2-015, draft-09 §12.4, [ADR 0110](../../adr/0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md), SIGN-082 to SIGN-084 |
 | `i=` is one more than the highest DKIM2-Signature, and `m=` names the highest Message-Instance | draft-09 §10.1, §10.2 |
+| A message with no Message-Instance gets `m=1`, and a revision gets the next `m=`. A message that nobody changed gets no new Message-Instance | draft-09 §12.1, SIGN-085 |
+| A new Message-Instance holds one hash set, `sha256`, in the order `m=`, `h=`, `r=` | [ADR 0110](../../adr/0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md), SIGN-085 |
+| The DKIM2-Signature holds `i=`, `m=`, `t=`, `d=`, then `mf=` and `rt=` or `nd=`, then `n=` and `f=` when they are set, and `s=` last | [ADR 0110](../../adr/0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md), SIGN-086 |
+| Both fields fold as a [DKIM-Signature field](dkim.md#signing) does. A value folds only where the draft allows FWS: between two characters of one base64 value, and in `s=` also after the `:` of a selector and after a `,` or a `\|`. No fold stands after a `,` of `rt=` or a `:` of `h=` | draft-09 §2.14, §9.3, §10.5, §10.6, §10.9, [ADR 0110](../../adr/0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md), SIGN-086 |
+| Signing stops with an error that names the limit when a new recipe goes over `recipe_step_count`, `recipe_size` or `recipe_depth`, a new field over `header_field_size`, or the fields of its kind over `dkim2_signature_count` or `message_instance_count`, because a verifier with the same limits refuses the message. For a long `rt=`, the signing caller can send the message to fewer recipients at a time. For a long body recipe, it can ask for a null body recipe, but verification then gives PERMERROR, and each receiver decides whether to accept the message ([ADR 0082](../../adr/0082-a-null-body-recipe-gives-permerror-only-above-the-first-message-instance.md)) | DK2-016, SAF-002, SIGN-087 |
 | Each signer of each group gets its own signing request, unhashed for `mldsa44` | SGN-002, DK2-009 |
 
 ## Trace

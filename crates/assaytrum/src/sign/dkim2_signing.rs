@@ -3,7 +3,7 @@
 
 use crate::SignerStatement;
 #[cfg(doc)]
-use crate::{Signing, SigningOptions};
+use crate::{Check, Signing, SigningOptions};
 
 /// The DKIM2-Signature field to add, and the Message-Instance field that a
 /// Reviser needs (DK2-003, DK2-014). Available with the `unstable-dkim2`
@@ -12,10 +12,23 @@ use crate::{Signing, SigningOptions};
 /// The signing caller builds it with [`Dkim2Signing::new`] and sets the other
 /// public fields, and [`SigningOptions::dkim2`] holds it. [`Signing::new`]
 /// checks it (VAL-230 to VAL-246).
+///
+/// Before the signing caller signs a message that already has DKIM2 fields,
+/// it runs a [`Check`] on the message as it arrived. Draft-09 §12 says that a
+/// signer MUST NOT sign such a message unless it is a Fully Verified DKIM2
+/// Message, or an out-of-band arrangement covers it. Signing stops when the
+/// earlier fields or the chain of custody break a rule, but it verifies
+/// neither the earlier signatures nor their timestamps (DK2-015).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Dkim2Signing {
     /// `d=` (draft-09 §10.8).
+    ///
+    /// The first signature of a message, and that of a Reviser who changes
+    /// the From field, has to make the From field Authentic (draft-09 §12.4).
+    /// When this domain is a subdomain of the From domain, the signing caller
+    /// makes sure that the Domain Policy Record of the From domain has no
+    /// `strict` flag (draft-09 §3.8), because signing asks no DNS question.
     pub domain: String,
     /// `s=`: a group passes when all its signers pass, and the field passes
     /// when any group does (draft-09 §10.9, DK2-009).
@@ -34,6 +47,12 @@ pub struct Dkim2Signing {
     /// stays out, as in [`Dkim2Signing::mail_from`].
     pub rcpt_to: Vec<Vec<u8>>,
     /// `nd=`, which replaces `mf=` and `rt=`. Default `None` (draft-09 §10.7).
+    ///
+    /// A signature with `nd=` keeps the chain of custody when the outgoing
+    /// MAIL FROM doesn't match the RCPT TO of the message as it arrived. It
+    /// needs a private key for the domain of that RCPT TO, or for a parent of
+    /// it (draft-09 §12.3). A second signing, for the domain that `nd=` names,
+    /// then adds the signature with `mf=` and `rt=`.
     pub next_domain: Option<String>,
     /// `n=`. Default `None` (draft-09 §10.3).
     pub nonce: Option<String>,
