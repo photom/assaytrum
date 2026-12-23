@@ -2,6 +2,7 @@
 //! ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#dkim2-verification),
 //! [ADR 0061](https://github.com/photom/assaytrum/blob/main/docs/adr/0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md)).
 
+use crate::trace::codes::{CodeEntry, ParamType};
 use crate::trace::recorder::Code;
 use crate::trace::wide;
 use crate::trace::writer::Step;
@@ -80,6 +81,267 @@ pub(crate) enum Dkim2Code {
     /// `dkim2.caution.not_a_field`: a line of the header section that isn't a header field.
     NotAField,
 }
+
+/// The entries of the `dkim2` codes, in the order of the page.
+pub(crate) const DKIM2_CODES: &[CodeEntry] = &[
+    CodeEntry {
+        code: "dkim2.verify",
+        params: &[
+            ("instances", ParamType::Count),
+            ("signatures", ParamType::Count),
+            ("limit", ParamType::Keyword),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.fields",
+        params: &[
+            ("field", ParamType::Count),
+            ("rule", ParamType::Keyword),
+            ("number", ParamType::Number),
+            ("draft_text", ParamType::Data),
+            ("limit", ParamType::Keyword),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.field",
+        params: &[
+            ("kind", ParamType::Keyword),
+            ("number", ParamType::Number),
+            ("rule", ParamType::Keyword),
+            ("limit", ParamType::Keyword),
+            ("tag", ParamType::Data),
+            ("missing", ParamType::Keyword),
+            ("offset", ParamType::Count),
+            ("json_offset", ParamType::Count),
+            ("step", ParamType::Data),
+            ("path", ParamType::Data),
+            ("path_offset", ParamType::Count),
+            ("draft_text", ParamType::Data),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.tag",
+        params: &[
+            ("name", ParamType::Data),
+            ("value", ParamType::Data),
+            ("start", ParamType::Count),
+            ("end", ParamType::Count),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.timestamps",
+        params: &[("time", ParamType::Count), ("signature", ParamType::Count)],
+    },
+    CodeEntry {
+        code: "dkim2.timestamp",
+        params: &[
+            ("number", ParamType::Number),
+            ("t", ParamType::Number),
+            ("stale", ParamType::Keyword),
+            ("draft_text", ParamType::Data),
+            ("would", ParamType::Keyword),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.custody",
+        params: &[("check", ParamType::Count)],
+    },
+    CodeEntry {
+        code: "dkim2.envelope",
+        params: &[
+            ("number", ParamType::Number),
+            ("next", ParamType::Data),
+            ("rule", ParamType::Keyword),
+            ("index", ParamType::Count),
+            ("sent", ParamType::Data),
+            ("path_rule", ParamType::Keyword),
+            ("limit", ParamType::Keyword),
+            ("path_offset", ParamType::Count),
+            ("draft_text", ParamType::Data),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.domain_match",
+        params: &[
+            ("number", ParamType::Number),
+            ("mail_from", ParamType::Data),
+            ("domain", ParamType::Data),
+            ("draft_text", ParamType::Data),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.link",
+        params: &[
+            ("number", ParamType::Number),
+            ("below", ParamType::Number),
+            ("compared", ParamType::Keyword),
+            ("draft_text", ParamType::Data),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.signatures",
+        params: &[("signature", ParamType::Count)],
+    },
+    CodeEntry {
+        code: "dkim2.signature",
+        params: &[
+            ("number", ParamType::Number),
+            ("set", ParamType::Count),
+            ("draft_text", ParamType::Data),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.sig_set",
+        params: &[
+            ("group", ParamType::Count),
+            ("selector", ParamType::Data),
+            ("algorithm", ParamType::Data),
+            ("problem", ParamType::Keyword),
+            ("limit", ParamType::Keyword),
+            ("bits", ParamType::Count),
+            ("draft_text", ParamType::Data),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.key",
+        params: &[
+            ("problem", ParamType::Keyword),
+            ("limit", ParamType::Keyword),
+            ("draft_text", ParamType::Data),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.key_record",
+        params: &[
+            ("record", ParamType::Data),
+            ("problem", ParamType::Keyword),
+            ("rule", ParamType::Keyword),
+            ("offset", ParamType::Count),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.hashes",
+        params: &[("instance", ParamType::Count)],
+    },
+    CodeEntry {
+        code: "dkim2.instance",
+        params: &[
+            ("number", ParamType::Number),
+            ("set", ParamType::Count),
+            ("draft_text", ParamType::Data),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.header_hash",
+        params: &[("sha256", ParamType::Hash), ("sha512", ParamType::Hash)],
+    },
+    CodeEntry {
+        code: "dkim2.taken_field",
+        params: &[
+            ("source", ParamType::Keyword),
+            ("line", ParamType::Count),
+            ("field", ParamType::Data),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.left_out_line",
+        params: &[
+            ("line", ParamType::Count),
+            ("rule", ParamType::Keyword),
+            ("name", ParamType::Data),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.body_hash",
+        params: &[
+            ("sha256", ParamType::Hash),
+            ("sha512", ParamType::Hash),
+            ("octets", ParamType::Count),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.hash_set",
+        params: &[
+            ("group", ParamType::Count),
+            ("algorithm", ParamType::Data),
+            ("header", ParamType::Keyword),
+            ("body", ParamType::Keyword),
+            ("draft_text", ParamType::Data),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.recipe",
+        params: &[("kind", ParamType::Keyword), ("name", ParamType::Data)],
+    },
+    CodeEntry {
+        code: "dkim2.recipe_step",
+        params: &[
+            ("key", ParamType::Keyword),
+            ("start", ParamType::Number),
+            ("end", ParamType::Number),
+            ("count", ParamType::Count),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.raw_line",
+        params: &[("line", ParamType::Count)],
+    },
+    CodeEntry {
+        code: "dkim2.added_line_ending",
+        params: &[("line", ParamType::Count)],
+    },
+    CodeEntry {
+        code: "dkim2.from",
+        params: &[("version", ParamType::Count)],
+    },
+    CodeEntry {
+        code: "dkim2.from_version",
+        params: &[
+            ("number", ParamType::Number),
+            ("signing_domain", ParamType::Data),
+            ("domain", ParamType::Data),
+            ("match", ParamType::Keyword),
+            ("removed", ParamType::Count),
+            ("problem", ParamType::Keyword),
+            ("count", ParamType::Count),
+            ("unparsable", ParamType::Keyword),
+            ("rule", ParamType::Keyword),
+            ("limit", ParamType::Keyword),
+            ("offset", ParamType::Count),
+            ("draft_text", ParamType::Data),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.policy",
+        params: &[
+            ("policy", ParamType::Keyword),
+            ("limit", ParamType::Keyword),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.policy_record",
+        params: &[
+            ("record", ParamType::Data),
+            ("rule", ParamType::Keyword),
+            ("offset", ParamType::Count),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.result",
+        params: &[
+            ("draft_text", ParamType::Data),
+            ("limit", ParamType::Keyword),
+        ],
+    },
+    CodeEntry {
+        code: "dkim2.caution.not_a_field",
+        params: &[("raw", ParamType::Data)],
+    },
+    CodeEntry {
+        code: "dkim2.hint.quoted_local_part",
+        params: &[("recorded", ParamType::Data), ("envelope", ParamType::Data)],
+    },
+];
 
 impl Code for Dkim2Code {
     fn text(&self) -> &'static str {
