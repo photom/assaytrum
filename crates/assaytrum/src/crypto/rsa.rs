@@ -272,7 +272,7 @@ pub(crate) mod tests {
 
     /// A SubjectPublicKeyInfo with the AlgorithmIdentifier content `algorithm`, and `unused`
     /// bits in front of `inner`.
-    fn spki(algorithm: &[u8], unused: u8, inner: &[u8]) -> Vec<u8> {
+    pub(crate) fn spki(algorithm: &[u8], unused: u8, inner: &[u8]) -> Vec<u8> {
         let mut bits = vec![unused];
         bits.extend_from_slice(inner);
         let mut content = tlv(0x30, algorithm);
@@ -281,7 +281,8 @@ pub(crate) mod tests {
     }
 
     /// The OID content of rsaEncryption, 1.2.840.113549.1.1.1 (RFC 8017 Appendix C).
-    const RSA_ENCRYPTION: [u8; 9] = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
+    pub(crate) const RSA_ENCRYPTION: [u8; 9] =
+        [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
 
     /// RFC 8017 Appendix A.1.1, RFC 5280 §4.1 and ADR 0026: both published keys read as a
     /// SubjectPublicKeyInfo, and the RSAPublicKey inside each reads with the same modulus.

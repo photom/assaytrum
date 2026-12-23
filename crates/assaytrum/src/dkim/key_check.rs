@@ -138,7 +138,7 @@ fn rsa_key(data: &[u8], limits: &Limits) -> Result<VerifyingKey, KeyFailure> {
 mod tests {
     use super::{KeyFailure, RsaFacts, VerifyingKey, check_key};
     use crate::crypto::rsa::KeyForm;
-    use crate::crypto::rsa::tests::{RFC_6376, key};
+    use crate::crypto::rsa::tests::{RFC_6376, RSA_ENCRYPTION, key, spki};
     use crate::dkim::field::{Field, check_field};
     use crate::dkim::key::{KeyRead, KeyRecord, read_key};
     use crate::dkim::values::decode_values;
@@ -272,6 +272,35 @@ mod tests {
         let short = [7_u8; 31];
         let found = check_key(&record("k=ed25519; ", &short), &field(&signature), &limits);
         assert_eq!(found, Err(KeyFailure::Syntax));
+    }
+
+    /// REC-051, ADR 0026, RFC 4055 §1.2: a SubjectPublicKeyInfo must name `rsaEncryption` with
+    /// NULL parameters. One that names `id-RSASSA-PSS`, or has no parameters, is a key syntax
+    /// error.
+    #[test]
+    fn key_022_to_024_the_algorithm_of_a_subject_public_key_info() {
+        let inner = rsa_key(2048, &[1, 0, 1]);
+        let named = [&[0x06, 0x09], &RSA_ENCRYPTION[..]].concat();
+        let with_null = [&named[..], &[0x05, 0x00]].concat();
+        let mut pss = with_null.clone();
+        pss[10] = 0x0a;
+        let limits = Limits::default();
+        let info = record("", &spki(&with_null, 0, &inner));
+        assert!(rsa(&info, &limits).is_ok());
+        for algorithm in [pss, named] {
+            let info = record("", &spki(&algorithm, 0, &inner));
+            assert_eq!(rsa(&info, &limits), Err(KeyFailure::Syntax));
+        }
+    }
+
+    /// DKV-005, DKV-009, RFC 6376 §3.6.1: a key record with the flags `y` and `s`, and a signature
+    /// whose `i=` domain is `d=` itself.
+    #[test]
+    fn pol_022_the_flags_y_and_s() {
+        let key = record("t=y:s; ", &rsa_key(2048, &[1, 0, 1]));
+        assert!(key.testing && key.strict);
+        let signature = format!("{RSA}; i=@void.test");
+        assert!(check_key(&key, &field(&signature), &Limits::default()).is_ok());
     }
 
     /// DKV-003, REC-051, RFC 8301 §3.2, ADR 0043: an RSA modulus from 1,024 bits to

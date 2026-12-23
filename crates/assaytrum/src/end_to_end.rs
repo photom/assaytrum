@@ -1,6 +1,8 @@
 //! Checks of whole messages from the envelope to the results, for the scenarios in which a message
 //! is verified. A signing of this crate writes the DKIM2 messages.
 
+mod dkim;
+#[cfg(feature = "unstable-dkim2")]
 mod dkim2;
 
 use crate::{
@@ -109,6 +111,7 @@ fn sign(keys: &MemorySigner, options: SigningOptions, message: &str) -> SigningR
     for request in signing.take_requests() {
         // RSA blinding takes its values from the source of `keys` (SGN-005).
         let random = match request.statement.algorithm {
+            #[cfg(feature = "unstable-dkim2")]
             Algorithm::Mldsa44 => Some(&[1; 32]),
             Algorithm::RsaSha256 | Algorithm::Ed25519Sha256 => None,
         };
