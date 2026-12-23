@@ -301,6 +301,29 @@ mod tests {
         );
     }
 
+    /// HDR-006, RFC 6376 §3.2: a tag that DKIM doesn't define changes nothing.
+    #[test]
+    fn tag_004_an_unknown_tag() {
+        assert_eq!(check(&format!("{BASE}; zz=9")), check(BASE));
+    }
+
+    /// DNS-008, RFC 6376 §3.6.2.1: a selector of two labels goes in front of `_domainkey`.
+    #[test]
+    fn res_010_the_key_name_of_a_selector_with_a_dot() {
+        let checked = check(&with("s", "s=foo.bar")).unwrap();
+        assert_eq!(checked.key_name, "foo.bar._domainkey.void.test");
+    }
+
+    /// ADS-013, RFC 6376 §2.11, §3.5: the address of `i=` is read after dkim-quoted-printable
+    /// decoding.
+    #[test]
+    fn addr_043_an_encoded_local_part() {
+        let checked = check(&format!("{BASE}; i=a=3Db@void.test")).unwrap();
+        let address = checked.identity.unwrap().address;
+        assert_eq!(address.local_part.unwrap().value, b"a=b");
+        assert_eq!(address.domain.value, b"void.test");
+    }
+
     /// RFC 6376 §6.1.1, §3.2: each required tag is checked, and `V=1` is no `v=` (STEP-105,
     /// TAG-006, ARH-018).
     #[test]
