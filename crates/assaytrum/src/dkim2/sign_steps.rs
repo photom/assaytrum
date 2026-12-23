@@ -1,0 +1,243 @@
+//! The trace steps of DKIM2 signing: `dkim2.sign` at `[7]`, and the places of the steps below it
+//! (TRC-002, ADR 0118,
+//! [Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#dkim2-signing)).
+
+use super::codes::{Dkim2Code, count, keyword, step};
+use crate::SignatureError;
+use crate::trace::recorder::Recorder;
+
+/// The trace slot of DKIM2 signing.
+const SLOT: u64 = 7;
+
+/// `dkim2.fields` of the message to sign
+/// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim2-signing-tree)).
+pub(crate) const FIELDS: [u64; 2] = [SLOT, 1];
+
+/// Records `dkim2.sign` for DKIM2 signing with `signers` signers, which `stopped` stopped if it
+/// is given. It names the limit of an error that comes from one.
+pub(crate) fn record_sign(
+    recorder: &mut Recorder,
+    signers: usize,
+    stopped: Option<&SignatureError>,
+) {
+    if !recorder.records() {
+        return;
+    }
+    let mut params = vec![("signers", count(signers))];
+    let outcome = match stopped {
+        None => "written",
+        Some(error) => {
+            params.push(("error", keyword(error.code())));
+            match error {
+                SignatureError::HeaderLimit(limit) => params.push(("limit", keyword(limit.name()))),
+                SignatureError::Limit(limit) => params.push(("limit", keyword(limit.name()))),
+                SignatureError::SignerFailed { .. }
+                | SignatureError::WrongSize { .. }
+                | SignatureError::NotVerified { .. }
+                | SignatureError::FromCount { .. }
+                | SignatureError::FirstLineFolded
+                | SignatureError::ExplodedFirstSignature
+                | SignatureError::RevisionMismatch
+                | SignatureError::Dkim2FieldsInvalid { .. }
+                | SignatureError::CustodyBroken { .. }
+                | SignatureError::FromNotAuthentic { .. } => {}
+            }
+            "stopped"
+        }
+    };
+    let (code, cites) = (&Dkim2Code::Sign, ["draft-ietf-dkim-dkim2-spec-09 §12"]);
+    let sign = step(&[SLOT], code, Some(outcome), &params, &cites, true);
+    recorder.record(&sign);
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::dkim2::field_steps::tests::{Events, at, has, holds};
+    use crate::dkim2::fields::set::tests::{instance, null_instance, section, signature};
+    use crate::sign::dkim2_signing::{Dkim2Signer, Dkim2Signing};
+    use crate::trace::{event_position, split_records};
+    use crate::{
+        Algorithm, Level, Limits, Signature, SignerFailure, SignerStatement, Signing,
+        SigningOptions, SigningOutcome, VerificationTime,
+    };
+
+    /// What a test signer answers.
+    type Answer = Result<Signature, SignerFailure>;
+
+    /// The From field of a message to sign.
+    const FROM: &str = "From: a@void.test\r\n";
+
+    /// DKIM2 signing for `domain` with one Ed25519 signer and an envelope from `mail_from` to
+    /// `rcpt_to`.
+    fn signing(domain: &str, mail_from: &str, rcpt_to: &str) -> Dkim2Signing {
+        let statement = SignerStatement::new(Algorithm::Ed25519Sha256, vec![0; 32]);
+        let signer = Dkim2Signer::new(b"sel".to_vec(), statement);
+        let mut signing = Dkim2Signing::new(domain.to_owned(), vec![vec![signer]]);
+        signing.mail_from = Some(mail_from.as_bytes().to_vec());
+        signing.rcpt_to = vec![rcpt_to.as_bytes().to_vec()];
+        signing
+    }
+
+    /// A signature of 64 octets, the size that an Ed25519 key gives.
+    fn answered() -> Answer {
+        Ok(Signature { bytes: vec![0; 64] })
+    }
+
+    /// The outcome of DKIM2 signing with `signing` under `limits` of the message with the header
+    /// section `raw` and no body, and its steps at `level`. Its signer gives `answer`.
+    fn signed(
+        signing: Dkim2Signing,
+        raw: &str,
+        (limits, level): (&Limits, Level),
+        answer: &Answer,
+    ) -> (SigningOutcome, Events) {
+        let time = VerificationTime::from_unix_seconds(0).unwrap();
+        let mut options = SigningOptions::new(time);
+        options.dkim2 = Some(signing);
+        options.limits = limits.clone();
+        options.trace_level = level;
+        let mut signing = Signing::new(options).unwrap();
+        let message = [raw, "\r\n"].concat();
+        signing.whole_message(message.as_bytes()).unwrap();
+        for request in signing.take_requests() {
+            signing.answer(request.id, answer.clone()).unwrap();
+        }
+        let mut buffer = vec![0_u8; 1 << 16];
+        let read = signing.read_trace(&mut buffer).unwrap();
+        assert!(read.complete);
+        let mut events = Vec::new();
+        for (offset, event) in split_records(&buffer[..read.written]).unwrap() {
+            let position = event_position(event, offset, 16).unwrap().path;
+            events.push((position, String::from_utf8(event.to_vec()).unwrap()));
+        }
+        let outcome = signing.take_results().unwrap().dkim2.unwrap();
+        (outcome, events)
+    }
+
+    /// The header section `raw` with the fields on top that `outcome` holds.
+    fn with_fields(outcome: &SigningOutcome, raw: &str) -> String {
+        let SigningOutcome::Written(fields) = outcome else {
+            panic!("DKIM2 signing stopped: {outcome:?}");
+        };
+        let mut section = String::new();
+        for field in fields {
+            let value = String::from_utf8(field.value().to_vec()).unwrap();
+            section.push_str(&format!("{}:{value}\r\n", field.name()));
+        }
+        section.push_str(raw);
+        section
+    }
+
+    /// DKIM2 signing for `lists.test`, which got the message of `first`.
+    fn later() -> Dkim2Signing {
+        signing("lists.test", "<b@lists.test>", "<c@next.test>")
+    }
+
+    /// The header section of a message that DKIM2 signing for `void.test` signed for
+    /// `<list@lists.test>`.
+    fn first() -> String {
+        let signing = signing("void.test", "<a@void.test>", "<list@lists.test>");
+        let mode = (&Limits::default(), Level::Off);
+        let (outcome, _) = signed(signing, FROM, mode, &answered());
+        with_fields(&outcome, FROM)
+    }
+
+    /// STEP-269, TRC-002, DK2-003, draft-09 §12, §14.2: a first signature, and a later one with
+    /// the steps of the fields that the message has.
+    #[test]
+    fn step_269_dkim2_signing() {
+        let mut signing = signing("void.test", "<a@void.test>", "<list@lists.test>");
+        let mut group = Vec::new();
+        for selector in ["two", "three"] {
+            let statement = SignerStatement::new(Algorithm::Ed25519Sha256, vec![0; 32]);
+            group.push(Dkim2Signer::new(selector.into(), statement));
+        }
+        signing.groups.push(group);
+        let limits = Limits::default();
+        let (full, summary) = ((&limits, Level::Full), (&limits, Level::Summary));
+        let (outcome, events) = signed(signing, FROM, full, &answered());
+        has(&events, &[7], ("dkim2.sign", "written"), r#"{"signers":3}"#);
+        assert!(at(&events, &[7, 1]).is_none());
+        let raw = with_fields(&outcome, FROM);
+        let (outcome, events) = signed(later(), &raw, full, &answered());
+        assert!(matches!(outcome, SigningOutcome::Written(_)));
+        has(&events, &[7, 1], ("dkim2.fields", "valid"), "{}");
+        let signature = r#""kind":"signature","number":"1""#;
+        holds(&events, &[7, 1, 1], &[signature], &[]);
+        let instance = r#""kind":"message_instance","number":"1""#;
+        holds(&events, &[7, 1, 2], &[instance], &[]);
+        assert!(at(&events, &[7, 1, 2, 1]).is_some());
+        let (_, events) = signed(later(), &raw, summary, &answered());
+        assert!(at(&events, &[7]).is_some());
+        assert!(at(&events, &[7, 1]).is_none());
+    }
+
+    /// STEP-270, DK2-015, draft-09 §14.2: fields that break a rule stop signing, and an earlier
+    /// null body recipe breaks none.
+    #[test]
+    fn step_270_the_fields_of_the_message() {
+        let limits = Limits::default();
+        let signing = signing("void.test", "<a@void.test>", "<c@next.test>");
+        let raw = section(&[signature("2", "1"), instance("1")]);
+        let summary = (&limits, Level::Summary);
+        let (_, events) = signed(signing.clone(), &raw, summary, &answered());
+        let error = r#"{"signers":1,"error":"signature.dkim2_fields_invalid"}"#;
+        has(&events, &[7], ("dkim2.sign", "stopped"), error);
+        let rule = r#""params":{"rule":"signature_missing","number":"1","draft_text""#;
+        holds(&events, &[7, 1], &["dkim2.fields", "permerror", rule], &[]);
+        let signatures = [signature("2", "2"), signature("1", "1")];
+        let raw = section(&[signatures.concat(), null_instance("2"), instance("1")]);
+        let (_, events) = signed(signing, &raw, (&limits, Level::Full), &answered());
+        has(&events, &[7, 1], ("dkim2.fields", "valid"), "{}");
+    }
+
+    /// STEP-271, SAF-002, DK2-016, SEC-002: `dkim2.sign` names the limit of an error that has one,
+    /// and leaves out the description of the signer.
+    #[test]
+    fn step_271_the_limit_of_an_error() {
+        let first_signature = signing("void.test", "<a@void.test>", "<list@lists.test>");
+        let failure = Err(SignerFailure {
+            description: "HSM offline".to_owned(),
+        });
+        let one_field = Limits {
+            header_field_count: 1,
+            ..Limits::default()
+        };
+        let one_signature = Limits {
+            dkim2_signature_count: 1,
+            ..Limits::default()
+        };
+        let two = [FROM, "Subject: Hi\r\n"].concat();
+        for (signing, raw, limits, answer, expected) in [
+            (
+                first_signature.clone(),
+                two,
+                one_field,
+                answered(),
+                r#""signature.header_limit","limit":"header_field_count""#,
+            ),
+            (
+                later(),
+                first(),
+                one_signature,
+                answered(),
+                r#""signature.limit","limit":"dkim2_signature_count""#,
+            ),
+            (
+                first_signature,
+                FROM.to_owned(),
+                Limits::default(),
+                failure,
+                r#""signature.signer_failed""#,
+            ),
+        ] {
+            let mode = (&limits, Level::Full);
+            let (_, events) = signed(signing, &raw, mode, &answer);
+            let expected = format!(r#"{{"signers":1,"error":{expected}}}"#);
+            has(&events, &[7], ("dkim2.sign", "stopped"), &expected);
+            for (_, event) in &events {
+                assert!(!event.contains("HSM offline"), "{event}");
+            }
+        }
+    }
+}

@@ -6,7 +6,7 @@ use core::ops::Range;
 
 use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
 use super::fields::instance::{self, Fault};
-use super::fields::set::{Fields, INSTANCE, Invalid, SIGNATURE};
+use super::fields::set::{INSTANCE, Invalid, SIGNATURE};
 use super::fields::signature::{self, Fault as SignatureFault, NumberTag, PathFault};
 use super::recipe;
 use crate::address::envelope::{PathError, Rule as PathRule};
@@ -51,33 +51,34 @@ enum Kind {
     Signature,
 }
 
-/// Records `dkim2.fields` for the DKIM2 fields of `section`, which splits `raw`, from `read`,
-/// what reading them with `limits` gave, and a `dkim2.field` for each of them, counted from the
-/// top of the header section. A message with no DKIM2 field gets no step. Within the limits,
-/// each field is read on its own, so its step says whether it passed, whichever field decided.
+/// Records `dkim2.fields` at `position` for the DKIM2 fields of `section`, which splits `raw`, and
+/// a `dkim2.field` for each of them, counted from the top of the header section. `invalid` is the
+/// rule that stopped reading them with `limits`, if one did. A message with no DKIM2 field gets no
+/// step. Within the limits, each field is read on its own, so its step says whether it passed,
+/// whichever field decided.
 pub(crate) fn record_fields(
     recorder: &mut Recorder,
+    position: &[u64],
     (raw, section): (&[u8], &HeaderSection),
     limits: &Limits,
-    read: &Result<Option<Fields>, Invalid>,
+    invalid: Option<&Invalid>,
 ) {
-    if !recorder.records() || matches!(read, Ok(None)) {
+    if !recorder.records() {
         return;
     }
-    let position = [SLOT, FIELDS];
     let mut params = Vec::new();
     let mut cite = vec![FIELDS_CITE];
-    let failed = match read {
+    let failed = match invalid {
         // SAF-002: the counts are checked before any field is read.
-        Err(Invalid::Limit(limit)) => {
+        Some(Invalid::Limit(limit)) => {
             params.push(("limit", keyword(limit.name())));
             let outcome = Some("permerror");
-            let limited = step(&position, &Dkim2Code::Fields, outcome, &params, &cite, true);
+            let limited = step(position, &Dkim2Code::Fields, outcome, &params, &cite, true);
             recorder.record(&limited);
             return;
         }
-        Err(Invalid::Instance { value, .. } | Invalid::Signature { value, .. }) => Some(value),
-        Ok(_) | Err(_) => None,
+        Some(Invalid::Instance { value, .. } | Invalid::Signature { value, .. }) => Some(value),
+        Some(_) | None => None,
     };
     let mut child = 0;
     for line in section.lines() {
@@ -103,12 +104,15 @@ pub(crate) fn record_fields(
         let Some(base) = value.start.checked_sub(line.raw.start) else {
             continue;
         };
-        let at = [SLOT, FIELDS, child];
+        let at = [position, &[child]].concat();
         record_field(recorder, &at, (field, base, kind), limits, decided);
     }
-    let outcome = match read {
-        Ok(_) => "valid",
-        Err(invalid) => {
+    if child == 0 {
+        return;
+    }
+    let outcome = match invalid {
+        None => "valid",
+        Some(invalid) => {
             if let Some((rule, number)) = together(invalid) {
                 params.push(("rule", keyword(rule)));
                 params.push(("number", Value::Number(number.to_string())));
@@ -123,9 +127,9 @@ pub(crate) fn record_fields(
             "permerror"
         }
     };
-    let decided = read.is_err();
+    let decided = invalid.is_some();
     let fields = step(
-        &position,
+        position,
         &Dkim2Code::Fields,
         Some(outcome),
         &params,
@@ -574,7 +578,8 @@ pub(crate) mod tests {
         let section = split(raw.as_bytes());
         let fields = read(raw.as_bytes(), &section, limits);
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
-        record_fields(&mut recorder, (raw.as_bytes(), &section), limits, &fields);
+        let (source, invalid) = ((raw.as_bytes(), &section), fields.as_ref().err());
+        record_fields(&mut recorder, &[4, 1], source, limits, invalid);
         events(&mut recorder)
     }
 

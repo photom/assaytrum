@@ -9,6 +9,7 @@ pub(crate) mod open_line;
 use super::bodies::{Bodies, OUTGOING, Reading};
 use super::custody::{Broken, links};
 use super::digests::{Section, computed, earlier};
+use super::field_steps::record_fields;
 use super::fields::instance::MessageInstance;
 use super::fields::set::{Fields, INSTANCE, Invalid, Placed, SIGNATURE, numbered, pick};
 use super::from_check::{NotBuilt, versions};
@@ -17,11 +18,13 @@ use super::header_sets::HeaderSet;
 use super::key::Algorithm;
 use super::recipe::Recipes;
 use super::recipe_writing::{json, settled};
+use super::sign_steps::{FIELDS, record_sign};
 use super::signing_input::signature_input;
 use crate::crypto::rsa::{self, KeyData};
 use crate::crypto::{Digest, ed25519, mldsa, sha256};
 use crate::header::section::{HeaderLine, HeaderSection, first_line_folded, split};
 use crate::limits::as_size;
+use crate::trace::recorder::Recorder;
 use crate::trace::wide;
 use crate::{
     Algorithm as StatedAlgorithm, FieldForm, HeaderFieldOut, HeaderLimit, Limit, Limits, Signature,
@@ -161,17 +164,19 @@ impl Signing {
 
     /// Ends the header section `input`, split into `section`, which reached the header limit
     /// `limit` if one is given: plans the fields to write, or stops DKIM2 signing, at that limit
-    /// (SAF-002), at a folded first line (SGN-007, ADR 0115) or as [`plan`] says.
+    /// (SAF-002), at a folded first line (SGN-007, ADR 0115) or as [`plan`] says, with the steps
+    /// of its checks.
     pub(crate) fn end_header(
         &mut self,
         (input, section): (&[u8], &HeaderSection),
         limit: Option<HeaderLimit>,
         limits: &Limits,
+        recorder: &mut Recorder,
     ) {
         let planned = match limit {
             Some(limit) => Err(SignatureError::HeaderLimit(limit)),
             None if first_line_folded(input) => Err(SignatureError::FirstLineFolded),
-            None => plan(&self.checked, (input, section), limits),
+            None => plan(&self.checked, (input, section), limits, recorder),
         };
         self.state = match planned {
             Ok((plan, highest)) => {
@@ -242,6 +247,20 @@ impl Signing {
             groups.push(signatures);
         }
         Ok(new_fields(&self.checked, (plan, contents), &groups, form))
+    }
+
+    /// Records `dkim2.sign`, with the error of `outcome`, which [`Signing::outcome`] gave
+    /// (TRC-002).
+    pub(crate) fn record(
+        &self,
+        recorder: &mut Recorder,
+        outcome: &Result<Vec<HeaderFieldOut>, SignatureError>,
+    ) {
+        let mut signers = 0;
+        for group in &self.checked.groups {
+            signers += group.len();
+        }
+        record_sign(recorder, signers, outcome.as_ref().err());
     }
 
     /// What the options fix.
@@ -337,21 +356,27 @@ fn verifies(request: &SigningRequest, signature: &[u8]) -> bool {
 /// of `input` with placeholders for what the header section doesn't show yet, and pass three checks
 /// of a verifier with the limits `limits`: that of the DKIM2 fields, with their counts, that of the
 /// chain of custody, and the From check (DK2-015, DK2-016). No new field goes over
-/// `header_field_size`.
+/// `header_field_size`. The recorder gets the steps of the fields of the message.
 fn plan(
     checked: &Checked,
     (input, section): (&[u8], &HeaderSection),
     limits: &Limits,
+    recorder: &mut Recorder,
 ) -> Result<(Plan, Option<Placed<MessageInstance>>), SignatureError> {
     let earlier = pick(input, section);
     let signatures = wide(earlier.signatures.len());
     let instances = wide(earlier.instances.len());
     let highest = match earlier.is_empty() {
         true => None,
-        false => match numbered(earlier, limits) {
-            Ok(fields) => Some(highest(fields)?),
-            Err(invalid) => return Err(fields_invalid(&invalid, input, limits)),
-        },
+        false => {
+            let read = numbered(earlier, limits);
+            let invalid = read.as_ref().err();
+            record_fields(recorder, &FIELDS, (input, section), limits, invalid);
+            match read {
+                Ok(fields) => Some(highest(fields)?),
+                Err(invalid) => return Err(fields_invalid(&invalid, input, limits)),
+            }
+        }
     };
     // draft-09 §12.5: the flag never stands on the first signature.
     if signatures == 0 && checked.tags.flags.exploded {

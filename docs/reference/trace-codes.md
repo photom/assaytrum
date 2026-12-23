@@ -99,6 +99,9 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
   - [`dkim.sign.request`](#dkimsignrequest)
   - [`dkim.sign.check`](#dkimsigncheck)
   - [`dkim.sign.field`](#dkimsignfield)
+- [DKIM2 signing](#dkim2-signing)
+  - [The DKIM2 signing tree](#the-dkim2-signing-tree)
+  - [`dkim2.sign`](#dkim2sign)
 - [Header section](#header-section)
   - [`header.section`](#headersection)
   - [`header.bare_cr_lf`](#headerbare_cr_lf)
@@ -183,7 +186,7 @@ Each kind of check and of signing has a fixed slot under the root, which it keep
 | `[7]` | `dkim2.sign` | DKIM2 signing |
 | `[8]` | `header.section` | The header section, when a check or a signing in the call reads it |
 
-The entries for these slots and for the steps below them come with the scenarios of each kind of check and signing. [SPF](#spf) has the first two, [DKIM verification](#dkim-verification) the third, [DKIM2 verification](#dkim2-verification) the fourth, [DMARC](#dmarc) the fifth, [DKIM signing](#dkim-signing) the sixth, and [Header section](#header-section) the eighth.
+The entries for these slots and for the steps below them come with the scenarios of each kind of check and signing. [SPF](#spf) has the first two, [DKIM verification](#dkim-verification) the third, [DKIM2 verification](#dkim2-verification) the fourth, [DMARC](#dmarc) the fifth, [DKIM signing](#dkim-signing) the sixth, [DKIM2 signing](#dkim2-signing) the seventh, and [Header section](#header-section) the eighth.
 
 ## Codes
 
@@ -780,7 +783,7 @@ The step is on the decided path. The counts take in every field of each kind, al
 | Field | Value |
 |---|---|
 | Kind | `fact` |
-| Position | Child 1 of `dkim2.verify`, when the header section has a DKIM2 field |
+| Position | Child 1 of `dkim2.verify` or of `dkim2.sign`, when the header section has a DKIM2 field |
 | Parameters | When the outcome is `permerror`, one of: `field`: count, the child number of the `dkim2.field` that failed its own checks and decided; `rule`: keyword, for fields that each passed their own checks and break a rule together: `instance_missing`, `instance_duplicated`, `signature_missing`, `signature_duplicated`, `not_signed` or `null_recipe`, then `number`: number, the `m=` or `i=` that the rule names, and `draft_text`: data, from the sender, the string of draft-09 §14.2; `limit`: keyword, `message_instance_count` or `dkim2_signature_count`, for more fields of a kind than the limit allows, which leaves every field unread (SAF-002) |
 | Outcomes | `valid`, `permerror` |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §14.2`, and `draft-ietf-dkim-dkim2-spec-09 §9.1`, `draft-ietf-dkim-dkim2-spec-09 §10.1` and `draft-ietf-dkim-dkim2-spec-09 §10.2` for a numbering rule, `draft-ietf-dkim-dkim2-spec-09 §13` for `null_recipe` |
@@ -1516,6 +1519,34 @@ The trace leaves out the signer's description of a failure, which only the `Sign
 | Cites | `RFC 6376 §3.5` |
 | English | "The field to add: {field}" |
 | Requirement | DKS-005, STR-009 |
+
+## DKIM2 signing
+
+The steps of DKIM2 signing (draft-09 §12), as [DKIM2](design/dkim2.md#signing) describes them. STEP-269 to STEP-271 and the signing scenarios check them. No step holds a byte of a private key (SEC-002).
+
+### The DKIM2 signing tree
+
+The checks that signing shares with verification have the codes and the children of [DKIM2 verification](#dkim2-verification) ([ADR 0118](../adr/0118-dkim2-signing-records-the-checks-it-shares-with-verification-under-the-trace-codes-of-verification.md)). Their position below `[7]` tells that they come from signing.
+
+| Parent | Child number | Step |
+|---|---|---|
+| `dkim2.sign` | 1 | `dkim2.fields`, the DKIM2 fields of the message as the signing caller gave it, when it has any. A null body recipe breaks no rule here (DK2-015) |
+
+A check that finds a fault stops signing, and is then on the decided path with the child that found the fault.
+
+### `dkim2.sign`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | `[7]` |
+| Parameters | `signers`: count, the signers of `Dkim2Signing.groups`; `error`: keyword, when the outcome is `stopped`, the code of the `SignatureError` that stopped signing, such as `signature.custody_broken`; `limit`: keyword, when `error` is `signature.header_limit`, the `HeaderLimit` that stopped the splitter, or when `error` is `signature.limit`, the limit of `Limits` that a new field goes over |
+| Outcomes | `written`, `stopped` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §12` |
+| English | "DKIM2 signing: {outcome}. Signers: {signers}."; " The error is {error}."; " The limit is {limit}." |
+| Requirement | DK2-003, DK2-015, DK2-016, SGN-004 |
+
+The step is on the decided path. When a header limit, a folded first line or the exploded flag on a first signature stops signing, the step is the only one that says so. The signer's description of a failure stays out of the trace (SEC-002).
 
 ## Header section
 

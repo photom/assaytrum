@@ -121,6 +121,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0115](0115-signing-stops-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md) | Signing stops when the first line of the header section starts with a space or a tab | Accepted |
 | [0116](0116-an-authentication-results-field-carries-an-authserv-id-that-is-equal-without-regard-to-ascii-case-and-a-labels.md) | An Authentication-Results field carries an authserv-id that is equal without regard to ASCII case and A-labels | Accepted |
 | [0117](0117-a-dkim2-result-other-than-pass-carries-a-text-and-its-authentication-results-comment-shows-it-in-ascii-up-to-400-characters.md) | A DKIM2 result other than PASS carries a text, and its Authentication-Results comment shows it in ASCII, up to 400 characters | Accepted |
+| [0118](0118-dkim2-signing-records-the-checks-it-shares-with-verification-under-the-trace-codes-of-verification.md) | DKIM2 signing records the checks it shares with verification under the trace codes of verification | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

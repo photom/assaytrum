@@ -293,7 +293,8 @@ impl Signing {
             let split = (header.raw(), header.section());
             let read = (given, Reader::Signing);
             steps::record(&mut self.recorder, split, read, header.limit(), place_count);
-            self.signings.header(header, &self.options);
+            let recorder = &mut self.recorder;
+            self.signings.header(header, &self.options, recorder);
         }
         self.state = State::Body;
         Ok(())
@@ -408,7 +409,7 @@ impl Signing {
             self.results = Results::Ready(SigningResults {
                 dkim: self.signings.dkim_outcome(&self.requests, form, recorder),
                 #[cfg(feature = "unstable-dkim2")]
-                dkim2: self.signings.dkim2_outcome(&self.requests, form),
+                dkim2: self.signings.dkim2_outcome(&self.requests, form, recorder),
             });
             self.recorder.finish();
         }
