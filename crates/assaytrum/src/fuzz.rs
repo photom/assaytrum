@@ -4,6 +4,7 @@
 //! keeps the promises of those parsers. It never panics (ADR 0004). The fuzz target asserts what
 //! it returns, and a panic, an overflow or a loop that never ends shows in the target itself.
 
+mod addresses;
 mod header;
 
 use core::ops::Range;
@@ -29,6 +30,7 @@ use crate::trace::wide;
 use crate::{AuthResError, AuthenticationResults, AuthservId, Limit, Limits};
 use crate::{DocumentError, DocumentLimits, Level, PastedRecords, Snapshot};
 
+pub use addresses::{domain_name, envelope_addresses, header_addresses};
 pub use header::header_section;
 
 /// The grammars of a tag list (HDR-006).

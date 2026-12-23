@@ -41,7 +41,7 @@ jobs:
     name: Fuzz
     runs-on: ubuntu-latest
     # The weekly run takes 600 seconds a target, plus the builds and the corpus
-    # minimization, with one target on each core: about 25 minutes for eight
+    # minimization, with one target on each core: about an hour for twenty
     # targets on four cores.
     timeout-minutes: 90
     steps:
