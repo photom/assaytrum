@@ -5,7 +5,7 @@
 
 pub(crate) mod fields;
 
-use super::bodies::{OUTGOING, Reading};
+use super::bodies::{Bodies, OUTGOING, Reading};
 use super::custody::{Broken, links};
 use super::digests::{Section, computed, earlier};
 use super::fields::instance::MessageInstance;
@@ -15,7 +15,7 @@ use super::hashes::{Failed, compare, header_fails};
 use super::header_sets::HeaderSet;
 use super::key::Algorithm;
 use super::recipe::Recipes;
-use super::recipe_writing::json;
+use super::recipe_writing::{json, settled};
 use super::signing_input::signature_input;
 use crate::crypto::rsa::{self, KeyData};
 use crate::crypto::{Digest, ed25519, mldsa, sha256};
@@ -53,9 +53,9 @@ pub(crate) enum State {
     Open,
     /// The header section gave the fields to write, and the body comes.
     Planned(Plan, Box<Versions>),
-    /// The message ended, the new Message-Instance gets these hashes, and each signer has its
+    /// The message ended, a new Message-Instance gets these contents, and each signer has its
     /// request.
-    Asked(Plan, Hashes),
+    Asked(Plan, Contents),
     /// DKIM2 signing writes no field (SGN-004, ADR 0110).
     Stopped(SignatureError),
 }
@@ -86,6 +86,15 @@ pub(crate) struct Hashes {
     pub(crate) header: [u8; 32],
     /// The body hash (draft-09 §6.1).
     pub(crate) body: [u8; 32],
+}
+
+/// What a new Message-Instance says of the message, besides its number.
+#[derive(Debug)]
+pub(crate) struct Contents {
+    /// The hashes of `h=`.
+    pub(crate) hashes: Hashes,
+    /// The JSON object of `r=`, when the revision describes a change (DK2-014).
+    pub(crate) recipes: Option<Vec<u8>>,
 }
 
 /// Zeros in the place of the hashes, until the message ends.
@@ -176,7 +185,7 @@ impl Signing {
 
     /// Ends the message, whose header section is `section`: hashes it for the new Message-Instance
     /// and asks each signer, in the order of `s=`, for a signature (SGN-002), or stops DKIM2 signing
-    /// as [`hashed`] says. `limits` are those of the end of the header section.
+    /// as [`asked`] says. `limits` are those of the end of the header section.
     pub(crate) fn end_message(&mut self, section: Section<'_>, limits: &Limits) -> Vec<Ask> {
         let (plan, versions) = match core::mem::replace(&mut self.state, State::Open) {
             State::Planned(plan, versions) => (plan, versions),
@@ -186,8 +195,8 @@ impl Signing {
             }
         };
         match asked(&self.checked, (&plan, *versions), section, limits) {
-            Ok((hashes, asks)) => {
-                self.state = State::Asked(plan, hashes);
+            Ok((contents, asks)) => {
+                self.state = State::Asked(plan, contents);
                 asks
             }
             Err(error) => {
@@ -206,8 +215,8 @@ impl Signing {
         answers: &[Answered<'_>],
         form: FieldForm,
     ) -> Result<Vec<HeaderFieldOut>, SignatureError> {
-        let (plan, hashes) = match &self.state {
-            State::Asked(plan, hashes) => (plan, hashes),
+        let (plan, contents) = match &self.state {
+            State::Asked(plan, contents) => (plan, contents),
             State::Stopped(error) => return Err(error.clone()),
             State::Open | State::Planned(..) => return Err(UNREACHED),
         };
@@ -221,7 +230,7 @@ impl Signing {
             }
             groups.push(signatures);
         }
-        Ok(new_fields(&self.checked, (plan, hashes), &groups, form))
+        Ok(new_fields(&self.checked, (plan, contents), &groups, form))
     }
 
     /// What the options fix.
@@ -347,29 +356,48 @@ fn plan(
         },
         adds_instance,
     };
-    let raw = outgoing(checked, (&plan, &ZEROS), input);
+    let contents = contents(ZEROS, checked.recipes.as_ref());
+    let raw = outgoing(checked, (&plan, &contents), input);
     let lines = split(&raw);
-    // The new fields are the first lines. A verifier splits the header section before it reads a
-    // field, so this limit comes first.
-    for line in lines.lines().iter().take(1 + usize::from(adds_instance)) {
-        if line.raw.len() > as_size(limits.header_field_size) {
-            return Err(SignatureError::Limit(Limit::HeaderFieldSize));
-        }
-    }
-    let fields = match numbered(pick(&raw, &lines), limits) {
-        Ok(fields) => fields,
-        Err(invalid) => {
-            return Err(match invalid.limit() {
-                Some(limit) => SignatureError::Limit(limit),
-                None => fields_invalid(&invalid, &raw, limits),
-            });
-        }
-    };
+    let fields = accepted(&plan, (&raw, &lines), limits)?;
     if let Err(broken) = links(&fields) {
         return Err(custody_broken(&broken, &raw, &fields));
     }
     from_authentic((&raw, lines.lines()), &fields, limits)?;
     Ok((plan, highest))
+}
+
+/// The DKIM2 fields of the outgoing header section `raw`, split into `section`, with the new ones of
+/// `plan` on top, or the error of the rule that a verifier with `limits` finds broken (DK2-016).
+fn accepted(
+    plan: &Plan,
+    (raw, section): (&[u8], &HeaderSection),
+    limits: &Limits,
+) -> Result<Fields, SignatureError> {
+    // The new fields are the first lines. A verifier splits the header section before it reads a
+    // field, so this limit comes first.
+    let new = 1 + usize::from(plan.adds_instance);
+    for line in section.lines().iter().take(new) {
+        if line.raw.len() > as_size(limits.header_field_size) {
+            return Err(SignatureError::Limit(Limit::HeaderFieldSize));
+        }
+    }
+    match numbered(pick(raw, section), limits) {
+        Ok(fields) => Ok(fields),
+        Err(invalid) => Err(match invalid.limit() {
+            Some(limit) => SignatureError::Limit(limit),
+            None => fields_invalid(&invalid, raw, limits),
+        }),
+    }
+}
+
+/// The contents of a new Message-Instance with `hashes` and `recipes`.
+fn contents(hashes: Hashes, recipes: Option<&Recipes>) -> Contents {
+    let recipes = match recipes {
+        Some(recipes) => Some(json(recipes)),
+        None => None,
+    };
+    Contents { hashes, recipes }
 }
 
 /// The Message-Instance with the highest `m=` of `fields`, which hold at least one (draft-09
@@ -384,17 +412,16 @@ fn highest(fields: Fields) -> Result<Placed<MessageInstance>, SignatureError> {
     }
 }
 
-/// The hashes of the message with the header section `input`, split into `lines`, and the bodies of
-/// `versions`. DKIM2 signing stops when a recipe copies past the end of the message, and unless the
-/// version below, which `recipes` rebuild from the message, has the hashes of the highest
+/// The hashes of the message with the header section `input`, split into `lines`, and `bodies`.
+/// DKIM2 signing stops when a recipe copies past the end of the message, and unless the version
+/// below, which `recipes` rebuild from the message, has the hashes of `highest`, the highest
 /// Message-Instance, as [`compare`] combines them. Without recipes, that version is the message
 /// itself. A null body recipe leaves only its header hashes to compare (DK2-014, draft-09 §12.1).
 fn hashed(
     recipes: Option<&Recipes>,
-    versions: Versions,
+    (bodies, highest): (&Bodies, Option<&Placed<MessageInstance>>),
     (input, lines): Section<'_>,
 ) -> Result<Hashes, SignatureError> {
-    let bodies = versions.bodies.finish();
     let [below, Some(sent)] = bodies.versions.as_slice() else {
         return Err(UNREACHED);
     };
@@ -413,7 +440,7 @@ fn hashed(
     let (Some(set), _) = earlier(set, (OUTGOING, recipes), bodies.rejected) else {
         return Err(SignatureError::RevisionMismatch);
     };
-    let Some(highest) = &versions.highest else {
+    let Some(highest) = highest else {
         return Ok(hashes);
     };
     let body = match below {
@@ -439,36 +466,42 @@ fn hashed(
     }
 }
 
-/// The hashes of the message whose header section is `section`, and what each signer signs under
-/// them, as [`hashed`] and [`asks`] give them for `plan` and `versions`.
+/// The contents of a new Message-Instance for the message whose header section is `section`, and
+/// what each signer signs over them. DKIM2 signing stops as [`hashed`] says for `versions`, or when
+/// the recipes as [`settled`] writes them break a limit of `limits`.
 fn asked(
     checked: &Checked,
     (plan, versions): (&Plan, Versions),
     section: Section<'_>,
     limits: &Limits,
-) -> Result<(Hashes, Vec<Ask>), SignatureError> {
-    let hashes = hashed(checked.recipes.as_ref(), versions, section)?;
-    let asks = asks(checked, (plan, &hashes), section.0, limits)?;
-    Ok((hashes, asks))
+) -> Result<(Contents, Vec<Ask>), SignatureError> {
+    let (bodies, highest) = (versions.bodies.finish(), versions.highest.as_ref());
+    let hashes = hashed(checked.recipes.as_ref(), (&bodies, highest), section)?;
+    let contents = match &checked.recipes {
+        Some(recipes) => {
+            let most = as_size(limits.recipe_size);
+            let settled = settled(recipes, &bodies.notes, most);
+            contents(hashes, Some(&settled))
+        }
+        None => contents(hashes, None),
+    };
+    let asks = asks(checked, (plan, &contents), section.0, limits)?;
+    Ok((contents, asks))
 }
 
-/// What each signer signs, in the order of `s=`, for the fields of `plan` with `hashes` above the
+/// What each signer signs, in the order of `s=`, for the fields of `plan` with `contents` above the
 /// header section `input`. The signing input is the one that a verifier with `limits` builds from
 /// the outgoing header section, which empties the signatures (HCN-007, draft-09 §12.8, §14.6).
 fn asks(
     checked: &Checked,
-    (plan, hashes): (&Plan, &Hashes),
+    (plan, contents): (&Plan, &Contents),
     input: &[u8],
     limits: &Limits,
 ) -> Result<Vec<Ask>, SignatureError> {
-    let raw = outgoing(checked, (plan, hashes), input);
+    let raw = outgoing(checked, (plan, contents), input);
     let section = split(&raw);
-    // The same fields passed at the end of the header section, with zeros as their hashes.
-    let signed = match numbered(pick(&raw, &section), limits) {
-        Ok(fields) => signature_input(&raw, section.lines(), &fields, NEW),
-        Err(_) => None,
-    };
-    let Some(signed) = signed else {
+    let fields = accepted(plan, (&raw, &section), limits)?;
+    let Some(signed) = signature_input(&raw, section.lines(), &fields, NEW) else {
         return Err(UNREACHED);
     };
     let hash = sha256(&signed);
@@ -549,9 +582,9 @@ fn custody_broken(broken: &Broken, raw: &[u8], fields: &Fields) -> SignatureErro
 }
 
 /// The header section `input` with the fields of `plan` on top, the DKIM2-Signature first, as a
-/// verifier gets them, with `hashes` in a new Message-Instance. Zeros stand for the signatures, in
+/// verifier gets them, with `contents` in a new Message-Instance. Zeros stand for the signatures, in
 /// the sizes that the real ones have.
-fn outgoing(checked: &Checked, (plan, hashes): (&Plan, &Hashes), input: &[u8]) -> Vec<u8> {
+fn outgoing(checked: &Checked, (plan, contents): (&Plan, &Contents), input: &[u8]) -> Vec<u8> {
     let mut groups = Vec::with_capacity(checked.groups.len());
     for group in &checked.groups {
         let mut signatures = Vec::with_capacity(group.len());
@@ -561,7 +594,7 @@ fn outgoing(checked: &Checked, (plan, hashes): (&Plan, &Hashes), input: &[u8]) -
         groups.push(signatures);
     }
     let mut raw = Vec::new();
-    for field in new_fields(checked, (plan, hashes), &groups, FieldForm::default()) {
+    for field in new_fields(checked, (plan, contents), &groups, FieldForm::default()) {
         raw.extend_from_slice(field.name().as_bytes());
         raw.push(b':');
         raw.extend_from_slice(field.value());
@@ -572,26 +605,22 @@ fn outgoing(checked: &Checked, (plan, hashes): (&Plan, &Hashes), input: &[u8]) -
 }
 
 /// The fields of `plan` in `form`, in the order they stand above the header section: the
-/// DKIM2-Signature with the signatures `groups`, then the new Message-Instance with `hashes`, if the
-/// plan has one (ADR 0110).
+/// DKIM2-Signature with the signatures `groups`, then the new Message-Instance with `contents`, if
+/// the plan has one (ADR 0110).
 fn new_fields(
     checked: &Checked,
-    (plan, hashes): (&Plan, &Hashes),
+    (plan, contents): (&Plan, &Contents),
     groups: &[Vec<SignatureSet<'_>>],
     form: FieldForm,
 ) -> Vec<HeaderFieldOut> {
     let value = write_signature(plan.numbers, &checked.tags, groups, form);
     let mut fields = vec![HeaderFieldOut::new(SIGNATURE.to_owned(), value)];
     if plan.adds_instance {
-        let json = match &checked.recipes {
-            Some(recipes) => Some(json(recipes)),
-            None => None,
-        };
         let tags = InstanceTags {
             number: plan.numbers.instance,
-            header_hash: &hashes.header,
-            body_hash: &hashes.body,
-            recipes: json.as_deref(),
+            header_hash: &contents.hashes.header,
+            body_hash: &contents.hashes.body,
+            recipes: contents.recipes.as_deref(),
         };
         let value = write_instance(&tags, form);
         fields.push(HeaderFieldOut::new(INSTANCE.to_owned(), value));
@@ -602,8 +631,7 @@ fn new_fields(
 #[cfg(test)]
 mod tests {
     use super::{
-        UNREACHED, Versions, custody_broken, fields_invalid, from_authentic, hashed, highest,
-        recipe_invalid,
+        UNREACHED, custody_broken, fields_invalid, from_authentic, hashed, highest, recipe_invalid,
     };
     use crate::dkim2::bodies::Reading;
     use crate::dkim2::custody::links;
@@ -672,9 +700,10 @@ mod tests {
             (own(None), b"From: a", lines.lines()),
             (own(None), b"", &[]),
         ] {
-            let highest = Some(highest(fields.clone()).unwrap());
-            let versions = Versions { bodies, highest };
-            assert_eq!(hashed(None, versions, (input, lines)), Err(UNREACHED));
+            let highest = highest(fields.clone()).unwrap();
+            let bodies = bodies.finish();
+            let given = hashed(None, (&bodies, Some(&highest)), (input, lines));
+            assert_eq!(given, Err(UNREACHED));
         }
         let mut other = fields;
         other.instances.clear();

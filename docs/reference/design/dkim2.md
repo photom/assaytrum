@@ -519,6 +519,8 @@ sequenceDiagram
 | A null body recipe leaves the earlier body unknown, so signing compares only the header hashes | DK2-014, draft-09 §12.1, SIGN-097 |
 | The hash sets of the highest Message-Instance combine as in verification, and signing stops when they give FAIL. When assaytrum knows none of the algorithms, it can't tell whether the message changed, and signing goes on | draft-09 §14.7, SIGN-098 |
 | A last line with no CRLF that lines follow in the earlier version goes into the recipe as a `d` step, so verifiers that read draft-09 §5.2 either way rebuild the same body | [ADR 0087](../../adr/0087-a-dkim2-copy-step-emits-each-line-with-crlf-also-a-last-line-that-has-none.md), SIGN-041 |
+| An unchanged empty line at the end of the new body goes into the recipe as a `d` step, so verifiers rebuild the same body whether they number the lines before or after draft-09 §6.1 drops it | DK2-008, [ADR 0008](../../adr/0008-dkim2-recipe-line-numbers-count-the-raw-body.md), SIGN-103 |
+| Signing learns which lines end the body only at the end of the message. It checks the limits at the end of the header section, with a recipe that copies these lines, and again at the end of the message, with the recipe that it writes | DK2-016, STR-001, SIGN-104 |
 | `mf=` and `rt=` record the outgoing envelope, or `nd=` replaces them | draft-09 §10.5 to §10.7, VAL-237 |
 | `mf=` and `rt=` hold no source route | RFC 5321 §4.1.2, [ADR 0016](../../adr/0016-dkim2-compares-local-parts-as-written-and-ignores-source-routes.md) |
 | `Signing::new` refuses a MAIL FROM whose domain is neither `d=` nor a subdomain of it, since no verifier passes that signature | draft-09 §10.8, VAL-246 |

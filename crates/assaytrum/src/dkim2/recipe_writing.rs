@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use super::rebuild::Note;
 use super::recipe::{Body, LineForm, Recipes, Step, StepNumber};
 use crate::base64;
 use crate::json::write_string;
@@ -104,6 +105,66 @@ fn push_line(line: Vec<u8>, steps: &mut Vec<Step>) {
     });
 }
 
+/// `recipes` as the new Message-Instance writes them, once the body of the outgoing message has
+/// ended. `notes` are those that the rebuild gave for the steps, and name the empty lines at the end
+/// of the body that a `c` step copies. A `d` step gives these lines instead (ADR 0008), at most
+/// `most` of them, a count that no recipe within `recipe_size` reaches, so the memory doesn't grow
+/// with the body (STR-001).
+pub(crate) fn settled(recipes: &Recipes, notes: &[(u64, Note)], most: usize) -> Recipes {
+    let Some(Body::Steps(steps)) = &recipes.body else {
+        return recipes.clone();
+    };
+    let mut settled = Vec::with_capacity(steps.len());
+    let mut room = 0..most;
+    for (at, step) in steps.iter().enumerate() {
+        match (step, first_empty(notes, at)) {
+            (
+                Step::Copy {
+                    start,
+                    end:
+                        StepNumber {
+                            value: Number::Finite(last),
+                            ..
+                        },
+                },
+                Some(line),
+            ) => {
+                if start.value < Number::Finite(line) {
+                    settled.push(Step::Copy {
+                        start: start.clone(),
+                        end: step_number(line - 1),
+                    });
+                }
+                for _ in (line..=*last).zip(room.by_ref()) {
+                    push_line(Vec::new(), &mut settled);
+                }
+            }
+            (Step::Copy { .. }, _) => settled.push(step.clone()),
+            (Step::Lines { values, .. }, _) => {
+                for value in values {
+                    push_line(value.clone(), &mut settled);
+                }
+            }
+        }
+    }
+    Recipes {
+        header: recipes.header.clone(),
+        body: Some(Body::Steps(settled.into())),
+    }
+}
+
+/// The first empty line at the end of the body that the `c` step at `at` copies, if `notes` name one.
+fn first_empty(notes: &[(u64, Note)], at: usize) -> Option<u64> {
+    for (_, note) in notes {
+        if let Note::RawLine { step, line } = *note
+            && step == at
+        {
+            return Some(line);
+        }
+    }
+    None
+}
+
 /// The JSON object of `r=` that holds `recipes`, with no white space (draft-09 §5).
 pub(crate) fn json(recipes: &Recipes) -> Vec<u8> {
     let mut text = Vec::from(b"{");
@@ -175,8 +236,9 @@ fn write_lines(form: LineForm, values: &[Vec<u8>], text: &mut Vec<u8>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{described, json};
-    use crate::dkim2::recipe::read;
+    use super::{described, json, settled};
+    use crate::dkim2::bodies::{Bodies, Reading};
+    use crate::dkim2::recipe::{Recipes, read};
     use crate::json::{Dialect, Json, read_as};
     use crate::sign::dkim2_signing::{BodyRevision, EarlierLines, FieldRevision, Revision};
     use crate::{FieldForm, LeadingSpace, Limits, LineBreak};
@@ -274,5 +336,63 @@ mod tests {
             panic!("{object:?}");
         };
         assert_eq!(read(&members, &limits), Ok(written));
+    }
+
+    /// The bodies of `body`, the outgoing one, and of the version that `recipes` rebuild from it,
+    /// read `chunk` octets at a time.
+    fn rebuilt(recipes: &Recipes, body: &[u8], chunk: usize) -> Bodies {
+        let mut reading = Reading::outgoing(Some(recipes));
+        for piece in body.chunks(chunk) {
+            reading.body(piece);
+        }
+        reading.finish()
+    }
+
+    /// Checks that the revision with `runs` and an earlier Subject value gives the body recipe
+    /// `expected` once the outgoing `body` has ended, beside its header recipe, and that it rebuilds
+    /// the version that `runs` describe.
+    #[track_caller]
+    fn settles(runs: &[EarlierLines], body: &[u8], expected: &str) {
+        let revision = Revision {
+            body: Some(BodyRevision::Earlier(runs.to_vec())),
+            header_fields: vec![field("Subject", &[b" Old"])],
+        };
+        let expected = format!(r#"{{"h":{{"subject":[{{"d":[" Old"]}}]}},"b":[{expected}]}}"#);
+        let copied = described(&revision, FieldForm::default()).unwrap();
+        for chunk in [1, 2, 3, 4096] {
+            let bodies = rebuilt(&copied, body, chunk);
+            let written = settled(&copied, &bodies.notes, 16);
+            let text = String::from_utf8(json(&written)).unwrap();
+            assert_eq!(text, expected, "{chunk}");
+            let again = rebuilt(&written, body, chunk);
+            assert_eq!(again.versions, bodies.versions);
+        }
+    }
+
+    /// The lines `first` to `last` of the new body, unchanged.
+    fn unchanged(first: u64, last: u64) -> EarlierLines {
+        EarlierLines::Unchanged { first, last }
+    }
+
+    /// The lines `lines` of the earlier body.
+    fn replaced(lines: &[&[u8]]) -> EarlierLines {
+        let mut replaced = Vec::new();
+        for line in lines {
+            replaced.push(line.to_vec());
+        }
+        EarlierLines::Replaced(replaced)
+    }
+
+    /// SIGN-103, DK2-008, DK2-014, ADR 0008 and draft-09 §5.2, §6.1: the empty lines at the end of
+    /// the body go into `d` steps, and an empty line above another line stays in its `c` step.
+    #[test]
+    fn sign_103_empty_lines_at_the_end_of_the_body() {
+        let body = b"A\r\n\r\n\r\n";
+        settles(&[unchanged(1, 3)], body, r#"{"c":[1,1]},{"d":["",""]}"#);
+        let followed = [unchanged(2, 3), replaced(&[b"X"])];
+        settles(&followed, body, r#"{"d":["","","X"]}"#);
+        let split = [unchanged(1, 2), replaced(&[b"X"]), unchanged(3, 3)];
+        settles(&split, body, r#"{"c":[1,1]},{"d":["","X",""]}"#);
+        settles(&[unchanged(1, 3)], b"\r\n\r\nA\r\n", r#"{"c":[1,3]}"#);
     }
 }
