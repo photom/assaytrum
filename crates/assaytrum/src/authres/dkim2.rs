@@ -49,7 +49,7 @@ fn dkim2_reason(reason: &Dkim2Reason, state: Dkim2State) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::writer::line;
     use super::dkim2;
     use crate::{Data, Dkim2Reason, Dkim2Result, Dkim2State, Limit, Parties, Position};
@@ -67,7 +67,7 @@ mod tests {
     }
 
     /// The result with `state` and `reason`, with text and without properties.
-    fn result(state: Dkim2State, reason: Dkim2Reason) -> Dkim2Result {
+    pub(in crate::authres) fn result(state: Dkim2State, reason: Dkim2Reason) -> Dkim2Result {
         Dkim2Result {
             state,
             reason,

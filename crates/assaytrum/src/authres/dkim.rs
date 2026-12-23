@@ -108,7 +108,7 @@ fn key_check(check: DkimKeyCheck) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::writer::line;
     use super::dkim;
     use crate::{
@@ -138,7 +138,7 @@ mod tests {
 
     /// The result of a signature with no tag, for `reason`. The writer reads the reason, not the
     /// outcome.
-    fn bare(reason: DkimReason) -> DkimResult {
+    pub(in crate::authres) fn bare(reason: DkimReason) -> DkimResult {
         DkimResult {
             domain: None,
             identity: None,
