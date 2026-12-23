@@ -169,7 +169,7 @@
 //!
 //! | Feature | Default | Turns on |
 //! |---|---|---|
-//! | `unstable-dkim2` | Off | DKIM2 verification and signing, ML-DSA-44, the DKIM2 mode of the canonicalizer, and the `dkim2` method of Authentication-Results (DK2-001, DK2-005) |
+//! | `unstable-dkim2` | Off | DKIM2 verification and signing, P-384, ML-DSA-44, the DKIM2 mode of the canonicalizer, and the `dkim2` method of Authentication-Results (DK2-001, DK2-005) |
 
 // No file in this crate can allow or expect clippy::disallowed_methods
 // (ADR 0064). Integration tests and benchmarks are crates of their own, and

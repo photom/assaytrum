@@ -52,7 +52,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0046](0046-dmarc-asks-whether-the-author-domain-exists-only-when-np-can-change-the-policy.md) | DMARC asks whether the author domain exists only when `np` can change the policy | Superseded by ADR 0050 |
 | [0047](0047-one-check-type-runs-any-set-of-checks-and-shares-their-dns-answers.md) | One check type runs any set of checks and shares their DNS answers | Superseded by ADR 0062 |
 | [0048](0048-the-resolver-the-suffix-source-and-the-signer-return-futures-that-are-send.md) | The resolver, the suffix source and the signer return futures that are `Send` | Accepted |
-| [0049](0049-assaytrum-depends-on-cryptography-crates-zeroize-and-thiserror-and-writes-everything-else-itself.md) | assaytrum depends on cryptography crates, `zeroize` and `thiserror`, and writes everything else itself | Accepted |
+| [0049](0049-assaytrum-depends-on-cryptography-crates-zeroize-and-thiserror-and-writes-everything-else-itself.md) | assaytrum depends on cryptography crates, `zeroize` and `thiserror`, and writes everything else itself | Superseded by ADR 0121 |
 | [0050](0050-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-for-a-message-that-fails.md) | DMARC asks whether the author domain exists when `np` can change the policy, and needs the answer only for a message that fails | Superseded by ADR 0076 |
 | [0051](0051-a-bare-cr-or-lf-in-the-header-section-is-an-octet-of-the-line-that-holds-it.md) | A bare CR or LF in the header section is an octet of the line that holds it | Accepted |
 | [0052](0052-the-api-reference-is-rustdoc-published-on-github-pages.md) | The API reference is rustdoc, published on GitHub Pages | Accepted |
@@ -124,6 +124,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0118](0118-dkim2-signing-records-the-checks-it-shares-with-verification-under-the-trace-codes-of-verification.md) | DKIM2 signing records the checks it shares with verification under the trace codes of verification | Accepted |
 | [0119](0119-dkim2-targets-spec-12-dns-04-and-authres-03-behind-an-unstable-feature.md) | DKIM2 targets spec-12, dns-04 and authres-03 behind an unstable feature | Accepted |
 | [0120](0120-a-null-body-recipe-gives-localpass-and-the-result-names-each-one-with-its-signing-domain.md) | A null body recipe gives LOCALPASS, and the result names each one with its signing domain | Accepted |
+| [0121](0121-assaytrum-depends-on-cryptography-crates-with-p384-for-dkim2-zeroize-and-thiserror-and-writes-everything-else-itself.md) | assaytrum depends on cryptography crates, with `p384` for DKIM2, `zeroize` and `thiserror`, and writes everything else itself | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

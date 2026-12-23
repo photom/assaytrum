@@ -310,6 +310,7 @@ Review checks each `use crate::` path against these rules, and once the modules 
 | `sha2` | `crypto` |
 | `rsa`, 0.10.0 or later | `crypto`, `keys` |
 | `ed25519-dalek` | `crypto`, `keys` |
+| `p384` | `crypto`, with `unstable-dkim2` only |
 | `ml-dsa` | `crypto`, `keys`, with `unstable-dkim2` only |
 | `zeroize` | `crypto`, `keys` |
 | `thiserror` | Every public error type |

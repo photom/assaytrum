@@ -11,7 +11,7 @@ use super::fields::set::Fields;
 use super::key::{Algorithm, Key, KeyFault};
 use super::keys::{KeyFailure, public_key_text};
 use crate::crypto::rsa::{KeyData, PublicKey};
-use crate::crypto::sha256;
+use crate::crypto::{sha256, sha384};
 use crate::tags::groups::{Groups, OneOrMore, SignatureValue};
 use crate::{Limit, Limits};
 
@@ -34,7 +34,7 @@ pub(crate) enum SetResult {
 /// follows `DKIM2-Signature i=<x>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SetError {
-    /// PERMERROR: the sig-name names no algorithm of draft-09 §3: `selector <s1> algorithm
+    /// PERMERROR: the sig-name names no algorithm of draft-12 §3: `selector <s1> algorithm
     /// unknown`. The evaluation gives it to a set whose [`algorithm`] is `None`, which needs
     /// no key, in place of [`check_set`].
     Unknown,
@@ -122,12 +122,14 @@ pub(crate) struct SignatureFailed {
     pub(crate) failed: Failed,
 }
 
-/// The signature algorithm of the sig-set `set` of `field`: `rsa-sha256`, `ed25519-sha256` or
-/// `mldsa44`, matched as written, or `None` for another sig-name (draft-09 §2.14, §3).
+/// The signature algorithm of the sig-set `set` of `field`: `rsa-sha256`, `ed25519-sha256`,
+/// `nistp384-sha384` or `mldsa44`, matched as written, or `None` for another sig-name (draft-12
+/// §2.14, §3).
 pub(crate) fn algorithm(field: &[u8], set: &SignatureValue) -> Option<Algorithm> {
     match field.get(set.algorithm.clone()) {
         Some(b"rsa-sha256") => Some(Algorithm::RsaSha256),
         Some(b"ed25519-sha256") => Some(Algorithm::Ed25519Sha256),
+        Some(b"nistp384-sha384") => Some(Algorithm::NistP384Sha384),
         Some(b"mldsa44") => Some(Algorithm::MlDsa44),
         _ => None,
     }
@@ -167,11 +169,15 @@ pub(crate) fn check_set(
         (Algorithm::Ed25519Sha256, Key::Ed25519(public)) => {
             public.verify(&sha256(input), signature)
         }
+        // draft-12 §3.4: ECDSA on P-384 signs the SHA-384 of the signing input.
+        (Algorithm::NistP384Sha384, Key::NistP384(public)) => {
+            public.verify_sha384(&sha384(input), signature)
+        }
         // draft-12 §3.5: pure ML-DSA signs the signing input itself.
         (Algorithm::MlDsa44, Key::MlDsa44(public)) => public.verify(input, signature),
         // The key check fits the key to the algorithm, so this is a key of another type, which
         // verifies nothing (§14.5).
-        (_, Key::Rsa { .. } | Key::Ed25519(_) | Key::MlDsa44(_)) => {
+        (_, Key::Rsa { .. } | Key::Ed25519(_) | Key::NistP384(_) | Key::MlDsa44(_)) => {
             return SetResult::Error(SetError::KeyIssue(KeyFault::Type));
         }
     };
@@ -407,7 +413,7 @@ pub(crate) mod tests {
     };
     use crate::Limits;
     use crate::crypto::rsa::secret::tests::{Counter, signer};
-    use crate::crypto::{ed25519, mldsa, sha256};
+    use crate::crypto::{ed25519, mldsa, nistp384, sha256, sha384};
     use crate::dkim2::custody::digits;
     use crate::dkim2::fields::set::{Fields, read};
     use crate::dkim2::key::{Algorithm, Key, KeyFault};
@@ -427,12 +433,13 @@ pub(crate) mod tests {
         check_set(algorithm, &key, input, signature, &Limits::default())
     }
 
-    /// DV2-024, DK2-009, draft-09 §2.14, §3: the sig-names.
+    /// DV2-024, DK2-009, draft-12 §2.14, §3: the sig-names.
     #[test]
     fn dv2_024_the_sig_names() {
         let cases = [
             ("rsa-sha256", Some(Algorithm::RsaSha256)),
             ("ed25519-sha256", Some(Algorithm::Ed25519Sha256)),
+            ("nistp384-sha384", Some(Algorithm::NistP384Sha384)),
             ("mldsa44", Some(Algorithm::MlDsa44)),
             ("RSA-SHA256", None),
             ("rsa-sha1", None),
@@ -508,6 +515,20 @@ pub(crate) mod tests {
         let mldsa = Algorithm::MlDsa44;
         assert_eq!(check(mldsa, &key, INPUT, &signature), SetResult::Pass);
         assert_eq!(check(mldsa, &key, OTHER, &signature), SetResult::Incorrect);
+    }
+
+    /// DV2-076, DK2-009, draft-12 §3.4, §14.6: a `nistp384-sha384` signature, which signs the
+    /// SHA-384 of the signing input.
+    #[test]
+    fn dv2_076_p384() {
+        let public = nistp384::PublicKey::from_bytes(&nistp384::tests::public_key());
+        let key = Key::NistP384(public.unwrap());
+        let signature = nistp384::tests::sign(&sha384(INPUT));
+        let p384 = Algorithm::NistP384Sha384;
+        assert_eq!(check(p384, &key, INPUT, &signature), SetResult::Pass);
+        assert_eq!(check(p384, &key, OTHER, &signature), SetResult::Incorrect);
+        let short = check(p384, &key, INPUT, &signature[..95]);
+        assert_eq!(short, SetResult::Incorrect);
     }
 
     /// DV2-028, draft-12 §14.5, §14.6: a key failure, and a key of another type.

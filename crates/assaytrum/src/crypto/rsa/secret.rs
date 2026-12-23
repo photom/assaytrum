@@ -290,7 +290,7 @@ fn crt_values_agree(secret: &rsa::PrivateKey, data: &PrivateKeyData<'_>) -> bool
 
 /// Whether `first` and `second` hold the same number, in a time that doesn't depend on it:
 /// `BoxedUint`'s `==` is `ct_eq` in `crypto-bigint`, which `rsa` builds. A direct call to
-/// `ct_eq` would make `crypto-bigint` a dependency of this crate, which ADR 0049 doesn't list.
+/// `ct_eq` would make `crypto-bigint` a dependency of this crate, which ADR 0121 doesn't list.
 fn same_value(first: &BoxedUint, second: &BoxedUint) -> bool {
     first == second
 }

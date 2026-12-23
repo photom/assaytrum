@@ -1,15 +1,18 @@
 //! The hashes that DKIM and DKIM2 compute: SHA-256 for both (RFC 6376 §3.3, draft-12 §3.1),
 //! and SHA-512 for DKIM2 (draft-12 §3.1, DK2-009). The protocol contexts feed a hash state the
 //! bytes they hash in order, in as many calls as they like, and take the digest at the end.
+//! SHA-384 has one use, the hash that `nistp384-sha384` signs (draft-12 §3.4).
 
 pub(crate) mod ed25519;
 #[cfg(feature = "unstable-dkim2")]
 pub(crate) mod mldsa;
+#[cfg(feature = "unstable-dkim2")]
+pub(crate) mod nistp384;
 pub(crate) mod rsa;
 
-#[cfg(feature = "unstable-dkim2")]
-use sha2::Sha512;
 use sha2::{Digest as _, Sha256};
+#[cfg(feature = "unstable-dkim2")]
+use sha2::{Sha384, Sha512};
 
 /// A hash algorithm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +89,12 @@ impl Digest {
 /// DKIM and in DKIM2 (RFC 6376 §3.7, RFC 8463 §3, draft-12 §3.2, §3.3).
 pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
+}
+
+/// The SHA-384 digest of `bytes` (FIPS 180-4), which `nistp384-sha384` signs (draft-12 §3.4).
+#[cfg(feature = "unstable-dkim2")]
+pub(crate) fn sha384(bytes: &[u8]) -> [u8; 48] {
+    Sha384::digest(bytes).into()
 }
 
 #[cfg(test)]

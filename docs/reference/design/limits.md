@@ -97,4 +97,4 @@ No caller can change these.
 | DKIM2 signature time | From 14 days before the message was accepted to 1 day after | Draft-12 §14.3 | FAIL, unless the verifying caller turned time checks off (TIM-002) |
 | RSA key size | At least 1,024 bits | RFC 8301 §3.2, draft-12 §3.2 | DKIM PERMFAIL, DKIM2 PERMERROR, and a signer statement refused (SGN-003) |
 | DKIM2 RSA public exponent | Exactly 65537 | Draft-12 §3.2 | PERMERROR "algorithm mismatch" (REC-053) |
-| Ed25519 and ML-DSA-44 public keys | 32 and 1,312 octets | RFC 8463 §4.2, dns-03 §4 | Malformed key (REC-051, DK2-011) |
+| Ed25519, P-384 and ML-DSA-44 public keys | 32, 97 and 1,312 octets | RFC 8463 §4.2, dns-04 §4.3 | Malformed key (REC-051, DK2-011) |

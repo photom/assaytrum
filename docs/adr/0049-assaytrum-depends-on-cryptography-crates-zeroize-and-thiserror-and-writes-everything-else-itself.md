@@ -1,6 +1,6 @@
 # ADR 0049: assaytrum depends on cryptography crates, `zeroize` and `thiserror`, and writes everything else itself
 
-- Status: Accepted
+- Status: Superseded by ADR 0121
 - Date: 2026-11-17
 - Affects: `crates/assaytrum/Cargo.toml`, `deny.toml`, the minimum supported Rust version, and every parser in `crates/assaytrum`
 
