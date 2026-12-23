@@ -5,7 +5,7 @@ use core::ops::Range;
 use std::collections::BTreeMap;
 
 use super::body_steps::record_body_hash;
-use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
+use super::codes::{Dkim2Code, FROM_SENDER, SLOT, count, keyword, sender_data, step};
 use super::fields::instance::MessageInstance;
 use super::fields::set::Fields;
 use super::hashes::{
@@ -16,13 +16,13 @@ use super::header_steps::record_header_hash;
 use super::rebuild::Note;
 use super::recipe::Recipe;
 use super::recipe_steps::record_recipes;
-use crate::Value;
 use crate::canonical::places::BodyFacts;
 use crate::header::section::HeaderLine;
 use crate::tags::groups::HashValues;
 use crate::tags::number::Number;
 use crate::trace::recorder::Recorder;
 use crate::trace::wide;
+use crate::{Parties, Value};
 
 /// The child of `dkim2.verify` that `dkim2.hashes` is.
 const HASHES: u64 = 5;
@@ -49,8 +49,24 @@ pub(super) const BEFORE_SETS: u64 = 2;
 /// A Message-Instance field and what it reads to.
 type Instance<'a> = (&'a [u8], &'a MessageInstance);
 
+/// The version that a Message-Instance describes, and the result of its hashes.
+type Checked<'a> = (&'a Version<'a>, Option<&'a Result<(), Failed>>);
+
 /// The header section as received and its lines.
 type Section<'a> = (&'a [u8], &'a [HeaderLine]);
+
+/// What the steps of a Message-Instance read besides its field and its hashes.
+pub(crate) struct Source<'a> {
+    /// The header section, split into lines.
+    pub(crate) section: Section<'a>,
+    /// The facts of the body, if the instance describes the message itself.
+    pub(crate) body: Option<&'a BodyFacts>,
+    /// The chain's notes of the instance's body recipe, or `None` when no recipe of it ran.
+    pub(crate) notes: Option<&'a [Note]>,
+    /// Who gave the recipes that rebuilt the instance's version: the sender, or the signing caller
+    /// for a revision.
+    pub(crate) given: Parties,
+}
 
 /// Records `dkim2.hashes` for `instances`, the Message-Instance fields of `fields`, read from the
 /// header section `raw`, split into `lines`, in any order, with a `dkim2.instance` and its
@@ -98,10 +114,15 @@ pub(crate) fn record_hashes(
         };
         // ADR 0082: no instance describes the version before m=1, so its recipes rebuild none that
         // the check compares.
-        let own = (hashes.number >= 2).then_some(own);
-        let read = ((raw, lines), (body, own));
-        let checked = (*hashes, check.result.as_ref());
-        record_instance(recorder, (*place, deciding && names), checked, read);
+        let source = Source {
+            section: (raw, lines),
+            body,
+            notes: (hashes.number >= 2).then_some(own),
+            given: FROM_SENDER,
+        };
+        let position = [SLOT, HASHES, wide(hashes.number)];
+        let place = (*place, (&hashes.version, check.result.as_ref()));
+        record_instance(recorder, (&position, deciding && names), place, &source);
     }
     // A result that isn't PASS decides once every check before the hashes passed, even when the
     // hashes finished before the signatures (draft-09 §14.1).
@@ -115,40 +136,41 @@ pub(crate) fn record_hashes(
     recorder.record(&step);
 }
 
-/// Records the `dkim2.instance` of `hashes`, read to `place`, whose check gives `result`, and,
-/// when its version was built, its header hash from `section`, the header section split into
-/// lines, its body hash with `body`, the facts of the body as received for the highest instance,
-/// a `dkim2.hash_set` for each of its hash-sets, and its recipes with `notes`, the chain's notes
-/// of its body recipe, or `None` when no recipe of it ran. `decided` says whether it decides the
-/// hashes.
-fn record_instance(
+/// Records at `position` the `dkim2.instance` read to `place`, whose `version` gives `result`, and,
+/// when the version was built, its header hash, its body hash, a `dkim2.hash_set` for each of its
+/// hash-sets, and its recipes if they ran, from `source`. `decided` says whether the instance
+/// decides the hashes, or stops DKIM2 signing.
+pub(crate) fn record_instance(
     recorder: &mut Recorder,
-    (place, decided): (Instance<'_>, bool),
-    (hashes, result): (&InstanceHashes<'_>, Option<&Result<(), Failed>>),
-    (section, (body, notes)): (Section<'_>, (Option<&BodyFacts>, Option<&[Note]>)),
+    (position, decided): (&[u64], bool),
+    (place, (version, result)): (Instance<'_>, Checked<'_>),
+    source: &Source<'_>,
 ) {
+    if !recorder.records() {
+        return;
+    }
     let (field, instance) = place;
-    let position = [SLOT, HASHES, wide(hashes.number)];
     if let Version::Built {
         computed,
         header,
         broken,
-    } = &hashes.version
+    } = version
     {
         let (header_differs, body_differs) = differing(place, computed);
-        let header_hash = (position.as_slice(), decided && header_differs);
-        record_header_hash(recorder, header_hash, section, header, computed);
+        let header_hash = (position, decided && header_differs);
+        let set = (header, source.given);
+        record_header_hash(recorder, header_hash, source.section, set, computed);
         if let Some(hashes) = &computed.body {
-            let body_hash = (position.as_slice(), decided && body_differs);
-            record_body_hash(recorder, body_hash, hashes, body);
+            let body_hash = (position, decided && body_differs);
+            record_body_hash(recorder, body_hash, hashes, source.body);
         }
-        record_hash_sets(recorder, (&position, decided), place, computed);
-        if let (Some(notes), Some(recipes)) = (notes, &instance.recipes) {
+        record_hash_sets(recorder, (position, decided), place, computed);
+        if let (Some(notes), Some(recipes)) = (source.notes, &instance.recipes) {
             // Only the PERMERROR of a step past the end puts a recipe on the decided path
             // (ADR 0096).
             let decided = decided && matches!(result, Some(Err(Failed::Recipe { .. })));
             let recipes = (set_count(instance), recipes);
-            record_recipes(recorder, (&position, decided), recipes, (*broken, notes));
+            record_recipes(recorder, (position, decided), recipes, (*broken, notes));
         }
     }
     let mut params = Vec::new();
@@ -173,7 +195,7 @@ fn record_instance(
         }
     };
     let code = &Dkim2Code::Instance;
-    let step = step(&position, code, Some(outcome), &params, cites, decided);
+    let step = step(position, code, Some(outcome), &params, cites, decided);
     recorder.record(&step);
 }
 

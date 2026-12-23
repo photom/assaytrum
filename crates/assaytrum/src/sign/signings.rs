@@ -33,7 +33,7 @@ impl Signings {
         };
         #[cfg(feature = "unstable-dkim2")]
         let dkim2 = match checked.dkim2 {
-            Some(checked) => Some(dkim2::signing::Signing::new(checked)),
+            Some(checked) => Some(dkim2::signing::Signing::new(checked, place_count)),
             None => None,
         };
         Signings {
@@ -87,7 +87,7 @@ impl Signings {
 
     /// Ends the message `header` for each kind of signing, adds the
     /// signatures it asks for to `requests`, in the order of the entries of
-    /// `options`, and records the steps of each header hash in `recorder`.
+    /// `options`, and records the steps of the hashes in `recorder`.
     pub(super) fn end_message(
         &mut self,
         header: &HeaderInput,
@@ -107,7 +107,7 @@ impl Signings {
         #[cfg(feature = "unstable-dkim2")]
         if let (Some(dkim2), Some(asked)) = (&mut self.dkim2, &options.dkim2) {
             let section = (header.raw(), header.section().lines());
-            let asks = dkim2.end_message(section, &options.limits);
+            let asks = dkim2.end_message(section, &options.limits, recorder);
             // DKIM2 signing asks each signer once, in the order of `s=`, or not at all.
             for (ask, signer) in asks.into_iter().zip(asked.groups.iter().flatten()) {
                 let names = (ask.domain, ask.selector);
@@ -1027,13 +1027,13 @@ mod tests {
         let raw = "From: a@void.test\r\n";
         let read = read_header(options, raw, &Limits::default());
         let checked = read.signings.dkim2().unwrap().checked().clone();
-        let mut dkim2 = dkim2::signing::Signing::new(checked);
+        let mut dkim2 = dkim2::signing::Signing::new(checked, None);
         let section = split(raw.as_bytes());
         let header = (raw.as_bytes(), &section);
         let mut recorder = Recorder::new(Level::Off, None, 0);
         dkim2.end_header(header, None, &Limits::default(), &mut recorder);
         let limits = limited(Limit::Dkim2SignatureCount, 0);
-        let asks = dkim2.end_message((raw.as_bytes(), section.lines()), &limits);
+        let asks = dkim2.end_message((raw.as_bytes(), section.lines()), &limits, &mut recorder);
         assert_eq!(asks, []);
         let error = SignatureError::Limit(Limit::Dkim2SignatureCount);
         assert!(matches!(dkim2.state(), State::Stopped(stop) if *stop == error));

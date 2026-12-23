@@ -85,9 +85,11 @@ impl Reading {
     }
 
     /// The reading of the body of a message to sign, as version [`OUTGOING`], and of the version
-    /// below, which `recipes`, those of the new Message-Instance, rebuild (DK2-014).
-    pub(crate) fn outgoing(recipes: Option<&Recipes>) -> Self {
-        Reading::over(OUTGOING, Chain::over(&[(wide(OUTGOING), recipes)]), None)
+    /// below, which `recipes`, those of the new Message-Instance, rebuild (DK2-014). Its pipeline
+    /// keeps `place_count` places for the trace, if given.
+    pub(crate) fn outgoing(recipes: Option<&Recipes>, place_count: Option<usize>) -> Self {
+        let chain = Chain::over(&[(wide(OUTGOING), recipes)]);
+        Reading::over(OUTGOING, chain, place_count)
     }
 
     /// The reading of the current version, whose `m=` is `count`, and of those of `chain`.
@@ -169,7 +171,8 @@ impl Reading {
 }
 
 impl Bodies {
-    /// The facts of the body as received, when the pipeline kept places (TRC-010).
+    /// The facts of the body as received, or of the body to sign, when the pipeline kept places
+    /// (TRC-010).
     pub(crate) fn facts(&self) -> Option<&BodyFacts> {
         self.end.facts(self.form)
     }

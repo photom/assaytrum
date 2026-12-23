@@ -9,11 +9,13 @@ use crate::trace::recorder::Recorder;
 /// The trace slot of DKIM2 signing.
 const SLOT: u64 = 7;
 
-/// `dkim2.fields` of the message to sign, and `dkim2.custody` and `dkim2.from` with the new signature
+/// `dkim2.fields` of the message to sign, `dkim2.custody` and `dkim2.from` with the new signature, and
+/// `dkim2.instance` of the highest Message-Instance of the message
 /// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim2-signing-tree)).
 pub(crate) const FIELDS: [u64; 2] = [SLOT, 1];
 pub(crate) const CUSTODY: [u64; 2] = [SLOT, 2];
 pub(crate) const FROM: [u64; 2] = [SLOT, 3];
+pub(crate) const INSTANCE: [u64; 2] = [SLOT, 4];
 
 /// Records `dkim2.sign` for DKIM2 signing with `signers` signers, which `stopped` stopped if it
 /// is given. It names the limit of an error that comes from one.
@@ -57,7 +59,9 @@ mod tests {
     use crate::dkim2::field_steps::tests::{Events, at, has, holds};
     use crate::dkim2::fields::set::tests::{instance, null_instance, section, signature};
     use crate::dkim2::from_check::tests::{PAST, two_versions};
-    use crate::sign::dkim2_signing::{BodyRevision, Dkim2Signer, Dkim2Signing, Revision};
+    use crate::sign::dkim2_signing::{
+        BodyRevision, Dkim2Signer, Dkim2Signing, EarlierLines, FieldRevision, Revision,
+    };
     use crate::trace::{event_position, split_records};
     use crate::{
         Algorithm, Level, Limits, Signature, SignerFailure, SignerStatement, Signing,
@@ -356,5 +360,125 @@ mod tests {
                 assert!(at(&events, &[7, 3, version]).is_none(), "{version}");
             }
         }
+    }
+
+    /// The message of [`first`] with the Subject `Old` and the body `Hi`, CRLF, CRLF.
+    fn first_with_body() -> String {
+        let raw = format!("{FROM}Subject: Old\r\n\r\nHi\r\n");
+        let signing = signing("void.test", "<a@void.test>", "<list@lists.test>");
+        let mode = (&Limits::default(), Level::Off);
+        let (outcome, _) = signed(signing, &raw, mode, &answered());
+        with_fields(&outcome, &raw)
+    }
+
+    /// DKIM2 signing as [`later`] with a revision that describes the body as `body`.
+    fn revised(body: BodyRevision) -> Dkim2Signing {
+        let mut signing = later();
+        signing.revision = Some(Revision {
+            body: Some(body),
+            ..Revision::default()
+        });
+        signing
+    }
+
+    /// STEP-275, TRC-002, TRC-010, DK2-014, draft-09 §12.1, §14.7: the hashes of the highest
+    /// Message-Instance, with the body and below a null body recipe.
+    #[test]
+    fn step_275_the_highest_message_instance() {
+        let limits = Limits::default();
+        let mode = (&limits, Level::Full);
+        let first_signing = signing("void.test", "<a@void.test>", "<list@lists.test>");
+        let (_, events) = signed(first_signing, FROM, mode, &answered());
+        assert!(at(&events, &[7, 4]).is_none());
+        let raw = first_with_body();
+        let (_, events) = signed(later(), &raw, mode, &answered());
+        let number = r#"{"number":"1"}"#;
+        has(&events, &[7, 4], ("dkim2.instance", "passed"), number);
+        holds(&events, &[7, 4, 1], &["dkim2.header_hash"], &[]);
+        let octets = r#""octets":4}"#;
+        holds(&events, &[7, 4, 2], &["dkim2.body_hash", octets], &[]);
+        holds(&events, &[7, 4, 2, 2], &["body.empty_lines"], &[]);
+        let set = r#""outcome":"passed""#;
+        let both = r#""header":"match","body":"match""#;
+        holds(&events, &[7, 4, 3], &["dkim2.hash_set", set, both], &[]);
+        let (_, events) = signed(later(), &raw, (&limits, Level::Summary), &answered());
+        assert!(at(&events, &[7, 4]).is_none());
+        let mut null = revised(BodyRevision::NullRecipe);
+        let subject = FieldRevision {
+            name: "Subject".to_owned(),
+            earlier_values: vec![b" Old".to_vec()],
+        };
+        null.revision.as_mut().unwrap().header_fields.push(subject);
+        let changed = raw.replace("Subject: Old", "Subject: New");
+        let (_, events) = signed(null, &changed, mode, &answered());
+        has(&events, &[7, 4], ("dkim2.instance", "passed"), number);
+        assert!(at(&events, &[7, 4, 2]).is_none());
+        let taken = r#""source":"header","line":3,"field":{"text":"from:a@void.test\r\n","from":["sender"]}"#;
+        holds(&events, &[7, 4, 1, 1], &[taken], &[]);
+        let taken = r#""source":"recipe","field":{"text":"subject:Old\r\n","from":["caller"]}"#;
+        holds(&events, &[7, 4, 1, 2], &[taken], &[]);
+        let header = r#""header":"match""#;
+        let parts = ["dkim2.hash_set", set, header];
+        holds(&events, &[7, 4, 3], &parts, &[r#""body""#]);
+        let copied = EarlierLines::Unchanged { first: 1, last: 2 };
+        let copied = revised(BodyRevision::Earlier(vec![copied]));
+        let (outcome, events) = signed(copied, &raw, mode, &answered());
+        holds(&events, &[7, 4, 2], &["dkim2.body_hash", octets], &[]);
+        assert!(at(&events, &[7, 4, 2, 2]).is_none());
+        let raw = with_fields(&outcome, &raw);
+        let third = signing("next.test", "<d@next.test>", "<e@other.test>");
+        let (_, events) = signed(third, &raw, mode, &answered());
+        let number = r#"{"number":"2"}"#;
+        has(&events, &[7, 4], ("dkim2.instance", "passed"), number);
+        assert!(at(&events, &[7, 4, 3]).is_some());
+        assert!(at(&events, &[7, 4, 4]).is_none());
+    }
+
+    /// STEP-276, TRC-004, DK2-014, draft-09 §12.1, §14.7, ADR 0088, ADR 0096: hashes that differ,
+    /// a version that the revision can't rebuild, and a hash that assaytrum doesn't know.
+    #[test]
+    fn step_276_a_message_instance_that_does_not_match() {
+        let limits = Limits::default();
+        let summary = (&limits, Level::Summary);
+        let raw = first_with_body();
+        let mismatch = r#"{"signers":1,"error":"signature.revision_mismatch"}"#;
+        let null = revised(BodyRevision::NullRecipe);
+        for (signing, new, hash, other, name) in [
+            (later(), "Old\r\n\r\nHo\r\n", 2, 1, "body"),
+            (null, "New\r\n\r\nHi\r\n", 1, 2, "header"),
+        ] {
+            let changed = raw.replace("Old\r\n\r\nHi\r\n", new);
+            let (_, events) = signed(signing, &changed, summary, &answered());
+            has(&events, &[7], ("dkim2.sign", "stopped"), mismatch);
+            let text = format!("FAIL: Message-Instance m=1 {name} hash sha256 mismatch");
+            let params = format!(
+                r#"{{"number":"1","set":3,"draft_text":{{"text":"{text}","from":["sender"]}}}}"#
+            );
+            has(&events, &[7, 4], ("dkim2.instance", "fail"), &params);
+            for position in [&[7, 4, hash][..], &[7, 4, 3]] {
+                assert!(at(&events, position).is_some(), "{name} {position:?}");
+            }
+            assert!(at(&events, &[7, 4, other]).is_none(), "{name}");
+        }
+        let full = (&limits, Level::Full);
+        let past = EarlierLines::Unchanged { first: 1, last: 3 };
+        let past = revised(BodyRevision::Earlier(vec![past]));
+        let (_, events) = signed(past, &raw, full, &answered());
+        has(&events, &[7], ("dkim2.sign", "stopped"), mismatch);
+        let number = r#"{"number":"1"}"#;
+        has(&events, &[7, 4], ("dkim2.instance", "skipped"), number);
+        assert!(at(&events, &[7, 4, 1]).is_none());
+        let unknown = instance("1").replace("sha256:", "sha3:");
+        let raw = section(&[signature("1", "1"), unknown]);
+        let signing = signing("void.test", "<a@void.test>", "<c@next.test>");
+        let (outcome, events) = signed(signing, &raw, full, &answered());
+        assert!(matches!(outcome, SigningOutcome::Written(_)));
+        let text = "PERMERROR: Message-Instance m=1 algorithm sha3 unknown";
+        holds(
+            &events,
+            &[7, 4],
+            &["dkim2.instance", "permerror", text],
+            &[],
+        );
     }
 }

@@ -7,6 +7,7 @@ pub(crate) mod fields;
 pub(crate) mod open_line;
 
 use super::bodies::{Bodies, OUTGOING, Reading};
+use super::codes::FROM_CALLER;
 use super::custody::{Broken, links};
 use super::custody_steps::{Chained, record_custody};
 use super::digests::{Section, computed, earlier};
@@ -15,13 +16,15 @@ use super::fields::instance::MessageInstance;
 use super::fields::set::{Fields, INSTANCE, Invalid, Placed, SIGNATURE, numbered, pick};
 use super::from_check::{NotBuilt, VersionCheck, versions};
 use super::from_steps::{record_new, record_unbuilt};
-use super::hashes::{Failed, compare};
+use super::hash_steps::{Source, record_instance};
+use super::hashes::{Failed, Version, compare};
 use super::header_sets::HeaderSet;
 use super::key::Algorithm;
 use super::recipe::Recipes;
 use super::recipe_writing::{json, settled};
-use super::sign_steps::{CUSTODY, FIELDS, FROM, record_sign};
+use super::sign_steps::{CUSTODY, FIELDS, FROM, INSTANCE as BELOW, record_sign};
 use super::signing_input::signature_input;
+use crate::canonical::places::BodyFacts;
 use crate::crypto::rsa::{self, KeyData};
 use crate::crypto::{Digest, ed25519, mldsa, sha256};
 use crate::header::section::{HeaderLine, HeaderSection, first_line_folded, split};
@@ -49,6 +52,9 @@ const UNREACHED: SignatureError = SignatureError::HeaderLimit(HeaderLimit::Heade
 pub(crate) struct Signing {
     /// What the options fix.
     checked: Checked,
+    /// The places that the trace keeps of each kind of body change, when a trace is asked for
+    /// (TRC-010).
+    place_count: Option<usize>,
     /// Where the signing stands.
     state: State,
 }
@@ -156,10 +162,12 @@ pub(crate) struct SignerTags {
 }
 
 impl Signing {
-    /// DKIM2 signing with what the options fix, `checked`.
-    pub(crate) fn new(checked: Checked) -> Signing {
+    /// DKIM2 signing with what the options fix, `checked`, keeping `place_count` places of each kind
+    /// of body change for the trace, if given.
+    pub(crate) fn new(checked: Checked, place_count: Option<usize>) -> Signing {
         Signing {
             checked,
+            place_count,
             state: State::Open,
         }
     }
@@ -182,8 +190,9 @@ impl Signing {
         };
         self.state = match planned {
             Ok((plan, highest)) => {
+                let recipes = self.checked.recipes.as_ref();
                 let versions = Versions {
-                    bodies: Reading::outgoing(self.checked.recipes.as_ref()),
+                    bodies: Reading::outgoing(recipes, self.place_count),
                     open_line: OpenLine::new(as_size(limits.recipe_size)),
                     highest,
                 };
@@ -203,8 +212,14 @@ impl Signing {
 
     /// Ends the message, whose header section is `section`: hashes it for the new Message-Instance
     /// and asks each signer, in the order of `s=`, for a signature (SGN-002), or stops DKIM2 signing
-    /// as [`asked`] says. `limits` are those of the end of the header section.
-    pub(crate) fn end_message(&mut self, section: Section<'_>, limits: &Limits) -> Vec<Ask> {
+    /// as [`asked`] says. `limits` are those of the end of the header section. The recorder gets the
+    /// steps of the hashes that signing compares.
+    pub(crate) fn end_message(
+        &mut self,
+        section: Section<'_>,
+        limits: &Limits,
+        recorder: &mut Recorder,
+    ) -> Vec<Ask> {
         let (plan, versions) = match core::mem::replace(&mut self.state, State::Open) {
             State::Planned(plan, versions) => (plan, versions),
             state => {
@@ -212,7 +227,12 @@ impl Signing {
                 return Vec::new();
             }
         };
-        match asked(&self.checked, (&plan, *versions), section, limits) {
+        match asked(
+            &self.checked,
+            (&plan, *versions),
+            (section, limits),
+            recorder,
+        ) {
             Ok((contents, asks)) => {
                 self.state = State::Asked(plan, contents);
                 asks
@@ -457,12 +477,13 @@ fn highest(fields: Fields) -> Result<Placed<MessageInstance>, SignatureError> {
 /// The hashes of the message with the header section `input`, split into `lines`, and `bodies`.
 /// DKIM2 signing stops when a recipe copies past the end of the message, and unless the version
 /// below, which `recipes` rebuild from the message, has the hashes of `highest`, the highest
-/// Message-Instance, as [`compare`] combines them. Without recipes, that version is the message
+/// Message-Instance, as [`compare_below`] says. Without recipes, that version is the message
 /// itself. A null body recipe leaves only its header hashes to compare (DK2-014, draft-09 §12.1).
 fn hashed(
     recipes: Option<&Recipes>,
     (bodies, highest): (&Bodies, Option<&Placed<MessageInstance>>),
     (input, lines): Section<'_>,
+    recorder: &mut Recorder,
 ) -> Result<Hashes, SignatureError> {
     let [below, Some(sent)] = bodies.versions.as_slice() else {
         return Err(UNREACHED);
@@ -477,21 +498,63 @@ fn hashed(
         return Err(UNREACHED);
     };
     let hashes = Hashes { header, body };
-    let (Some(set), _) = earlier(set, (OUTGOING, recipes), bodies.rejected) else {
-        return Err(SignatureError::RevisionMismatch);
+    let version = match earlier(set, (OUTGOING, recipes), bodies.rejected) {
+        (Some(set), _) => {
+            let Some(rebuilt) = computed(&set, (input, lines), *below) else {
+                return Err(UNREACHED);
+            };
+            Version::Built {
+                computed: Box::new(rebuilt),
+                header: set,
+                broken: None,
+            }
+        }
+        (None, _) => Version::NotBuilt,
     };
-    let Some(highest) = highest else {
-        return Ok(hashes);
-    };
-    let Some(rebuilt) = computed(&set, (input, lines), *below) else {
-        return Err(UNREACHED);
-    };
+    if let Some(highest) = highest {
+        // Without recipes, the instance describes the message to sign, body and all.
+        let facts = match recipes {
+            Some(_) => None,
+            None => bodies.facts(),
+        };
+        compare_below(highest, &version, ((input, lines), facts), recorder)?;
+    }
+    match version {
+        Version::Built { .. } => Ok(hashes),
+        Version::NotBuilt => Err(SignatureError::RevisionMismatch),
+    }
+}
+
+/// Compares `version`, the one below the outgoing message, with the hashes of `highest`, the
+/// Message-Instance of the header section `input` that describes it, as [`compare`] combines them,
+/// and records the comparison with `facts`, those of the body when `version` is the message to sign.
+/// DKIM2 signing stops when the hashes give FAIL. With PERMERROR, no hash that assaytrum can compare
+/// differs, and signing goes on (draft-09 §14.7).
+fn compare_below(
+    highest: &Placed<MessageInstance>,
+    version: &Version<'_>,
+    ((input, lines), facts): (Section<'_>, Option<&BodyFacts>),
+    recorder: &mut Recorder,
+) -> Result<(), SignatureError> {
     let Some(field) = input.get(highest.value.clone()) else {
         return Err(UNREACHED);
     };
-    match compare(field, &highest.field, &rebuilt) {
-        Err(failed) if failed.fails() => Err(SignatureError::RevisionMismatch),
-        Ok(()) | Err(_) => Ok(hashes),
+    let result = match version {
+        Version::Built { computed, .. } => Some(compare(field, &highest.field, computed)),
+        Version::NotBuilt => None,
+    };
+    let stops = matches!(&result, Some(Err(failed)) if failed.fails());
+    let checked = ((field, &highest.field), (version, result.as_ref()));
+    let source = Source {
+        section: (input, lines),
+        body: facts,
+        notes: None,
+        given: FROM_CALLER,
+    };
+    record_instance(recorder, (&BELOW, stops), checked, &source);
+    match stops {
+        true => Err(SignatureError::RevisionMismatch),
+        false => Ok(()),
     }
 }
 
@@ -501,11 +564,12 @@ fn hashed(
 fn asked(
     checked: &Checked,
     (plan, versions): (&Plan, Versions),
-    section: Section<'_>,
-    limits: &Limits,
+    (section, limits): (Section<'_>, &Limits),
+    recorder: &mut Recorder,
 ) -> Result<(Contents, Vec<Ask>), SignatureError> {
     let (bodies, highest) = (versions.bodies.finish(), versions.highest.as_ref());
-    let hashes = hashed(checked.recipes.as_ref(), (&bodies, highest), section)?;
+    let read = (&bodies, highest);
+    let hashes = hashed(checked.recipes.as_ref(), read, section, recorder)?;
     let open = versions.open_line.string();
     let contents = match &checked.recipes {
         Some(recipes) => {
@@ -745,6 +809,11 @@ mod tests {
         }
     }
 
+    /// The reading of a message to sign without a revision.
+    fn own() -> Reading {
+        Reading::outgoing(None, None)
+    }
+
     /// ADR 0004: fields and bodies that don't belong to the header section stop DKIM2 signing as at
     /// the limit of the section.
     #[test]
@@ -752,16 +821,17 @@ mod tests {
         let raw = section(&[signature("1", "1"), instance("1")]);
         let (raw, lines) = (raw.as_bytes(), split(raw.as_bytes()));
         let fields = read(raw, &lines, &Limits::default()).unwrap().unwrap();
-        let own = Reading::outgoing;
         for (bodies, input, lines) in [
             (Reading::new(&fields, None), raw, lines.lines()),
-            (own(None), b"".as_slice(), lines.lines()),
-            (own(None), b"From: a", lines.lines()),
-            (own(None), b"", &[]),
+            (own(), b"".as_slice(), lines.lines()),
+            (own(), b"From: a", lines.lines()),
+            (own(), b"", &[]),
         ] {
             let highest = highest(fields.clone()).unwrap();
             let bodies = bodies.finish();
-            let given = hashed(None, (&bodies, Some(&highest)), (input, lines));
+            let mut recorder = Recorder::new(Level::Off, None, 0);
+            let read = (&bodies, Some(&highest));
+            let given = hashed(None, read, (input, lines), &mut recorder);
             assert_eq!(given, Err(UNREACHED));
         }
         let mut other = fields;
