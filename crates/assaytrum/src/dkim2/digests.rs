@@ -17,8 +17,9 @@ use crate::trace::wide;
 pub(crate) type Section<'a> = (&'a [u8], &'a [HeaderLine]);
 
 /// The hashes of each Message-Instance of `fields`, read from the header section `raw`, split
-/// into `lines`, whose body of each version `bodies` holds, from the highest `m=` down. `None`
-/// when `fields` don't come from `raw`.
+/// into `lines`, whose body of each version `bodies` holds, from the highest `m=` down. A version
+/// below a null body recipe has its header hashes alone, since nobody can rebuild its body
+/// (draft-12 §5.2, §13). `None` when `fields` don't come from `raw`.
 pub(crate) fn instance_hashes<'f>(
     (raw, lines): Section<'_>,
     fields: &'f Fields,
@@ -32,9 +33,11 @@ pub(crate) fn instance_hashes<'f>(
         let number = place.checked_add(1)?;
         let instance = &fields.instances.get(*at)?.field;
         let body = bodies.versions.get(place).copied().flatten();
-        let version = match (set.take(), body) {
-            (Some(current), Some(body)) => {
-                let computed = computed(&current, (raw, lines), Some(body))?;
+        let version = match set.take() {
+            // `earlier` gives no header set below a recipe that went past the end, so a version
+            // with a header set and no body is below a null body recipe.
+            Some(current) => {
+                let computed = computed(&current, (raw, lines), body)?;
                 let recipes = instance.recipes.as_ref();
                 let (below, broken) = earlier(current.clone(), (number, recipes), bodies.rejected);
                 set = below;
@@ -44,7 +47,7 @@ pub(crate) fn instance_hashes<'f>(
                     broken,
                 }
             }
-            (None, _) | (Some(_), None) => Version::NotBuilt,
+            None => Version::NotBuilt,
         };
         hashes.push(InstanceHashes {
             number,
@@ -212,5 +215,29 @@ mod tests {
         assert_eq!(outline(&[None, None, broken], body), expected);
         let first = outline(&[header, None, None], body);
         assert_eq!(first.last(), Some(&(1, Some((now, None)))));
+    }
+
+    /// DV2-073, DK2-006, DK2-007, draft-12 §5.2, §13: the versions below a null body recipe have
+    /// the hashes of their header fields and no body, and no body recipe below it runs.
+    #[test]
+    fn dv2_073_the_versions_below_a_null_body_recipe() {
+        let null = Some(r#"{"h":{"subject":[{"d":["Old"]}]},"b":null}"#);
+        let past = Some(r#"{"h":{"subject":[]},"b":[{"c":[5,5]}]}"#);
+        let versions = [
+            computed(HEAD, "A\r\nB\r\n"),
+            Computed {
+                body: None,
+                ..computed("From: a@void.test\r\nSubject: Old\r\n", "")
+            },
+            Computed {
+                body: None,
+                ..computed("From: a@void.test\r\n", "")
+            },
+        ];
+        let mut expected = Vec::new();
+        for (number, version) in [3, 2, 1].into_iter().zip(versions) {
+            expected.push((number, Some((version, None))));
+        }
+        assert_eq!(outline(&[None, past, null], "A\r\nB\r\n"), expected);
     }
 }

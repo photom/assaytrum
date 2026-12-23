@@ -116,7 +116,8 @@ pub(crate) fn record_new_recipes(
         notes.push(*note);
     }
     let recipes = (0, recipes, FROM_CALLER);
-    record_recipes(recorder, (&NEW_INSTANCE, true), recipes, (broken, &notes));
+    let ran = (broken, Some(notes.as_slice()));
+    record_recipes(recorder, (&NEW_INSTANCE, true), recipes, ran);
 }
 
 /// Records `dkim2.sign.instance` for the new Message-Instance numbered `number`, with `field`, the
@@ -816,7 +817,8 @@ mod tests {
         has(&events, &[7, 5], new, &written);
         assert_eq!(hash(&events, &[7, 5, 2]), encoded(&sha256(b"Hi\r\n")));
         has(&events, &[7, 5, 3], (recipe, applied), subject);
-        assert!(at(&events, &[7, 5, 4]).is_none());
+        has(&events, &[7, 5, 4], (recipe, "null"), body);
+        assert!(at(&events, &[7, 5, 4, 1]).is_none());
     }
 
     /// STEP-279, TRC-004, DK2-014, DK2-016, ADR 0096: the new Message-Instance is on the decided

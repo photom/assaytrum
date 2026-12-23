@@ -170,6 +170,8 @@ pub(crate) fn record_instance(
             // (ADR 0096).
             let decided = decided && matches!(result, Some(Err(Failed::Recipe { .. })));
             let recipes = (set_count(instance), recipes, source.given);
+            // draft-12 §5.2: below a null body recipe, no body recipe has a body to read.
+            let notes = computed.body.is_some().then_some(notes);
             record_recipes(recorder, (position, decided), recipes, (*broken, notes));
         }
     }
@@ -401,7 +403,7 @@ mod tests {
     use crate::dkim2::codes::{Dkim2Code, step};
     use crate::dkim2::field_steps::tests::{Events, at, events, has, has_step, holds};
     use crate::dkim2::fields::instance::read;
-    use crate::dkim2::fields::set::{self, Fields};
+    use crate::dkim2::fields::set::{Fields, numbered, pick};
     use crate::dkim2::hashes::tests::{bad_body, bad_header, body, both, good};
     use crate::dkim2::hashes::{Computed, Failed, InstanceFailed, InstanceHashes, Version};
     use crate::dkim2::header_sets::HeaderSet;
@@ -576,9 +578,7 @@ mod tests {
     fn two(lowest: &str, highest: &str) -> (String, Fields) {
         let raw = section(lowest, highest);
         let bytes = raw.as_bytes();
-        let fields = set::read(bytes, &split(bytes), &Limits::default())
-            .unwrap()
-            .unwrap();
+        let fields = numbered(pick(bytes, &split(bytes)), &Limits::default()).unwrap();
         (raw, fields)
     }
 
@@ -857,6 +857,47 @@ mod tests {
         let added = ("dkim2.added_line_ending", None);
         has_step(&events, &note, added, r#"{"line":2}"#);
         assert!(at(&events, &[INSTANCE.as_slice(), &[4]].concat()).is_none());
+    }
+
+    /// A version below a null body recipe: the hashes of [`both`] without those of a body.
+    fn bodiless() -> Version<'static> {
+        let Version::Built {
+            mut computed,
+            header,
+            broken,
+        } = built(0, None)
+        else {
+            panic!("the version isn't built");
+        };
+        computed.body = None;
+        Version::Built {
+            computed,
+            header,
+            broken,
+        }
+    }
+
+    /// DK2-004, DK2-007, draft-12 §5.2, §13: a null body recipe, and the version below it, whose
+    /// header hash alone is compared and whose body recipe has nothing to read (STEP-284).
+    #[test]
+    fn step_284_an_instance_below_a_null_body_recipe() {
+        let sha256 = HashAlgorithm::Sha256;
+        let (matching, other_body) = (good("sha256", sha256), bad_body("sha256", sha256));
+        let (body, full) = (r#"{"kind":"body"}"#, (Level::Full, true));
+        let null = with_recipes(&matching, r#"{"b":null}"#);
+        let events = hashes((&other_body, &null), (bodiless(), built(3, None)), full);
+        has(&events, &HASHES, (HASHES_CODE, "passed"), "{}");
+        let recipe = [HIGHEST.as_slice(), &[4]].concat();
+        has(&events, &recipe, ("dkim2.recipe", "null"), body);
+        assert!(at(&events, &[INSTANCE.as_slice(), &[2]].concat()).is_none());
+        let header = set(1, "sha256", r#","header":"match""#);
+        has(&events, &FIRST, (HASH_SET, "passed"), &header);
+        let steps = with_recipes(&matching, r#"{"b":[{"c":[1,2]}]}"#);
+        let events = hashes((&matching, &steps), (bodiless(), bodiless()), full);
+        has(&events, &recipe, ("dkim2.recipe", "skipped"), body);
+        let copy = [recipe.as_slice(), &[1]].concat();
+        let params = r#"{"key":"c","start":"1","end":"2"}"#;
+        has(&events, &copy, ("dkim2.recipe_step", "skipped"), params);
     }
 
     /// STEP-253, TRC-004, ADR 0088, ADR 0096, draft-12 §14.7: the step that decides the hashes.

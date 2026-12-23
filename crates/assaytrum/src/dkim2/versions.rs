@@ -429,7 +429,7 @@ pub(crate) mod tests {
     use super::{Chain, Rejected};
     use crate::Limits;
     use crate::base64;
-    use crate::dkim2::fields::set::{Fields, read};
+    use crate::dkim2::fields::set::{Fields, numbered, pick};
     use crate::dkim2::rebuild::Note;
     use crate::header::section::split;
 
@@ -464,9 +464,7 @@ pub(crate) mod tests {
         raw.push_str("; t=1700000000; d=void.test; s=one:rsa-sha256:AAAA; mf=PD4=; ");
         raw.push_str("rt=PGJAdm9pZC50ZXN0Pg==\r\n");
         let bytes = raw.as_bytes();
-        let fields = read(bytes, &split(bytes), &Limits::default())
-            .unwrap()
-            .unwrap();
+        let fields = numbered(pick(bytes, &split(bytes)), &Limits::default()).unwrap();
         (raw, fields)
     }
 

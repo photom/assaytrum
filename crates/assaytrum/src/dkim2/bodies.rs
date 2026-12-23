@@ -36,7 +36,8 @@ pub(crate) struct BodyHashes {
 #[derive(Debug)]
 pub(crate) struct Bodies {
     /// The body hashes of each version, by `m=` from 1: `None` for a version below a body recipe
-    /// whose `c` step went past the end, which isn't built (ADR 0096).
+    /// whose `c` step went past the end, which isn't built (ADR 0096), and for one below a null
+    /// body recipe, whose body nobody can rebuild (draft-12 §5.2).
     pub(crate) versions: Vec<Option<BodyHashes>>,
     /// The notes of the body recipes, each with the `m=` of the Message-Instance that holds it.
     pub(crate) notes: Vec<(u64, Note)>,

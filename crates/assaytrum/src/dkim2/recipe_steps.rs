@@ -47,7 +47,8 @@ enum Ran {
     Applied,
     /// To the step at this place, from 0, which went past the end.
     PastEnd(usize),
-    /// Not at all, as a recipe or a step before it went past the end.
+    /// Not at all, as a recipe or a step before it went past the end, or as the body it reads
+    /// isn't known.
     Skipped,
 }
 
@@ -75,15 +76,17 @@ impl Ran {
 /// Records the recipes of the `dkim2.instance` at `instance`, whose `h=` has `sets` hash-sets,
 /// as its children after them: the header recipes in the order of `h`, then the body recipe,
 /// each with its steps. A `dkim2.sign.instance` has no hash-sets. `given` names who gave the
-/// recipes: the sender, or the signing caller for a revision. `broken` is the `c` step that went past the end, if any, and `decided`
-/// says whether the instance decides the hashes with its PERMERROR (ADR 0096). `notes` are the
-/// notes that the chain gave for the body recipe once the body ended (ADR 0008, ADR 0087). The
-/// instance's version was built, and its `m=` is 2 or more (ADR 0082).
+/// recipes: the sender, or the signing caller for a revision. `broken` is the `c` step that went
+/// past the end, if any, and `decided` says whether the instance decides the hashes with its
+/// PERMERROR (ADR 0096). `notes` are the notes that the chain gave for the body recipe once the
+/// body ended (ADR 0008, ADR 0087), or `None` when the body of the instance's version isn't known,
+/// so the recipe had nothing to read. The instance's version was built, and its `m=` is 2 or more
+/// (ADR 0082).
 pub(crate) fn record_recipes(
     recorder: &mut Recorder,
     (instance, decided): (&[u64], bool),
     (sets, recipes, given): (u64, &Recipes, Parties),
-    (broken, notes): (Option<BrokenStep>, &[Note]),
+    (broken, notes): (Option<BrokenStep>, Option<&[Note]>),
 ) {
     if !recorder.records() {
         return;
@@ -103,15 +106,24 @@ pub(crate) fn record_recipes(
     match &recipes.body {
         Some(Body::Steps(steps)) => {
             child += 1;
-            let ran = ran(broken, Recipe::Body, &mut past);
+            let (ran, notes) = match notes {
+                Some(notes) => (ran(broken, Recipe::Body, &mut past), notes),
+                None => (Ran::Skipped, [].as_slice()),
+            };
             let position = [instance, &[child]].concat();
             let recipe = (Kind::Body, &**steps);
             let notes = by_step(notes, steps.len());
             record_recipe(recorder, (&position, decided), recipe, (ran, &notes));
         }
-        // draft-12 §5.2: no `b` means no change to the body. ADR 0082: the fields hold no null
-        // body recipe above m=1.
-        None | Some(Body::Null) => {}
+        Some(Body::Null) => {
+            child += 1;
+            let position = [instance, &[child]].concat();
+            let (code, params) = (&Dkim2Code::Recipe, [("kind", keyword("body"))]);
+            let null = Some("null");
+            recorder.record(&step(&position, code, null, &params, &BODY_CITES, false));
+        }
+        // draft-12 §5.2: no `b` means no change to the body.
+        None => {}
     }
 }
 
@@ -313,7 +325,7 @@ mod tests {
         (level, decided): (Level, bool),
     ) -> Events {
         let mut recorder = Recorder::new(level, None, 1 << 20);
-        let stopped = (broken, [].as_slice());
+        let stopped = (broken, Some([].as_slice()));
         record_recipes(
             &mut recorder,
             (&INSTANCE, decided),
@@ -338,7 +350,8 @@ mod tests {
         };
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
         let at = (INSTANCE.as_slice(), false);
-        record_recipes(&mut recorder, at, (1, &recipes, FROM_SENDER), (None, notes));
+        let ended = (None, Some(notes));
+        record_recipes(&mut recorder, at, (1, &recipes, FROM_SENDER), ended);
         events(&mut recorder)
     }
 
@@ -482,6 +495,36 @@ mod tests {
         assert_eq!(below(&events), expected);
     }
 
+    /// DK2-004, DK2-007, draft-12 §5.2: the body recipe of a version whose body isn't known has
+    /// nothing to read, and a null body recipe has no step (STEP-283).
+    #[test]
+    fn step_283_a_body_that_is_not_known() {
+        let mut recipes = recipes();
+        let place = (INSTANCE.as_slice(), false);
+        let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
+        let unknown = (None, None);
+        record_recipes(&mut recorder, place, (1, &recipes, FROM_SENDER), unknown);
+        let events = events(&mut recorder);
+        let subject = header("subject");
+        has(&events, &child(&[4]), (RECIPE, "applied"), &subject);
+        has(&events, &child(&[6]), (RECIPE, "skipped"), BODY_PARAMS);
+        let copy = r#"{"key":"c","start":"1","end":"3"}"#;
+        has(&events, &child(&[6, 1]), (STEP, "skipped"), copy);
+        has(
+            &events,
+            &child(&[6, 2]),
+            (STEP, "skipped"),
+            r#"{"key":"u"}"#,
+        );
+        recipes.body = Some(Body::Null);
+        for broken in [None, Some(SUBJECT_COPY)] {
+            let events = steps((1, &recipes), broken, (Level::Full, false));
+            has(&events, &child(&[6]), (RECIPE, "null"), BODY_PARAMS);
+            holds(&events, &child(&[6]), &[BODY], &[]);
+            assert!(at(&events, &child(&[6, 1])).is_none());
+        }
+    }
+
     /// TRC-004, ADR 0096: at the summary level, the recipe and the step past the end when the
     /// instance decides with their PERMERROR, and no recipe otherwise (STEP-233).
     #[test]
@@ -536,7 +579,7 @@ mod tests {
         let notes = [Note::RawLine { step: 0, line: 2 }];
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
         let (place, recipes) = ((INSTANCE.as_slice(), false), recipes());
-        let stopped = (Some(SUBJECT_COPY), notes.as_slice());
+        let stopped = (Some(SUBJECT_COPY), Some(notes.as_slice()));
         record_recipes(&mut recorder, place, (1, &recipes, FROM_SENDER), stopped);
         let events = events(&mut recorder);
         let skipped = r#"{"key":"c","start":"1","end":"3"}"#;

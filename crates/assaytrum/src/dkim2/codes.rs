@@ -445,6 +445,7 @@ pub(crate) const DKIM2_TEXTS: &[Text] = &[
     Text("dkim2.left_out_line", &[], "Line {line} stays out of the header hash by the rule {rule}."),
     Text("dkim2.body_hash", &[], "The body hash of this version, over {octets} octets, is {sha256} with sha256 and {sha512} with sha512."),
     Text("dkim2.hash_set", &[], "The hash-set {algorithm}, in group {group}: {outcome}."),
+    Text("dkim2.recipe", &[("outcome", "null")], "The body recipe is null, so nobody can rebuild the earlier body."),
     Text("dkim2.recipe", &[], "The header recipe for {name}: {outcome}."),
     Text("dkim2.recipe", &[], "The body recipe: {outcome}."),
     Text("dkim2.recipe_step", &[], "The {key} step: {outcome}."),
