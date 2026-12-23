@@ -100,6 +100,27 @@ pub(crate) fn lookup_form(domain: &str) -> Result<String, NoLookupForm> {
     Ok(lookup)
 }
 
+/// `name` with each A-label as the U-label that it encodes (RFC 5891 §5.3), and its other labels
+/// as written. `None` when a label begins with `xn--` and isn't an A-label.
+pub(crate) fn unicode_form(name: &str) -> Option<String> {
+    let mut unicode = String::with_capacity(name.len());
+    for (index, label) in name.split('.').enumerate() {
+        if index > 0 {
+            unicode.push('.');
+        }
+        match form(label) {
+            Form::Ascii(_) | Form::Unicode(_) => unicode.push_str(label),
+            Form::Ace(_, Some(chars)) if u_label_rules(&chars, is_rtl(&chars)).is_ok() => {
+                for character in chars {
+                    unicode.push(character);
+                }
+            }
+            Form::Ace(..) | Form::AceTooLong => return None,
+        }
+    }
+    Some(unicode)
+}
+
 /// How the lookup form reads `label`. An `xn--` label of 63 octets or fewer is decoded (RFC 5891
 /// §5.3, RFC 5890 §2.3.2.1).
 fn form(label: &str) -> Form<'_> {
