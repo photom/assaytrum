@@ -2,7 +2,7 @@
 //! ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#spf),
 //! [ADR 0112](https://github.com/photom/assaytrum/blob/main/docs/adr/0112-each-context-owns-its-trace-codes-and-a-table-of-their-english-texts-and-the-english-renderer-sits-in-the-application-layer.md)).
 
-use crate::trace::codes::{CodeEntry, ParamType};
+use crate::trace::codes::{CodeEntry, ParamType, Text};
 use crate::trace::recorder::Code;
 
 /// A code of the `spf` area. The terms, limits and explanations add theirs
@@ -135,6 +135,33 @@ pub(crate) const SPF_CODES: &[CodeEntry] = &[
             ("limit", ParamType::Keyword),
         ],
     },
+];
+
+/// The English texts of the `spf` codes, in the order of the page.
+#[rustfmt::skip]
+pub(crate) const SPF_TEXTS: &[Text] = &[
+    Text("spf.helo", &[], "SPF for the HELO identity {sender}, from {ip}: {outcome}."),
+    Text("spf.mail_from", &[], "SPF for the MAIL FROM identity {sender}, from {ip}: {outcome}."),
+    Text("spf.check_host", &[], "check_host() for {domain}: {outcome}."),
+    Text("spf.domain_invalid", &[("rule", "domain_literal")], "The domain is an address literal, so the result is none."),
+    Text("spf.domain_invalid", &[], "The value doesn't parse ({rule} at octet {offset}), so the result is none."),
+    Text("spf.domain_invalid", &[], "The domain isn't a valid domain name ({rule}), so the result is none."),
+    Text("spf.records", &[], "SPF records among the TXT records: {selected}."),
+    Text("spf.record", &[("outcome", "selected")], "The record {record} is selected."),
+    Text("spf.record", &[], "The record {record} is dropped: it begins with {version}, not v=spf1."),
+    Text("spf.parse", &[("outcome", "parsed")], "The record parses."),
+    Text("spf.parse", &[], "The record doesn't parse: {rule} at byte {offset}."),
+    Text("spf.term", &[], "The term {text}: {outcome}. Lookups so far: {lookups}, void lookups: {void_lookups}."),
+    Text("spf.term", &[("outcome", "ignored"), ("name", "redirect")], " The record holds all, so redirect has no effect."),
+    Text("spf.target", &[], "The target {spec} expands to {name}."),
+    Text("spf.target", &[("outcome", "invalid")], " The name is invalid ({rule}), so no question goes out for it."),
+    Text("spf.limit.lookups", &[], "This is term {count} that causes a DNS lookup, over the limit of 10."),
+    Text("spf.limit.void_lookups", &[], "This is void lookup {count}, over the limit of {limit}."),
+    Text("spf.limit.mx", &[], "The MX answer has {count} records, over the limit of 10."),
+    Text("spf.limit.check", &[], "The DNS question reached the limit {limit}."),
+    Text("spf.default", &[], "No mechanism matched and no redirect applies, so the result is neutral."),
+    Text("spf.explanation", &[("outcome", "explained")], "A third party explains the result: {explanation}"),
+    Text("spf.explanation", &[], "The result has no explanation ({reason})."),
 ];
 
 impl Code for SpfCode {

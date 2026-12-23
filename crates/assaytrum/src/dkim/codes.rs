@@ -2,7 +2,7 @@
 //! ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#dkim-verification),
 //! [ADR 0112](https://github.com/photom/assaytrum/blob/main/docs/adr/0112-each-context-owns-its-trace-codes-and-a-table-of-their-english-texts-and-the-english-renderer-sits-in-the-application-layer.md)).
 
-use crate::trace::codes::{CodeEntry, ParamType};
+use crate::trace::codes::{CodeEntry, ParamType, Text};
 use crate::trace::recorder::Code;
 use crate::{Data, Parties, Value};
 
@@ -47,7 +47,7 @@ pub(crate) enum DkimCode {
     SignatureField,
     /// `dkim.caution.own_field`: a name in `h=` selected the signature's own field.
     OwnField,
-    /// `dkim.caution.from_not_oversigned`: `h=` names From only as many times as the message
+    /// `dkim.caution.from_not_oversigned`: `h=` names From no more times than the message
     /// has From fields.
     FromNotOversigned,
     /// `dkim.body_hash`: the body hash against `bh=`.
@@ -282,6 +282,60 @@ pub(crate) const DKIM_CODES: &[CodeEntry] = &[
         code: "dkim.hint.simple_header_change",
         params: &[],
     },
+];
+
+/// The English texts of the `dkim` codes, in the order of the page.
+#[rustfmt::skip]
+pub(crate) const DKIM_TEXTS: &[Text] = &[
+    Text("dkim.verify", &[("outcome", "checked")], "DKIM verification. DKIM-Signature fields: {signatures}."),
+    Text("dkim.verify", &[], "A header limit ({limit}) stopped DKIM before any signature."),
+    Text("dkim.signature", &[], "The signature by {domain} with the selector {selector}: {outcome}."),
+    Text("dkim.signature", &[], "The signature: {outcome}."),
+    Text("dkim.signature", &[], " It comes after the limit {limit}, so no check reads it."),
+    Text("dkim.tags", &[("outcome", "parsed")], "The tag list parses, and each value decodes."),
+    Text("dkim.tags", &[], "The tag {tag} breaks {rule} at byte {offset}."),
+    Text("dkim.tags", &[], "The tag list breaks {rule} at byte {offset}."),
+    Text("dkim.tag", &[], "{name}={value}"),
+    Text("dkim.fields", &[("outcome", "passed")], "The field checks pass."),
+    Text("dkim.fields", &[], "The field check {check} fails."),
+    Text("dkim.expiration", &[("outcome", "skipped")], "Time checks are off. The check would have given {would}."),
+    Text("dkim.expiration", &[], "The signature expires at {x}, and the verification time is {time}: {outcome}."),
+    Text("dkim.timestamp", &[("outcome", "skipped")], "Time checks are off. The check would have given {would}."),
+    Text("dkim.timestamp", &[], "The signature was made at {t}, and the verification time is {time}: {outcome}."),
+    Text("dkim.key", &[("outcome", "tempfail")], "The key question failed."),
+    Text("dkim.key", &[("limit", "key_record_count")], "The selector has more records than the limit {limit}."),
+    Text("dkim.key", &[], "The key question reached the limit {limit}."),
+    Text("dkim.key", &[], "The key lookup: {outcome}. Records left: {selected}."),
+    Text("dkim.key_record", &[], "The key record {record}: {outcome}."),
+    Text("dkim.key_record", &[], " The reason is {reason}."),
+    Text("dkim.key_record", &[], " It breaks {rule} at byte {offset}."),
+    Text("dkim.header_hash", &[], "The header hash, with {canonicalization} canonicalization: {hash}."),
+    Text("dkim.h_name", &[("outcome", "selected")], "{name} selects {field}."),
+    Text("dkim.h_name", &[("outcome", "none")], "{name} has no field left, so it adds nothing."),
+    Text("dkim.h_name", &[], "{name} selects the signature's own field."),
+    Text("dkim.signature_field", &[], "The signature field as hashed: {field}"),
+    Text("dkim.body_hash", &[], "The body hash, with {canonicalization} canonicalization over {octets} octets: {outcome}."),
+    Text("dkim.l_exceeds", &[], "l= goes past the end of the canonical body, which RFC 6376 §3.5 forbids signers to do."),
+    Text("dkim.l_exceeds", &[], " Octets past the end: {excess}."),
+    Text("dkim.verification", &[], "The signature over the header hash: {outcome}."),
+    Text("dkim.header_changed", &[], "The body hash matches, but the signature over the header hash failed: a signed header field, the DKIM-Signature field or the key changed after signing. DKIM keeps nothing that tells which field changed."),
+    Text("dkim.caution.short_key", &[], "The signature passed with a {bits}-bit RSA key."),
+    Text("dkim.caution.l_tag", &[], "The signature passed with l=, so content added after the signed octets leaves it valid. Octets left unsigned: {unsigned}."),
+    Text("dkim.caution.from_not_oversigned", &[], "h= names From no more times than the message has From fields, so a From field added later leaves the signature valid."),
+    Text("dkim.caution.several_key_records", &[], "The selector has {records} key records."),
+    Text("dkim.caution.own_field", &[], "The signer broke the MUST NOT of RFC 6376, unless a DKIM-Signature field below this one was removed or moved after signing."),
+    Text("dkim.sign", &[], "DKIM signing: {outcome}. Signatures: {signatures}."),
+    Text("dkim.sign", &[], " The error is {error}."),
+    Text("dkim.sign.signature", &[], "The signature by {domain} with the selector {selector}: {outcome}."),
+    Text("dkim.sign.signature", &[], " The error is {error}."),
+    Text("dkim.sign.h", &[], "h= names {names}."),
+    Text("dkim.sign.body_hash", &[], "The body hash, with {canonicalization} canonicalization over {octets} octets: {hash}."),
+    Text("dkim.sign.request", &[], "The signer got the hash {hash}: {outcome}."),
+    Text("dkim.sign.check", &[], "The signature has {size} octets, and {expected} are expected: {outcome}."),
+    Text("dkim.sign.field", &[], "The field to add: {field}"),
+    Text("dkim.hint.body_changed", &[], "A mediator may have changed the body after signing, such as a mailing list that added or removed lines or MIME parts, or an MTA that re-encoded 8-bit content as 7-bit."),
+    Text("dkim.hint.list_header_change", &[], "A mailing list may have changed a signed header field: {fields}."),
+    Text("dkim.hint.simple_header_change", &[], "A relay may have refolded, re-spaced or rewritten a signed header field, which simple header canonicalization doesn't tolerate."),
 ];
 
 impl Code for DkimCode {

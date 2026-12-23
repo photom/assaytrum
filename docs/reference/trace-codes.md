@@ -238,15 +238,15 @@ An answer that several steps read sits under each of them (TRC-008).
 
 ### `spf.helo` and `spf.mail_from`
 
-| Field | Value |
-|---|---|
-| Kind | `fact` |
-| Position | `[1]` for `spf.helo`, `[2]` for `spf.mail_from` |
-| Parameters | `ip`: address, the client; `sender`: data, from the sender, the `<sender>` of `check_host()`; `domain`: data, from the sender, its `<domain>`. When MAIL FROM doesn't parse, both give it as written, and when the HELO name doesn't parse, `domain` gives it as written |
-| Outcomes | `none`, `neutral`, `pass`, `fail`, `softfail`, `temperror`, `permerror` |
-| Cites | `RFC 7208 §2.3` for `spf.helo`, `RFC 7208 §2.4` for `spf.mail_from` |
-| English | "SPF for the HELO identity {sender}, from {ip}: {outcome}." and "SPF for the MAIL FROM identity {sender}, from {ip}: {outcome}." |
-| Requirement | SPF-001, SPF-002, ADS-023 |
+| Field | `spf.helo` | `spf.mail_from` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | `[1]` | `[2]` |
+| Parameters | `ip`: address, the client; `sender`: data, from the sender, the `<sender>` of `check_host()`; `domain`: data, from the sender, its `<domain>`. When MAIL FROM doesn't parse, both give it as written, and when the HELO name doesn't parse, `domain` gives it as written | `ip`: address, the client; `sender`: data, from the sender, the `<sender>` of `check_host()`; `domain`: data, from the sender, its `<domain>`. When MAIL FROM doesn't parse, both give it as written, and when the HELO name doesn't parse, `domain` gives it as written |
+| Outcomes | `none`, `neutral`, `pass`, `fail`, `softfail`, `temperror`, `permerror` | `none`, `neutral`, `pass`, `fail`, `softfail`, `temperror`, `permerror` |
+| Cites | `RFC 7208 §2.3` | `RFC 7208 §2.4` |
+| English | "SPF for the HELO identity {sender}, from {ip}: {outcome}." | "SPF for the MAIL FROM identity {sender}, from {ip}: {outcome}." |
+| Requirement | SPF-001, SPF-002, ADS-023 | SPF-001, SPF-002, ADS-023 |
 
 ### `spf.check_host`
 
@@ -269,7 +269,7 @@ An answer that several steps read sits under each of them (TRC-008).
 | Parameters | `rule`: keyword, `single_label` for a `<domain>` that isn't a multi-label domain name, whether the HELO name, the MAIL FROM domain or the target of an `include` or `redirect`; `domain_literal` for a HELO name or MAIL FROM domain that is an address literal; for MAIL FROM or a HELO name that doesn't parse, the rule of the envelope parser that failed: `path`, `mailbox`, `dot_string`, `quoted_string`, `domain`, `address_literal` or `ehlo`, or `address_size` or `helo_size` for one longer than its limit; or a keyword of [Domain name rules](#domain-name-rules); `offset`: count, for a rule of the envelope parser, the octet of the value as written where the parser stopped, from 0, or for a limit the first octet past it; `label` and `code_point`: counts, as [Domain name rules](#domain-name-rules) gives them |
 | Outcomes | `none` |
 | Cites | `RFC 7208 §4.3`, then `RFC 7208 §2.3` on the HELO identity for `single_label`, `domain_literal` or a rule of the envelope parser, then `RFC 5321 §4.1.3` for `domain_literal`, `RFC 5321 §4.1.1.2` for a rule of the envelope parser on MAIL FROM or `RFC 5321 §4.1.1.1` on a HELO name, or the cites of the rule |
-| English | "The domain isn't a valid domain name ({rule}), so the result is none.", "The value doesn't parse ({rule} at octet {offset}), so the result is none." for a rule of the envelope parser, and "The domain is an address literal, so the result is none." for `domain_literal` |
+| English | "The domain is an address literal, so the result is none." when `rule` is `domain_literal`; "The value doesn't parse ({rule} at octet {offset}), so the result is none."; "The domain isn't a valid domain name ({rule}), so the result is none." |
 | Requirement | ADS-002, ADS-004, ADS-020, ADS-022, ADS-023 |
 
 ### `spf.records`
@@ -281,7 +281,7 @@ An answer that several steps read sits under each of them (TRC-008).
 | Parameters | `selected`: count, the records left after selection |
 | Outcomes | `one`, `none`, `several` |
 | Cites | `RFC 7208 §4.5` |
-| English | "{selected} of the TXT records are SPF records." |
+| English | "SPF records among the TXT records: {selected}." |
 | Requirement | SPF-007, REC-001 |
 
 ### `spf.record`
@@ -293,7 +293,7 @@ An answer that several steps read sits under each of them (TRC-008).
 | Parameters | `record`: data, from DNS, the record with its strings joined (DNS-006); `version`: data, from DNS, the record up to its first space, as published |
 | Outcomes | `selected`, `dropped` |
 | Cites | `RFC 7208 §4.5` |
-| English | "The record {record} is selected." or "The record {record} is dropped: it begins with {version}, not v=spf1." |
+| English | "The record {record} is selected." when the outcome is `selected`; "The record {record} is dropped: it begins with {version}, not v=spf1." |
 | Requirement | SPF-007, REC-001, [ADR 0021](../adr/0021-spf-reads-v-spf1-without-regard-to-case-and-allows-c-r-and-t-only-in-explanations.md) |
 
 ### `spf.parse`
@@ -305,7 +305,7 @@ An answer that several steps read sits under each of them (TRC-008).
 | Parameters | When the outcome is `permerror`: `rule`: keyword, the ABNF rule of RFC 7208 that failed, `US-ASCII` for a byte outside US-ASCII (RFC 7208 §3.1), `macro-letter` for `c`, `r` or `t` outside explanation text (RFC 7208 §7.2, ADR 0021), `transformers` for a digit transformer of zero (RFC 7208 §7.3), or `redirect` or `exp` for a modifier that appears twice; `offset`: count, the byte offset in the record |
 | Outcomes | `parsed`, `permerror` |
 | Cites | `RFC 7208 §4.6`, `RFC 7208 §3.1` for a byte outside US-ASCII, `RFC 7208 §7.1` to `§7.3` for a macro, and `RFC 7208 §6` for a modifier that appears twice |
-| English | "The record parses." or "The record doesn't parse: {rule} at byte {offset}." |
+| English | "The record parses." when the outcome is `parsed`; "The record doesn't parse: {rule} at byte {offset}." |
 | Requirement | REC-010 to REC-013, PAR-001 |
 
 ### `spf.term`
@@ -317,7 +317,7 @@ An answer that several steps read sits under each of them (TRC-008).
 | Parameters | `text`: data, from DNS, the term as written; `name`: keyword, the mechanism or modifier in lowercase, or `unknown` for a modifier that assaytrum ignores; `qualifier`: keyword, for a mechanism only, the result it gives: `pass`, `fail`, `softfail` or `neutral`; `lookups`: count, the terms that caused DNS lookups so far, this one included; `void_lookups`: count, the void lookups so far |
 | Outcomes | `match` and `no_match` for a mechanism, `applied` and `ignored` for a modifier, and `temperror` and `permerror` for a term that stopped the evaluation |
 | Cites | The section of its mechanism or modifier: `RFC 7208 §5.1` to `RFC 7208 §5.7`, `RFC 7208 §6.1` for `redirect`, `RFC 7208 §6` for an unknown modifier. An ignored `redirect` also cites `RFC 7208 §5.1` |
-| English | "The term {text}: {outcome}. Lookups so far: {lookups}, void lookups: {void_lookups}." An ignored `redirect` adds "The record holds all, so redirect has no effect." |
+| English | "The term {text}: {outcome}. Lookups so far: {lookups}, void lookups: {void_lookups}."; " The record holds all, so redirect has no effect." when the outcome is `ignored` and `name` is `redirect` |
 | Requirement | SPF-004, REC-011, TRC-002 |
 
 `exp=` gets no term step. Its effect is the `spf.explanation` step.
@@ -331,7 +331,7 @@ An answer that several steps read sits under each of them (TRC-008).
 | Parameters | `spec`: data, from DNS, the `domain-spec` as written, or the default domain of the term; `name`: data, the target name after macro expansion and the cut to 253 characters, from DNS, and from the sender too when a macro expanded a value from the envelope; `rule`: keyword, when the outcome is `invalid`: `empty_label` or `label_length`, `local_part_not_ascii` when `%{s}` or `%{l}` expanded a local part outside ASCII (ADS-023), or `helo_not_ascii` when `%{h}` expanded a HELO name outside ASCII |
 | Outcomes | `valid`, `invalid` |
 | Cites | `RFC 7208 §7.3`, then `RFC 7208 §4.3` for `empty_label` and `label_length`, or `RFC 8616 §4` for `local_part_not_ascii` and `helo_not_ascii` |
-| English | "The target {spec} expands to {name}." When the name is invalid, the renderer adds "The name is invalid ({rule}), so no question goes out for it." |
+| English | "The target {spec} expands to {name}."; " The name is invalid ({rule}), so no question goes out for it." when the outcome is `invalid` |
 | Requirement | SPF-005, REC-014, REC-015, TRC-013, [ADR 0022](../adr/0022-an-spf-target-name-that-macro-expansion-makes-invalid-matches-nothing.md) |
 
 ### `spf.limit.lookups`
@@ -403,7 +403,7 @@ An answer that several steps read sits under each of them (TRC-008).
 | Parameters | `text`: data, from DNS, the TXT record as fetched, when there was one record; `explanation`: data, the text after macro expansion, from DNS, and from the sender too when a macro expanded a value from the envelope; `reason`: keyword, when the outcome is `unexplained`: `invalid_target`, `dns_error`, `limit`, `no_record`, `several_records`, `not_ascii` or `syntax`; `limit`: keyword, for the reason `limit`, the limit that refused a question of the explanation: `dns_question_count` ([Limits](design/limits.md)) |
 | Outcomes | `explained`, `unexplained` |
 | Cites | `RFC 7208 §6.2` |
-| English | "A third party explains the result: {explanation}" or "The result has no explanation ({reason})." |
+| English | "A third party explains the result: {explanation}" when the outcome is `explained`; "The result has no explanation ({reason})." |
 | Requirement | REC-016, TRC-013 |
 
 A reader shows `explanation` as text from a third party, as RFC 7208 §6.2 asks.
@@ -466,7 +466,7 @@ flowchart TD
 | Parameters | `signatures`: count, when the outcome is `checked`, the DKIM-Signature fields in the header section; `limit`: keyword, when the outcome is `permerror`, the `HeaderLimit` that stopped DKIM: `header_field_count`, `header_field_size` or `header_section_size` |
 | Outcomes | `checked`, `permerror` |
 | Cites | `RFC 6376 §6` |
-| English | "DKIM verification of {signatures} signatures." or "A header limit ({limit}) stopped DKIM before any signature." |
+| English | "DKIM verification. DKIM-Signature fields: {signatures}." when the outcome is `checked`; "A header limit ({limit}) stopped DKIM before any signature." |
 | Requirement | DKV-001, DKV-004, SAF-002 |
 
 ### `dkim.signature`
@@ -478,7 +478,7 @@ flowchart TD
 | Parameters | `domain`: data, from the sender, `d=` as written, when its value keeps its rule; `selector`: data, from the sender, `s=`; `algorithm`: data, from the sender, `a=` as written; `limit`: keyword, `dkim_signature_count`, when the field comes after the limit and isn't checked |
 | Outcomes | `success`, `permfail`, `tempfail` |
 | Cites | `RFC 6376 §6.1` |
-| English | "The signature by {domain} with the selector {selector}: {outcome}." |
+| English | "The signature by {domain} with the selector {selector}: {outcome}."; "The signature: {outcome}."; " It comes after the limit {limit}, so no check reads it." |
 | Requirement | DKV-001, DKV-004 |
 
 ### `dkim.tags` and `dkim.tag`
@@ -490,7 +490,7 @@ flowchart TD
 | Parameters | When the outcome is `permfail`: `rule`: keyword, the rule that failed, as [Tag-list and value rules](#tag-list-and-value-rules) names it; `tag`: data, from the sender, the name of a tag named twice or whose value broke its rule; `offset`: count, the byte offset in the raw field of the octet that broke the rule, of the name where it occurs again, or of the start of an `i=` value whose decoded octets break the address rules | `name`: data, from the sender; `value`: data, from the sender, as written; `start` and `end`: counts, the byte range of the value in the raw field, `end` not included (PAR-002) |
 | Outcomes | `parsed`, `permfail` | none |
 | Cites | `RFC 6376 §3.2`, `RFC 6376 §6.1.1`, and `RFC 6376 §3.5` when a value broke its rule | none |
-| English | "The tag list parses, and each value decodes." or "The tag list doesn't parse: {rule} at byte {offset}." or "The value of {tag} breaks {rule} at byte {offset}." | "{name}={value}" |
+| English | "The tag list parses, and each value decodes." when the outcome is `parsed`; "The tag {tag} breaks {rule} at byte {offset}."; "The tag list breaks {rule} at byte {offset}." | "{name}={value}" |
 | Requirement | HDR-006, HDR-007, PAR-001, PAR-002 | PAR-002 |
 
 #### Tag-list and value rules
@@ -523,7 +523,7 @@ The tag list comes first, and then each tag that RFC 6376 defines decodes in the
 | Parameters | `check`: keyword, when the outcome is `permfail`, the check that failed: `missing_tag`, `version`, `algorithm`, `canonicalization`, `domain_mismatch`, `from_not_signed`, `time_order` or `name`, as `DkimFieldCheck` names them. For `canonicalization`, also `unrecognized`: data, from the sender, the unrecognized name as written; `start` and `end`: counts, its byte range in the raw field, `end` not included (PAR-002) |
 | Outcomes | `passed`, `permfail` |
 | Cites | `RFC 6376 §6.1.1`, and `RFC 8301 §3.1` for `algorithm`, `RFC 6376 §3.4` for `canonicalization`, `RFC 6376 §3.5` for `time_order` |
-| English | "The field checks pass." or "The field check {check} fails." |
+| English | "The field checks pass." when the outcome is `passed`; "The field check {check} fails." |
 | Requirement | DKV-002, HDR-007, ADS-013, TIM-003 |
 
 ### `dkim.expiration` and `dkim.timestamp`
@@ -535,7 +535,7 @@ The tag list comes first, and then each tag that RFC 6376 defines decodes in the
 | Parameters | `x`: number, as written; `time`: count, the verification time in seconds since 1970; `would`: keyword, when the outcome is `skipped`, what the check would have given: `passed` or `permfail` | `t`: number, as written; `time`: count; `would`: keyword, as for `dkim.expiration` |
 | Outcomes | `passed`, `permfail`, `skipped` | `passed`, `permfail`, `skipped` |
 | Cites | `RFC 6376 §3.5`, `RFC 6376 §6.1.1` | `RFC 6376 §3.5` |
-| English | "The signature expires at {x}, and the verification time is {time}: {outcome}." When skipped: "Time checks are off. The check would have given {would}." | "The signature was made at {t}, and the verification time is {time}: {outcome}." When skipped, as for `dkim.expiration` |
+| English | "Time checks are off. The check would have given {would}." when the outcome is `skipped`; "The signature expires at {x}, and the verification time is {time}: {outcome}." | "Time checks are off. The check would have given {would}." when the outcome is `skipped`; "The signature was made at {t}, and the verification time is {time}: {outcome}." |
 | Requirement | TIM-001, TIM-002, TIM-004, HDR-013 | TIM-001, TIM-002, TIM-004, HDR-013 |
 
 A `t=` or `x=` of more than 12 digits counts as infinite (HDR-013), and the parameter keeps the digits as written.
@@ -549,7 +549,7 @@ A `t=` or `x=` of more than 12 digits counts as infinite (HDR-013), and the para
 | Parameters | `selected`: count, the records left after assaytrum dropped those that don't apply, unless the key question failed, the answer has more records than the limit, or the check refused the question; `limit`: keyword, `key_record_count` when there are more records than the limit, or `dns_question_count` when the check refused the key question, which then has no `dns.txt` step ([Limits](design/limits.md)) |
 | Outcomes | `found`: at least one record passed its key checks; `no_key`: no record is left, because the name has none or every record was dropped; `tempfail`: the key question failed; `permfail`: the answer has more records than `key_record_count`, the check refused the key question past `dns_question_count`, or records are left and every one failed its key checks |
 | Cites | `RFC 6376 §3.6.2.2`, `RFC 6376 §6.1.2` |
-| English | "The key lookup: {outcome}, with {selected} records." When the key question failed: "The key question failed." When the limit stopped it: "The selector has more records than the limit {limit}." When the check refused the question: "The key question reached the limit {limit}." |
+| English | "The key question failed." when the outcome is `tempfail`; "The selector has more records than the limit {limit}." when `limit` is `key_record_count`; "The key question reached the limit {limit}."; "The key lookup: {outcome}. Records left: {selected}." |
 | Requirement | DKV-005, REC-050, REC-052, SAF-002 |
 
 ### `dkim.key_record`
@@ -561,7 +561,7 @@ A `t=` or `x=` of more than 12 digits counts as infinite (HDR-013), and the para
 | Parameters | `record`: data, from DNS, the record with its strings joined (DNS-006); `flags`: list of keywords, the `t=` flags assaytrum knows, `y` and `s`, in that order; `form`: keyword, `rsa_public_key`, `subject_public_key_info` or `ed25519`, when the key data decodes; `bits`: count, the bits of an RSA modulus; `reason`: keyword, for `dropped`: `version` or `service`, for `permfail`: the check that failed, as `DkimKeyCheck` names it, such as `revoked`, and for `failed`: `body_hash` or `signature`; `limit`: keyword, `rsa_key_bits` when the reason is `key_size` for a modulus over that limit, and `rsa_exponent_bits` when the reason is `exponent_size`; `rule`: keyword, when the record is malformed, the rule it broke, as [Key record rules](#key-record-rules) names it; `offset`: count, with the rule, the byte offset in the record (PAR-001); `identity` and `domain`: data, from the sender, when the reason is `domain_mismatch`, the domain of `i=` and the `d=` domain, as written |
 | Outcomes | `verified`, `failed`, `permfail`, `dropped` |
 | Cites | `RFC 6376 §3.6.1`, `RFC 6376 §6.1.2`, and `RFC 8301 §3.2` for `key_size`, `RFC 6376 §8.13` for `exponent_size` |
-| English | "The key record {record}: {outcome}." |
+| English | "The key record {record}: {outcome}."; " The reason is {reason}."; " It breaks {rule} at byte {offset}." |
 | Requirement | DKV-003, DKV-005, REC-050, REC-051, REC-052, [ADR 0025](../adr/0025-a-dkim-selector-with-several-key-records-passes-if-any-of-them-verifies-the-signature.md), [ADR 0026](../adr/0026-rsa-keys-in-key-records-may-be-rsapublickey-or-subjectpublickeyinfo.md), [ADR 0043](../adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md) |
 
 #### Key record rules
@@ -600,7 +600,7 @@ Key data that doesn't decode to its form also gives `syntax`, with no rule: the 
 | Parameters | `name`: data, the name as written in `h=`, from the sender in verification and from the caller in signing; `instance`: count, when a field was selected, its place among the fields of that name, counted from the bottom of the header section; `field`: data, from the sender, the selected field in canonical form |
 | Outcomes | `selected`, `none`, `own_field` |
 | Cites | `RFC 6376 §5.4`, and `RFC 6376 §3.5` for `none` |
-| English | "{name} selects {field}." or "{name} has no field left, so it adds nothing." or "{name} selects the signature's own field." |
+| English | "{name} selects {field}." when the outcome is `selected`; "{name} has no field left, so it adds nothing." when the outcome is `none`; "{name} selects the signature's own field." |
 | Requirement | DKV-011, HCN-004, HCN-009, [ADR 0028](../adr/0028-dkim-h-selection-counts-the-signatures-own-dkim-signature-field.md) |
 
 ### `dkim.signature_field`
@@ -636,7 +636,7 @@ Key data that doesn't decode to its form also gives `syntax`, with no rule: the 
 | Parameters | `l`: number, `l=` as written; `octets`: count, the canonical body's length; `excess`: count, how many octets `l=` exceeds it by, left out when `l=` is too large to hold (HDR-013) |
 | Outcomes | none |
 | Cites | `RFC 6376 §3.5` |
-| English | "l= exceeds the canonical body by {excess} octets, which RFC 6376 §3.5 forbids signers to do." or, with no `excess`, "l= exceeds the canonical body, which RFC 6376 §3.5 forbids signers to do." |
+| English | "l= goes past the end of the canonical body, which RFC 6376 §3.5 forbids signers to do."; " Octets past the end: {excess}." |
 | Requirement | DKV-008, [ADR 0009](../adr/0009-a-dkim-l-tag-larger-than-the-body-gets-no-special-rule.md) |
 
 ### `dkim.verification`
@@ -660,7 +660,7 @@ Key data that doesn't decode to its form also gives `syntax`, with no rule: the 
 | Parameters | none |
 | Outcomes | none |
 | Cites | `RFC 6376 §6.1.3` |
-| English | "The body is unchanged, and the signature over the header hash failed: a signed header field, the DKIM-Signature field or the key changed after signing. DKIM keeps nothing that tells which field changed." |
+| English | "The body hash matches, but the signature over the header hash failed: a signed header field, the DKIM-Signature field or the key changed after signing. DKIM keeps nothing that tells which field changed." |
 | Requirement | DKV-012 |
 
 ### DKIM cautions
@@ -670,8 +670,8 @@ A caution never changes the result (TRC-003). The first three fire only on a sig
 | Code | Position | Parameters | Cites | English | Requirement |
 |---|---|---|---|---|---|
 | `dkim.caution.short_key` | Child 4 of `dkim.verification` | `bits`: count | `RFC 8301 §3.2` | "The signature passed with a {bits}-bit RSA key." | DKV-010 |
-| `dkim.caution.l_tag` | Child 8 of `dkim.body_hash` | `unsigned`: count | `RFC 6376 §8.2` | "The signature passed with l=, and {unsigned} octets of the body are unsigned." | DKV-010 |
-| `dkim.caution.from_not_oversigned` | Child m + 2 of `dkim.header_hash` | none | `RFC 6376 §5.4`, `RFC 6376 §8.15` | "h= names From only as many times as the message has From fields, so a From field added later leaves the signature valid." | DKV-010 |
+| `dkim.caution.l_tag` | Child 8 of `dkim.body_hash` | `unsigned`: count | `RFC 6376 §8.2` | "The signature passed with l=, so content added after the signed octets leaves it valid. Octets left unsigned: {unsigned}." | DKV-010 |
+| `dkim.caution.from_not_oversigned` | Child m + 2 of `dkim.header_hash` | none | `RFC 6376 §5.4`, `RFC 6376 §8.15` | "h= names From no more times than the message has From fields, so a From field added later leaves the signature valid." | DKV-010 |
 | `dkim.caution.several_key_records` | Child 2 + r of `dkim.key`, when more than one record is left after the drops | `records`: count, the records left | `RFC 6376 §3.6.2.2`, `draft-ietf-dkim-dkim2-dns-03 §3` | "The selector has {records} key records." | REC-052 |
 | `dkim.caution.own_field` | Child 1 of `dkim.h_name` | none | `RFC 6376 §3.5`, `RFC 6376 §3.7`, `RFC 6376 §5.4` | "The signer broke the MUST NOT of RFC 6376, unless a DKIM-Signature field below this one was removed or moved after signing." | HCN-004 |
 
@@ -770,7 +770,7 @@ flowchart TD
 | Parameters | `instances`: count, when the outcome is `checked`, the Message-Instance fields in the header section; `signatures`: count, when the outcome is `checked`, the DKIM2-Signature fields in the header section; `limit`: keyword, when the outcome is `permerror`, the `HeaderLimit` that stopped DKIM2: `header_field_count`, `header_field_size` or `header_section_size` |
 | Outcomes | `checked`, `permerror` |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §14` |
-| English | "DKIM2 verification of {instances} Message-Instance fields and {signatures} DKIM2-Signature fields." or "A header limit ({limit}) stopped DKIM2 before any field." |
+| English | "DKIM2 verification. Message-Instance fields: {instances}, DKIM2-Signature fields: {signatures}." when the outcome is `checked`; "A header limit ({limit}) stopped DKIM2 before any field." |
 | Requirement | DK2-003, DK2-013, SAF-002 |
 
 The step is on the decided path. The counts take in every field of each kind, also past `message_instance_count` or `dkim2_signature_count`, which `dkim2.fields` reports. A message with no DKIM2 field gives `checked` with both counts 0. After a header limit, `dkim2.result` is the only other step.
@@ -784,7 +784,7 @@ The step is on the decided path. The counts take in every field of each kind, al
 | Parameters | When the outcome is `permerror`, one of: `field`: count, the child number of the `dkim2.field` that failed its own checks and decided; `rule`: keyword, for fields that each passed their own checks and break a rule together: `instance_missing`, `instance_duplicated`, `signature_missing`, `signature_duplicated`, `not_signed` or `null_recipe`, then `number`: number, the `m=` or `i=` that the rule names, and `draft_text`: data, from the sender, the string of draft-09 §14.2; `limit`: keyword, `message_instance_count` or `dkim2_signature_count`, for more fields of a kind than the limit allows, which leaves every field unread (SAF-002) |
 | Outcomes | `valid`, `permerror` |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §14.2`, and `draft-ietf-dkim-dkim2-spec-09 §9.1`, `draft-ietf-dkim-dkim2-spec-09 §10.1` and `draft-ietf-dkim-dkim2-spec-09 §10.2` for a numbering rule, `draft-ietf-dkim-dkim2-spec-09 §13` for `null_recipe` |
-| English | "The DKIM2 fields are valid." or "DKIM2 field {field} is invalid." or "The DKIM2 fields break {rule} at {number}." or "The header section holds more DKIM2 fields than {limit} allows." |
+| English | "The DKIM2 fields are valid." when the outcome is `valid`; "DKIM2 field {field} is invalid."; "The DKIM2 fields break {rule} at {number}."; "The header section holds more DKIM2 fields than {limit} allows." |
 | Requirement | DK2-003, DK2-007, DK2-013, SAF-002, [ADR 0082](../adr/0082-a-null-body-recipe-gives-permerror-only-above-the-first-message-instance.md) |
 
 The fields of each kind are counted first. Within the limits, each field is read on its own and gets its own `dkim2.field`, whichever field decides. A Message-Instance field that fails decides before a DKIM2-Signature field, and a field nearer the top of the header section before one below it, as the checks run. The rules that the fields break together come after, in the order of the list above.
@@ -798,7 +798,7 @@ The fields of each kind are counted first. Within the limits, each field is read
 | Parameters | `kind`: keyword, `message_instance` or `signature`; `number`: number, `m=` of a Message-Instance field or `i=` of a DKIM2-Signature field as written, when the tag list parses and the value is `1*DIGIT`. When the outcome is `permerror`: `rule`: keyword, as [DKIM2 field rules](#dkim2-field-rules) names it, or `limit`: keyword, the limit that the field went over: `recipe_size`, `recipe_depth` or `recipe_step_count` for a Message-Instance field, `rt_entry_count` or `address_size` for a DKIM2-Signature field (SAF-002); `tag`: data, from the sender, the name of the tag whose value broke its rule or went over the limit, of a tag named twice, of a tag name with an uppercase letter, or of the tag that `unexpected_tag` or `exploded_first` names; `missing`: keyword, for `missing_tag`, the name of the required tag that the field lacks; `offset`: count, the byte offset in the raw field of the octet that broke the rule, of the name where it occurs again, or of the name with an uppercase letter, when the rule has a place in the field as written. Once `r=`, `mf=` or `rt=` decodes, a fault in what it decodes to has no such place, so the step has no `offset`, and the `dkim2.tag` of the tag gives the range of the value. `unexpected_tag` and `exploded_first` have no `offset` either: they name a tag as a whole, and its `dkim2.tag` gives its place; `json_offset`: count, the byte offset in the JSON that `r=` decodes to, where it breaks RFC 8259, where a value other than an object starts, or where an array or object opens deeper than `recipe_depth`; `step`: data, from the sender, the recipe step that broke its rule, as compact JSON; `path`: data, from the sender, the path that a base64string of `mf=` or `rt=` decodes to, when it breaks a rule of RFC 5321; `path_offset`: count, the byte offset in `path` where it breaks the rule. Then `draft_text`: data, from the sender, the string of draft-09 §14.2, when the field has `number` to name it by ([ADR 0080](../adr/0080-a-dkim2-draft-string-names-a-field-only-by-the-number-the-field-holds.md)) | `name`: data, from the sender; `value`: data, from the sender, as written; `start` and `end`: counts, the byte range of the value in the raw field, `end` not included (PAR-002) |
 | Outcomes | `valid`, `permerror` | none |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §8`, `draft-ietf-dkim-dkim2-spec-09 §14.2`, and `draft-ietf-dkim-dkim2-spec-09 §9` for a Message-Instance field or `draft-ietf-dkim-dkim2-spec-09 §10` for a DKIM2-Signature field, and, for a fault in `r=`, `draft-ietf-dkim-dkim2-spec-09 §9.2`, then `draft-ietf-dkim-dkim2-spec-09 §5` when the recipes break their schema or the rules of §5.1 and §5.2, `draft-ietf-dkim-dkim2-spec-09 §12.5` for `exploded_first`, and `RFC 5321 §4.1.2` for a path that breaks a rule of RFC 5321 | none |
-| English | "The {kind} field {number} is valid." or "The {kind} field {number} breaks {rule}.", with " at byte {offset}" when the step has `offset` or " at byte {json_offset} of the JSON in r=" when it has `json_offset`, or " at byte {path_offset} of the path in {tag}=" when it has `path_offset`, or "The {kind} field {number} lacks the tag {missing}." for `missing_tag`, or "The {kind} field {number} goes over {limit}.", or "The {kind} field {number} is invalid." when the step has neither `rule` nor `limit`. Without `number`, the text leaves it out, as in "The {kind} field is invalid." | "{name}={value}" |
+| English | "The {kind} field {number}: {outcome}."; "The {kind} field: {outcome}."; " It lacks the tag {missing}."; " It breaks {rule}."; " It goes over {limit}."; " The tag is {tag}."; " The place is byte {offset}."; " The place is byte {json_offset} of the JSON in r=."; " The place is byte {path_offset} of the path." | "{name}={value}" |
 | Requirement | ADS-001, DK2-003, DK2-007, DK2-013, HDR-006, PAR-001, PAR-002, SAF-002 | PAR-002 |
 
 #### DKIM2 field rules
@@ -849,7 +849,7 @@ The tag list comes first, then the tag names, then each tag that draft-09 define
 | Parameters | `time`: count, the verification time in seconds since 1970; `signature`: count, when the outcome is `fail`, the child number of the `dkim2.timestamp` that decided: the lowest `i=` that failed | `number`: number, `i=` as written; `t`: number, `t=` as written; `stale`: keyword, when the check finds `t=` out of bounds: `expired` for more than 14 days before the verification time, `future` for more than one day after it; `draft_text`: data, from the sender, the string of draft-09 §14.3, when the outcome is `fail`; `would`: keyword, when the outcome is `skipped`, what the check would have given: `passed` or `fail` |
 | Outcomes | `passed`, `fail`, and `skipped` when time checks are off | `passed`, `fail`, `skipped` |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §14.3` | `draft-ietf-dkim-dkim2-spec-09 §14.3` |
-| English | "The DKIM2 timestamps at the verification time {time}: {outcome}.", with " Child {signature} decided." when the step has `signature`, or " Time checks are off." when the outcome is `skipped` | "The DKIM2-Signature field {number} was made at {t}: {outcome}.", with " It is {stale}." when the step has `stale`. When skipped: "Time checks are off. The check would have given {would}." |
+| English | "The DKIM2 timestamps at the verification time {time}: {outcome}."; " Child {signature} decided."; " Time checks are off." when the outcome is `skipped` | "Time checks are off. The check would have given {would}." when the outcome is `skipped`; "The DKIM2-Signature field {number} was made at {t}: {outcome}."; " It is {stale}." |
 | Requirement | TIM-001, TIM-002, TIM-004, DK2-013 | TIM-002, TIM-004, HDR-013, DK2-013 |
 
 Every DKIM2-Signature field gets its `dkim2.timestamp`, whichever one decides. A `t=` too large for 64 bits counts as `future` (HDR-013), and the parameter keeps the digits as written.
@@ -863,7 +863,7 @@ Every DKIM2-Signature field gets its `dkim2.timestamp`, whichever one decides. A
 | Parameters | `check`: count, when the outcome is `awaiting` or `fail`, the child number of the step that decided: the `dkim2.envelope` that awaits, or the check that broke a rule |
 | Outcomes | `holds`; `awaiting`, when the `nd=` of the highest signature names a domain that the verifying caller signs as, and no other check of the chain breaks a rule; `fail` |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §14.4` |
-| English | "The chain of custody: {outcome}.", with " Child {check} decided." when the step has `check` |
+| English | "The chain of custody: {outcome}."; " Child {check} decided." |
 | Requirement | DK2-013, [ADR 0085](../adr/0085-the-dkim2-chain-of-custody-follows-the-order-of-section-14-4-and-an-nd-in-the-highest-signature-awaits-a-caller-that-signs-as-it.md), [ADR 0086](../adr/0086-a-dkim2-message-that-awaits-the-callers-signature-is-fail-with-a-reason-of-its-own-and-the-check-options-name-the-domains-the-caller-signs-as.md) |
 
 The children follow the order in which the checks run, and stop at the first check that breaks a rule, since no check runs after it. Child 1 is `dkim2.envelope`. Child 1 + k is the `dkim2.domain_match` of the signature with the k-th lowest `i=`, and child 1 + n + k the `dkim2.link` of the signature with the (k + 1)-th lowest `i=`, where n is the number of signatures.
@@ -879,7 +879,7 @@ A `fail` decides the result, since no check of draft-09 §14 runs after it. Afte
 | Parameters | `number`: number, `i=` of the highest signature as written; `next`: data, from the sender, its `nd=` as written, when it has one. When the outcome is `fail`: `rule`: keyword, `mail_from`, `rcpt_to` or `unexpected_next`; `index`: count, for `rcpt_to`, the RCPT TO that matches no path, counted from 1 in the order the verifying caller gave them; `sent`: data, from the sender, for `mail_from` and `rcpt_to`, that MAIL FROM or RCPT TO whole, as the verifying caller gave it; when `sent` doesn't parse as a path ([ADR 0102](../adr/0102-a-mail-from-or-rcpt-to-that-doesnt-parse-matches-no-path-of-a-dkim2-signature-and-its-string-shows-at-most-address-size-octets-of-it-with-no-control-octet.md)): `path_rule`: keyword, the rule of RFC 5321 that it broke, as [DKIM2 field rules](#dkim2-field-rules) names it, or `limit`: keyword, `address_size`, when it is longer than that limit (SAF-002); `path_offset`: count, the byte of `sent` where the rule failed, from 0, or for `limit` the first byte past it; `draft_text`: data, from the sender, the string of draft-09 §14.4, which shows `sent` as the result does: its first `address_size` octets, with each octet below U+0020 as U+FFFD |
 | Outcomes | `matched`; `awaiting`, when `nd=` names a domain that the verifying caller signs as, and the envelope isn't compared; `fail` |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §12.2`, `draft-ietf-dkim-dkim2-spec-09 §14.4`, and `draft-ietf-dkim-dkim2-spec-09 §12.3` when the signature has `nd=`, or `RFC 5321 §4.1.2` when the step has `path_rule` |
-| English | "The envelope against the DKIM2-Signature field {number}: {outcome}.", with " It breaks {rule}." when the step has `rule`, then " The value doesn't parse ({path_rule} at byte {path_offset})." when it has `path_rule`, or " The value goes over {limit}." when it has `limit` |
+| English | "The envelope against the DKIM2-Signature field {number}: {outcome}."; " It breaks {rule}."; " The value doesn't parse ({path_rule} at byte {path_offset})."; " The value goes over {limit}." |
 | Requirement | ADS-024, DK2-013, [ADR 0085](../adr/0085-the-dkim2-chain-of-custody-follows-the-order-of-section-14-4-and-an-nd-in-the-highest-signature-awaits-a-caller-that-signs-as-it.md), [ADR 0086](../adr/0086-a-dkim2-message-that-awaits-the-callers-signature-is-fail-with-a-reason-of-its-own-and-the-check-options-name-the-domains-the-caller-signs-as.md), [ADR 0102](../adr/0102-a-mail-from-or-rcpt-to-that-doesnt-parse-matches-no-path-of-a-dkim2-signature-and-its-string-shows-at-most-address-size-octets-of-it-with-no-control-octet.md) |
 
 ### `dkim2.domain_match`
@@ -891,7 +891,7 @@ A `fail` decides the result, since no check of draft-09 §14 runs after it. Afte
 | Parameters | `number`: number, `i=` as written; `mail_from`: data, from the sender, the path that `mf=` decodes to, when it isn't `<>`; `domain`: data, from the sender, `d=` as written, when the step compared it; `draft_text`: data, from the sender, the string of draft-09 §14.4, when the outcome is `fail` |
 | Outcomes | `matched`; `skipped`, for `mf=<>` or `nd=`, which leave no domain to compare; `fail` |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §7.1`, `draft-ietf-dkim-dkim2-spec-09 §7.2`, `draft-ietf-dkim-dkim2-spec-09 §14.4` |
-| English | "The domain of {mail_from} against d={domain} of the DKIM2-Signature field {number}: {outcome}." When skipped: "The DKIM2-Signature field {number} has no domain in mf= to compare." |
+| English | "The DKIM2-Signature field {number} has no domain in mf= to compare." when the outcome is `skipped`; "The domain of {mail_from} against d={domain} of the DKIM2-Signature field {number}: {outcome}." |
 | Requirement | DK2-013 |
 
 ### `dkim2.link`
@@ -915,7 +915,7 @@ A `fail` decides the result, since no check of draft-09 §14 runs after it. Afte
 | Parameters | `signature`: count, when the outcome isn't `passed`, the child number of the `dkim2.signature` that decided: the lowest `i=` whose result is the combined one ([ADR 0095](../adr/0095-dkim2-signatures-combine-as-sig-all-and-the-lowest-i-with-the-combined-state-gives-the-string.md)) | `number`: number, `i=` as written. When the outcome isn't `passed`: `set`: count, the child number of the `dkim2.sig_set` that the result names, which a FAIL with several groups doesn't have; `draft_text`: data, from the sender, the string of draft-09 §14.6 or §14.5 that [ADR 0090](../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) picks, which a limit doesn't have |
 | Outcomes | `passed`, `fail`, `temperror`, `permerror` | `passed`, `fail`, `temperror`, `permerror` |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §13`, `draft-ietf-dkim-dkim2-spec-09 §14.6` | `draft-ietf-dkim-dkim2-spec-09 §14.6` |
-| English | "The DKIM2 signatures: {outcome}.", with " Child {signature} decided." when the step has `signature` | "The DKIM2-Signature field {number}: {outcome}.", with " Child {set} decided." when the step has `set` |
+| English | "The DKIM2 signatures: {outcome}."; " Child {signature} decided." | "The DKIM2-Signature field {number}: {outcome}."; " Child {set} decided." |
 | Requirement | DK2-010, DK2-013, [ADR 0095](../adr/0095-dkim2-signatures-combine-as-sig-all-and-the-lowest-i-with-the-combined-state-gives-the-string.md) | DK2-009, DK2-010, DK2-013, [ADR 0090](../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) |
 
 Every DKIM2-Signature field gets its `dkim2.signature`, whichever one decides. The signatures combine as `sig-all`: FAIL when one fails, TEMPERROR when every one that doesn't pass is TEMPERROR, and PERMERROR otherwise.
@@ -929,7 +929,7 @@ Every DKIM2-Signature field gets its `dkim2.signature`, whichever one decides. T
 | Parameters | `group`: count, the `sig-any` group that holds the set, counted from 1 in the order of `s=`; `selector`: data, from the sender; `algorithm`: data, from the sender, the sig-name as written. When the set's own check gives `permerror`: `problem`: keyword, `unknown_algorithm` for a sig-name that names no algorithm of draft-09 §3, `too_short` for an RSA modulus of fewer than 1,024 bits, or `key_type` or `malformed`, as [DKIM2 key problems](#dkim2-key-problems) names them, for a key that was found but can't check the signature; or `limit`: keyword, `rsa_key_bits`, for an RSA modulus over that limit (SAF-002); `bits`: count, the bits of the RSA modulus, with `too_short` and with `limit`. Then `draft_text`: data, from the sender, the string of draft-09 §14.6 or §14.5 for the set's own result, when the outcome is `fail` or the step has `problem` |
 | Outcomes | `passed`, `fail`, `temperror`, `permerror`: the intermediate result of draft-09 §14.6 |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §14.6`, and `draft-ietf-dkim-dkim2-spec-09 §3.2` for `too_short` |
-| English | "The sig-set {selector} with {algorithm}, in group {group}: {outcome}.", with " The problem is {problem}." when the step has `problem`, or " The RSA key of {bits} bits goes over {limit}." when it has `limit` |
+| English | "The sig-set {selector} with {algorithm}, in group {group}: {outcome}."; " The problem is {problem}."; " The RSA key of {bits} bits goes over {limit}." |
 | Requirement | DK2-009, DK2-010, SAF-002, [ADR 0090](../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) |
 
 A key that couldn't be had gives `temperror` or `permerror` with no `problem`: the `dkim2.key` child says why and carries the string of draft-09 §14.5. The set that the signature's result names decides, as [ADR 0090](../adr/0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) picks it. When every group fails, the set that names each group's own result decides: the first set that fails in a group that fails, and the first set with PERMERROR in a group whose result is PERMERROR.
@@ -943,7 +943,7 @@ A key that couldn't be had gives `temperror` or `permerror` with no `problem`: t
 | Parameters | When the outcome isn't `found`: `problem`: keyword, as [DKIM2 key problems](#dkim2-key-problems) names it, when the key name or the records give no key; `limit`: keyword, `dns_question_count`, when the check refused the key question, which then has no `dns.txt` step (SAF-002); `draft_text`: data, from the sender, the string of draft-09 §14.5, which a refused question doesn't have |
 | Outcomes | `found`; `temperror`, when the key question failed or its answer went over `answer_size`, as its `dns.txt` shows; `permerror` |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §14.5`, `draft-ietf-dkim-dkim2-dns-03 §3` |
-| English | "The key of the selector: {outcome}.", with " The problem is {problem}." when the step has `problem`, or " The key question reached the limit {limit}." when it has `limit` |
+| English | "The key of the selector: {outcome}."; " The problem is {problem}."; " The key question reached the limit {limit}." |
 | Requirement | DK2-011, REC-053, SAF-002, [ADR 0089](../adr/0089-a-dkim2-key-name-with-no-lookup-form-asks-no-question-and-its-key-does-not-exist.md) |
 
 A key name with no lookup form asks no question, so the step has no `dns.txt` and no `dkim2.key_record` ([ADR 0089](../adr/0089-a-dkim2-key-name-with-no-lookup-form-asks-no-question-and-its-key-does-not-exist.md)). Two sets with the same key name share one question, and each shows its answer.
@@ -972,7 +972,7 @@ Each keyword names the row of [DKIM2 key records](design/dkim2.md#dkim2-key-reco
 | Parameters | `record`: data, from DNS, the record with its strings joined (DNS-006); `problem`: keyword, when the outcome is `permerror`, as [DKIM2 key problems](#dkim2-key-problems) names it: `syntax`, `revoked`, `key_type`, `exponent` or `malformed`; `rule`: keyword, for `syntax`, the rule that the record broke: a keyword of [DKIM2 field rules](#dkim2-field-rules) for the tag list or a tag named twice, or `key-v-tag`, `key-k-tag` or `key-p-tag` of dns-03 §4; `offset`: count, with the rule, the byte offset in the record (PAR-001) |
 | Outcomes | `dropped`, when its first tag is `v=` with another value than `DKIM1`; `multiple`, one of more than one record left, none of which is read; `passed`, the one record left, whose key fits the signature's algorithm; `permerror`, the one record left, with a problem |
 | Cites | `draft-ietf-dkim-dkim2-dns-03 §3`, `draft-ietf-dkim-dkim2-dns-03 §4`, `draft-ietf-dkim-dkim2-spec-09 §14.5`, and `draft-ietf-dkim-dkim2-spec-09 §3.2` for `exponent` |
-| English | "The key record {record}: {outcome}." |
+| English | "The key record {record}: {outcome}."; " The problem is {problem}."; " It breaks {rule} at byte {offset}." |
 | Requirement | REC-053, DNS-006, [ADR 0043](../adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md) |
 
 When no key comes out, the steps that explain why decide: the `dkim2.key_record` that was left with a problem, each one when more than one was left, and each drop when every record was dropped.
@@ -986,7 +986,7 @@ When no key comes out, the steps that explain why decide: the `dkim2.key_record`
 | Parameters | `instance`: count, when the outcome isn't `passed`, the child number of the `dkim2.instance` that decided: the highest `m=` whose result is the combined one ([ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md)) | `number`: number, `m=` as written. When the outcome is `fail` or `permerror`: `set`: count, the child number of the `dkim2.hash_set` that the result names, which a FAIL with several groups and a recipe's PERMERROR don't have; `draft_text`: data, from the sender, the string of draft-09 §14.7, or of §14.2 for a recipe step past the end |
 | Outcomes | `passed`, `fail`, `permerror` | `passed`, `fail`, `permerror`; `skipped`, when a recipe of a higher instance went past the end, so the version that this one describes wasn't built |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §13`, `draft-ietf-dkim-dkim2-spec-09 §14.7` | `draft-ietf-dkim-dkim2-spec-09 §14.7`, and `draft-ietf-dkim-dkim2-spec-09 §14.2` for a recipe step past the end |
-| English | "The DKIM2 hashes: {outcome}.", with " Child {instance} decided." when the step has `instance` | "The Message-Instance field {number}: {outcome}.", with " Child {set} decided." when the step has `set`. When skipped: "A recipe of a higher Message-Instance went past the end, so this version wasn't built." |
+| English | "The DKIM2 hashes: {outcome}."; " Child {instance} decided." | "A recipe of a higher Message-Instance went past the end, so this version wasn't built." when the outcome is `skipped`; "The Message-Instance field {number}: {outcome}."; " Child {set} decided." |
 | Requirement | DK2-006, DK2-010, [ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) | DK2-007, DK2-010, [ADR 0088](../adr/0088-a-dkim2-hash-string-names-the-hash-name-and-only-a-single-group-names-its-first-failing-hash-set.md), [ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
 
 Every Message-Instance field gets its `dkim2.instance`, whichever one decides. The instances combine as `hash-all`: FAIL when one fails, and PERMERROR otherwise. An instance with the outcome `skipped` has no child and takes no part. A result of the hashes that isn't PASS is on the decided path once every check before the hashes passed, even when the hashes finished before the signatures (draft-09 §14.1). Below it, the instance that decided is on the path, with the sets that its result names. Its `dkim2.header_hash` joins them when one of those sets has a header hash that differs, and its `dkim2.body_hash` when one has a matching header hash and a body hash that differs. The children of the two hash steps stay off the path.
@@ -1056,7 +1056,7 @@ The set that the instance's result names decides, as [ADR 0088](../adr/0088-a-dk
 | Parameters | `kind`: keyword, `header` or `body`; `name`: data, from the sender, for a header recipe, the field name as the key of `h` writes it, in lowercase (draft-09 §5) | `key`: keyword, `c`, `d` or `u`; `start` and `end`: numbers, the two numbers of a `c` step as written; `count`: count, when the outcome is `applied`, the header fields or body lines that the step emitted |
 | Outcomes | `applied`; `past_end`, when one of its `c` steps names a header field past the count of its name or a body line past the end of the version it reads; `skipped`, when a recipe before it went past the end | `applied`; `past_end`, for that `c` step; `skipped`, for the steps after it and for every step of a recipe that was skipped |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §5.1` for a header recipe or `draft-ietf-dkim-dkim2-spec-09 §5.2` for the body recipe, and `draft-ietf-dkim-dkim2-spec-09 §14.2` for `past_end` | `draft-ietf-dkim-dkim2-spec-09 §5.1` in a header recipe or `draft-ietf-dkim-dkim2-spec-09 §5.2` in the body recipe, and `draft-ietf-dkim-dkim2-spec-09 §14.2` for `past_end` |
-| English | "The header recipe for {name}: {outcome}." or "The body recipe: {outcome}." | "The {key} step: {outcome}.", with " It names {start} to {end}." for a `c` step and " It emitted {count}." when the step has `count` |
+| English | "The header recipe for {name}: {outcome}."; "The body recipe: {outcome}." | "The {key} step: {outcome}."; " It names {start} to {end}."; " Header fields or body lines that it gave: {count}." |
 | Requirement | DK2-004, DK2-007, [ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) | DK2-004, DK2-007, [ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
 
 The recipes of `m=k` rebuild version k-1 from version k, the version that `m=k` describes, so only an instance whose version was built has recipe steps. No instance describes the version before `m=1`, so the recipes of `m=1` have none ([ADR 0082](../adr/0082-a-null-body-recipe-gives-permerror-only-above-the-first-message-instance.md)). A null body recipe gets no `dkim2.recipe` either: above `m=1`, it is a PERMERROR of §14.2, which decides before the hashes. The header recipes run in the order of `h`, then the body recipe, as the header section arrives before the body. An empty header recipe has no step, and removes every field of its name (§5.1).
@@ -1086,7 +1086,7 @@ Each records a reading that assaytrum takes where draft-09 leaves the question o
 | Parameters | `version`: count, when the outcome isn't `passed`, the child number of the `dkim2.from_version` that decided: the lowest version whose result is the combined one ([ADR 0092](../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md)) | When the check read the version: `number`: number, `i=` as written of the signature that the version is checked against; `signing_domain`: data, from the sender, `d=` of that signature as written; `domain`: data, from the sender, the From domain in lookup form, whose ASCII letters keep the case that the From field writes, when the From field gives one: when the domains match, or with `no_match` or `signing_no_lookup_form`; `match`: keyword, when the domains match, `from_domain` when the From domain matches `d=` once its `removed` leftmost labels are gone, or `subdomain` when `d=` matches the From domain once its `removed` leftmost labels are gone; `removed`: count, with `match`; `problem`: keyword, when the From fields fail, as [DKIM2 From problems](#dkim2-from-problems) names it; `count`: count, with `several_fields` the From fields, or with `several_addresses` the addresses; with `unparsable`, `rule`: keyword, as [DKIM2 From field rules](#dkim2-from-field-rules) names it, or `limit`: keyword, the limit of SAF-002 that the From field went over: `comment_depth`, `mailbox_count` or `address_size`; `offset`: count, with `rule` or `limit`, the byte of the From field value, after the colon, where the rule failed, or the `(` that nests deeper than `comment_depth`, the first mailbox past `mailbox_count`, or the start of the addr-spec longer than `address_size`; `draft_text`: data, from the sender, the string of draft-09 §14.8, when the outcome isn't `authentic` and the draft has one |
 | Outcomes | `passed`, `fail`, `temperror`, `permerror` | `authentic`, `fail`, `temperror`, `permerror`; `unchanged`, for a version whose From fields are those of version k-1, which the check doesn't read; `unsigned`, for a version below the one that the `m=` of `i=1` names, which no signature covers |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §11`, `draft-ietf-dkim-dkim2-spec-09 §14.8` | `draft-ietf-dkim-dkim2-spec-09 §7.1`, `draft-ietf-dkim-dkim2-spec-09 §11`, `draft-ietf-dkim-dkim2-spec-09 §14.8`, and `draft-ietf-dkim-dkim2-spec-09 §11.1` with `subdomain`, or `RFC 5322 §3.6.2` with `unparsable` |
-| English | "The From check: {outcome}.", with " Child {version} decided." when the step has `version` | "The From fields against d={signing_domain} of the DKIM2-Signature field {number}: {outcome}.", with " The problem is {problem}." when the step has `problem`, and " The From field breaks {rule} at byte {offset}." or " The From field goes over {limit} at byte {offset}." when it has `rule` or `limit`. When unchanged: "The version has the From fields of the version before, so the check doesn't read it." When unsigned: "No DKIM2-Signature field covers the version, so the check doesn't read it." |
+| English | "The From check: {outcome}."; " Child {version} decided." | "The version has the From fields of the version before, so the check doesn't read it." when the outcome is `unchanged`; "No DKIM2-Signature field covers the version, so the check doesn't read it." when the outcome is `unsigned`; "The From fields against d={signing_domain} of the DKIM2-Signature field {number}: {outcome}."; " The problem is {problem}."; " The From field breaks {rule} at byte {offset}."; " The From field goes over {limit} at byte {offset}." |
 | Requirement | DK2-012, [ADR 0092](../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) | DK2-012, PAR-001, SAF-002, [ADR 0092](../adr/0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) |
 
 Every version gets its `dkim2.from_version`, whichever one decides. The check reads the version that the `m=` of `i=1` names and each later version whose From fields differ from those of the version before, in the form that the header hash of §6.2 takes, as [The From check](design/dkim2.md#the-from-check) gives. With `subdomain`, `d=` is a subdomain of the From domain, and the Domain Policy Record of the From domain gives the outcome (§3.8, §11.1). The versions combine as `sig-all`: FAIL when one fails, TEMPERROR when each that isn't `authentic` is TEMPERROR, and PERMERROR otherwise. A result of the From check that isn't PASS is on the decided path once every check before it passed, with the version that decided.
@@ -1134,7 +1134,7 @@ The address list of the From field reads from the start of its value, and the fi
 | Parameters | `policy`: keyword, as [DKIM2 policy cases](#dkim2-policy-cases) names it, except when the question failed or the check refused it; `limit`: keyword, `dns_question_count`, when the check refused the policy question, which then has no `dns.txt` step (SAF-002) | `record`: data, from DNS, the record with its strings joined (DNS-006); `rule`: keyword, when the outcome is `permerror`, the rule that the record broke: a keyword of [DKIM2 field rules](#dkim2-field-rules) for the tag list or a tag named twice, or `dpr-f-tag` of dns-03 §5.2; `offset`: count, with the rule, the byte offset in the record (PAR-001) |
 | Outcomes | `authorized`; `fail`, for `strict`; `temperror`, when the policy question failed or its answer went over `answer_size`, as its `dns.txt` shows; `permerror` | `dropped`, when its first tag isn't `v=` with the value `DKIM1` ([ADR 0083](../adr/0083-a-dkim2-domain-policy-record-applies-only-when-its-first-tag-is-v-dkim1.md)); `multiple`, one of more than one record that applies, none of which is read; `passed`, the one record that applies, read; `permerror`, the one record that applies, with a rule that it broke |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §11.1`, `draft-ietf-dkim-dkim2-dns-03 §5` | `draft-ietf-dkim-dkim2-dns-03 §5`, `draft-ietf-dkim-dkim2-dns-03 §5.1`, `draft-ietf-dkim-dkim2-dns-03 §5.2` |
-| English | "The Domain Policy Record of the From domain: {outcome}.", with " The case is {policy}." when the step has `policy`, or " The policy question reached the limit {limit}." when it has `limit` | "The policy record {record}: {outcome}.", with " It breaks {rule} at byte {offset}." when the step has `rule` |
+| English | "The Domain Policy Record of the From domain: {outcome}."; " The case is {policy}."; " The policy question reached the limit {limit}." | "The policy record {record}: {outcome}."; " It breaks {rule} at byte {offset}." |
 | Requirement | DK2-012, REC-054, SAF-002, [ADR 0094](../adr/0094-a-dkim2-policy-name-with-no-lookup-form-asks-no-question-and-its-domain-has-no-domain-policy-record.md) | REC-054, DNS-006, PAR-001, [ADR 0027](../adr/0027-a-malformed-dkim2-domain-policy-record-gives-permerror.md), [ADR 0083](../adr/0083-a-dkim2-domain-policy-record-applies-only-when-its-first-tag-is-v-dkim1.md) |
 
 The step of the version gives the string of draft-09 §14.8, and `dkim2.policy` gives the case. A policy name with no lookup form asks no question, so the step has no `dns.txt` and no `dkim2.policy_record` ([ADR 0094](../adr/0094-a-dkim2-policy-name-with-no-lookup-form-asks-no-question-and-its-domain-has-no-domain-policy-record.md)). Two versions with the same From domain share one question, and each shows its answer. When the policy decides the From check, the steps that explain it decide too: the `dns.txt` of a question that failed, the record that applies with `strict` or with a rule that it broke, and each record that applies when there are several.
@@ -1161,7 +1161,7 @@ Each keyword names the row of [Domain Policy Records](design/dkim2.md#domain-pol
 | Parameters | For `fail`, `permerror` and `temperror`: `draft_text`: data, from the sender, the string of draft-09 §14 with its placeholders filled in, absent where the draft has none (DK2-013); `limit`: keyword, the limit that decided, such as `dns_question_count` ([Limits](design/limits.md)) |
 | Outcomes | `none`, `pass`, `fail`, `permerror`, `temperror` |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §14.1`, and `draft-ietf-dkim-dkim2-spec-09 §14.2` for `none` |
-| English | "The DKIM2 result is {outcome}.", with " The draft gives {draft_text}." when the step has `draft_text` |
+| English | "The DKIM2 result is {outcome}."; " The draft gives {draft_text}."; " The limit {limit} decided." |
 | Requirement | DK2-013, GEN-004, SAF-002, [ADR 0103](../adr/0103-a-dkim2-result-other-than-pass-carries-a-text-in-the-drafts-words-where-it-has-them-and-in-assaytrums-own-otherwise.md) |
 
 The step is on the decided path. The step of the check that decided keeps its own outcome and `draft_text`, and `dkim2.result` gives the string again. The step doesn't record the text of the result, since the steps below it already say which check failed ([ADR 0103](../adr/0103-a-dkim2-result-other-than-pass-carries-a-text-in-the-drafts-words-where-it-has-them-and-in-assaytrums-own-otherwise.md)). For `none` the step has no parameters: the string `NONE: No DKIM2 header fields found` of draft-09 §14.2 is fixed, and no party controls it (TRC-013), so the outcome and its cite stand for it.
@@ -1248,7 +1248,7 @@ An answer that several steps read sits under each of them (TRC-008). In RFC 9989
 | Parameters | `from_fields`: count, the From fields of the message, or after a header limit those that the splitter read before it stopped; `unparsable`: list of counts, the From fields that don't parse, from 1 in the order of the header section, when there are any; `domains`: list of data, from the sender, the distinct domains that have a lookup form, in that form and in the order of the From fields. Domains that differ only in ASCII case count as one, written as the first mailbox writes it. A domain with no lookup form is left out, and its `dmarc.mailbox` step records it as written with the outcome `invalid`; `case`: keyword, when the outcome is `none`: `no_from`, `no_mailbox` or `domain_literal`; `threats`: list of keywords, when the outcome is `threat`, each case the From fields show: `several_domains`, `several_from_fields`, `domain_literal`, `no_lookup_form`, `from_unparsable` and `header_limit`; `limit`: keyword, when `threats` holds `header_limit`, the `HeaderLimit` that stopped the splitter: `header_field_count`, `header_field_size` or `header_section_size` |
 | Outcomes | `one`; `threat`, for From fields that give no single readable domain or a header section that reached a header limit; `none` |
 | Cites | `RFC 9989 §5.3.1`, `RFC 7489 §6.6.1`, and `RFC 9989 §11.5` for `threat` |
-| English | "{from_fields} From fields give the domains {domains}: {outcome}." |
+| English | "From fields: {from_fields}. Their domains: {domains}. The author domain: {outcome}." |
 | Requirement | DMC-002, ADS-012, SAF-002, [ADR 0075](../adr/0075-from-fields-that-dmarc-cant-read-as-one-domain-are-a-threat-result.md) |
 
 ### `dmarc.mailbox`
@@ -1260,7 +1260,7 @@ An answer that several steps read sits under each of them (TRC-008). In RFC 9989
 | Parameters | `field`: count, the From field that holds the mailbox, from 1 in the order of the header section; `display_name`: data, from the sender, as written, when the mailbox has one; `local_part`: data, from the sender, as written; `domain`: data, from the sender, the domain or the domain literal as written; `lookup`: data, from the sender, the lookup form, when the outcome is `lookup_form`; `unicode`: keyword, `12.0.0`, the Unicode version of the conversion tables, when the domain holds a non-ASCII label ([ADR 0055](../adr/0055-the-idna-tables-use-unicode-12-0-0.md)); `rule`: keyword, when the outcome is `invalid`, a keyword of [Domain name rules](#domain-name-rules); `label` and `code_point`: counts, when the outcome is `invalid`, as [Domain name rules](#domain-name-rules) gives them |
 | Outcomes | `lookup_form`, `domain_literal`, `invalid` |
 | Cites | `RFC 5322 §3.4`, `RFC 5891 §5` when the domain holds a non-ASCII label, and the cites of the rule when the outcome is `invalid` |
-| English | "From field {field} holds {local_part}@{domain}: {outcome}." |
+| English | "From field {field} holds {local_part} at the domain {domain}: {outcome}."; " The domain breaks {rule}." |
 | Requirement | ADS-002, ADS-005, ADS-030 |
 
 ### `dmarc.result`
@@ -1272,7 +1272,7 @@ An answer that several steps read sits under each of them (TRC-008). In RFC 9989
 | Parameters | `domain`: data, from the sender, the author domain in lookup form, absent when there is none; `reason`: keyword, the case of `DmarcReason`: `aligned_pass`, `no_aligned_pass`, `no_record`, `temporary_failure`, `suffix_unavailable`, `limit` or `from_threat`, and for `not_applied` the case of `NotApplied`: `no_from`, `no_mailbox`, `domain_literal`, `several_records` or `no_valid_policy`; `identifier`: position, for `aligned_pass`, the SPF or DKIM result of the first identifier that aligned; `limit`: keyword, for `limit`, the limit reached, such as `dns_question_count` ([Limits](design/limits.md)); `testing_keys`: boolean, for `pass`, true when the pass rests only on DKIM keys with `t=y` (DMC-008) |
 | Outcomes | `pass`, `fail`, `none`, `temperror`, `permerror`, `threat`, `not_applied` |
 | Cites | `RFC 9989 §5.3.5`, `RFC 7489 §6.6.2`, `RFC 9989 §5.3.6` for `temperror`, and `RFC 9989 §11.5` for `threat` |
-| English | "DMARC for {domain}: {outcome}, {reason}." |
+| English | "DMARC for {domain}: {outcome}, {reason}."; "DMARC: {outcome}, {reason}." |
 | Requirement | DMC-002, DMC-006, DMC-008, GEN-004 |
 
 ### `dmarc.discovery`
@@ -1284,7 +1284,7 @@ An answer that several steps read sits under each of them (TRC-008). In RFC 9989
 | Parameters | `found_at`: data, from the sender, the domain whose `_dmarc` name held the record that applies, when the outcome is `found`; `limit`: keyword, when the outcome is `limit`: `dns_question_count` ([Limits](design/limits.md)) |
 | Outcomes | `found`, `no_record`, `tempfail`, `limit` when the check refused a question, past `dns_question_count`, `several_records` for more than one record at a name in RFC 7489 mode, `suffix_unavailable` |
 | Cites | `RFC 9989 §4.10.1`, `RFC 7489 §6.6.3` |
-| English | "Policy discovery: {outcome}." When a record applies: "The record at _dmarc.{found_at} applies." |
+| English | "Policy discovery: the record of {found_at} applies." when the outcome is `found`; "Policy discovery: {outcome}." |
 | Requirement | DMC-003, REC-030, DMC-011 |
 
 ### `dmarc.suffix`
@@ -1296,7 +1296,7 @@ An answer that several steps read sits under each of them (TRC-008). In RFC 9989
 | Parameters | `domain`: data, from the sender, the domain asked about; `labels`: count, the labels of the public suffix, the x of RFC 7489 §3.2 step 3, when the outcome is `suffix`; `list`: data, from the caller, the name of the list, when the verifying caller gave one; `organizational`: data, from the sender, when the outcome is `suffix`, the organizational domain: the last x + 1 labels, or the domain itself when x is its number of labels; `description`: data, from the caller, when the outcome is `unavailable` and the verifying caller described why; `limit`: keyword, `answer_size`, when the description went over that limit and the step leaves it out |
 | Outcomes | `suffix`, `unavailable` |
 | Cites | `RFC 7489 §3.2` |
-| English | "The public suffix of {domain} has {labels} labels, so its organizational domain is {organizational}." When x is the number of labels: "{domain} is a public suffix, so it is its own organizational domain." For `unavailable`: "No public suffix is available for {domain}.", followed by the description when there is one. |
+| English | "No public suffix is available for {domain}." when the outcome is `unavailable`; "The organizational domain of {domain} is {organizational}. Labels in its public suffix: {labels}."; " The caller describes why: {description}" |
 | Requirement | DMC-010, DMC-011, TRC-008, SAF-004 |
 
 A snapshot takes its suffix answers from these steps ([Trace format](trace-format.md#snapshots)).
@@ -1322,7 +1322,7 @@ A snapshot takes its suffix answers from these steps ([Trace format](trace-forma
 | Parameters | `record`: data, from DNS, the record with its strings joined (DNS-006); `reason`: keyword, when the outcome is `not_dmarc`: `v_not_first`, when the first tag isn't `v`, or `version`, when the value of `v` isn't exactly `DMARC1` |
 | Outcomes | `dmarc`, `not_dmarc` |
 | Cites | `RFC 9989 §4.7`, `RFC 7489 §6.3` |
-| English | "The TXT record {record}: {outcome}." |
+| English | "The TXT record {record}: {outcome}."; " The reason is {reason}." |
 | Requirement | REC-030 |
 
 ### `dmarc.record`
@@ -1334,7 +1334,7 @@ A snapshot takes its suffix answers from these steps ([Trace format](trace-forma
 | Parameters | `record`: data, from DNS, the record that applies, with its strings joined (DNS-006) |
 | Outcomes | none |
 | Cites | `RFC 9989 §4.7`, `RFC 9989 §4.8`, `RFC 7489 §6.3`, `RFC 7489 §6.4` |
-| English | "The record {record}." |
+| English | "The record {record} applies." |
 | Requirement | REC-031, DMC-004 |
 
 ### `dmarc.tag`
@@ -1346,7 +1346,7 @@ A snapshot takes its suffix answers from these steps ([Trace format](trace-forma
 | Parameters | `name`: data, from DNS, absent when the outcome is `malformed`; `value`: data, from DNS, as published, without the white space at either end; `start` and `end`: counts, the byte range of the value in the record, `end` not included (PAR-002); `default`: keyword, the default value the tag took, when the outcome is `invalid` or `repeated` and the tag has one (REC-032); `invalid_uris`: list of counts, for `rua` and `ruf`, the entries that aren't valid URIs, from 1 (REC-033) |
 | Outcomes | `valid`; `invalid`; `unknown`, for a tag that the mode doesn't read; `repeated`, for each copy of a tag that appears more than once; `ignored`, for a `v` tag after the first; `malformed`, for a piece between semicolons that is no tag, which has no `name` ([ADR 0073](../adr/0073-a-dmarc-record-may-start-with-white-space-and-a-piece-that-is-no-tag-is-skipped.md)) |
 | Cites | `RFC 9989 §4.8`, `RFC 7489 §6.4` |
-| English | "{name}={value}: {outcome}.", or "{value}: malformed." for a piece that is no tag |
+| English | "{name}={value}: {outcome}."; "{value}: {outcome}."; " The tag takes its default, {default}." |
 | Requirement | REC-031, REC-032, REC-033, PAR-002, [ADR 0024](../adr/0024-dmarc-tag-names-keep-their-case-white-space-around-a-value-is-not-part-of-it-and-a-repeated-tag-is-invalid.md), [ADR 0073](../adr/0073-a-dmarc-record-may-start-with-white-space-and-a-piece-that-is-no-tag-is-skipped.md) |
 
 ### `dmarc.alignment`
@@ -1358,7 +1358,7 @@ A snapshot takes its suffix answers from these steps ([Trace format](trace-forma
 | Parameters | `aspf`: keyword, `relaxed` or `strict`; `adkim`: keyword, `relaxed` or `strict`; `identifiers`: count, the authenticated identifiers checked |
 | Outcomes | `aligned_pass`; `no_aligned_pass`; `unknown`, when an organizational domain that the result depends on is unknown and no identifier aligned |
 | Cites | `RFC 9989 §4.4`, `RFC 9989 §5.3.4`, `RFC 7489 §3.1` |
-| English | "{identifiers} authenticated identifiers, with aspf={aspf} and adkim={adkim}: {outcome}." |
+| English | "Alignment with aspf={aspf} and adkim={adkim}: {outcome}. Authenticated identifiers: {identifiers}." |
 | Requirement | DMC-005 |
 
 ### `dmarc.org_domain`
@@ -1370,7 +1370,7 @@ A snapshot takes its suffix answers from these steps ([Trace format](trace-forma
 | Parameters | `domain`: data, from the sender; `organizational`: data, from the sender, when the outcome is `found`; `limit`: keyword, `dns_question_count`, when the outcome is `unknown` because the check refused a question of the walk ([Limits](design/limits.md)) |
 | Outcomes | `found`, `unknown` |
 | Cites | `RFC 9989 §4.10.2`, `RFC 7489 §3.2` |
-| English | "The organizational domain of {domain} is {organizational}." or "The organizational domain of {domain} is unknown." |
+| English | "The organizational domain of {domain} is {organizational}." when the outcome is `found`; "The organizational domain of {domain} is unknown." |
 | Requirement | DMC-003, DMC-011 |
 
 ### `dmarc.identifier`
@@ -1382,7 +1382,7 @@ A snapshot takes its suffix answers from these steps ([Trace format](trace-forma
 | Parameters | `result`: position, the SPF result or the DKIM signature, in this call's trace or in the trace of the call that gave it (DMC-005); `domain`: data, from the sender, the MAIL FROM domain, the HELO name when MAIL FROM is null, or the `d=` domain; `mode`: keyword, `relaxed` or `strict`; `testing`: boolean, for a DKIM identifier, true when its key has `t=y` (DMC-008); `rule`: keyword, when relaxed alignment decided without the identifier's organizational domain (DMC-012): `different_last_label`, when the identifier's domain ends in a different label from the author domain, `outside`, when it isn't the author domain's organizational domain or below it, or `author_unknown`, when the author domain's organizational domain is unknown |
 | Outcomes | `aligned`, `not_aligned`, `unknown` |
 | Cites | `RFC 9989 §4.4.1` for DKIM and `RFC 9989 §4.4.2` for SPF, `RFC 7489 §3.1.1` for DKIM and `RFC 7489 §3.1.2` for SPF, and with `rule`, `RFC 9989 §4.10.2` or `RFC 7489 §3.2` |
-| English | "The identifier {domain} from {result}, in {mode} alignment: {outcome}." For `different_last_label`, followed by "{domain} and the author domain end in different labels, so no organizational domain can be theirs both." For `outside`: "{domain} isn't the author domain's organizational domain or below it, so its own organizational domain is a different one." For `author_unknown`: "The author domain's organizational domain is unknown." |
+| English | "The identifier {domain} from {result}, in {mode} alignment: {outcome}."; " It and the author domain end in different labels, so they have different organizational domains." when `rule` is `different_last_label`; " It isn't the author domain's organizational domain or below it, so its own organizational domain is a different one." when `rule` is `outside`; " The author domain's organizational domain is unknown." when `rule` is `author_unknown` |
 | Requirement | DMC-005, DMC-008, DMC-012, [ADR 0077](../adr/0077-the-caller-answers-public-suffix-questions-in-rfc-7489-mode-and-relaxed-alignment-asks-only-about-identifiers-that-can-align.md) |
 
 ### `dmarc.policy`
@@ -1394,7 +1394,7 @@ A snapshot takes its suffix answers from these steps ([Trace format](trace-forma
 | Parameters | `tag`: keyword, `p`, `sp` or `np`, the tag that applied, absent under the rule of RFC 9989 §4.10.1 and for `undetermined`, `temperror` and `limit`; `value`: data, from DNS, the tag's value as published, when `tag` is present; `policy`: keyword, `none`, `quarantine` or `reject`, when the outcome is `applied`: the tag's value in lowercase, or `none` under the rule of RFC 9989 §4.10.1; `rule`: keyword, `author_domain` for the author domain's own record, `subdomain` for a subdomain that exists or whose record has no `np` that applies, `nonexistent` for a subdomain that doesn't exist and whose record has a valid `np`, or `invalid_tag` for the rule of RFC 9989 §4.10.1, absent for `undetermined` and `temperror`; `test_mode`: keyword, `t` or `pct`, when the record asks for test mode; `limit`: keyword, `dns_question_count`, when the check refused the question whether the author domain exists, for the outcomes `limit` and `undetermined` ([Limits](design/limits.md)) |
 | Outcomes | `applied`; `undetermined`, when the question whether the author domain exists failed and the result doesn't rest on its answer: an identifier aligned and passed, or an organizational domain that relaxed alignment needed is unknown; `temperror`, when that question failed, no identifier aligned and passed, and every organizational domain that alignment needed is known; `limit`, in that case when the check refused that question, past `dns_question_count` ([ADR 0076](../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md)); `not_applied`, under the rule of RFC 9989 §4.10.1 with no valid `rua` |
 | Cites | `RFC 9989 §4.10.1`, `RFC 7489 §6.6.3`, `RFC 9989 §3.2.13` for `nonexistent`, `RFC 9989 §5.3.6` for `undetermined` and `temperror`, and `RFC 9989 §4.7` for `test_mode` |
-| English | "The policy {policy}, from {tag}={value} by the rule {rule}: {outcome}." For the rule `invalid_tag`: "The record has no valid policy tag, so the rule for an invalid policy tag applies: {outcome}." For `undetermined`: "The question whether the author domain exists failed, and the result doesn't rest on its answer, because an identifier aligned and passed, or alignment can't tell whether one did." For `temperror`: "The question whether the author domain exists failed, and the result needs its answer, because no identifier aligned and passed." |
+| English | "The question whether the author domain exists got no answer, and the result doesn't rest on it: an identifier aligned and passed, or alignment can't tell whether one did." when the outcome is `undetermined`; "The question whether the author domain exists failed, and the result needs its answer, because no identifier aligned and passed." when the outcome is `temperror`; "The question whether the author domain exists reached the limit {limit}, and the result needs its answer, because no identifier aligned and passed." when the outcome is `limit`; "A policy tag of the record is missing or invalid, so the rule for an invalid policy tag applies: {outcome}." when `rule` is `invalid_tag`; "The policy {policy}, from {tag}={value} by the rule {rule}: {outcome}."; " The record asks for test mode with {test_mode}." |
 | Requirement | DMC-006, DMC-007, REC-032, [ADR 0023](../adr/0023-dmarc-follows-rfc-9989-section-4-10-1-for-invalid-policy-tags-and-section-4-7-for-nonexistent-subdomains.md), [ADR 0076](../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md) |
 
 ### `dmarc.pct_ignored`
@@ -1436,7 +1436,7 @@ The steps of DKIM signing (RFC 6376 §5), as [DKIM](design/dkim.md#signing) desc
 | Parameters | `signatures`: count, the `DkimSigning` entries; `error`: keyword, when the outcome is `stopped`, the code of the `SignatureError` that stopped signing, such as `signature.signer_failed`; `limit`: keyword, when `error` is `signature.header_limit`, the `HeaderLimit` that stopped the splitter: `header_field_count`, `header_field_size` or `header_section_size` |
 | Outcomes | `written`, `stopped` |
 | Cites | `RFC 6376 §5` |
-| English | "DKIM signing with {signatures} signatures: {outcome}." |
+| English | "DKIM signing: {outcome}. Signatures: {signatures}."; " The error is {error}." |
 | Requirement | DKS-001, DKS-002, DKS-005, SGN-004 |
 
 ### `dkim.sign.signature`
@@ -1448,7 +1448,7 @@ The steps of DKIM signing (RFC 6376 §5), as [DKIM](design/dkim.md#signing) desc
 | Parameters | `domain`: data, from the caller, `DkimSigning.domain` as given; `selector`: data, from the caller, `DkimSigning.selector` as given; `algorithm`: keyword, `rsa-sha256` or `ed25519-sha256`; `error`: keyword, when the outcome is `stopped`, the code of the `SignatureError` that stopped this signature, such as `signature.wrong_size` |
 | Outcomes | `written`, `stopped` |
 | Cites | `RFC 6376 §5` |
-| English | "The signature by {domain} with the selector {selector}: {outcome}." |
+| English | "The signature by {domain} with the selector {selector}: {outcome}."; " The error is {error}." |
 | Requirement | DKS-001, DKS-002 |
 
 Each stopped signature keeps the code of its own error, so the trace holds the reason of every entry, while `SigningResults.dkim` and `dkim.sign` hold the error of the lowest entry that stopped. A header section that stops DKIM signing, at a header limit or without exactly one From field, stops every signature with that error, and no signature then has children. When `dkim.sign` is `written`, every signature is on the decided path. When it is `stopped`, only the lowest entry that stopped is on it, as that entry gives the error.
@@ -1502,7 +1502,7 @@ The trace leaves out the signer's description of a failure, which only the `Sign
 | Parameters | `size`: count, the octets of the signature; `expected`: count, the octets its algorithm and key give; `verified`: boolean, present when `verify` is on in the signing options and the signature has the expected size, as verification runs only then |
 | Outcomes | `passed`, `wrong_size`, `not_verified` |
 | Cites | none |
-| English | "The signature has {size} octets, as {expected} are expected: {outcome}." |
+| English | "The signature has {size} octets, and {expected} are expected: {outcome}." |
 | Requirement | SGN-004, SGN-006 |
 
 ### `dkim.sign.field`
