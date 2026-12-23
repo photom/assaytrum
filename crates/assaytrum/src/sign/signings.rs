@@ -131,6 +131,22 @@ impl Signings {
         }
     }
 
+    /// The outcome of DKIM2 signing, when the signing caller asked for it, with the answers of its
+    /// requests in `requests` and its fields in the form `form` (DK2-003, STR-009).
+    #[cfg(feature = "unstable-dkim2")]
+    pub(super) fn dkim2_outcome(
+        &self,
+        requests: &Requests,
+        form: FieldForm,
+    ) -> Option<SigningOutcome> {
+        let dkim2 = self.dkim2.as_ref()?;
+        let answers = requests.answers(SigningKind::Dkim2);
+        match dkim2.outcome(&answers, form) {
+            Ok(fields) => Some(SigningOutcome::Written(fields)),
+            Err(error) => Some(SigningOutcome::Stopped(error)),
+        }
+    }
+
     /// DKIM signing, when the signing caller asked for it.
     #[cfg(test)]
     pub(super) fn dkim(&self) -> Option<&Signing> {
@@ -167,8 +183,9 @@ mod tests {
         BodyRevision, Dkim2Signer, Dkim2Signing, EarlierLines, FieldRevision, Revision,
     };
     use crate::{
-        Algorithm, DkimSigning, FieldForm, HeaderLimit, Limit, Limits, SignatureError,
-        SignerStatement, Signing, SigningKind, SigningOptions, VerificationTime,
+        Algorithm, DkimSigning, FieldForm, HeaderFieldOut, HeaderLimit, LeadingSpace, Limit,
+        Limits, LineBreak, Signature, SignatureError, SignerFailure, SignerStatement, Signing,
+        SigningKind, SigningOptions, SigningOutcome, VerificationTime,
     };
 
     /// The fields that DKIM2 signing writes, or the error that stops it.
@@ -246,11 +263,12 @@ mod tests {
         let mut signing = signing("void.test", "<a@void.test>");
         signing.flags.exploded = true;
         let (limits, none) = (Limits::default(), section(&[]));
-        let stopped = Err(SignatureError::ExplodedFirstSignature);
+        let error = SignatureError::ExplodedFirstSignature;
+        let stopped = Err(error.clone());
         assert_eq!(ended(signing.clone(), &none, &limits), stopped);
-        let mut finished = message(signing.clone(), &none, &[]);
+        let finished = message(signing.clone(), &none, &[]);
         assert_eq!(planned(&finished), stopped);
-        assert_eq!(finished.take_requests().len(), 1);
+        assert_eq!(outcome(finished, vec![]), Err(error));
         let raw = section(&[signature("1", "1"), instance("1")]);
         assert_eq!(ended(signing, &raw, &limits), plan(2, 1, false));
     }
@@ -603,6 +621,17 @@ mod tests {
         signing
     }
 
+    /// The header section of a message with the Subject `subject`, which is signed as `i=1` when
+    /// `hashes`, `h=` of its Message-Instance, is given.
+    fn header_of(subject: &str, hashes: Option<&str>) -> String {
+        let mut raw = format!("From: a@void.test\r\nSubject: {subject}\r\n");
+        if let Some(hashes) = hashes {
+            raw.push_str(&signature("1", "1"));
+            raw.push_str(&instance("1").replace("sha256:AAAA:BBBB", hashes));
+        }
+        raw
+    }
+
     /// What a message gives DKIM2 signing with `revision`: the plan with the base64 of its header
     /// and body hash, or the error that stops it. The message has the Subject `subject` and the body
     /// `lines`, each ending in CRLF. With `hashes`, `h=` of its Message-Instance, it is signed as
@@ -612,14 +641,9 @@ mod tests {
         (subject, hashes): (&str, Option<&str>),
         lines: &[String],
     ) -> Result<(Plan, [String; 2]), SignatureError> {
-        let mut raw = format!("From: a@void.test\r\nSubject: {subject}\r\n");
-        if let Some(hashes) = hashes {
-            raw.push_str(&signature("1", "1"));
-            raw.push_str(&instance("1").replace("sha256:AAAA:BBBB", hashes));
-        }
         let mut dkim2 = signing("void.test", "<a@void.test>");
         dkim2.revision = revision;
-        let mut signing = message(dkim2, &raw, lines);
+        let mut signing = message(dkim2, &header_of(subject, hashes), lines);
         // DKIM signing asks its signer, and DKIM2 signing asks its own unless it stopped.
         let planned = planned(&signing);
         assert_eq!(signing.take_requests().len(), 1 + planned.iter().len());
@@ -827,19 +851,35 @@ mod tests {
         Dkim2Signer::new(selector.as_bytes().to_vec(), statement.clone())
     }
 
+    /// Statements of an `rsa-sha256` key of 2,048 bits, an `ed25519-sha256` key and an `mldsa44`
+    /// key.
+    fn stated() -> [SignerStatement; 3] {
+        let modulus = key(&[0xff; 256], &[1, 0, 1]);
+        [
+            SignerStatement::new(Algorithm::RsaSha256, modulus),
+            SignerStatement::new(Algorithm::Ed25519Sha256, vec![0; 32]),
+            SignerStatement::new(Algorithm::Mldsa44, vec![0; 1312]),
+        ]
+    }
+
+    /// The selectors that [`three`] gives its signers, in lookup form.
+    const SELECTORS: [&str; 3] = ["xn--tda", "two", "three"];
+
+    /// DKIM2 signing with a group of two signers and a group of one, which state `statements`.
+    fn three(statements: &[SignerStatement; 3]) -> Dkim2Signing {
+        let [first, second, third] = statements;
+        let mut dkim2 = signing("void.test", "<a@void.test>");
+        let group = vec![signer("ü", first), signer("two", second)];
+        dkim2.groups = vec![group, vec![signer("three", third)]];
+        dkim2
+    }
+
     /// SIGN-100, SGN-002, DK2-009 and draft-09 §3, §12.8: one request for each signer, in the order
     /// of `s=`, over a Message-Instance with recipes.
     #[test]
     fn sign_100_one_request_for_each_signer() {
-        let modulus = key(&[0xff; 256], &[1, 0, 1]);
-        let rsa = SignerStatement::new(Algorithm::RsaSha256, modulus);
-        let ed25519 = SignerStatement::new(Algorithm::Ed25519Sha256, vec![0; 32]);
-        let mldsa = SignerStatement::new(Algorithm::Mldsa44, vec![0; 1312]);
-        let mut dkim2 = signing("void.test", "<a@void.test>");
-        dkim2.groups = vec![
-            vec![signer("ü", &rsa), signer("two", &ed25519)],
-            vec![signer("three", &mldsa)],
-        ];
+        let statements = stated();
+        let mut dkim2 = three(&statements);
         dkim2.revision = earlier("Subject", " Old");
         let mut signing = message(dkim2, "From: a@void.test\r\nSubject: New\r\n", &ten(None));
         let requests = signing.take_requests();
@@ -852,15 +892,13 @@ mod tests {
              s=xn--tda:rsa-sha256:,two:ed25519-sha256:|three:mldsa44:\r\n"
         );
         let hash = hex("5eb2c04fb410ca532aa64d3a8ed0dec1f583ccaec1b6dd0a5edec497939caf41");
-        for (request, (selector, statement, data)) in requests[1..].iter().zip([
-            ("xn--tda", rsa, hash.clone()),
-            ("two", ed25519, hash),
-            ("three", mldsa, input.into_bytes()),
-        ]) {
+        let data = [hash.clone(), hash, input.into_bytes()];
+        for (place, request) in requests[1..].iter().enumerate() {
             assert_eq!(request.kind, SigningKind::Dkim2);
             assert_eq!(request.domain, "void.test");
-            assert_eq!(request.selector, selector.as_bytes());
-            assert_eq!((&request.statement, &request.data), (&statement, &data));
+            assert_eq!(request.selector, SELECTORS[place].as_bytes());
+            assert_eq!(request.statement, statements[place]);
+            assert_eq!(request.data, data[place]);
         }
     }
 
@@ -881,5 +919,154 @@ mod tests {
         assert_eq!(asks, []);
         let error = SignatureError::HeaderLimit(HeaderLimit::HeaderSectionSize);
         assert!(matches!(dkim2.state(), State::Stopped(stop) if *stop == error));
+    }
+
+    /// A signer's answer to a request.
+    type Answer = Result<Signature, SignerFailure>;
+
+    /// The fields that `signing` gives for DKIM2, or the error that stopped it, once each DKIM2
+    /// request has its answer of `answers`, the last one first. DKIM signing beside it writes its
+    /// field.
+    fn outcome(
+        mut signing: Signing,
+        answers: Vec<Answer>,
+    ) -> Result<Vec<HeaderFieldOut>, SignatureError> {
+        let requests = signing.take_requests();
+        assert_eq!(requests.len(), 1 + answers.len());
+        for (request, answer) in requests[1..].iter().zip(answers).rev() {
+            signing.answer(request.id, answer).unwrap();
+        }
+        signing.answer(requests[0].id, octets_of(64)).unwrap();
+        let results = signing.take_results().unwrap();
+        assert!(matches!(results.dkim, Some(SigningOutcome::Written(_))));
+        match results.dkim2.unwrap() {
+            SigningOutcome::Written(fields) => Ok(fields),
+            SigningOutcome::Stopped(error) => Err(error),
+        }
+    }
+
+    /// A signature of `count` octets, 0, 1, 2 and so on.
+    fn octets_of(count: usize) -> Answer {
+        Ok(Signature::new((0..=255).cycle().take(count).collect()))
+    }
+
+    /// `s=` with the signature `octets_of(64)`, on a line of its own.
+    const SIGNED: &str = "\r\n\ts=sel:ed25519-sha256:\
+        AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygp\r\n\
+        \tKissLS4vMDEyMzQ1Njc4OTo7PD0+Pw==";
+
+    /// SIGN-085, DK2-003 and draft-09 §9, §12.1: the first signature comes with a Message-Instance
+    /// that has both hashes, and the next signature of an unchanged message comes alone.
+    #[test]
+    fn sign_085_the_fields_of_two_signatures() {
+        let (mut raw, lines) = (header_of("Old", None), ten(None));
+        let first = signing("void.test", "<a@void.test>");
+        let first = outcome(message(first, &raw, &lines), vec![octets_of(64)]).unwrap();
+        let hashes = format!("m=1;h={}", sha256(OLD, TEN));
+        let start = format!("i=1;m=1;t=0;d=void.test;{ENVELOPE};s=sel:ed25519-sha256:AAEC");
+        let expected = [(SIGNATURE, start), (INSTANCE, hashes)];
+        assert_eq!(first.len(), expected.len());
+        for (field, (name, start)) in first.iter().zip(expected).rev() {
+            let value = str::from_utf8(field.value()).unwrap();
+            let unfolded = value.replace(['\r', '\n', '\t', ' '], "");
+            assert_eq!(field.name(), name);
+            assert!(unfolded.starts_with(&start), "{value}");
+            raw = format!("{name}:{value}\r\n{raw}");
+        }
+        let second = signing("next.test", "<c@next.test>");
+        let second = outcome(message(second, &raw, &lines), vec![octets_of(64)]).unwrap();
+        let [field] = second.as_slice() else {
+            panic!("one field: {second:?}");
+        };
+        assert_eq!(field.name(), SIGNATURE);
+        let start = " i=2; m=1; t=0; d=next.test; ";
+        assert!(field.value().starts_with(start.as_bytes()));
+    }
+
+    /// SIGN-086, DK2-003, STR-009 and draft-09 §10, §12.8: the tags that the options give, with the
+    /// signature, in the form of the options.
+    #[test]
+    fn sign_086_the_tags_of_a_signature() {
+        let mut full = signing("void.test", "<a@void.test>");
+        full.rcpt_to.insert(0, b"<b@next.test>".to_vec());
+        full.nonce = Some("id42".to_owned());
+        (full.flags.feedback, full.flags.exploded) = (true, true);
+        let custody = "mf=PGFAdm9pZC50ZXN0Pg==;\r\n\
+            \trt=PGJAbmV4dC50ZXN0Pg==,PGNAbmV4dC50ZXN0Pg==; n=id42; f=feedback,exploded;";
+        let start = "i=2; m=1; t=1798000000; d=void.test;";
+        let full_value = format!(" {start} {custody}{SIGNED}");
+        let next_value = format!("{start} nd=next.test;{SIGNED}").replace("\r\n", "\n");
+        let lf = FieldForm {
+            folds: LineBreak::Lf,
+            leading_space: LeadingSpace::Removed,
+        };
+        let raw = header_of("Old", Some(&sha256(OLD, TEN)));
+        let text = format!("{raw}\r\n{}\r\n", ten(None).join("\r\n"));
+        for (dkim2, form, value) in [
+            (full, FieldForm::default(), full_value),
+            (next("void.test", "next.test"), lf, next_value),
+        ] {
+            let mut options = read_header(dkim2, "", &Limits::default()).options().clone();
+            options.time = VerificationTime::from_unix_seconds(1_798_000_000).unwrap();
+            options.field_form = form;
+            let mut signing = Signing::new(options).unwrap();
+            signing.whole_message(text.as_bytes()).unwrap();
+            let fields = outcome(signing, vec![octets_of(64)]).unwrap();
+            let expected = HeaderFieldOut::new(SIGNATURE.to_owned(), value.into_bytes());
+            assert_eq!(fields, [expected]);
+        }
+    }
+
+    /// The message of two header fields and ten lines, unsigned, with the signers of `dkim2`.
+    fn unsigned(dkim2: Dkim2Signing) -> Signing {
+        message(dkim2, &header_of("Old", None), &ten(None))
+    }
+
+    /// SIGN-101, SGN-004, CHK-003 and draft-09 §10.9: the first signer in the order of `s=` whose
+    /// answer gives no signature to write stops DKIM2 signing, whatever the order of the answers.
+    #[test]
+    fn sign_101_the_first_answer_without_a_signature_stops_signing() {
+        let failed = Err(SignerFailure::new("no key".to_owned()));
+        let wrong = [(0, 256, 255), (1, 64, 63), (1, 64, 65), (2, 2420, 2421)];
+        let mut cases = Vec::new();
+        for (place, expected, actual) in wrong {
+            let error = SignatureError::WrongSize {
+                domain: "void.test".to_owned(),
+                selector: SELECTORS[place].as_bytes().to_vec(),
+                expected,
+                actual,
+            };
+            cases.push((place, octets_of(actual), error));
+        }
+        let error = SignatureError::SignerFailed {
+            domain: "void.test".to_owned(),
+            selector: b"two".to_vec(),
+            description: "no key".to_owned(),
+        };
+        cases.push((1, failed.clone(), error));
+        for (place, answer, error) in cases {
+            let mut answers = vec![octets_of(256), octets_of(64), octets_of(2420)];
+            assert!(outcome(unsigned(three(&stated())), answers.clone()).is_ok());
+            // The signers after it fail too, and answer first.
+            for later in &mut answers[place..] {
+                *later = failed.clone();
+            }
+            answers[place] = answer;
+            assert_eq!(outcome(unsigned(three(&stated())), answers), Err(error));
+        }
+    }
+
+    /// ADR 0004: DKIM2 signing without the answers that it asked for, which no input gives because the
+    /// signing waits for every answer, stops.
+    #[test]
+    fn missing_answers_stop_signing() {
+        let dkim2 = signing("void.test", "<a@void.test>");
+        let raw = "From: a@void.test\r\n";
+        let limits = Limits::default();
+        for signing in [read_header(dkim2, raw, &limits), unsigned(three(&stated()))] {
+            let dkim2 = signing.signings.dkim2().unwrap();
+            let error = SignatureError::HeaderLimit(HeaderLimit::HeaderSectionSize);
+            assert_eq!(dkim2.outcome(&[], FieldForm::default()), Err(error));
+        }
     }
 }
