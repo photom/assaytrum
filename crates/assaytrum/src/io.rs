@@ -6,11 +6,9 @@
 //! left it. When the reader fails inside the header section, the octets it gave
 //! are lost, so another call needs a reader that starts the message again.
 
-#[cfg(doc)]
-use crate::Signing;
 use crate::header::input::empty_line_after;
 use crate::limits::as_size;
-use crate::{Check, CheckError, ExpectedInput, Limits, SigningError};
+use crate::{Check, CheckError, ExpectedInput, Limits, Signing, SigningError};
 use core::ops::Range;
 use std::io::ErrorKind;
 
@@ -140,7 +138,8 @@ fn read_some<'a, R: std::io::Read>(
 /// one call, then the body in chunks the size of `buffer`, then the end of the
 /// message.
 ///
-/// It returns once the signing has taken the end of the message.
+/// It returns once the signing has taken the end of the message. It repeats a
+/// read that gives [`ErrorKind::Interrupted`], as [`std::io::Read`] asks.
 ///
 /// # Parameters
 ///
@@ -150,25 +149,59 @@ fn read_some<'a, R: std::io::Read>(
 ///
 /// # Validation
 ///
+/// The adapter checks VAL-814 and VAL-815 before it reads.
+///
 /// | ID | Input | Rule | Error code | Requirement | Scenario |
 /// |---|---|---|---|---|---|
 /// | VAL-814 | `buffer` | Holds at least 1 byte | [`stream.buffer_empty`](StreamError::BufferEmpty) | STR-004 | API-814 |
 /// | VAL-815 | `signing` | In Created (VAL-172 of [`Signing::header_section`]) | [`stream.signing_refused`](StreamError::SigningRefused), which carries the [`SigningError`] | CHK-004 | API-815 |
-/// | VAL-816 | `reader` | Reads without error | [`stream.source_failed`](StreamError::SourceFailed), which names the reader's error kind | STR-006 | API-816 |
-/// | VAL-817 | The header section | Ends within `header_section_size` octets | Not an error: the adapter passes the first `header_section_size` + 1 octets as the header section, which reaches the limit, then the end of the message, and reads no more | SAF-002, SAF-004 | API-817 |
+/// | VAL-816 | `reader` | Reads without error, and counts no more octets than `buffer` holds | [`stream.source_failed`](StreamError::SourceFailed), which names the reader's error kind, or `InvalidData` for the count | STR-006 | API-816 |
+/// | VAL-817 | The header section | Holds at most `header_section_size` octets before its empty line | Not an error: the adapter passes the first `header_section_size` + 2 octets as the header section, which goes over the limit, then the end of the message, and reads no more | SAF-002, SAF-004 | API-817 |
 ///
 /// Requirements: STR-004, STR-006, CHK-006.
-#[cfg(doc)]
 pub fn read_message_to_sign<R: std::io::Read>(
     signing: &mut Signing,
     reader: &mut R,
     buffer: &mut [u8],
 ) -> Result<(), StreamError> {
-    unimplemented!()
+    if buffer.is_empty() {
+        return Err(StreamError::BufferEmpty);
+    }
+    if signing.waiting().input != Some(ExpectedInput::Header) {
+        return Err(StreamError::SigningRefused(SigningError::OutOfOrder));
+    }
+    let Start { header, body } = read_start(reader, buffer, &signing.options().limits)?;
+    signed(signing.header_section(&header))?;
+    // The signing has its own copy now.
+    drop(header);
+    if let Some(body) = body {
+        if let Some(chunk) = buffer.get(body) {
+            signed(signing.body_chunk(chunk))?;
+        }
+        loop {
+            let chunk = read_some(reader, buffer)?;
+            if chunk.is_empty() {
+                break;
+            }
+            signed(signing.body_chunk(chunk))?;
+        }
+    }
+    signed(signing.end_of_message())
+}
+
+/// What a call to a signing gave, as the result of an adapter.
+fn signed(taken: Result<(), SigningError>) -> Result<(), StreamError> {
+    match taken {
+        Ok(()) => Ok(()),
+        Err(error) => Err(StreamError::SigningRefused(error)),
+    }
 }
 
 /// Writes the trace bytes that `check` has now to `writer`, and returns when
 /// none is left.
+///
+/// It doesn't flush `writer`. A check gives each trace byte once, so the bytes
+/// of a write that fails are lost.
 ///
 /// # Parameters
 ///
@@ -184,17 +217,42 @@ pub fn read_message_to_sign<R: std::io::Read>(
 /// | VAL-821 | `writer` | Writes without error | [`stream.sink_failed`](StreamError::SinkFailed), which names the writer's error kind | STR-006 | API-821 |
 ///
 /// Requirements: STR-004, STR-006.
-#[cfg(doc)]
 pub fn write_trace<W: std::io::Write>(
     check: &mut Check,
     writer: &mut W,
     buffer: &mut [u8],
 ) -> Result<(), StreamError> {
-    unimplemented!()
+    loop {
+        // A buffer of 0 bytes is all that `read_trace` refuses.
+        let Ok(read) = check.read_trace(buffer) else {
+            return Err(StreamError::BufferEmpty);
+        };
+        if read.written == 0 {
+            return Ok(());
+        }
+        write_out(writer, buffer, read.written)?;
+    }
+}
+
+/// Writes the first `count` octets of `buffer` to `writer`.
+fn write_out<W: std::io::Write>(
+    writer: &mut W,
+    buffer: &[u8],
+    count: usize,
+) -> Result<(), StreamError> {
+    if let Some(bytes) = buffer.get(..count)
+        && let Err(error) = writer.write_all(bytes)
+    {
+        return Err(StreamError::SinkFailed(error.kind()));
+    }
+    Ok(())
 }
 
 /// Writes the trace bytes that `signing` has now to `writer`, and returns when
 /// none is left.
+///
+/// It doesn't flush `writer`. A signing gives each trace byte once, so the
+/// bytes of a write that fails are lost.
 ///
 /// # Parameters
 ///
@@ -210,13 +268,21 @@ pub fn write_trace<W: std::io::Write>(
 /// | VAL-823 | `writer` | Writes without error | [`stream.sink_failed`](StreamError::SinkFailed), which names the writer's error kind | STR-006 | API-823 |
 ///
 /// Requirements: STR-004, STR-006.
-#[cfg(doc)]
 pub fn write_signing_trace<W: std::io::Write>(
     signing: &mut Signing,
     writer: &mut W,
     buffer: &mut [u8],
 ) -> Result<(), StreamError> {
-    unimplemented!()
+    loop {
+        // A buffer of 0 bytes is all that `read_trace` refuses.
+        let Ok(read) = signing.read_trace(buffer) else {
+            return Err(StreamError::BufferEmpty);
+        };
+        if read.written == 0 {
+            return Ok(());
+        }
+        write_out(writer, buffer, read.written)?;
+    }
 }
 
 /// The error of the adapters of this module (STR-006).
@@ -285,15 +351,18 @@ impl std::error::Error for StreamError {
 
 #[cfg(test)]
 mod tests {
-    use super::{StreamError, read_message};
+    use super::{
+        StreamError, read_message, read_message_to_sign, write_signing_trace, write_trace,
+    };
     use crate::dkim::header_hash::tests::{RFC_8463, RFC_8463_BODY};
     use crate::{
-        Check, CheckError, CheckOptions, CheckResults, DkimOutcome, DocumentLimits, Envelope,
-        ExpectedInput, HeaderLimit, Kind, Level, Limits, PastedRecords, Request, SnapshotResolver,
-        VerificationTime,
+        Check, CheckError, CheckOptions, CheckResults, DkimOutcome, DkimSigning, DocumentLimits,
+        Envelope, ExpectedInput, HeaderLimit, Kind, Level, Limits, MemorySigner, PastedRecords,
+        Request, SignatureError, Signing, SigningError, SigningOptions, SigningOutcome,
+        SigningResults, SnapshotResolver, VerificationTime,
     };
     use std::error::Error as _;
-    use std::io::{ErrorKind, Read};
+    use std::io::{ErrorKind, Read, Write};
 
     /// A DKIM check in Envelope at the full trace level, with `limits`.
     fn limited(limits: Limits) -> Check {
@@ -388,12 +457,22 @@ mod tests {
         }
     }
 
-    /// A reader that only fails.
+    /// A reader or a writer that only fails.
     struct Broken;
 
     impl Read for Broken {
         fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
             Err(ErrorKind::ConnectionReset.into())
+        }
+    }
+
+    impl Write for Broken {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(ErrorKind::StorageFull.into())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
         }
     }
 
@@ -523,5 +602,232 @@ mod tests {
             let left = if over { message.len() - 1_029 } else { 0 };
             assert_eq!(reader.len(), left);
         }
+    }
+
+    /// A writer that takes at most 2 octets with each write.
+    struct Narrow(Vec<u8>);
+
+    impl Write for Narrow {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let size = bytes.len().min(2);
+            self.0.extend_from_slice(&bytes[..size]);
+            Ok(size)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The check of RUN-039 with its message.
+    fn run_039() -> Check {
+        let mut check = dkim();
+        let message = format!("{RFC_8463}\r\n{RFC_8463_BODY}");
+        check.whole_message(message.as_bytes()).unwrap();
+        check
+    }
+
+    /// STR-002, STR-004 and STR-005: the writer gets each trace byte once, whatever the buffer.
+    #[test]
+    fn run_039_a_trace_to_a_writer() {
+        let (_, expected) = finished(run_039());
+        for size in [1, 7, 4_096] {
+            let mut check = run_039();
+            let mut writer = Narrow(Vec::new());
+            let mut buffer = vec![0; size];
+            write_trace(&mut check, &mut writer, &mut buffer).unwrap();
+            assert!(!writer.0.is_empty() && writer.0.len() < expected.len());
+            answer_all(&mut check);
+            write_trace(&mut check, &mut writer, &mut buffer).unwrap();
+            assert_eq!(writer.0, expected);
+            let read = check.read_trace(&mut buffer).unwrap();
+            assert!(read.complete && read.written == 0);
+        }
+    }
+
+    /// STR-004 and STR-006: VAL-820 and VAL-821. An error leaves the results as they are.
+    #[test]
+    fn api_820_821_an_empty_buffer_and_a_writer_that_fails() {
+        let mut check = run_039();
+        answer_all(&mut check);
+        let error = write_trace(&mut check, &mut Broken, &mut []).unwrap_err();
+        assert_eq!(error, StreamError::BufferEmpty);
+        let error = write_trace(&mut check, &mut Broken, &mut [0; 8]).unwrap_err();
+        assert_eq!(error, StreamError::SinkFailed(ErrorKind::StorageFull));
+        assert_eq!(error.code(), "stream.sink_failed");
+        assert!(error.to_string().starts_with(error.code()), "{error}");
+        assert_eq!(check.take_results().unwrap(), finished(run_039()).0);
+    }
+
+    /// A DKIM signing in Created at the full trace level with `limits`, and the signer that holds
+    /// its key.
+    fn to_sign(limits: Limits) -> (Signing, MemorySigner) {
+        let mut signer = MemorySigner::new();
+        let statement = signer.add_ed25519_key(&[7; 32]).unwrap();
+        let time = VerificationTime::from_unix_seconds(1_700_000_000).unwrap();
+        let mut options = SigningOptions::new(time);
+        options.trace_level = Level::Full;
+        options.limits = limits;
+        let signing = DkimSigning::new("void.test".to_owned(), b"sel".to_vec(), statement);
+        options.dkim.push(signing);
+        (Signing::new(options).unwrap(), signer)
+    }
+
+    /// Answers the requests of `signing` with `signer`.
+    fn sign_all(signing: &mut Signing, signer: &MemorySigner) {
+        for request in signing.take_requests() {
+            let answer = signer.sign_now(&request, None);
+            signing.answer(request.id, answer).unwrap();
+        }
+    }
+
+    /// The results and the trace of `signing` once `signer` has answered every request.
+    fn signed_by(mut signing: Signing, signer: &MemorySigner) -> (SigningResults, Vec<u8>) {
+        sign_all(&mut signing, signer);
+        let mut trace = Vec::new();
+        let mut buffer = [0; 4096];
+        loop {
+            let read = signing.read_trace(&mut buffer).unwrap();
+            if read.written == 0 {
+                return (signing.take_results().unwrap(), trace);
+            }
+            trace.extend_from_slice(&buffer[..read.written]);
+        }
+    }
+
+    /// The results and the trace of a signing with `limits` that takes `header` and `body` in one
+    /// call each.
+    fn signed_by_hand(limits: Limits, header: &[u8], body: &[u8]) -> (SigningResults, Vec<u8>) {
+        let (mut signing, signer) = to_sign(limits);
+        signing.header_section(header).unwrap();
+        signing.body_chunk(body).unwrap();
+        signing.end_of_message().unwrap();
+        signed_by(signing, &signer)
+    }
+
+    /// STR-004, STR-005 and CHK-006: however the reader and the buffer cut the message, the signing
+    /// takes its header section and its body.
+    #[test]
+    fn sign_110_a_message_from_a_reader() {
+        // One read of `Growing` gives the end of the header section and the start of the body.
+        let header = "From: a@void.test\r\nTo: b@void.test\r\n";
+        for (end, body) in [("\r\n", "Hi.\r\n\r\nBye.\r\n"), ("\r\n", ""), ("", "")] {
+            let header = format!("{header}{end}");
+            let expected = signed_by_hand(Limits::default(), header.as_bytes(), body.as_bytes());
+            assert!(matches!(expected.0.dkim, Some(SigningOutcome::Written(_))));
+            let message = format!("{header}{body}");
+            for size in [1, 3, 4_096] {
+                let (mut signing, signer) = to_sign(Limits::default());
+                let mut reader = Growing::new(message.as_bytes());
+                let mut buffer = vec![0; size];
+                read_message_to_sign(&mut signing, &mut reader, &mut buffer).unwrap();
+                assert_eq!(signed_by(signing, &signer), expected, "{size} {message:?}");
+            }
+        }
+    }
+
+    /// STR-004 and CHK-004: VAL-814 and VAL-815, with a reader that must not be read.
+    #[test]
+    fn api_814_815_a_signing_that_can_not_be_read_into() {
+        let (mut signing, _) = to_sign(Limits::default());
+        let error = read_message_to_sign(&mut signing, &mut Broken, &mut []).unwrap_err();
+        assert_eq!(error, StreamError::BufferEmpty);
+        assert_eq!(signing.waiting().input, Some(ExpectedInput::Header));
+        signing.header_section(b"From: a@void.test\r\n").unwrap();
+        let error = read_message_to_sign(&mut signing, &mut Broken, &mut [0; 8]).unwrap_err();
+        assert_eq!(error, StreamError::SigningRefused(SigningError::OutOfOrder));
+        assert_eq!(error.code(), "stream.signing_refused");
+        assert!(error.to_string().starts_with(error.code()), "{error}");
+        let source = error.source().unwrap().to_string();
+        assert!(source.starts_with("signing.out_of_order"), "{source}");
+    }
+
+    /// STR-006: VAL-816.
+    #[test]
+    fn api_816_a_reader_that_fails() {
+        let starts: [(&[u8], ExpectedInput); 2] = [
+            (b"From: a@vo", ExpectedInput::Header),
+            (b"From: a@void.test\r\n\r\nHi", ExpectedInput::Body),
+        ];
+        for (start, input) in starts {
+            let (mut signing, _) = to_sign(Limits::default());
+            let mut reader = start.chain(Broken);
+            let error = read_message_to_sign(&mut signing, &mut reader, &mut [0; 4]).unwrap_err();
+            assert_eq!(error, StreamError::SourceFailed(ErrorKind::ConnectionReset));
+            assert_eq!(signing.waiting().input, Some(input));
+            let results = signing.take_results();
+            assert!(matches!(results, Err(SigningError::NotFinished(_))));
+        }
+        let (mut signing, _) = to_sign(Limits::default());
+        let read = read_message_to_sign(&mut signing, &mut Overcounting, &mut [0; 4]);
+        assert_eq!(read, Err(StreamError::SourceFailed(ErrorKind::InvalidData)));
+    }
+
+    /// SAF-002 and SAF-004: VAL-817, at the limit, one octet over it and well over it.
+    #[test]
+    fn api_817_a_header_section_over_its_limit() {
+        let limits = Limits {
+            header_field_size: 1_024,
+            header_section_size: 1_024,
+            ..Limits::default()
+        };
+        for size in [1_024, 1_025, 2_000] {
+            let start = format!("From: a@void.test\r\nX: {}\r\n", "x".repeat(900));
+            let rest = "y".repeat(size - start.len() - 5);
+            let message = format!("{start}Y: {rest}\r\n\r\nHi.\r\n");
+            let (mut signing, signer) = to_sign(limits.clone());
+            let mut reader = message.as_bytes();
+            read_message_to_sign(&mut signing, &mut reader, &mut [0; 7]).unwrap();
+            let (results, _) = signed_by(signing, &signer);
+            if size == 1_024 {
+                assert!(matches!(results.dkim, Some(SigningOutcome::Written(_))));
+                assert_eq!(reader.len(), 0);
+            } else {
+                let error = SignatureError::HeaderLimit(HeaderLimit::HeaderSectionSize);
+                assert_eq!(results.dkim, Some(SigningOutcome::Stopped(error)));
+                // Reads of 7 octets reach the 1,026th with the 1,029th.
+                assert_eq!(reader.len(), message.len() - 1_029);
+            }
+        }
+    }
+
+    /// The signing of SIGN-111 with its message, and the signer that holds its key.
+    fn sign_111() -> (Signing, MemorySigner) {
+        let (mut signing, signer) = to_sign(Limits::default());
+        let message = b"From: a@void.test\r\n\r\nHi.\r\n";
+        signing.whole_message(message).unwrap();
+        (signing, signer)
+    }
+
+    /// STR-002, STR-004 and STR-005: the writer gets each trace byte once, whatever the buffer.
+    #[test]
+    fn sign_111_a_trace_to_a_writer() {
+        let (signing, signer) = sign_111();
+        let expected = signed_by(signing, &signer);
+        for size in [1, 7, 4_096] {
+            let (mut signing, signer) = sign_111();
+            let mut writer = Narrow(Vec::new());
+            let mut buffer = vec![0; size];
+            write_signing_trace(&mut signing, &mut writer, &mut buffer).unwrap();
+            assert!(!writer.0.is_empty() && writer.0.len() < expected.1.len());
+            sign_all(&mut signing, &signer);
+            write_signing_trace(&mut signing, &mut writer, &mut buffer).unwrap();
+            assert_eq!(writer.0, expected.1);
+            let read = signing.read_trace(&mut buffer).unwrap();
+            assert!(read.complete && read.written == 0);
+        }
+    }
+
+    /// STR-004 and STR-006: VAL-822 and VAL-823. An error leaves the results as they are.
+    #[test]
+    fn api_822_823_an_empty_buffer_and_a_writer_that_fails() {
+        let (mut signing, signer) = sign_111();
+        sign_all(&mut signing, &signer);
+        let error = write_signing_trace(&mut signing, &mut Broken, &mut []).unwrap_err();
+        assert_eq!(error, StreamError::BufferEmpty);
+        let error = write_signing_trace(&mut signing, &mut Broken, &mut [0; 8]).unwrap_err();
+        assert_eq!(error, StreamError::SinkFailed(ErrorKind::StorageFull));
+        let (whole, signer) = sign_111();
+        assert_eq!(signing.take_results().unwrap(), signed_by(whole, &signer).0);
     }
 }
