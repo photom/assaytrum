@@ -23,7 +23,7 @@ The detailed design of assaytrum: its crates and modules, its domain model, the 
 | [canonicalization.md](canonicalization.md) | The body pipeline and its state machine, the `l=` cut, the places in the body, and the header forms of DKIM and DKIM2 | Flowcharts, state diagram |
 | [spf.md](spf.md) | `check_host()`, the terms, evaluation without recursion, the counters and limits, macros and results | Flowchart, state diagram |
 | [dkim.md](dkim.md) | One signature from its field to its result, the field and key checks, time checks, cautions and hints, and signing | Flowcharts, sequence diagram |
-| [dkim2.md](dkim2.md) | The verifier actions of draft-09 §14, recipe rebuilds, output states and signing | Flowchart, state diagram, sequence diagram |
+| [dkim2.md](dkim2.md) | The verifier actions of draft-12 §14, recipe rebuilds, output states and signing | Flowchart, state diagram, sequence diagram |
 | [dmarc.md](dmarc.md) | The author domain, policy discovery in both modes, identifiers, alignment, the policy tag, test mode and results | Flowcharts, sequence diagram |
 | [authentication-results.md](authentication-results.md) | The Authentication-Results field that assaytrum writes: the order of results, the result and properties of each method, reasons, comments, quoting and folding | Flowchart |
 

@@ -35,7 +35,7 @@ Each event is one step of a check or a signing. Its members appear in this order
 | `code` | keyword | always | The step's code, from [Trace codes](trace-codes.md) |
 | `outcome` | keyword | when the code has outcomes | One of the outcomes that the code lists |
 | `params` | object | when the step has parameters | The code's parameters, in the order its entry lists them |
-| `cite` | list of strings | when the step cites a section | The sections the step applies, each a document and a section, such as `RFC 6376 §3.7`, `draft-ietf-dkim-dkim2-spec-09 §6.2` or `RFC 6376 erratum 5839` |
+| `cite` | list of strings | when the step cites a section | The sections the step applies, each a document and a section, such as `RFC 6376 §3.7`, `draft-ietf-dkim-dkim2-spec-12 §6.2` or `RFC 6376 erratum 5839` |
 
 ## Positions
 
@@ -117,7 +117,7 @@ The trace records the body only as hashes, byte counts, line counts and places, 
 
 A place in a header step, such as the bare CR and LF of the header section, counts its offset and line in the raw header section instead, and has no `canonical` (HDR-012).
 
-The steps of the body record the `l=` cut (RFC 6376 §3.5), where the empty lines at the end start (RFC 6376 §3.4.3 and §3.4.4, draft-09 §6.1), whether a CRLF was added at the end, and the places where canonicalization changed bytes. Those changes come in two kinds: a run of WSP turned into one SP, and WSP removed at the end of a line (RFC 6376 §3.4.4). The steps also record, under a caution, the places of bare CR and LF, which canonicalization keeps as octets (STR-011). For each kind of change, and for bare CR and LF, the trace gives the count and the first places, up to a limit (TRC-005), and says when the list is cut short. [Trace codes](trace-codes.md) gives the parameters.
+The steps of the body record the `l=` cut (RFC 6376 §3.5), where the empty lines at the end start (RFC 6376 §3.4.3 and §3.4.4, draft-12 §6.1), whether a CRLF was added at the end, and the places where canonicalization changed bytes. Those changes come in two kinds: a run of WSP turned into one SP, and WSP removed at the end of a line (RFC 6376 §3.4.4). The steps also record, under a caution, the places of bare CR and LF, which canonicalization keeps as octets (STR-011). For each kind of change, and for bare CR and LF, the trace gives the count and the first places, up to a limit (TRC-005), and says when the list is cut short. [Trace codes](trace-codes.md) gives the parameters.
 
 ## Versions
 
