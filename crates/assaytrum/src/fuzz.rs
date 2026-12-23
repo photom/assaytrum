@@ -249,7 +249,8 @@ pub fn ipv6_address(input: &[u8]) -> bool {
 /// Runs the parser of Authentication-Results fields on `input`, as the value of a field with folds
 /// of CRLF, then of LF, and as an authserv-id (ARH-009). Returns whether each error names a rule and
 /// an offset within `input`, whether the parts of a field that parses are no longer than `input`
-/// together, and whether a field with each authserv-id that `AuthservId::new` accepts parses.
+/// together, and whether a field with each authserv-id that `AuthservId::new` accepts parses and
+/// carries it.
 pub fn authentication_results(input: &[u8]) -> bool {
     let limits = Limits::default();
     let mut kept = true;
@@ -267,8 +268,10 @@ pub fn authentication_results(input: &[u8]) -> bool {
     if let Ok(id) = AuthservId::new(input) {
         let mut field = id.as_bytes().to_vec();
         field.extend_from_slice(b"; none");
-        kept &= match AuthenticationResults::parse(&field, FieldForm::default(), &limits) {
-            Ok(read) => read.results.is_empty(),
+        let form = FieldForm::default();
+        let carries = AuthenticationResults::carries_authserv_id(&field, form, &id, &limits);
+        kept &= match AuthenticationResults::parse(&field, form, &limits) {
+            Ok(read) => read.results.is_empty() && carries == Ok(true),
             // The six octets more can pass the limit.
             Err(AuthResError::Syntax(error)) => error.limit == Some(Limit::HeaderFieldSize),
             Err(_) => false,

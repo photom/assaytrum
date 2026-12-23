@@ -41,13 +41,18 @@ pub(super) fn payload(input: &[u8], depth: usize) -> Result<AuthenticationResult
 }
 
 /// Reads `[CFWS] authserv-id` at the start of `input`, and gives the authserv-id and the offset
-/// after it.
-fn authserv_id(input: &[u8], depth: usize) -> Result<(Vec<u8>, usize), ParseError> {
+/// after it. `depth` is `comment_depth`. It reads nothing after the authserv-id (ADR 0116).
+pub(super) fn authserv_id(input: &[u8], depth: usize) -> Result<(Vec<u8>, usize), ParseError> {
     let start = skip(input, 0, depth)?;
-    match value(input, start)? {
-        Some(found) => Ok(found),
-        None => Err(broken("authserv-id", start)),
+    let Some((id, end)) = value(input, start)? else {
+        return Err(broken("authserv-id", start));
+    };
+    if let Some(written) = input.get(start..end)
+        && let Err(error) = core::str::from_utf8(written)
+    {
+        return Err(broken(Rule::Utf8.name(), start + error.valid_up_to()));
     }
+    Ok((id, end))
 }
 
 /// Whether `none` alone follows the `;` before `at` (`no-result`).

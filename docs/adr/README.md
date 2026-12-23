@@ -119,6 +119,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0113](0113-the-english-text-of-a-trace-event-shows-each-value-from-outside-in-quotes-with-escapes.md) | The English text of a trace event shows each value from outside in quotes, with escapes | Accepted |
 | [0114](0114-a-generated-authentication-results-field-has-one-result-for-the-dkim-signatures-past-the-limit-and-no-value-over-320-octets.md) | A generated Authentication-Results field has one result for the DKIM signatures past the limit and no value over 320 octets | Accepted |
 | [0115](0115-signing-stops-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md) | Signing stops when the first line of the header section starts with a space or a tab | Accepted |
+| [0116](0116-an-authentication-results-field-carries-an-authserv-id-that-is-equal-without-regard-to-ascii-case-and-a-labels.md) | An Authentication-Results field carries an authserv-id that is equal without regard to ASCII case and A-labels | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.
