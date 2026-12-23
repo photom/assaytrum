@@ -515,7 +515,8 @@ sequenceDiagram
 |---|---|
 | A Reviser describes its changes, and assaytrum writes the recipes from that description without comparing two bodies | DK2-014 |
 | The recipe of a changed field gives all of its earlier values, unfolded, and copies no field of the message. The values and lines that are UTF-8 go into `d` steps, and only the others into `u` steps | DK2-014, draft-09 §5, §5.1, SIGN-074 |
-| assaytrum rebuilds the earlier version from the recipes it wrote, and signing stops if the hashes differ from the highest Message-Instance | DK2-014, SIGN-022 |
+| assaytrum rebuilds the earlier version from the recipes it wrote, in the same pass that hashes the new body. Signing stops if the hashes of that version differ from the ones in the highest Message-Instance, or if a recipe copies a line that the new body doesn't have. With no revision, the message itself needs the hashes of the highest Message-Instance | DK2-014, draft-09 §12.1, SIGN-020 to SIGN-023, SIGN-025, SIGN-099 |
+| The hash sets of the highest Message-Instance combine as in verification, and signing stops when they give FAIL. When assaytrum knows none of the algorithms, it can't tell whether the message changed, and signing goes on | draft-09 §14.7, SIGN-098 |
 | A last line with no CRLF that lines follow in the earlier version goes into the recipe as a `d` step, so verifiers that read draft-09 §5.2 either way rebuild the same body | [ADR 0087](../../adr/0087-a-dkim2-copy-step-emits-each-line-with-crlf-also-a-last-line-that-has-none.md), SIGN-041 |
 | `mf=` and `rt=` record the outgoing envelope, or `nd=` replaces them | draft-09 §10.5 to §10.7, VAL-237 |
 | `mf=` and `rt=` hold no source route | RFC 5321 §4.1.2, [ADR 0016](../../adr/0016-dkim2-compares-local-parts-as-written-and-ignores-source-routes.md) |

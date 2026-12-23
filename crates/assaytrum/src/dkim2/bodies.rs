@@ -8,12 +8,17 @@ use std::collections::BTreeMap;
 
 use super::fields::set::Fields;
 use super::rebuild::Note;
+use super::recipe::Recipes;
 use super::versions::{Chain, Output, Rejected};
 use crate::canonical::body::BodyMode;
 use crate::canonical::pipeline::{BodyPipeline, Form, FormId, Forms, PipelineEnd};
 use crate::canonical::places::BodyFacts;
 use crate::crypto::{Digest, HashAlgorithm, HashState};
 use crate::trace::wide;
+
+/// The number of the version that DKIM2 signing sends. Signing rebuilds only the version below it,
+/// so it counts these two from 1, whatever `m=` they get.
+pub(crate) const OUTGOING: usize = 2;
 
 /// The body hashes of one version, with both hashes of draft-09 §3.1, and the count of canonical
 /// octets they took (§6.1).
@@ -77,6 +82,12 @@ impl Reading {
     /// `place_count` places for the trace, if given.
     pub(crate) fn new(fields: &Fields, place_count: Option<usize>) -> Self {
         Reading::over(fields.instances.len(), Chain::new(fields), place_count)
+    }
+
+    /// The reading of the body of a message to sign, as version [`OUTGOING`], and of the version
+    /// below, which `recipes`, those of the new Message-Instance, rebuild (DK2-014).
+    pub(crate) fn outgoing(recipes: Option<&Recipes>) -> Self {
+        Reading::over(OUTGOING, Chain::over(&[(wide(OUTGOING), recipes)]), None)
     }
 
     /// The reading of the current version, whose `m=` is `count`, and of those of `chain`.

@@ -62,6 +62,10 @@ impl Signings {
         if let Some(dkim) = &mut self.dkim {
             dkim.body(chunk);
         }
+        #[cfg(feature = "unstable-dkim2")]
+        if let Some(dkim2) = &mut self.dkim2 {
+            dkim2.body(chunk);
+        }
     }
 
     /// Ends the body of each kind of signing.
@@ -87,6 +91,10 @@ impl Signings {
             for (ask, entry) in asks.into_iter().zip(&options.dkim) {
                 requests.add(SigningKind::Dkim, entry.statement.clone(), ask);
             }
+        }
+        #[cfg(feature = "unstable-dkim2")]
+        if let Some(dkim2) = &mut self.dkim2 {
+            dkim2.end_message((header.raw(), header.section().lines()));
         }
     }
 
@@ -126,6 +134,7 @@ impl Signings {
 #[cfg(test)]
 #[cfg(feature = "unstable-dkim2")]
 mod tests {
+    use crate::base64::encode;
     use crate::dkim::signing::Header;
     use crate::dkim2::custody::tests::{envelope, header};
     use crate::dkim2::fields::set::tests::{instance, limited, null_instance, section, signature};
@@ -138,7 +147,9 @@ mod tests {
     };
     use crate::dkim2::signing::{Plan, State};
     use crate::header::section::split;
-    use crate::sign::dkim2_signing::{Dkim2Signer, Dkim2Signing, FieldRevision, Revision};
+    use crate::sign::dkim2_signing::{
+        BodyRevision, Dkim2Signer, Dkim2Signing, EarlierLines, FieldRevision, Revision,
+    };
     use crate::{
         Algorithm, DkimSigning, FieldForm, HeaderLimit, Limit, Limits, SignatureError,
         SignerStatement, Signing, SigningOptions, VerificationTime,
@@ -192,7 +203,7 @@ mod tests {
     /// The plan that DKIM2 signing has in `signing`, or the error that stopped it.
     fn planned(signing: &Signing) -> Planned {
         match signing.signings.dkim2().unwrap().state() {
-            State::Planned(plan) => Ok(plan.clone()),
+            State::Planned(plan, _) | State::Hashed(plan, _) => Ok(plan.clone()),
             State::Stopped(error) => Err(error.clone()),
             State::Open => panic!("the header section hasn't ended"),
         }
@@ -534,5 +545,179 @@ mod tests {
         let signing = signing("void.test", "<a@void.test>");
         let planned = ended(signing, &section(&[]), &Limits::default());
         assert_eq!(planned, plan(1, 1, true));
+    }
+
+    /// The base64 of the `sha256` header hash (draft-09 §6.2) of a message with From `a@void.test`
+    /// and the Subject `Old`, then `New`.
+    const OLD: &str = "9SMH8KXdfgpex/KMFUFZPd6g6+v/DD6nkt0I2s8Jn6Q=";
+    const NEW: &str = "65GbDSq0b7yujIJ5PsQxetHGqAHqxG4TZ4/NlirHp9E=";
+
+    /// The base64 of the `sha256` body hash (draft-09 §6.1) of the lines `line 1` to `line 10`.
+    const TEN: &str = "KdW5MqBPAto8IKOeS/lbxtbWcgzsSvVzfC/bFvHK/p0=";
+    /// The same with the lines `-- ` and `list` after them.
+    const FOOTER: &str = "ZgHS1WeBw4FVY7T4Bqt9og3WRI47gCLOyCyLv+f+NcU=";
+    /// The same with `Old text` as line 5, and with that line removed.
+    const WITH_TEXT: &str = "ZOYT5TvSJ4938ret1jISH95cEy6sNloNSs5podF5e18=";
+    const WITHOUT: &str = "hxAWeZ/Oaw4O/oTwNdQ6sSdud5MAMwLD86InhfiCQQI=";
+
+    /// The lines `line 1` to `line 10`, with `replaced` as line 5 when it is given.
+    fn ten(replaced: Option<&str>) -> Vec<String> {
+        let mut lines = Vec::new();
+        for number in 1..=10 {
+            lines.push(match replaced {
+                Some(text) if number == 5 => text.to_owned(),
+                _ => format!("line {number}"),
+            });
+        }
+        lines
+    }
+
+    /// What a message gives DKIM2 signing with `revision`: the plan with the base64 of its header
+    /// and body hash, or the error that stops it. The message has the Subject `subject` and the body
+    /// `lines`, each ending in CRLF. With `hashes`, `h=` of its Message-Instance, it is signed as
+    /// `i=1`.
+    fn hashed(
+        revision: Option<Revision>,
+        (subject, hashes): (&str, Option<&str>),
+        lines: &[String],
+    ) -> Result<(Plan, [String; 2]), SignatureError> {
+        let mut raw = format!("From: a@void.test\r\nSubject: {subject}\r\n");
+        if let Some(hashes) = hashes {
+            raw.push_str(&signature("1", "1"));
+            raw.push_str(&instance("1").replace("sha256:AAAA:BBBB", hashes));
+        }
+        let mut dkim2 = signing("void.test", "<a@void.test>");
+        dkim2.revision = revision;
+        let mut signing = read_header(dkim2, &raw, &Limits::default());
+        for line in lines {
+            signing.body_chunk(line.as_bytes()).unwrap();
+            signing.body_chunk(b"\r\n").unwrap();
+        }
+        signing.end_of_message().unwrap();
+        let plan = planned(&signing)?;
+        let State::Hashed(_, digests) = signing.signings.dkim2().unwrap().state() else {
+            panic!("the message has no hashes");
+        };
+        let mut texts = [String::new(), String::new()];
+        for (text, digest) in texts.iter_mut().zip([digests.header, digests.body]) {
+            let mut octets = Vec::new();
+            encode(digest.as_bytes(), &mut octets);
+            *text = String::from_utf8(octets).unwrap();
+        }
+        Ok((plan, texts))
+    }
+
+    /// The plan `i=2` with the Message-Instance `m=<instance>`, a new one unless it is `m=1`, and the
+    /// hashes of the outgoing message.
+    fn second(
+        instance: u64,
+        header: &str,
+        body: &str,
+    ) -> Result<(Plan, [String; 2]), SignatureError> {
+        let plan = plan(2, instance, instance == 2)?;
+        Ok((plan, [header.to_owned(), body.to_owned()]))
+    }
+
+    /// `h=` of a Message-Instance with the `sha256` hashes `header` and `body`.
+    fn sha256(header: &str, body: &str) -> String {
+        format!("sha256:{header}:{body}")
+    }
+
+    /// The revision whose earlier body is `runs`.
+    fn runs(runs: Vec<EarlierLines>) -> Option<Revision> {
+        Some(Revision {
+            body: Some(BodyRevision::Earlier(runs)),
+            ..Revision::default()
+        })
+    }
+
+    /// The lines `first` to `last` of the new body, unchanged.
+    fn unchanged(first: u64, last: u64) -> EarlierLines {
+        EarlierLines::Unchanged { first, last }
+    }
+
+    /// SIGN-020, SIGN-023, DK2-014 and draft-09 §5.2, §12.1: a body recipe that gives the earlier
+    /// body back, and one that copies a line of the footer too.
+    #[test]
+    fn sign_020_a_footer_below_unchanged_lines() {
+        let mut lines = ten(None);
+        lines.extend(["-- ".to_owned(), "list".to_owned()]);
+        let message = sha256(OLD, TEN);
+        let message = ("Old", Some(message.as_str()));
+        let described = hashed(runs(vec![unchanged(1, 10)]), message, &lines);
+        assert_eq!(described, second(2, OLD, FOOTER));
+        lines.push("third".to_owned());
+        let described = hashed(runs(vec![unchanged(1, 11)]), message, &lines);
+        assert_eq!(described, Err(SignatureError::RevisionMismatch));
+    }
+
+    /// SIGN-021, DK2-014 and draft-09 §5.2: a removed line comes back from the recipe.
+    #[test]
+    fn sign_021_a_removed_line_with_its_content() {
+        let mut lines = ten(None);
+        lines.remove(4);
+        let message = sha256(OLD, WITH_TEXT);
+        let message = ("Old", Some(message.as_str()));
+        let removed = EarlierLines::Replaced(vec![b"Old text".to_vec()]);
+        let revision = runs(vec![unchanged(1, 4), removed, unchanged(5, 9)]);
+        let described = hashed(revision, message, &lines);
+        assert_eq!(described, second(2, OLD, WITHOUT));
+    }
+
+    /// SIGN-022, DK2-014 and draft-09 §12.1: a body that changed needs a revision that says so.
+    #[test]
+    fn sign_022_a_body_change_that_no_revision_describes() {
+        let message = sha256(NEW, TEN);
+        let message = ("New", Some(message.as_str()));
+        let stopped = Err(SignatureError::RevisionMismatch);
+        let changed = ten(Some("Old text"));
+        let subject = earlier("Subject", " New");
+        assert_eq!(hashed(subject.clone(), message, &changed), stopped);
+        assert_eq!(hashed(None, message, &changed), stopped);
+        assert_eq!(hashed(subject, message, &ten(None)), second(2, NEW, TEN));
+        assert_eq!(hashed(None, message, &ten(None)), second(1, NEW, TEN));
+    }
+
+    /// SIGN-025, DK2-014 and draft-09 §5.1: the earlier value of a changed field gives the earlier
+    /// header hash back.
+    #[test]
+    fn sign_025_the_earlier_value_of_a_changed_field() {
+        let message = sha256(OLD, TEN);
+        let message = ("New", Some(message.as_str()));
+        let lines = ten(None);
+        let described = hashed(earlier("Subject", " Old"), message, &lines);
+        assert_eq!(described, second(2, NEW, TEN));
+        let stopped = Err(SignatureError::RevisionMismatch);
+        assert_eq!(hashed(earlier("Subject", " Odd"), message, &lines), stopped);
+        assert_eq!(hashed(None, message, &lines), stopped);
+    }
+
+    /// SIGN-098, DK2-014 and draft-09 §14.7: a hash of an algorithm that assaytrum doesn't know shows
+    /// no change, and a `sha256` one beside it does.
+    #[test]
+    fn sign_098_hashes_of_an_unknown_algorithm() {
+        let lines = ten(Some("Old text"));
+        let unknown = "sha3:AAAA:BBBB";
+        let goes_on = hashed(None, ("New", Some(unknown)), &lines);
+        assert_eq!(goes_on, second(1, NEW, WITH_TEXT));
+        let groups = format!("{unknown}|{}", sha256(OLD, TEN));
+        let reversed = format!("{}|{unknown}", sha256(OLD, TEN));
+        for hashes in [groups, reversed] {
+            let stopped = Err(SignatureError::RevisionMismatch);
+            assert_eq!(hashed(None, ("New", Some(&hashes)), &lines), stopped);
+        }
+    }
+
+    /// SIGN-085, SIGN-099, DK2-014 and draft-09 §5.2, §12.1: the hashes of a first Message-Instance,
+    /// and a revision that copies a line past the end of the new body.
+    #[test]
+    fn sign_099_a_revision_copies_a_line_past_the_end() {
+        let lines = ten(None);
+        let first = plan(1, 1, true).unwrap();
+        let hashes = [OLD.to_owned(), TEN.to_owned()];
+        assert_eq!(hashed(None, ("Old", None), &lines), Ok((first, hashes)));
+        let revision = runs(vec![unchanged(1, 3)]);
+        let described = hashed(revision, ("Old", None), &lines[..2]);
+        assert_eq!(described, Err(SignatureError::RevisionMismatch));
     }
 }

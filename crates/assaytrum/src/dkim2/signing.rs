@@ -13,10 +13,14 @@
 
 pub(crate) mod fields;
 
+use super::bodies::{OUTGOING, Reading};
 use super::custody::{Broken, links};
-use super::fields::set::{Fields, INSTANCE, Invalid, SIGNATURE, numbered, pick};
+use super::digests::{Section, computed, earlier};
+use super::fields::instance::MessageInstance;
+use super::fields::set::{Fields, INSTANCE, Invalid, Placed, SIGNATURE, numbered, pick};
 use super::from_check::{NotBuilt, versions};
-use super::hashes::Failed;
+use super::hashes::{Digests, Failed, compare};
+use super::header_sets::HeaderSet;
 use super::key::Algorithm;
 use super::recipe::Recipes;
 use super::recipe_writing::json;
@@ -49,8 +53,10 @@ pub(crate) struct Signing {
 pub(crate) enum State {
     /// The header section hasn't ended.
     Open,
-    /// The header section gave the fields to write.
-    Planned(Plan),
+    /// The header section gave the fields to write, and the body comes.
+    Planned(Plan, Box<Versions>),
+    /// The message ended, and the new Message-Instance gets these hashes.
+    Hashed(Plan, Digests),
     /// DKIM2 signing writes no field (SGN-004, ADR 0110).
     Stopped(SignatureError),
 }
@@ -62,6 +68,16 @@ pub(crate) struct Plan {
     pub(crate) numbers: Numbers,
     /// Whether the message gets a Message-Instance, with the `m=` of `numbers` (§12.1).
     pub(crate) adds_instance: bool,
+}
+
+/// What DKIM2 signing compares at the end of the message: the version below the outgoing message,
+/// with the Message-Instance that describes it (DK2-014).
+#[derive(Debug)]
+pub(crate) struct Versions {
+    /// The bodies of both versions.
+    bodies: Reading,
+    /// The highest Message-Instance of the message, or `None` when it has no DKIM2 field.
+    highest: Option<Placed<MessageInstance>>,
 }
 
 /// What the options fix for DKIM2 signing, as `Signing::new` checked it (VAL-230 to VAL-246).
@@ -111,8 +127,32 @@ impl Signing {
             None => plan(&self.checked, (input, section), limits),
         };
         self.state = match planned {
-            Ok(plan) => State::Planned(plan),
+            Ok((plan, highest)) => {
+                let bodies = Reading::outgoing(self.checked.recipes.as_ref());
+                State::Planned(plan, Box::new(Versions { bodies, highest }))
+            }
             Err(error) => State::Stopped(error),
+        };
+    }
+
+    /// Takes the next chunk of the body, unless DKIM2 signing stopped.
+    pub(crate) fn body(&mut self, chunk: &[u8]) {
+        if let State::Planned(_, versions) = &mut self.state {
+            versions.bodies.body(chunk);
+        }
+    }
+
+    /// Ends the message, whose header section is `section`: hashes it for the new Message-Instance,
+    /// or stops DKIM2 signing as [`hashed`] says.
+    pub(crate) fn end_message(&mut self, section: Section<'_>) {
+        self.state = match core::mem::replace(&mut self.state, State::Open) {
+            State::Planned(plan, versions) => {
+                match hashed(self.checked.recipes.as_ref(), *versions, section) {
+                    Ok(digests) => State::Hashed(plan, digests),
+                    Err(error) => State::Stopped(error),
+                }
+            }
+            state => state,
         };
     }
 
@@ -129,24 +169,27 @@ impl Signing {
     }
 }
 
-/// The fields to write above the header section `input`, split into `section`, or the error that
-/// stops DKIM2 signing. The new fields go on top of `input` with placeholders for what the header
-/// section doesn't show yet, and pass three checks of a verifier with the limits `limits`: that of
-/// the DKIM2 fields, with their counts, that of the chain of custody, and the From check
-/// (DK2-015, DK2-016). No new field goes over `header_field_size`.
+/// The fields to write above the header section `input`, split into `section`, with the highest
+/// Message-Instance of the message, or the error that stops DKIM2 signing. The new fields go on top
+/// of `input` with placeholders for what the header section doesn't show yet, and pass three checks
+/// of a verifier with the limits `limits`: that of the DKIM2 fields, with their counts, that of the
+/// chain of custody, and the From check (DK2-015, DK2-016). No new field goes over
+/// `header_field_size`.
 fn plan(
     checked: &Checked,
     (input, section): (&[u8], &HeaderSection),
     limits: &Limits,
-) -> Result<Plan, SignatureError> {
+) -> Result<(Plan, Option<Placed<MessageInstance>>), SignatureError> {
     let earlier = pick(input, section);
     let signatures = wide(earlier.signatures.len());
     let instances = wide(earlier.instances.len());
-    if !earlier.is_empty()
-        && let Err(invalid) = numbered(earlier, limits)
-    {
-        return Err(fields_invalid(&invalid, input, limits));
-    }
+    let highest = match earlier.is_empty() {
+        true => None,
+        false => match numbered(earlier, limits) {
+            Ok(fields) => Some(highest(fields)?),
+            Err(invalid) => return Err(fields_invalid(&invalid, input, limits)),
+        },
+    };
     // draft-09 §12.5: the flag never stands on the first signature.
     if signatures == 0 && checked.tags.flags.exploded {
         return Err(SignatureError::ExplodedFirstSignature);
@@ -183,7 +226,61 @@ fn plan(
         return Err(custody_broken(&broken, &raw, &fields));
     }
     from_authentic((&raw, lines.lines()), &fields, limits)?;
-    Ok(plan)
+    Ok((plan, highest))
+}
+
+/// The Message-Instance with the highest `m=` of `fields`, which hold at least one (draft-09
+/// §14.2).
+fn highest(fields: Fields) -> Result<Placed<MessageInstance>, SignatureError> {
+    let Some(at) = fields.instance_order.last() else {
+        return Err(UNREACHED);
+    };
+    match fields.instances.into_iter().nth(*at) {
+        Some(highest) => Ok(highest),
+        None => Err(UNREACHED),
+    }
+}
+
+/// The hashes of the message with the header section `input`, split into `lines`, and the bodies of
+/// `versions`. DKIM2 signing stops when a recipe copies past the end of the message, and unless the
+/// version below, which `recipes` rebuild from the message, has the hashes of the highest
+/// Message-Instance, as [`compare`] combines them. Without recipes, that version is the message
+/// itself (DK2-014, draft-09 §12.1).
+fn hashed(
+    recipes: Option<&Recipes>,
+    versions: Versions,
+    (input, lines): Section<'_>,
+) -> Result<Digests, SignatureError> {
+    let bodies = versions.bodies.finish();
+    let [below, Some(sent)] = bodies.versions.as_slice() else {
+        return Err(UNREACHED);
+    };
+    let Some(set) = HeaderSet::current(input, lines) else {
+        return Err(UNREACHED);
+    };
+    let Some(digests) = computed(&set, (input, lines), *sent) else {
+        return Err(UNREACHED);
+    };
+    let (Some(set), _) = earlier(set, (OUTGOING, recipes), bodies.rejected) else {
+        return Err(SignatureError::RevisionMismatch);
+    };
+    let Some(highest) = &versions.highest else {
+        return Ok(digests.sha256);
+    };
+    // A null body recipe leaves the earlier body unknown. Nothing compares its header hashes yet.
+    let Some(below) = below else {
+        return Ok(digests.sha256);
+    };
+    let Some(rebuilt) = computed(&set, (input, lines), *below) else {
+        return Err(UNREACHED);
+    };
+    let Some(field) = input.get(highest.value.clone()) else {
+        return Err(UNREACHED);
+    };
+    match compare(field, &highest.field, &rebuilt) {
+        Err(failed) if failed.fails() => Err(SignatureError::RevisionMismatch),
+        Ok(()) | Err(_) => Ok(digests.sha256),
+    }
 }
 
 /// Checks that the new signature makes the From fields Authentic where it has to: on `i=1`, and on
@@ -295,7 +392,11 @@ fn push_field(name: &str, value: &[u8], raw: &mut Vec<u8>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{UNREACHED, custody_broken, fields_invalid, from_authentic, recipe_invalid};
+    use super::{
+        UNREACHED, Versions, custody_broken, fields_invalid, from_authentic, hashed, highest,
+        recipe_invalid,
+    };
+    use crate::dkim2::bodies::Reading;
     use crate::dkim2::custody::links;
     use crate::dkim2::custody::tests::{envelope, header};
     use crate::dkim2::fields::set::read;
@@ -303,6 +404,7 @@ mod tests {
     use crate::dkim2::from_check::NotBuilt;
     use crate::dkim2::from_check::tests::{PAST, two_versions};
     use crate::header::section::split;
+    use crate::tags::number::Number;
     use crate::{Limits, SignatureError};
 
     /// ADR 0004: a fault that meets another header section has no text, and stops DKIM2 signing as
@@ -333,5 +435,42 @@ mod tests {
         let fields = read(raw.as_bytes(), &lines, &limits).unwrap().unwrap();
         let given = from_authentic((b"", &[]), &fields, &limits);
         assert_eq!(given, Err(UNREACHED));
+    }
+
+    /// SIGN-020, DK2-014 and draft-09 §9.1: the highest `m=` counts, wherever its field stands.
+    #[test]
+    fn the_highest_message_instance_in_either_order() {
+        for order in [["2", "1"], ["1", "2"]] {
+            let raw = section(&[order.map(instance).concat(), signature("1", "2")]);
+            let lines = split(raw.as_bytes());
+            let fields = read(raw.as_bytes(), &lines, &Limits::default());
+            let highest = highest(fields.unwrap().unwrap()).unwrap();
+            assert_eq!(highest.field.number.value, Number::Finite(2));
+        }
+    }
+
+    /// ADR 0004: fields and bodies that don't belong to the header section stop DKIM2 signing as at
+    /// the limit of the section.
+    #[test]
+    fn hashes_of_another_section_stop_as_at_the_header_limit() {
+        let raw = section(&[signature("1", "1"), instance("1")]);
+        let (raw, lines) = (raw.as_bytes(), split(raw.as_bytes()));
+        let fields = read(raw, &lines, &Limits::default()).unwrap().unwrap();
+        let own = Reading::outgoing;
+        for (bodies, input, lines) in [
+            (Reading::new(&fields, None), raw, lines.lines()),
+            (own(None), b"".as_slice(), lines.lines()),
+            (own(None), b"From: a", lines.lines()),
+            (own(None), b"", &[]),
+        ] {
+            let highest = Some(highest(fields.clone()).unwrap());
+            let versions = Versions { bodies, highest };
+            assert_eq!(hashed(None, versions, (input, lines)), Err(UNREACHED));
+        }
+        let mut other = fields;
+        other.instances.clear();
+        assert_eq!(highest(other.clone()), Err(UNREACHED));
+        other.instance_order.clear();
+        assert_eq!(highest(other), Err(UNREACHED));
     }
 }

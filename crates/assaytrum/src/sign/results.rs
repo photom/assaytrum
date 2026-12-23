@@ -56,7 +56,7 @@ pub enum SigningOutcome {
 /// | `signature.from_not_authentic` | [`FromNotAuthentic`](Self::FromNotAuthentic) | The end of the header section, for DKIM2 signing | | DK2-015, ADR 0110 | SIGN-082, SIGN-084 |
 /// | `signature.limit` | [`Limit`](Self::Limit) | The end of the header section, for DKIM2 signing | | DK2-016 | SIGN-087 |
 /// | `signature.exploded_first_signature` | [`ExplodedFirstSignature`](Self::ExplodedFirstSignature) | The end of the header section | | draft-09 §12.5 | SIGN-026 |
-/// | `signature.revision_mismatch` | [`RevisionMismatch`](Self::RevisionMismatch) | The end of the message | | DK2-014 | SIGN-022, SIGN-023 |
+/// | `signature.revision_mismatch` | [`RevisionMismatch`](Self::RevisionMismatch) | The end of the message, for DKIM2 signing | | DK2-014 | SIGN-022, SIGN-023, SIGN-098, SIGN-099 |
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SignatureError {
@@ -136,7 +136,9 @@ pub enum SignatureError {
     /// with no DKIM2-Signature yet.
     ExplodedFirstSignature,
     /// `signature.revision_mismatch`: the earlier version rebuilt from the
-    /// revision has hashes other than those in the highest Message-Instance.
+    /// revision has hashes other than those in the highest Message-Instance, or
+    /// the revision calls a line unchanged that the new body doesn't have. With
+    /// no revision, the message itself has other hashes.
     RevisionMismatch,
 }
 
@@ -215,8 +217,7 @@ impl core::fmt::Display for SignatureError {
                 f.write_str("the exploded flag on a message with no DKIM2-Signature field")
             }
             SignatureError::RevisionMismatch => {
-                let message = "the rebuilt earlier version has other hashes than";
-                write!(f, "{message} the highest Message-Instance")
+                f.write_str("the revision doesn't match the changes made to the message")
             }
         }
     }
@@ -298,7 +299,7 @@ mod tests {
             (
                 SignatureError::RevisionMismatch,
                 "signature.revision_mismatch",
-                "the rebuilt earlier version has other hashes than the highest Message-Instance",
+                "the revision doesn't match the changes made to the message",
             ),
         ];
         for case in &cases {
