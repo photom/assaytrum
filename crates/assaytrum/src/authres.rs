@@ -12,10 +12,14 @@ mod writer;
 use self::parser::payload;
 use self::values::{reached, value};
 use self::writer::field;
+use crate::header::rebuild::{lf_offset, push_lf_value};
 use crate::idna::lookup::unicode_form;
 use crate::limits::as_size;
 use crate::parse::write_parse_error;
-use crate::{CheckResults, FieldForm, HeaderFieldOut, Limit, Limits, LimitsError, ParseError};
+use crate::{
+    CheckResults, FieldForm, HeaderFieldOut, Limit, Limits, LimitsError, LineBreak, ParseError,
+};
+use std::borrow::Cow;
 
 /// The verifying caller's authserv-id (AR-001).
 ///
@@ -163,8 +167,10 @@ impl AuthenticationResults {
     /// # Parameters
     ///
     /// - `value`: the value of one Authentication-Results field: the octets
-    ///   after the colon, without the line ending that ends the field. Each
-    ///   fold in it is a CRLF with white space after it.
+    ///   after the colon, without the line ending that ends the field.
+    /// - `form`: the form of the value, whose folds are CRLF or LF with white
+    ///   space after it. A removed leading space makes no difference, because
+    ///   white space may stand before the authserv-id.
     /// - `limits`: the limits that apply: `header_field_size` and
     ///   `comment_depth`.
     ///
@@ -174,11 +180,15 @@ impl AuthenticationResults {
     /// |---|---|---|---|---|---|
     /// | VAL-709 | `limits` | Each limit within its range, and `header_field_size` at most `header_section_size`, as [`Limits::validate`](crate::Limits::validate) checks them | [`authres.limits_invalid`](AuthResError::LimitsInvalid), which carries the [`LimitsError`](crate::LimitsError) | PAR-004 | API-709 |
     /// | VAL-710 | `value` | At most `header_field_size` octets | [`authres.syntax`](AuthResError::Syntax), naming the limit | SAF-002 | API-710 |
-    /// | VAL-711 | `value` | Matches `authres-payload` of RFC 8601 §2.2 | [`authres.syntax`](AuthResError::Syntax), with the rule and the offset | HDR-009, PAR-001 | ARH-001 to ARH-007 |
+    /// | VAL-711 | `value` | Matches `authres-payload` of RFC 8601 §2.2, with the folds that `form` says | [`authres.syntax`](AuthResError::Syntax), with the rule and the offset in `value` as given | HDR-009, PAR-001, STR-008 | ARH-001 to ARH-007, ARH-058 |
     /// | VAL-712 | `value` | Comments nest at most `comment_depth` levels | [`authres.syntax`](AuthResError::Syntax), naming the limit | HDR-011 | API-712 |
     ///
     /// Requirements: AR-003, HDR-009.
-    pub fn parse(value: &[u8], limits: &Limits) -> Result<AuthenticationResults, AuthResError> {
+    pub fn parse(
+        value: &[u8],
+        form: FieldForm,
+        limits: &Limits,
+    ) -> Result<AuthenticationResults, AuthResError> {
         if let Err(error) = limits.validate() {
             return Err(AuthResError::LimitsInvalid(error));
         }
@@ -187,9 +197,9 @@ impl AuthenticationResults {
             let error = reached("authres-payload", size, Limit::HeaderFieldSize);
             return Err(AuthResError::Syntax(error));
         }
-        match payload(value, as_size(limits.comment_depth)) {
+        match payload(&crlf_folds(value, form), as_size(limits.comment_depth)) {
             Ok(results) => Ok(results),
-            Err(error) => Err(AuthResError::Syntax(error)),
+            Err(error) => Err(AuthResError::Syntax(as_given(error, value, form))),
         }
     }
 
@@ -202,9 +212,7 @@ impl AuthenticationResults {
     ///
     /// # Parameters
     ///
-    /// - `value`: the value of one Authentication-Results field: the octets
-    ///   after the colon, without the line ending that ends the field. Each
-    ///   fold in it is a CRLF with white space after it.
+    /// - `value`, `form`: as for [`parse`](Self::parse).
     /// - `id`: the verifying caller's authserv-id.
     /// - `limits`: the limits that apply: `header_field_size` and
     ///   `comment_depth`.
@@ -219,11 +227,32 @@ impl AuthenticationResults {
     #[cfg(doc)]
     pub fn carries_authserv_id(
         value: &[u8],
+        form: FieldForm,
         id: &AuthservId,
         limits: &Limits,
     ) -> Result<bool, AuthResError> {
         unimplemented!()
     }
+}
+
+/// `value`, given in the form `form`, with CRLF for each fold, as the parser reads it (STR-008).
+fn crlf_folds(value: &[u8], form: FieldForm) -> Cow<'_, [u8]> {
+    match form.folds {
+        LineBreak::Crlf => Cow::Borrowed(value),
+        LineBreak::Lf => {
+            let mut folded = Vec::with_capacity(value.len());
+            push_lf_value(value, &mut folded);
+            Cow::Owned(folded)
+        }
+    }
+}
+
+/// `error` of the text that [`crlf_folds`] gave, with its offset in `value` (PAR-001).
+fn as_given(mut error: ParseError, value: &[u8], form: FieldForm) -> ParseError {
+    if form.folds == LineBreak::Lf {
+        error.offset = lf_offset(value, error.offset);
+    }
+    error
 }
 
 /// One result of an Authentication-Results field (RFC 8601 §2.2). The names are as the field
@@ -318,6 +347,7 @@ mod tests {
     #[cfg(feature = "unstable-dkim2")]
     use super::dkim2::tests::result as dkim2_result;
     use super::spf::tests::{SENDER, spf_result};
+    use super::values::broken;
     use super::{AuthResError, AuthenticationResults, AuthservId, dkim, dmarc};
     use crate::{
         CheckResults, Data, DkimReason, DkimResults, DmarcOutcome, DmarcReason, DmarcResult,
@@ -329,7 +359,7 @@ mod tests {
 
     /// The error of `value` with `limits`, whose text starts with its code.
     fn error(value: &[u8], limits: &Limits) -> AuthResError {
-        let error = AuthenticationResults::parse(value, limits).unwrap_err();
+        let error = AuthenticationResults::parse(value, FieldForm::default(), limits).unwrap_err();
         let text = error.to_string();
         assert!(text.starts_with(&format!("{}: ", error.code())), "{text}");
         error
@@ -413,7 +443,7 @@ mod tests {
         };
         let mut value = b"void.test; none".to_vec();
         value.resize(64, b' ');
-        assert!(AuthenticationResults::parse(&value, &limits).is_ok());
+        assert!(AuthenticationResults::parse(&value, FieldForm::default(), &limits).is_ok());
         value.resize(100, b' ');
         let expected = reached("authres-payload", 64, Limit::HeaderFieldSize);
         let error = error(&value, &limits);
@@ -429,9 +459,64 @@ mod tests {
             comment_depth: 2,
             ..Limits::default()
         };
-        assert!(AuthenticationResults::parse(b"void.test (a (b)); none", &limits).is_ok());
+        assert!(
+            AuthenticationResults::parse(b"void.test (a (b)); none", FieldForm::default(), &limits)
+                .is_ok()
+        );
         let error = error(b"void.test (a (b (c))); none", &limits);
         assert_eq!(error, reached("comment", 16, Limit::CommentDepth));
+    }
+
+    /// AR-003, STR-008, HDR-012 and PAR-001: the folds of a field from a milter are LF, and an
+    /// error gives its offset in the value as given.
+    #[test]
+    fn arh_058_fields_from_a_milter() {
+        let limits = Limits::default();
+        let milter = FieldForm {
+            folds: LineBreak::Lf,
+            ..FieldForm::default()
+        };
+        for (value, count) in [
+            (" void.test;\r\n spf=pass smtp.mailfrom=sender.test", 1),
+            (
+                " void.test;\r\n auth=pass (cram-md5) smtp.auth=a@b.test;\r\n\tspf=pass",
+                2,
+            ),
+            (
+                " foo.void.test (foobar) 1 (baz);\r\n dkim (a) / 1 (b)\r\n = (c) fail\r\n policy.a=1",
+                1,
+            ),
+        ] {
+            let folded =
+                AuthenticationResults::parse(value.as_bytes(), FieldForm::default(), &limits);
+            let expected = folded.unwrap();
+            assert_eq!(expected.results.len(), count);
+            let value = value.replace("\r\n", "\n");
+            let read = AuthenticationResults::parse(value.as_bytes(), milter, &limits);
+            assert_eq!(read.unwrap(), expected);
+            let removed = FieldForm {
+                leading_space: LeadingSpace::Removed,
+                ..milter
+            };
+            let read =
+                AuthenticationResults::parse(value.trim_start().as_bytes(), removed, &limits);
+            assert_eq!(read.unwrap(), expected);
+        }
+        let lf = "void.test (a\n b);\n spf";
+        let crlf = lf.replace('\n', "\r\n");
+        for (value, form, rule, offset) in [
+            (lf, FieldForm::default(), "comment", 12),
+            (lf, milter, "methodspec", 22),
+            (crlf.as_str(), milter, "comment", 12),
+            (crlf.as_str(), FieldForm::default(), "methodspec", 24),
+        ] {
+            let error = AuthenticationResults::parse(value.as_bytes(), form, &limits).unwrap_err();
+            assert_eq!(
+                error,
+                AuthResError::Syntax(broken(rule, offset)),
+                "{value:?}"
+            );
+        }
     }
 
     /// The next number below `below` from the generator `state`, a linear congruential step with
@@ -645,7 +730,8 @@ mod tests {
 
     /// The results that `field` holds, read by the parser.
     fn read(field: &[u8]) -> Vec<Found> {
-        let field = AuthenticationResults::parse(field, &Limits::default()).unwrap();
+        let field =
+            AuthenticationResults::parse(field, FieldForm::default(), &Limits::default()).unwrap();
         assert_eq!(field.authserv_id, b"mx.void.test");
         let mut found = Vec::new();
         for result in field.results {

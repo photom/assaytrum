@@ -31,7 +31,8 @@ pub(crate) fn is_field_name(name: &str) -> bool {
 /// STR-009).
 ///
 /// [`CheckOptions::field_form`] and [`SigningOptions::field_form`] hold it,
-/// and [`AuthenticationResults::generate`] takes one. Its default is
+/// and [`AuthenticationResults::generate`] and
+/// [`AuthenticationResults::parse`] take one. Its default is
 /// [`LineBreak::Crlf`] and [`LeadingSpace::Kept`]. A value never holds the
 /// line ending that ends the field. Each variant means:
 ///

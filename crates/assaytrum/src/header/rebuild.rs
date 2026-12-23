@@ -2,6 +2,7 @@
 //! time (HDR-005, STR-008,
 //! [Header section](https://github.com/photom/assaytrum/blob/main/docs/reference/design/header-section.md#fields-from-a-milter)).
 
+use crate::trace::wide;
 use crate::{FieldForm, LeadingSpace, LineBreak};
 
 /// The raw header section that the fields so far build, and how many of them
@@ -65,7 +66,7 @@ impl Rebuilt {
 
 /// Appends `value`, whose folds are LF followed by WSP, to `out`, with CRLF
 /// for each such LF. Any other CR or LF stays an octet (HDR-012).
-fn push_lf_value(value: &[u8], out: &mut Vec<u8>) {
+pub(crate) fn push_lf_value(value: &[u8], out: &mut Vec<u8>) {
     let mut rest = value;
     while let Some((&byte, after)) = rest.split_first() {
         if byte == b'\n' && matches!(after.first(), Some(b' ' | b'\t')) {
@@ -76,9 +77,24 @@ fn push_lf_value(value: &[u8], out: &mut Vec<u8>) {
     }
 }
 
+/// The offset in `value` of the octet at `offset` of what [`push_lf_value`] makes of it. Both octets
+/// of a CRLF that it writes stand for one LF.
+pub(crate) fn lf_offset(value: &[u8], offset: u64) -> u64 {
+    let mut added = 0;
+    for (index, pair) in value.windows(2).enumerate() {
+        if wide(index) + added >= offset {
+            break;
+        }
+        if let [b'\n', b' ' | b'\t'] = pair {
+            added += 1;
+        }
+    }
+    offset - added
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Rebuilt;
+    use super::{Rebuilt, lf_offset, push_lf_value};
     use crate::header::section::split_within;
     use crate::{FieldForm, HeaderLimit, LeadingSpace, LineBreak};
 
@@ -147,5 +163,19 @@ mod tests {
         let mut cut = Rebuilt::new();
         cut.add(b"Subject", b"Hi", removed, 3);
         assert_eq!((cut.raw.as_slice(), cut.assumed()), (&b"Subj"[..], 0));
+    }
+
+    /// ARH-058 and PAR-001: each octet of the CRLF form has its offset in the value with LF folds,
+    /// where only an LF that WSP follows is a fold.
+    #[test]
+    fn arh_058_offsets_in_a_value_with_lf_folds() {
+        let value = b"a\n b\nc\n\td";
+        let mut folded = Vec::new();
+        push_lf_value(value, &mut folded);
+        assert_eq!(folded, b"a\r\n b\nc\r\n\td");
+        let given = [0, 1, 1, 2, 3, 4, 5, 6, 6, 7, 8, 9];
+        for (offset, expected) in (0..).zip(given) {
+            assert_eq!(lf_offset(value, offset), expected, "{offset}");
+        }
     }
 }

@@ -320,7 +320,8 @@ fn arh_057_the_largest_field() {
     let kinds = vec![Kind::SpfHelo, Kind::SpfMailFrom, Kind::Dkim, Kind::Dmarc];
     let sent = ("mx.test", "<>", message.as_str());
     let field = field(options(kinds, 0), sent, &[], FieldForm::default());
-    let read = AuthenticationResults::parse(field.as_bytes(), &Limits::default()).unwrap();
+    let form = FieldForm::default();
+    let read = AuthenticationResults::parse(field.as_bytes(), form, &Limits::default()).unwrap();
     let mut largest = 0;
     for result in &read.results {
         for property in &result.properties {
