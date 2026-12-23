@@ -15,6 +15,17 @@ pub(crate) struct CodeEntry {
     pub(crate) params: &'static [(&'static str, ParamType)],
 }
 
+/// One English text of a code: the code, the conditions, and the text
+/// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#english-texts)).
+///
+/// A condition is a name and a word. The name is `outcome` or a parameter, a keyword or a boolean.
+/// In the text, each name in braces is `outcome` or a parameter.
+pub(crate) struct Text(
+    pub(crate) &'static str,
+    pub(crate) &'static [(&'static str, &'static str)],
+    pub(crate) &'static str,
+);
+
 /// The type of a parameter
 /// ([Trace format](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-format.md#values)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

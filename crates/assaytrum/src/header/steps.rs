@@ -2,7 +2,7 @@
 //! ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#header-section)).
 
 use super::section::{HeaderSection, LineKind};
-use crate::trace::codes::{CodeEntry, ParamType};
+use crate::trace::codes::{CodeEntry, ParamType, Text};
 use crate::trace::recorder::{Code, Recorder};
 use crate::trace::writer::Step;
 use crate::{
@@ -105,6 +105,17 @@ pub(crate) const HEADER_CODES: &[CodeEntry] = &[
         code: "header.malformed",
         params: &[("raw", ParamType::Data), ("line", ParamType::Count)],
     },
+];
+
+/// The English texts of the `header` codes, in the order of the page.
+#[rustfmt::skip]
+pub(crate) const HEADER_TEXTS: &[Text] = &[
+    Text("header.section", &[("outcome", "split")], "The header section was split. Header fields: {fields}, malformed lines: {malformed}."),
+    Text("header.section", &[], "The header section reached the limit {limit}."),
+    Text("header.bare_cr_lf", &[], "The header section holds bare CR and LF octets, which stay part of their lines. CR: {cr}, LF: {lf}."),
+    Text("header.no_line_ending", &[], "Line {line}, the last of the header section, has no line ending. Canonicalization ends it with CRLF."),
+    Text("header.rebuilt", &[], "The fields were rebuilt from their names and values. Fields that got one space after the colon: {assumed}."),
+    Text("header.malformed", &[], "Line {line} isn't a header field: {raw}"),
 ];
 
 impl Code for HeaderCode {

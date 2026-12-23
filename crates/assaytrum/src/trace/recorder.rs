@@ -3,7 +3,7 @@
 //! TRC-004, TRC-005,
 //! [ADR 0031](https://github.com/photom/assaytrum/blob/main/docs/adr/0031-the-code-that-decides-writes-the-trace-as-events-with-tree-positions.md)).
 
-use super::codes::{CodeEntry, ParamType};
+use super::codes::{CodeEntry, ParamType, Text};
 use super::writer::{Step, write_event};
 use super::{EventKind, Level, Value, wide};
 
@@ -36,6 +36,13 @@ pub(crate) const TRACE_CODES: &[CodeEntry] = &[CodeEntry {
         ("cut_short", ParamType::Boolean),
     ],
 }];
+
+/// The English texts of the `trace` codes, in the order of the page.
+#[rustfmt::skip]
+pub(crate) const TRACE_TEXTS: &[Text] = &[
+    Text("trace", &[], "Trace at the {level} level. Events: {events}."),
+    Text("trace", &[("cut_short", "true")], " A size limit cut the trace short."),
+];
 
 impl Code for TraceCode {
     fn text(&self) -> &'static str {

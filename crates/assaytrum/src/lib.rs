@@ -212,7 +212,6 @@ mod limits;
 mod parse;
 #[cfg(test)]
 mod random;
-#[cfg(doc)]
 mod render;
 mod sign;
 mod signing;

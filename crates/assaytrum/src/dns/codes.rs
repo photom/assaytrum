@@ -3,7 +3,7 @@
 //! [ADR 0112](https://github.com/photom/assaytrum/blob/main/docs/adr/0112-each-context-owns-its-trace-codes-and-a-table-of-their-english-texts-and-the-english-renderer-sits-in-the-application-layer.md)).
 
 use super::{Answer, QuestionType, Record};
-use crate::trace::codes::{CodeEntry, ParamType};
+use crate::trace::codes::{CodeEntry, ParamType, Text};
 use crate::trace::recorder::{Code, Recorder};
 use crate::trace::writer::Step;
 use crate::{Data, EventKind, Limit, Parties, Value};
@@ -63,6 +63,26 @@ pub(crate) const DNS_CODES: &[CodeEntry] = &[
             ("records", ParamType::List(&ParamType::Data)),
         ],
     },
+];
+
+/// The English texts of the `dns` codes, in the order of the page.
+#[rustfmt::skip]
+pub(crate) const DNS_TEXTS: &[Text] = &[
+    Text("dns.txt", &[], "TXT {name}: {outcome}."),
+    Text("dns.txt", &[], " The resolver says {description}."),
+    Text("dns.txt", &[], " The answer reached the limit {limit}."),
+    Text("dns.a", &[], "A {name}: {outcome}."),
+    Text("dns.a", &[], " The resolver says {description}."),
+    Text("dns.a", &[], " The answer reached the limit {limit}."),
+    Text("dns.aaaa", &[], "AAAA {name}: {outcome}."),
+    Text("dns.aaaa", &[], " The resolver says {description}."),
+    Text("dns.aaaa", &[], " The answer reached the limit {limit}."),
+    Text("dns.mx", &[], "MX {name}: {outcome}."),
+    Text("dns.mx", &[], " The resolver says {description}."),
+    Text("dns.mx", &[], " The answer reached the limit {limit}."),
+    Text("dns.ptr", &[], "PTR {name}: {outcome}."),
+    Text("dns.ptr", &[], " The resolver says {description}."),
+    Text("dns.ptr", &[], " The answer reached the limit {limit}."),
 ];
 
 impl Code for DnsCode {

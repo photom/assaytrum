@@ -6,6 +6,7 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
 
 - [How to read an entry](#how-to-read-an-entry)
 - [Rules](#rules)
+- [English texts](#english-texts)
 - [Slots under the root](#slots-under-the-root)
 - [Codes](#codes)
   - [`trace`](#trace)
@@ -135,7 +136,7 @@ Each code has an entry with these fields:
 | Parameters | Each parameter's name and type ([Trace format](trace-format.md#values)), in the order they appear in `params`, and for a data value who controls it |
 | Outcomes | The outcomes the step can have, or none |
 | Cites | The sections the step cites, or none |
-| English | The text that the library's English renderer makes, with parameter names in braces |
+| English | The texts that the library's English renderer makes ([English texts](#english-texts)) |
 | Requirement | The requirement that calls for the step, when one names it |
 
 ## Rules
@@ -146,6 +147,25 @@ Each code has an entry with these fields:
 - A code is never reused or renamed. Adding a code, an outcome or a parameter is a minor version change, and removing or changing one is a major one ([Trace format](trace-format.md#versions)).
 - A code enters this page with the scenarios that need it, before the code that records it is written.
 - The unit tests read this page. They compare it with the tables of codes in the crate and with each step that a test records, so an entry gives each parameter as its name, a colon and its type.
+
+## English texts
+
+[`Event::render_english`](https://photom.github.io/assaytrum/api/assaytrum/struct.Event.html#method.render_english) makes one text from each event ([ADR 0112](../adr/0112-each-context-owns-its-trace-codes-and-a-table-of-their-english-texts-and-the-english-renderer-sits-in-the-application-layer.md), [ADR 0113](../adr/0113-the-english-text-of-a-trace-event-shows-each-value-from-outside-in-quotes-with-escapes.md)). The wording can change in any release, so a program reads the code and the parameters instead.
+
+The English row of an entry holds the texts of the code in quotes, with semicolons between them. A text can have a condition after it, on the outcome or on a parameter. It applies to a step that meets the condition and has every parameter that the text names in braces. `{outcome}` stands for the outcome.
+
+The renderer takes the first text that applies. It then adds each text that applies and starts with a space, in the order of the row.
+
+| Type | In the text |
+|---|---|
+| count, number, keyword, boolean, address | As in the trace, without quotes |
+| position | The child numbers in brackets, such as `[3,1]` |
+| hash | The base64 text, without quotes |
+| place | The offset and the line, such as `offset 3, line 2`, and the canonical offset when the place has one |
+| data | The bytes in double quotes. `"` and `\` have a `\` before them. A character that doesn't print is an escape such as `\n` or `\u{202e}`, and so is a combining mark at the start. A byte outside UTF-8 is `\x` and two hex digits |
+| list | The values with commas between them, or `none` for an empty list. A list inside a list is in brackets |
+
+Some events have no text that applies, such as one with a code that this version of the library doesn't know. They give the code, the outcome and the parameters, as in `arc.seal: pass (count 3, domain "void.test")`. A parameter that the library doesn't list is there as its JSON text.
 
 ## Slots under the root
 
@@ -176,7 +196,7 @@ The entries for these slots and for the steps below them come with the scenarios
 | Parameters | `level`: keyword, `summary` or `full`; `events`: count; `cut_short`: boolean |
 | Outcomes | none |
 | Cites | none |
-| English | "Trace at the {level} level, with {events} events." When `cut_short` is true, the renderer adds "A size limit cut the trace short." |
+| English | "Trace at the {level} level. Events: {events}."; " A size limit cut the trace short." when `cut_short` is `true` |
 
 ## SPF
 
@@ -1517,7 +1537,7 @@ The steps of the header section that the checks or the signings of a call read, 
 | Parameters | `input`: keyword, `whole_message`, `header_section` or `header_field`, the call that gave it; `fields`: count, the header fields; `malformed`: count, the malformed lines; `limit`: keyword, when the outcome is `permerror`, the `HeaderLimit` that stopped the splitter: `header_field_count`, `header_field_size` or `header_section_size` |
 | Outcomes | `split`, `permerror` |
 | Cites | `RFC 5322 §2.2` |
-| English | "The header section holds {fields} fields and {malformed} malformed lines." or "The header section reached the limit {limit}." |
+| English | "The header section was split. Header fields: {fields}, malformed lines: {malformed}." when the outcome is `split`; "The header section reached the limit {limit}." |
 | Requirement | HDR-001, HDR-004, SAF-002 |
 
 ### `header.bare_cr_lf`
@@ -1529,7 +1549,7 @@ The steps of the header section that the checks or the signings of a call read, 
 | Parameters | `cr`: count; `lf`: count; `places`: list of places in the raw header section, the first ones up to `trace_place_count`; `cut_short`: boolean |
 | Outcomes | none |
 | Cites | `RFC 5322 §2.2`, `RFC 5321 §2.3.8`, and also `RFC 6376 §5.3` when DKIM signing runs in the call, and `draft-ietf-dkim-dkim2-spec-09 §17` when DKIM2 signing runs |
-| English | "The header section holds {cr} bare CR and {lf} bare LF octets, which stay octets of the lines that hold them." |
+| English | "The header section holds bare CR and LF octets, which stay part of their lines. CR: {cr}, LF: {lf}." |
 | Requirement | HDR-012, [ADR 0051](../adr/0051-a-bare-cr-or-lf-in-the-header-section-is-an-octet-of-the-line-that-holds-it.md) |
 
 ### `header.no_line_ending`
@@ -1553,7 +1573,7 @@ The steps of the header section that the checks or the signings of a call read, 
 | Parameters | `folds`: keyword, `lf` or `crlf`, from `field_form`; `leading_space`: keyword, `removed` or `kept`, from `field_form`; `assumed`: count, the fields that got one SP after the colon because the receiving side removed it |
 | Outcomes | none |
 | Cites | none |
-| English | "The fields were rebuilt from their names and values. One leading space was assumed after the colon in {assumed} fields." |
+| English | "The fields were rebuilt from their names and values. Fields that got one space after the colon: {assumed}." |
 | Requirement | STR-008 |
 
 ### `header.malformed`
@@ -1593,7 +1613,7 @@ The steps that describe a body under a body hash step (TRC-010, [ADR 0041](../ad
 | Parameters | `place`: place, where the first empty line at the end starts; `lines`: count, the empty lines |
 | Outcomes | none |
 | Cites | `RFC 6376 §3.4.3`, `RFC 6376 §3.4.4`, and also `draft-ietf-dkim-dkim2-spec-09 §6.1` under `dkim2.body_hash` |
-| English | "{lines} empty lines at the end, from {place}, aren't hashed." |
+| English | "The empty lines at the end, from {place}, aren't hashed. Their number: {lines}." |
 | Requirement | TRC-010 |
 
 ### `body.crlf_added`
@@ -1605,20 +1625,20 @@ The steps that describe a body under a body hash step (TRC-010, [ADR 0041](../ad
 | Parameters | none |
 | Outcomes | none |
 | Cites | `RFC 6376 §3.4.3`, `RFC 6376 §3.4.4`, and also `draft-ietf-dkim-dkim2-spec-09 §6.1` under `dkim2.body_hash` |
-| English | "The body doesn't end with CRLF, so canonicalization added one." |
+| English | "Canonicalization added a CRLF at the end of the body." |
 | Requirement | TRC-010 |
 
 ### `body.wsp_runs` and `body.wsp_trailing`
 
-| Field | Value |
-|---|---|
-| Kind | `fact` |
-| Position | Child 4 (`body.wsp_runs`) and child 5 (`body.wsp_trailing`) of a body hash step, when `relaxed` changed the body that way |
-| Parameters | `count`: count; `places`: list of places, the first ones; `cut_short`: boolean |
-| Outcomes | none |
-| Cites | `RFC 6376 §3.4.4` |
-| English | "Relaxed canonicalization turned {count} runs of white space into one space." and "Relaxed canonicalization removed white space at the end of {count} lines." |
-| Requirement | TRC-010 |
+| Field | `body.wsp_runs` | `body.wsp_trailing` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | Child 4 of a body hash step, when `relaxed` changed the body that way | Child 5 of a body hash step, when `relaxed` changed the body that way |
+| Parameters | `count`: count; `places`: list of places, the first ones; `cut_short`: boolean | `count`: count; `places`: list of places, the first ones; `cut_short`: boolean |
+| Outcomes | none | none |
+| Cites | `RFC 6376 §3.4.4` | `RFC 6376 §3.4.4` |
+| English | "Relaxed canonicalization turned each run of white space into one space. Runs: {count}." | "Relaxed canonicalization removed the white space at the end of lines. Lines: {count}." |
+| Requirement | TRC-010 | TRC-010 |
 
 ### `body.bare_cr_lf`
 
@@ -1629,7 +1649,7 @@ The steps that describe a body under a body hash step (TRC-010, [ADR 0041](../ad
 | Parameters | `cr`: count; `lf`: count; `places`: list of places, the first ones; `cut_short`: boolean |
 | Outcomes | none |
 | Cites | `RFC 5322 §2.3`, `RFC 5321 §2.3.8`, and also `draft-ietf-dkim-dkim2-spec-09 §6.1` under `dkim2.body_hash` and `RFC 6376 §5.3` under `dkim.sign.body_hash` |
-| English | "The body holds {cr} bare CR and {lf} bare LF octets, which canonicalization keeps as octets." |
+| English | "The body holds bare CR and LF octets, which canonicalization keeps as octets. CR: {cr}, LF: {lf}." |
 | Requirement | STR-011, [ADR 0037](../adr/0037-the-core-takes-crlf-line-endings-only-and-a-bare-cr-or-lf-in-the-body-is-an-octet.md) |
 
 ## Domain names
@@ -1685,20 +1705,20 @@ Each lookup code has these parameters first, then its records:
 | Parameters | `name`: data; `description`: data, from DNS; `limit`: keyword; `records`: list of lists of data, from DNS, each record's strings in order and not joined (DNS-006) |
 | Outcomes | `records`, `nxdomain`, `nodata`, `tempfail` |
 | Cites | none |
-| English | "TXT {name}: {outcome}." |
+| English | "TXT {name}: {outcome}."; " The resolver says {description}."; " The answer reached the limit {limit}." |
 | Requirement | DNS-002, DNS-006, TRC-008 |
 
 ### `dns.a` and `dns.aaaa`
 
-| Field | Value |
-|---|---|
-| Kind | `fact` |
-| Position | A child of the step that read the answer |
-| Parameters | `name`: data; `description`: data, from DNS; `limit`: keyword; `records`: list of addresses |
-| Outcomes | `records`, `nxdomain`, `nodata`, `tempfail` |
-| Cites | none |
-| English | "A {name}: {outcome}." and "AAAA {name}: {outcome}." |
-| Requirement | DNS-002, DNS-006, TRC-008 |
+| Field | `dns.a` | `dns.aaaa` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | A child of the step that read the answer | A child of the step that read the answer |
+| Parameters | `name`: data; `description`: data, from DNS; `limit`: keyword; `records`: list of addresses | `name`: data; `description`: data, from DNS; `limit`: keyword; `records`: list of addresses |
+| Outcomes | `records`, `nxdomain`, `nodata`, `tempfail` | `records`, `nxdomain`, `nodata`, `tempfail` |
+| Cites | none | none |
+| English | "A {name}: {outcome}."; " The resolver says {description}."; " The answer reached the limit {limit}." | "AAAA {name}: {outcome}."; " The resolver says {description}."; " The answer reached the limit {limit}." |
+| Requirement | DNS-002, DNS-006, TRC-008 | DNS-002, DNS-006, TRC-008 |
 
 ### `dns.mx`
 
@@ -1709,7 +1729,7 @@ Each lookup code has these parameters first, then its records:
 | Parameters | `name`: data; `description`: data, from DNS; `limit`: keyword; `preferences`: list of counts; `exchanges`: list of data, from DNS. The n-th preference and the n-th exchange form the n-th record, in the order of the answer |
 | Outcomes | `records`, `nxdomain`, `nodata`, `tempfail` |
 | Cites | none |
-| English | "MX {name}: {outcome}." |
+| English | "MX {name}: {outcome}."; " The resolver says {description}."; " The answer reached the limit {limit}." |
 | Requirement | DNS-002, DNS-006, TRC-008 |
 
 ### `dns.ptr`
@@ -1721,7 +1741,7 @@ Each lookup code has these parameters first, then its records:
 | Parameters | `name`: data; `description`: data, from DNS; `limit`: keyword; `records`: list of data, from DNS, the names in the order of the answer |
 | Outcomes | `records`, `nxdomain`, `nodata`, `tempfail` |
 | Cites | none |
-| English | "PTR {name}: {outcome}." |
+| English | "PTR {name}: {outcome}."; " The resolver says {description}."; " The answer reached the limit {limit}." |
 | Requirement | DNS-002, DNS-006, TRC-008 |
 
 ## Hints
