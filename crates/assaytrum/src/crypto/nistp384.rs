@@ -7,6 +7,9 @@ use p384::ecdsa::{Signature, VerifyingKey};
 /// Octets of a public key: 0x04, then x and y of 48 octets each (dns-04 §4.2).
 pub(crate) const PUBLIC_KEY_LEN: usize = 97;
 
+/// Octets of a signature: r and s of 48 octets each (draft-12 §3.4).
+pub(crate) const SIGNATURE_LEN: usize = 96;
+
 /// Octets of a SHA-384 hash (FIPS 180-4).
 pub(crate) const HASH_LEN: usize = 48;
 

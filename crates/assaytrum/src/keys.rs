@@ -306,6 +306,9 @@ impl MemorySigner {
                 let signature = key.sign(hash_of(request, random)?);
                 Ok(Signature::new(signature.to_vec()))
             }
+            // The signer has no call that adds a key for this algorithm.
+            #[cfg(feature = "unstable-dkim2")]
+            Algorithm::Nistp384Sha384 => Err(key_unknown()),
             #[cfg(feature = "unstable-dkim2")]
             Algorithm::Mldsa44 => {
                 let Some(key) = self.mldsa44.get(public) else {
@@ -487,6 +490,8 @@ impl Signer for MemorySigner {
     async fn sign(&self, request: SigningRequest) -> Result<Signature, SignerFailure> {
         match request.statement.algorithm {
             Algorithm::RsaSha256 | Algorithm::Ed25519Sha256 => self.sign_now(&request, None),
+            #[cfg(feature = "unstable-dkim2")]
+            Algorithm::Nistp384Sha384 => self.sign_now(&request, None),
             #[cfg(feature = "unstable-dkim2")]
             Algorithm::Mldsa44 => self.sign_mldsa44(&request),
         }
@@ -959,12 +964,17 @@ mod tests {
         }
         #[cfg(feature = "unstable-dkim2")]
         {
-            let statement = SignerStatement::new(Algorithm::Mldsa44, vec![0; 1312]);
-            let request = request(&statement, b"input");
-            let code = refused_for(&signer, &request, None);
-            assert_eq!(code, "signer.key_unknown");
-            let refused = through_the_trait(&MemorySigner::new(), &request).unwrap_err();
-            assert!(refused.description.starts_with("signer.key_unknown: "));
+            let p384 = crate::crypto::nistp384::tests::public_key();
+            for (algorithm, public) in [
+                (Algorithm::Nistp384Sha384, p384),
+                (Algorithm::Mldsa44, vec![0; 1312]),
+            ] {
+                let request = request(&SignerStatement::new(algorithm, public), b"input");
+                let code = refused_for(&signer, &request, None);
+                assert_eq!(code, "signer.key_unknown");
+                let refused = through_the_trait(&MemorySigner::new(), &request).unwrap_err();
+                assert!(refused.description.starts_with("signer.key_unknown: "));
+            }
         }
     }
 

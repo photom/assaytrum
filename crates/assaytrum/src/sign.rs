@@ -161,7 +161,7 @@ impl Signing {
     /// | VAL-231 | `Dkim2Signing.groups` | At least one group, and at least one signer in each | `signing_options.no_signer`, with `unstable-dkim2`, which carries the place of the first empty group | draft-12 §10.9 | API-231 |
     /// | VAL-232 | `Dkim2Signing.groups` | Each selector matches `selector` of dns-04 §3, in A-labels or U-labels, and the key name `<selector>._domainkey.<domain>` fits ADS-004 | [`signing_options.selector_invalid`](SigningOptionsError::SelectorInvalid), with the place of the first signer that breaks it | DNS-008, dns-04 §3 | API-232 |
     /// | VAL-233 | `Dkim2Signing.groups` | No selector appears twice, in one group or in two. Selectors compare in lookup form, without regard to ASCII case | `signing_options.selector_repeated`, with `unstable-dkim2`, which carries the place of the first signer whose selector an earlier signer has | ADS-002, ADS-003, draft-12 §10.9 | API-233 |
-    /// | VAL-234 | `Dkim2Signing.groups` | Each public key decodes for its algorithm: RSA as in VAL-223, 32 octets of Ed25519, or 1,312 octets of ML-DSA-44 | [`signing_options.public_key_invalid`](SigningOptionsError::PublicKeyInvalid), with the place of the first signer that breaks it | DK2-011, dns-03 §4 | API-234 |
+    /// | VAL-234 | `Dkim2Signing.groups` | Each public key decodes for its algorithm: RSA as in VAL-223, 32 octets of Ed25519, the 97 octets of the uncompressed form of a point of P-384, or 1,312 octets of ML-DSA-44 | [`signing_options.public_key_invalid`](SigningOptionsError::PublicKeyInvalid), with the place of the first signer that breaks it | DK2-011, dns-04 §4 | API-234 |
     /// | VAL-235 | `Dkim2Signing.groups` | An RSA modulus has from 1,024 to `rsa_key_bits` bits | [`signing_options.rsa_key_too_small`](SigningOptionsError::RsaKeyTooSmall) or [`signing_options.rsa_key_too_large`](SigningOptionsError::RsaKeyTooLarge), with the place of the first signer that breaks it and the bits of its modulus | SGN-003, SAF-002, draft-12 §3.2 | API-235 |
     /// | VAL-236 | `Dkim2Signing.groups` | An RSA public exponent is 65537 | `signing_options.rsa_exponent_not_65537`, with `unstable-dkim2`, which carries the place of the first signer that breaks it | SGN-003, draft-12 §3.2 | SIGN-005 |
     /// | VAL-237 | `Dkim2Signing` | Either `next_domain` with no `mail_from` and no `rcpt_to`, or `mail_from` and at least one `rcpt_to` with no `next_domain` | `signing_options.dkim2_envelope_invalid`, with `unstable-dkim2` | draft-12 §10.7 | API-237 |
@@ -1763,22 +1763,27 @@ mod tests {
         assert!(Signing::new(options).is_ok());
     }
 
-    /// API-222, VAL-222 and DKS-001: DKIM refuses a statement for ML-DSA-44.
+    /// API-222, VAL-222 and DKS-001: DKIM refuses a statement for an algorithm of DKIM2 alone.
     #[cfg(feature = "unstable-dkim2")]
     #[test]
-    fn api_222_dkim_refuses_mldsa44() {
-        let statement = SignerStatement::new(Algorithm::Mldsa44, vec![0; 1312]);
-        let error = refused(with(signing(statement)));
-        assert_eq!(error, SigningOptionsError::AlgorithmNotAllowed { index: 0 });
-        assert_eq!(error.code(), "signing_options.algorithm_not_allowed");
-        let message = "signing_options.algorithm_not_allowed: dkim[0] ";
-        assert!(error.to_string().starts_with(message));
-        let not_der = SignerStatement::new(Algorithm::RsaSha256, vec![1, 2]);
-        let mut options = with(signing(not_der));
-        let statement = SignerStatement::new(Algorithm::Mldsa44, vec![0; 1312]);
-        options.dkim.push(signing(statement));
-        let error = refused(options);
-        assert_eq!(error, SigningOptionsError::AlgorithmNotAllowed { index: 1 });
+    fn api_222_dkim_refuses_the_algorithms_of_dkim2() {
+        let p384 = crate::crypto::nistp384::tests::public_key();
+        for (algorithm, public_key) in [
+            (Algorithm::Mldsa44, vec![0; 1312]),
+            (Algorithm::Nistp384Sha384, p384),
+        ] {
+            let statement = SignerStatement::new(algorithm, public_key);
+            let error = refused(with(signing(statement.clone())));
+            assert_eq!(error, SigningOptionsError::AlgorithmNotAllowed { index: 0 });
+            assert_eq!(error.code(), "signing_options.algorithm_not_allowed");
+            let message = "signing_options.algorithm_not_allowed: dkim[0] ";
+            assert!(error.to_string().starts_with(message));
+            let not_der = SignerStatement::new(Algorithm::RsaSha256, vec![1, 2]);
+            let mut options = with(signing(not_der));
+            options.dkim.push(signing(statement));
+            let error = refused(options);
+            assert_eq!(error, SigningOptionsError::AlgorithmNotAllowed { index: 1 });
+        }
     }
 
     /// API-223, VAL-223, RFC 8463 §4.2 and RFC 8017 Appendix A.1.1: a stated

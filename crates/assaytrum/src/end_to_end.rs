@@ -159,6 +159,8 @@ fn sign(keys: &MemorySigner, options: SigningOptions, message: &str) -> SigningR
         let random = match request.statement.algorithm {
             #[cfg(feature = "unstable-dkim2")]
             Algorithm::Mldsa44 => Some(&[1; 32]),
+            #[cfg(feature = "unstable-dkim2")]
+            Algorithm::Nistp384Sha384 => None,
             Algorithm::RsaSha256 | Algorithm::Ed25519Sha256 => None,
         };
         let answer = keys.sign_now(&request, random);

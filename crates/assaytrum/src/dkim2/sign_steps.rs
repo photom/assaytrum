@@ -14,11 +14,8 @@ use super::recipe::{BrokenStep, Recipes};
 use super::recipe_steps::record_recipes;
 use super::signing::fields::Numbers;
 use super::signing::{Answered, Checked, SignerTags};
-use crate::crypto::sha256;
 use crate::trace::recorder::Recorder;
-use crate::{
-    Algorithm as StatedAlgorithm, HeaderFieldOut, Signature, SignatureError, SignerFailure, Value,
-};
+use crate::{HeaderFieldOut, Signature, SignatureError, SignerFailure, Value};
 
 /// The trace slot of DKIM2 signing.
 const SLOT: u64 = 7;
@@ -150,20 +147,17 @@ fn field_data(field: &HeaderFieldOut) -> Value {
     data(&bytes, FROM_CALLER)
 }
 
-/// Records `dkim2.sign.signature` for the new DKIM2-Signature with `numbers`, after a
-/// `dkim2.sign.sig_set` for each signer that `checked` lists. `answers` pairs each request with its
-/// answer in the order of `s=`, and `taken` holds the signature that signing took from each, or the
-/// error. `field` is the field that signing writes, or `None` when a signer stopped it. The first
-/// signer that did is on the decided path (SGN-004).
+/// Records `dkim2.sign.signature` for the new DKIM2-Signature with `numbers`, whose signing input
+/// has the SHA-256 hash `hash`, after a `dkim2.sign.sig_set` for each signer that `checked` lists.
+/// `answers` pairs each request with its answer in the order of `s=`, and `taken` holds the
+/// signature that signing took from each, or the error. `field` is the field that signing writes, or
+/// `None` when a signer stopped it. The first signer that did is on the decided path (SGN-004).
 pub(crate) fn record_new_signature(
     recorder: &mut Recorder,
-    (checked, numbers): (&Checked, Numbers),
+    (checked, numbers, hash): (&Checked, Numbers, &[u8; 32]),
     (answers, taken): (&[Answered<'_>], &[Result<&Signature, SignatureError>]),
     field: Option<&HeaderFieldOut>,
 ) {
-    let [(request, _), ..] = answers else {
-        return;
-    };
     if !recorder.records() {
         return;
     }
@@ -184,16 +178,11 @@ pub(crate) fn record_new_signature(
             record_sig_set(recorder, (set, decided), source, (answer, taken.is_ok()));
         }
     }
-    let hash = match request.statement.algorithm {
-        // draft-12 §3.5: this signer gets the signing input itself.
-        StatedAlgorithm::Mldsa44 => sha256(&request.data).to_vec(),
-        StatedAlgorithm::RsaSha256 | StatedAlgorithm::Ed25519Sha256 => request.data.clone(),
-    };
     let mut params = vec![
         ("number", Value::Number(numbers.sequence.to_string())),
         ("instance", Value::Number(numbers.instance.to_string())),
         ("domain", data(checked.tags.domain.as_bytes(), FROM_CALLER)),
-        ("hash", Value::Hash(hash)),
+        ("hash", Value::Hash(hash.to_vec())),
     ];
     if let Some(set) = stopped {
         params.push(("set", Value::Count(set)));
@@ -254,7 +243,7 @@ fn record_sig_set(
 mod tests {
     use crate::base64::{decode, encode};
     use crate::crypto::rsa::tests::key;
-    use crate::crypto::{ed25519, sha256};
+    use crate::crypto::{ed25519, nistp384, sha256};
     use crate::dkim2::field_steps::tests::{Events, at, has, has_step, holds};
     use crate::dkim2::fields::set::tests::{instance, null_instance, section, signature};
     use crate::dkim2::from_check::tests::{PAST, two_versions};
@@ -899,17 +888,19 @@ mod tests {
         signing
     }
 
-    /// STEP-280, TRC-002, DK2-003, DK2-009, draft-12 §3.2, §3.3, §3.5, §12.8: the new
+    /// STEP-280, TRC-002, DK2-003, DK2-009, draft-12 §3.2 to §3.5, §12.8: the new
     /// DKIM2-Signature with the hash of its signing input, and a step for each signer.
     #[test]
     fn step_280_a_new_dkim2_signature() {
         let limits = Limits::default();
         let mldsa = one_signer(Algorithm::Mldsa44, vec![0; 1_312]);
+        let p384 = one_signer(Algorithm::Nistp384Sha384, nistp384::tests::public_key());
         let rsa = one_signer(Algorithm::RsaSha256, key(&[0xff; 256], &[1, 0, 1]));
         let (one, two) = (vec![(1, "sel")], vec![(1, "sel"), (2, "two"), (2, "three")]);
         for (signing, (algorithm, cite), size, signers) in [
             (two_groups(), ("ed25519-sha256", "§3.3"), 64, two),
             (mldsa, ("mldsa44", "§3.5"), 2_420, one.clone()),
+            (p384, ("nistp384-sha384", "§3.4"), 96, one.clone()),
             (rsa, ("rsa-sha256", "§3.2"), 256, one),
         ] {
             let answer = Ok(Signature::new(vec![0; size]));
