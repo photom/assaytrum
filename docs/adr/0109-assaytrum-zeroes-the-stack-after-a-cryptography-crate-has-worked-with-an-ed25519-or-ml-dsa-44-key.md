@@ -1,6 +1,6 @@
 # ADR 0109: assaytrum zeroes the stack after a cryptography crate has worked with an Ed25519 or ML-DSA-44 key
 
-- Status: Accepted
+- Status: Superseded by ADR 0122
 - Date: 2026-12-22
 - Supersedes: ADR 0108
 - Affects: SEC-001, `MemorySigner`, and the private key types in `crypto`

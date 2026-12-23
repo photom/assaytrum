@@ -26,11 +26,11 @@ pub(crate) const SEED_LEN: usize = 32;
 /// The context string of every DKIM2 signature (draft-12 §3.5).
 const CONTEXT: &[u8] = b"DKIM2";
 
-/// Octets of the stack that are zeroed after `ml-dsa` has made a key (ADR 0109). In a debug
+/// Octets of the stack that are zeroed after `ml-dsa` has made a key (ADR 0122). In a debug
 /// build on x86-64, it uses about 440 KiB. SIGN-069 fails if it uses more than this.
 const MAKE_STACK: usize = 512 << 10;
 
-/// Octets of the stack that are zeroed after `ml-dsa` has used a key (ADR 0109). In a debug
+/// Octets of the stack that are zeroed after `ml-dsa` has used a key (ADR 0122). In a debug
 /// build on x86-64, it uses about 270 KiB. SIGN-069 fails if it uses more than this.
 const USE_STACK: usize = 320 << 10;
 
@@ -46,7 +46,7 @@ pub(crate) enum PublicKeyError {
 pub(crate) struct PublicKey(VerifyingKey<MlDsa44>);
 
 /// An ML-DSA-44 key held for signing, made from its seed. The key is zeroed when dropped, and
-/// the stack is zeroed after each call to `ml-dsa` that works with it (SEC-001, ADR 0109, FIPS
+/// the stack is zeroed after each call to `ml-dsa` that works with it (SEC-001, ADR 0122, FIPS
 /// 204 §3.6.3). Its `Debug` output shows none of it.
 ///
 /// It holds the key on the heap, so moving it copies nothing secret.
@@ -294,7 +294,7 @@ mod tests {
         assert!(KEY.set(SecretKey::from_seed(&octets("SIGN-069"))).is_ok());
     }
 
-    /// SEC-001, ADR 0109 and FIPS 204 §3.6.3: `ml-dsa` uses no more of the stack to make a key
+    /// SEC-001, ADR 0122 and FIPS 204 §3.6.3: `ml-dsa` uses no more of the stack to make a key
     /// than is zeroed after it.
     #[test]
     fn sign_069_the_zeroed_stack_covers_ml_dsa_making_a_key() {
@@ -304,7 +304,7 @@ mod tests {
         }
     }
 
-    /// SEC-001, ADR 0109 and FIPS 204 §3.6.3: `ml-dsa` uses no more of the stack to use a key
+    /// SEC-001, ADR 0122 and FIPS 204 §3.6.3: `ml-dsa` uses no more of the stack to use a key
     /// than is zeroed after it.
     #[test]
     fn sign_069_the_zeroed_stack_covers_ml_dsa_using_a_key() {

@@ -76,7 +76,7 @@ assaytrum has no other feature. It needs `std`, which `wasm32-unknown-unknown` p
 | `sha2` | SHA-256, and SHA-384 and SHA-512 with `unstable-dkim2` |
 | `rsa`, 0.10.0 or later | RSA verification and signing |
 | `ed25519-dalek` | Ed25519 verification and signing |
-| `p384` | ECDSA verification on P-384, with `unstable-dkim2` only |
+| `p384` | ECDSA verification and signing on P-384, with `unstable-dkim2` only |
 | `ml-dsa` | ML-DSA-44 verification and signing, with `unstable-dkim2` only |
 | `zeroize` | Zeroing the memory of private keys, and the stack after a call that worked with one (SEC-001) |
 | `thiserror` | The public error types |

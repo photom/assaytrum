@@ -112,7 +112,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0106](0106-a-dkim-signature-field-that-assaytrum-writes-has-a-fixed-tag-order-folds-at-78-characters-and-comes-out-in-the-order-of-the-signings.md) | A DKIM-Signature field that assaytrum writes has a fixed tag order, folds at 78 characters, and comes out in the order of the signings | Accepted |
 | [0107](0107-the-memory-signer-states-an-rsa-key-as-a-subjectpublickeyinfo-and-finds-a-key-by-its-decoded-public-key.md) | The memory signer states an RSA key as a SubjectPublicKeyInfo, and finds a key by its decoded public key | Accepted |
 | [0108](0108-assaytrum-zeroes-its-own-copies-of-a-private-key-and-documents-what-the-cryptography-crates-leave.md) | assaytrum zeroes its own copies of a private key, and documents what the cryptography crates leave | Superseded by ADR 0109 |
-| [0109](0109-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-or-ml-dsa-44-key.md) | assaytrum zeroes the stack after a cryptography crate has worked with an Ed25519 or ML-DSA-44 key | Accepted |
+| [0109](0109-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-or-ml-dsa-44-key.md) | assaytrum zeroes the stack after a cryptography crate has worked with an Ed25519 or ML-DSA-44 key | Superseded by ADR 0122 |
 | [0110](0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md) | DKIM2 signing stops when the earlier fields, the chain of custody or the From field break a rule, hashes with SHA-256, and writes its tags in a fixed order | Accepted |
 | [0111](0111-each-area-lists-the-parameter-types-of-its-trace-codes-and-event-parse-sits-in-the-application-layer.md) | Each area lists the parameter types of its trace codes, and `Event::parse` sits in the application layer | Accepted |
 | [0112](0112-each-context-owns-its-trace-codes-and-a-table-of-their-english-texts-and-the-english-renderer-sits-in-the-application-layer.md) | Each context owns its trace codes and a table of their English texts, and the English renderer sits in the application layer | Accepted |
@@ -125,6 +125,8 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0119](0119-dkim2-targets-spec-12-dns-04-and-authres-03-behind-an-unstable-feature.md) | DKIM2 targets spec-12, dns-04 and authres-03 behind an unstable feature | Accepted |
 | [0120](0120-a-null-body-recipe-gives-localpass-and-the-result-names-each-one-with-its-signing-domain.md) | A null body recipe gives LOCALPASS, and the result names each one with its signing domain | Accepted |
 | [0121](0121-assaytrum-depends-on-cryptography-crates-with-p384-for-dkim2-zeroize-and-thiserror-and-writes-everything-else-itself.md) | assaytrum depends on cryptography crates, with `p384` for DKIM2, `zeroize` and `thiserror`, and writes everything else itself | Accepted |
+| [0122](0122-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-p-384-or-ml-dsa-44-key.md) | assaytrum zeroes the stack after a cryptography crate has worked with an Ed25519, P-384 or ML-DSA-44 key | Accepted |
+| [0123](0123-the-memory-signer-makes-the-secret-number-of-a-p-384-signature-from-the-key-and-the-hash.md) | The memory signer makes the secret number of a P-384 signature from the key and the hash | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

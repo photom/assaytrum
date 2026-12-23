@@ -2,12 +2,12 @@
 //! crate-private.
 
 use crate::crypto::ed25519;
-#[cfg(feature = "unstable-dkim2")]
-use crate::crypto::mldsa;
 use crate::crypto::rsa::secret::{
     PrimeWidth, PrivateKeyData, PrivateKeyError, SecretKey, SignError,
 };
 use crate::crypto::rsa::{KeyData, PublicKey};
+#[cfg(feature = "unstable-dkim2")]
+use crate::crypto::{mldsa, nistp384};
 use crate::{Algorithm, Signature, Signer, SignerFailure, SignerStatement, SigningRequest};
 use rsa::rand_core::{TryCryptoRng, TryRng};
 use std::collections::BTreeMap;
@@ -26,10 +26,11 @@ use zeroize::Zeroizing;
 /// |---|---|
 /// | It keeps each key under its decoded public key, so it refuses a key it already holds and finds the key of a request's statement in either RSA form | SGN-003, [ADR 0107](https://github.com/photom/assaytrum/blob/main/docs/adr/0107-the-memory-signer-states-an-rsa-key-as-a-subjectpublickeyinfo-and-finds-a-key-by-its-decoded-public-key.md) |
 /// | It draws no random number. ML-DSA-44 uses the hedged variant with a random value from the signing caller: the `random` parameter of [`sign_now`](Self::sign_now), or the [`RandomSource`] through the [`Signer`] trait | SGN-005, IO-001 |
+/// | It computes the secret number of a P-384 signature from the key and the hash, so the same request gives the same signature | SGN-005, [ADR 0123](https://github.com/photom/assaytrum/blob/main/docs/adr/0123-the-memory-signer-makes-the-secret-number-of-a-p-384-signature-from-the-key-and-the-hash.md) |
 /// | It blinds each RSA signature with octets from its [`RandomSource`], through [`sign_now`](Self::sign_now) and through the [`Signer`] trait | SGN-005, SEC-003 |
 /// | Its keys neither print nor format, and no error holds a byte of a key | SEC-001, SEC-002 |
-/// | assaytrum zeroes its own copies of a key, and the stack after each call that works with an Ed25519 or ML-DSA-44 key. Such a call needs a thread with enough free stack, which its documentation states | SEC-001, [ADR 0109](https://github.com/photom/assaytrum/blob/main/docs/adr/0109-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-or-ml-dsa-44-key.md) |
-/// | `rsa` can leave parts of an RSA key in memory that it has freed: when a key is added, at each signature, and when the signer is dropped. A signing caller that can't accept that supplies its own [`Signer`] | SEC-001, ADR 0109 |
+/// | assaytrum zeroes its own copies of a key, and the stack after each call that works with an Ed25519, P-384 or ML-DSA-44 key. Such a call needs a thread with enough free stack, which its documentation states | SEC-001, [ADR 0122](https://github.com/photom/assaytrum/blob/main/docs/adr/0122-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-p-384-or-ml-dsa-44-key.md) |
+/// | `rsa` can leave parts of an RSA key in memory that it has freed: when a key is added, at each signature, and when the signer is dropped. A signing caller that can't accept that supplies its own [`Signer`] | SEC-001, ADR 0122 |
 /// | It doesn't verify its own signatures at run time. Tests do | ADR 0071 |
 pub struct MemorySigner {
     /// The RSA keys, each under the SubjectPublicKeyInfo of its modulus and public exponent,
@@ -37,6 +38,9 @@ pub struct MemorySigner {
     rsa: BTreeMap<Vec<u8>, SecretKey>,
     /// The Ed25519 keys, each under its public key.
     ed25519: BTreeMap<[u8; ed25519::KEY_LEN], ed25519::SecretKey>,
+    /// The P-384 keys, each under the 97 octets of its public key.
+    #[cfg(feature = "unstable-dkim2")]
+    nistp384: BTreeMap<Vec<u8>, nistp384::SecretKey>,
     /// The ML-DSA-44 keys, each under the 1,312 octets of its public key.
     #[cfg(feature = "unstable-dkim2")]
     mldsa44: BTreeMap<Vec<u8>, mldsa::SecretKey>,
@@ -68,6 +72,8 @@ impl MemorySigner {
         MemorySigner {
             rsa: BTreeMap::new(),
             ed25519: BTreeMap::new(),
+            #[cfg(feature = "unstable-dkim2")]
+            nistp384: BTreeMap::new(),
             #[cfg(feature = "unstable-dkim2")]
             mldsa44: BTreeMap::new(),
             source: None,
@@ -192,7 +198,7 @@ impl MemorySigner {
     ///
     /// The call needs 64 KiB of free stack, because it zeroes the stack that
     /// it has worked on
-    /// ([ADR 0109](https://github.com/photom/assaytrum/blob/main/docs/adr/0109-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-or-ml-dsa-44-key.md)).
+    /// ([ADR 0122](https://github.com/photom/assaytrum/blob/main/docs/adr/0122-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-p-384-or-ml-dsa-44-key.md)).
     /// A thread with less overflows its stack, which ends the process. The
     /// call returns no error for it.
     ///
@@ -206,6 +212,47 @@ impl MemorySigner {
                 slot.insert(secret);
                 let statement = SignerStatement::new(Algorithm::Ed25519Sha256, public.to_vec());
                 Ok(statement)
+            }
+        }
+    }
+
+    /// Adds a P-384 private key, and gives its statement, whose public key has
+    /// 97 octets: 0x04, then x and y of 48 octets each (dns-04 §4.2). Available
+    /// with the `unstable-dkim2` feature.
+    ///
+    /// # Parameters
+    ///
+    /// - `key`: a private key, the d of FIPS 186-5 §6.2.1, as a big-endian
+    ///   number. The signer copies it, and the signing caller zeroes its own
+    ///   copy.
+    ///
+    /// # Validation
+    ///
+    /// | ID | Input | Rule | Error code | Requirement | Scenario |
+    /// |---|---|---|---|---|---|
+    /// | VAL-416 | `key` | It holds a number from 1 to n − 1, where n is the order of the base point of P-384 | [`key.invalid`](KeyError::Invalid) | SGN-005, FIPS 186-5 §6.2.1 | API-416 |
+    /// | VAL-417 | `key` | The signer holds no key with the same public key | [`key.duplicate`](KeyError::Duplicate) | SGN-005 | API-417 |
+    ///
+    /// # Stack
+    ///
+    /// The call needs 64 KiB of free stack, because it zeroes the stack that
+    /// it has worked on
+    /// ([ADR 0122](https://github.com/photom/assaytrum/blob/main/docs/adr/0122-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-p-384-or-ml-dsa-44-key.md)).
+    /// A thread with less overflows its stack, which ends the process. The
+    /// call returns no error for it.
+    ///
+    /// Requirements: SGN-005, SEC-001, DK2-009.
+    #[cfg(feature = "unstable-dkim2")]
+    pub fn add_nistp384_key(&mut self, key: &[u8; 48]) -> Result<SignerStatement, KeyError> {
+        let Some((secret, public)) = nistp384::SecretKey::from_bytes(key) else {
+            return Err(KeyError::Invalid);
+        };
+        match self.nistp384.entry(public.to_bytes()) {
+            Entry::Occupied(_) => Err(KeyError::Duplicate),
+            Entry::Vacant(slot) => {
+                let public = slot.key().clone();
+                slot.insert(secret);
+                Ok(SignerStatement::new(Algorithm::Nistp384Sha384, public))
             }
         }
     }
@@ -230,7 +277,7 @@ impl MemorySigner {
     ///
     /// The call needs 576 KiB of free stack, because it zeroes the stack that
     /// it has worked on
-    /// ([ADR 0109](https://github.com/photom/assaytrum/blob/main/docs/adr/0109-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-or-ml-dsa-44-key.md)).
+    /// ([ADR 0122](https://github.com/photom/assaytrum/blob/main/docs/adr/0122-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-p-384-or-ml-dsa-44-key.md)).
     /// A thread with less overflows its stack, which ends the process. The
     /// call returns no error for it.
     ///
@@ -270,9 +317,9 @@ impl MemorySigner {
     /// |---|---|---|---|---|---|
     /// | VAL-410 | `request` | The signer holds the key of the request's statement | `signer.key_unknown`, in a [`SignerFailure`] | SGN-005 | API-410 |
     /// | VAL-411 | `random` | `Some` when the algorithm is `Mldsa44`, and `None` otherwise | `signer.random_mismatch`, in a [`SignerFailure`] | SGN-005 | API-411 |
-    /// | VAL-414 | `request` | The data of an `RsaSha256` or `Ed25519Sha256` request has 32 octets, the size of a SHA-256 hash | `signer.data_size`, in a [`SignerFailure`] | SGN-002, SGN-005 | API-414 |
+    /// | VAL-414 | `request` | The data of an `RsaSha256` or `Ed25519Sha256` request has 32 octets, the size of a SHA-256 hash, and that of a `Nistp384Sha384` request has 48 octets, the size of a SHA-384 hash | `signer.data_size`, in a [`SignerFailure`] | SGN-002, SGN-005 | API-414 |
     /// | VAL-413 | The signer | An `RsaSha256` request needs a [`RandomSource`] whose `fill` succeeds | `signer.random_unavailable`, in a [`SignerFailure`] | SGN-005, SEC-003 | API-413 |
-    /// | VAL-415 | The key | It gives a signature. An RSA key gives none when `rsa` refuses the private operation or its result, and an ML-DSA-44 key when the signing loop reaches the limit that FIPS 204 Appendix C allows | `signer.key_failed`, in a [`SignerFailure`] | SGN-004, SGN-005 | API-415 |
+    /// | VAL-415 | The key | It gives a signature. An RSA key gives none when `rsa` refuses the private operation or its result, a P-384 key when r or s of FIPS 186-5 §6.4.1 is 0, and an ML-DSA-44 key when the signing loop reaches the limit that FIPS 204 Appendix C allows | `signer.key_failed`, in a [`SignerFailure`] | SGN-004, SGN-005 | API-415 |
     ///
     /// It checks the rules in the order of the table, and gives the first that
     /// a request breaks.
@@ -280,10 +327,11 @@ impl MemorySigner {
     /// # Stack
     ///
     /// The call zeroes the stack that it has worked on, except for RSA
-    /// ([ADR 0109](https://github.com/photom/assaytrum/blob/main/docs/adr/0109-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-or-ml-dsa-44-key.md)).
-    /// It needs 64 KiB of free stack for `Ed25519Sha256`, and 384 KiB for
-    /// `Mldsa44`. A thread with less overflows its stack, which ends the
-    /// process. The call returns no error for it.
+    /// ([ADR 0122](https://github.com/photom/assaytrum/blob/main/docs/adr/0122-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-p-384-or-ml-dsa-44-key.md)).
+    /// It needs 64 KiB of free stack for `Ed25519Sha256` and
+    /// `Nistp384Sha384`, and 384 KiB for `Mldsa44`. A thread with less
+    /// overflows its stack, which ends the process. The call returns no error
+    /// for it.
     ///
     /// Requirements: SGN-005, SEC-001.
     pub fn sign_now(
@@ -303,12 +351,20 @@ impl MemorySigner {
                 let Some(key) = self.ed25519.get(public) else {
                     return Err(key_unknown());
                 };
-                let signature = key.sign(hash_of(request, random)?);
+                let hash: &[u8; 32] = hash_of(request, random)?;
+                let signature = key.sign(hash);
                 Ok(Signature::new(signature.to_vec()))
             }
-            // The signer has no call that adds a key for this algorithm.
             #[cfg(feature = "unstable-dkim2")]
-            Algorithm::Nistp384Sha384 => Err(key_unknown()),
+            Algorithm::Nistp384Sha384 => {
+                let Some(key) = self.nistp384.get(public) else {
+                    return Err(key_unknown());
+                };
+                match key.sign_sha384(hash_of(request, random)?) {
+                    Some(signature) => Ok(Signature::new(signature.to_vec())),
+                    None => Err(key_failed()),
+                }
+            }
             #[cfg(feature = "unstable-dkim2")]
             Algorithm::Mldsa44 => {
                 let Some(key) = self.mldsa44.get(public) else {
@@ -380,12 +436,12 @@ impl MemorySigner {
     }
 }
 
-/// The SHA-256 hash that `request` asks to sign, for an algorithm that takes no
-/// random value (VAL-411, VAL-414).
-fn hash_of<'a>(
+/// The hash of `LEN` octets that `request` asks to sign, a SHA-256 or SHA-384
+/// hash, for an algorithm that takes no random value (VAL-411, VAL-414).
+fn hash_of<'a, const LEN: usize>(
     request: &'a SigningRequest,
     random: Option<&[u8; 32]>,
-) -> Result<&'a [u8; 32], SignerFailure> {
+) -> Result<&'a [u8; LEN], SignerFailure> {
     if random.is_some() {
         let message = "only an mldsa44 request takes a random value";
         return Err(failure("signer.random_mismatch", message));
@@ -394,8 +450,9 @@ fn hash_of<'a>(
         Ok(hash) => Ok(hash),
         Err(_) => {
             let octets = request.data.len();
+            let bits = LEN * 8;
             let message =
-                format!("the data to sign has {octets} octets, not the 32 of a SHA-256 hash");
+                format!("the data to sign has {octets} octets, not the {LEN} of a SHA-{bits} hash");
             Err(failure("signer.data_size", &message))
         }
     }
@@ -481,7 +538,7 @@ impl Signer for MemorySigner {
     /// | ID | Input | Rule | Error code | Requirement | Scenario |
     /// |---|---|---|---|---|---|
     /// | VAL-410 | `request` | The signer holds the key of the request's statement | `signer.key_unknown`, in a [`SignerFailure`] | SGN-005 | API-410 |
-    /// | VAL-414 | `request` | The data of an `RsaSha256` or `Ed25519Sha256` request has 32 octets | `signer.data_size`, in a [`SignerFailure`] | SGN-002, SGN-005 | API-414 |
+    /// | VAL-414 | `request` | The data of an `RsaSha256` or `Ed25519Sha256` request has 32 octets, and that of a `Nistp384Sha384` request has 48 | `signer.data_size`, in a [`SignerFailure`] | SGN-002, SGN-005 | API-414 |
     /// | VAL-412 | The signer | An `RsaSha256` or `Mldsa44` request needs a [`RandomSource`] whose `fill` succeeds | `signer.random_unavailable`, in a [`SignerFailure`] | SGN-005, SEC-003, IO-001 | API-412, API-413 |
     /// | VAL-415 | The key | It gives a signature, as for [`sign_now`](MemorySigner::sign_now) | `signer.key_failed`, in a [`SignerFailure`] | SGN-004, SGN-005 | API-415 |
     ///
@@ -568,17 +625,17 @@ pub enum RsaPrimeWidth {
 ///
 /// | Code | Variant | Given by | Rules | Requirements |
 /// |---|---|---|---|---|
-/// | `key.invalid` | [`Invalid`](Self::Invalid) | [`MemorySigner::add_rsa_key`] | VAL-401 | SGN-005 |
+/// | `key.invalid` | [`Invalid`](Self::Invalid) | [`MemorySigner::add_rsa_key`], `MemorySigner::add_nistp384_key` | VAL-401, VAL-416 | SGN-005 |
 /// | `key.rsa_size` | [`RsaSize`](Self::RsaSize) | [`MemorySigner::add_rsa_key`] | VAL-402 | DKS-001 |
 /// | `key.rsa_primes` | [`RsaPrimes`](Self::RsaPrimes) | [`MemorySigner::add_rsa_key`] | VAL-406 | SGN-005 |
 /// | `key.rsa_exponent` | [`RsaExponent`](Self::RsaExponent) | [`MemorySigner::add_rsa_key`] | VAL-407 | SGN-005 |
 /// | `key.rsa_unsupported` | [`RsaUnsupported`](Self::RsaUnsupported) | [`MemorySigner::add_rsa_key`] | VAL-408 | SGN-005 |
-/// | `key.duplicate` | [`Duplicate`](Self::Duplicate) | [`MemorySigner::add_rsa_key`], [`MemorySigner::add_ed25519_key`], `MemorySigner::add_mldsa44_key` | VAL-403 to VAL-405 | SGN-005 |
+/// | `key.duplicate` | [`Duplicate`](Self::Duplicate) | [`MemorySigner::add_rsa_key`], [`MemorySigner::add_ed25519_key`], `MemorySigner::add_nistp384_key`, `MemorySigner::add_mldsa44_key` | VAL-403 to VAL-405, VAL-417 | SGN-005 |
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum KeyError {
-    /// `key.invalid`: key data that doesn't decode, or an RSA key whose parts
-    /// don't agree (VAL-401).
+    /// `key.invalid`: key data that doesn't decode, an RSA key whose parts
+    /// don't agree (VAL-401), or a number that isn't a P-384 key (VAL-416).
     Invalid,
     /// `key.rsa_size`: an RSA key outside 1,024 to 16,384 bits.
     RsaSize,
@@ -630,7 +687,7 @@ impl core::fmt::Display for KeyError {
         write!(f, "{}: ", self.code())?;
         let message = match self {
             KeyError::Invalid => {
-                "the key data isn't an RSAPrivateKey with two primes whose parts agree"
+                "the key data isn't a private key: an RSA key is an RSAPrivateKey with two primes whose parts agree, and a P-384 key is a number from 1 to n - 1"
             }
             KeyError::RsaSize => {
                 "the modulus of the RSA key has fewer than 1,024 or more than 16,384 bits"
@@ -658,8 +715,6 @@ mod tests {
     use super::{PrimeWidth, PrivateKeyData, SecretKey, SourceOctets};
     use crate::crypto::ed25519;
     use crate::crypto::ed25519::tests::{VECTORS, hex};
-    #[cfg(feature = "unstable-dkim2")]
-    use crate::crypto::mldsa;
     use crate::crypto::rsa::secret::tests::{
         broken, changed, generate, generate_small, large_exponent, multi_prime, parts, plus,
         unbalanced, unbalanced_large_exponent,
@@ -667,6 +722,8 @@ mod tests {
     use crate::crypto::rsa::tests::{RFC_6376, SPKI_HEAD, key};
     use crate::crypto::rsa::{KeyData, KeyForm, PublicKey};
     use crate::crypto::tests::alone;
+    #[cfg(feature = "unstable-dkim2")]
+    use crate::crypto::{mldsa, nistp384::tests as p384};
     use crate::{
         Algorithm, Answer, Check, CheckOptions, DkimOutcome, DkimResult, DkimSigning, Envelope,
         Kind, Level, Record, Request, RequestId, Signature, Signer as _, SignerFailure,
@@ -867,6 +924,45 @@ mod tests {
         );
     }
 
+    /// API-409, SGN-003 and RFC 6979 Appendix A.2.6: the statement of a P-384
+    /// key holds the public key that the appendix gives for it.
+    #[cfg(feature = "unstable-dkim2")]
+    #[test]
+    fn api_409_the_statement_of_a_p_384_key() {
+        let statement = MemorySigner::new().add_nistp384_key(&p384::secret_key());
+        let expected = SignerStatement::new(Algorithm::Nistp384Sha384, p384::public_key());
+        assert_eq!(statement, Ok(expected));
+    }
+
+    /// API-416, SGN-005, SEC-002 and FIPS 186-5 §6.2.1: a P-384 key is a number
+    /// from 1 to n - 1.
+    #[cfg(feature = "unstable-dkim2")]
+    #[test]
+    fn api_416_a_number_that_is_not_a_p_384_key() {
+        let mut signer = MemorySigner::new();
+        let mut key = p384::order();
+        for number in [[0; 48], key, [0xff; 48]] {
+            let error = signer.add_nistp384_key(&number).unwrap_err();
+            assert_eq!(error, KeyError::Invalid);
+            let shown = error.to_string();
+            assert!(shown.starts_with("key.invalid: "), "{shown}");
+            assert!(shown.ends_with("a number from 1 to n - 1"), "{shown}");
+        }
+        key[47] -= 1;
+        assert!(signer.add_nistp384_key(&key).is_ok());
+    }
+
+    /// API-417 and SGN-005: a P-384 key the signer holds is refused.
+    #[cfg(feature = "unstable-dkim2")]
+    #[test]
+    fn api_417_a_p_384_key_added_again() {
+        let mut signer = MemorySigner::new();
+        assert!(signer.add_nistp384_key(&[7; 48]).is_ok());
+        let again = signer.add_nistp384_key(&[7; 48]);
+        assert_eq!(again, Err(KeyError::Duplicate));
+        assert!(signer.add_nistp384_key(&[8; 48]).is_ok());
+    }
+
     /// A source whose octets are the SHA-256 of a counter, so that a test gets
     /// the same values on every run (testing rule 9).
     struct Counter(AtomicU64);
@@ -964,9 +1060,8 @@ mod tests {
         }
         #[cfg(feature = "unstable-dkim2")]
         {
-            let p384 = crate::crypto::nistp384::tests::public_key();
             for (algorithm, public) in [
-                (Algorithm::Nistp384Sha384, p384),
+                (Algorithm::Nistp384Sha384, p384::public_key()),
                 (Algorithm::Mldsa44, vec![0; 1312]),
             ] {
                 let request = request(&SignerStatement::new(algorithm, public), b"input");
@@ -993,6 +1088,9 @@ mod tests {
         }
         #[cfg(feature = "unstable-dkim2")]
         {
+            let nistp384 = signer.add_nistp384_key(&[7; 48]).unwrap();
+            let code = refused_for(&signer, &request(&nistp384, b"no hash"), Some(&[9; 32]));
+            assert_eq!(code, "signer.random_mismatch");
             let mldsa44 = signer.add_mldsa44_key(&[7; 32]).unwrap();
             let code = refused_for(&signer, &request(&mldsa44, b"input"), None);
             assert_eq!(code, "signer.random_mismatch");
@@ -1053,8 +1151,9 @@ mod tests {
         }
     }
 
-    /// API-414, SGN-002 and SGN-005: RSA and Ed25519 sign a SHA-256 hash, so
-    /// data of another size is refused, before the source is asked.
+    /// API-414, SGN-002 and SGN-005: RSA and Ed25519 sign a SHA-256 hash and
+    /// P-384 a SHA-384 hash, so data of another size is refused, before the
+    /// source is asked.
     #[test]
     fn api_414_data_that_is_not_a_hash() {
         let mut signer = MemorySigner::with_random(Box::new(Broken));
@@ -1066,6 +1165,17 @@ mod tests {
                 let description = signer.sign_now(&request, None).unwrap_err().description;
                 assert!(description.starts_with("signer.data_size: "));
                 assert!(description.contains(&format!(" {size} octets")));
+            }
+        }
+        #[cfg(feature = "unstable-dkim2")]
+        {
+            let nistp384 = signer.add_nistp384_key(&[7; 48]).unwrap();
+            for size in [0, 32, 47, 49] {
+                let request = request(&nistp384, &vec![9; size]);
+                let description = signer.sign_now(&request, None).unwrap_err().description;
+                let message = format!("has {size} octets, not the 48 of a SHA-384 hash");
+                assert!(description.starts_with("signer.data_size: "));
+                assert!(description.ends_with(&message), "{description}");
             }
         }
     }
@@ -1337,7 +1447,7 @@ mod tests {
         assert!(through_the_trait(signer, &request).is_ok());
     }
 
-    /// SEC-001 and ADR 0109: an Ed25519 key signs with the stack that the API
+    /// SEC-001 and ADR 0122: an Ed25519 key signs with the stack that the API
     /// reference asks for.
     #[test]
     fn sign_070_the_stack_that_an_ed25519_signature_needs() {
@@ -1350,6 +1460,29 @@ mod tests {
         }
     }
 
+    /// Signs a hash with the P-384 key of [`SIGNER`].
+    #[cfg(feature = "unstable-dkim2")]
+    fn sign_a_sha_384_hash() {
+        let (signer, statement) = SIGNER.get().unwrap();
+        let request = request(statement, &[9; 48]);
+        assert!(signer.sign_now(&request, None).is_ok());
+        assert!(through_the_trait(signer, &request).is_ok());
+    }
+
+    /// SEC-001 and ADR 0122: a P-384 key signs with the stack that the API
+    /// reference asks for.
+    #[cfg(feature = "unstable-dkim2")]
+    #[test]
+    fn sign_070_the_stack_that_a_p_384_signature_needs() {
+        if alone("keys::tests::sign_070_the_stack_that_a_p_384_signature_needs") {
+            let mut signer = MemorySigner::new();
+            let statement = signer.add_nistp384_key(&[7; 48]).unwrap();
+            assert!(SIGNER.set((signer, statement)).is_ok());
+            let thread = Builder::new().stack_size(64 << 10);
+            thread.spawn(sign_a_sha_384_hash).unwrap().join().unwrap();
+        }
+    }
+
     /// Signs with the ML-DSA-44 key of [`SIGNER`].
     #[cfg(feature = "unstable-dkim2")]
     fn sign_an_input() {
@@ -1359,7 +1492,7 @@ mod tests {
         assert!(through_the_trait(signer, &request).is_ok());
     }
 
-    /// SEC-001 and ADR 0109: an ML-DSA-44 key signs with the stack that the API
+    /// SEC-001 and ADR 0122: an ML-DSA-44 key signs with the stack that the API
     /// reference asks for.
     #[cfg(feature = "unstable-dkim2")]
     #[test]
@@ -1378,7 +1511,7 @@ mod tests {
         assert!(MemorySigner::new().add_ed25519_key(&[7; 32]).is_ok());
     }
 
-    /// SEC-001 and ADR 0109: an Ed25519 key is added with the stack that the
+    /// SEC-001 and ADR 0122: an Ed25519 key is added with the stack that the
     /// API reference asks for.
     #[test]
     fn sign_070_the_stack_that_adding_an_ed25519_key_needs() {
@@ -1388,13 +1521,30 @@ mod tests {
         }
     }
 
+    /// Adds a P-384 key to a new signer.
+    #[cfg(feature = "unstable-dkim2")]
+    fn add_a_p_384_key() {
+        assert!(MemorySigner::new().add_nistp384_key(&[7; 48]).is_ok());
+    }
+
+    /// SEC-001 and ADR 0122: a P-384 key is added with the stack that the API
+    /// reference asks for.
+    #[cfg(feature = "unstable-dkim2")]
+    #[test]
+    fn sign_070_the_stack_that_adding_a_p_384_key_needs() {
+        if alone("keys::tests::sign_070_the_stack_that_adding_a_p_384_key_needs") {
+            let thread = Builder::new().stack_size(64 << 10);
+            thread.spawn(add_a_p_384_key).unwrap().join().unwrap();
+        }
+    }
+
     /// Adds an ML-DSA-44 key to a new signer.
     #[cfg(feature = "unstable-dkim2")]
     fn add_an_ml_dsa_44_key() {
         assert!(MemorySigner::new().add_mldsa44_key(&[7; 32]).is_ok());
     }
 
-    /// SEC-001 and ADR 0109: an ML-DSA-44 key is added with the stack that
+    /// SEC-001 and ADR 0122: an ML-DSA-44 key is added with the stack that
     /// the API reference asks for.
     #[cfg(feature = "unstable-dkim2")]
     #[test]

@@ -45,8 +45,8 @@ ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast
 # random values (ADR 0071).
 rsa = { version = "0.10.0", default-features = false, features = ["encoding", "hazmat", "pkcs1v15"] }
 # Zeroing the copies of private key values that assaytrum makes, and the stack
-# that ed25519-dalek and ml-dsa worked on (SEC-001, ADR 0121, ADR 0109). rsa
-# zeroes the keys it holds, except for what ADR 0109 lists.
+# that ed25519-dalek, p384 and ml-dsa worked on (SEC-001, ADR 0121, ADR 0122).
+# rsa zeroes the keys it holds, except for what ADR 0122 lists.
 zeroize = { version = "1.9.2", default-features = false }
 # ECDSA on P-384 with SHA-384, for DKIM2 only (ADR 0121, draft-12 §3.4). The
 # default features getrandom, std, pem and precomputed-tables stay off (IO-001).

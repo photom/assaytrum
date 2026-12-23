@@ -1,6 +1,7 @@
 //! The scenarios of DKIM2.
 
 use super::{Fixed, below, check, encoded, events, sign, txt};
+use crate::crypto::nistp384::tests::secret_key;
 use crate::crypto::rsa::secret::tests::generate;
 use crate::crypto::rsa::tests::key as rsa_key;
 use crate::{
@@ -114,6 +115,17 @@ fn key_056_to_059_the_key_of_a_record() {
         let exponent = "\"draft-ietf-dkim-dkim2-spec-12 §3.2\"";
         assert_eq!(step.contains(exponent), cites, "{step}");
     }
+}
+
+/// REC-053, DK2-009, DK2-011, SGN-005, draft-12 §3.4, dns-04 §4.2: the memory signer signs with a
+/// P-384 key, and a record publishes the public key that it states.
+#[test]
+fn key_099_a_p_384_key_of_the_memory_signer() {
+    let mut keys = MemorySigner::new();
+    let nistp384 = keys.add_nistp384_key(&secret_key()).unwrap();
+    let key = encoded(&nistp384.public_key);
+    let record = txt(&[&format!("v=DKIM1; k=nistp384; p={key}")]);
+    assert_eq!(verified((&keys, &nistp384), record).0, "PASS");
 }
 
 /// HCN-009, draft-12 §4.1, §6.2: the full trace of a message lists the fields that the header
