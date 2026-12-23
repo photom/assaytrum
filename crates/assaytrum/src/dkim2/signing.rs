@@ -1,6 +1,7 @@
-//! DKIM2 signing: the values that the options fix (DK2-003), the plan of the fields to write, and in
-//! [`fields`] the fields themselves. It stops where the earlier fields break a rule
-//! ([ADR 0110](https://github.com/photom/assaytrum/blob/main/docs/adr/0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md)).
+//! DKIM2 signing: the values that the options fix (DK2-003), the plan of the fields to write, which
+//! has to pass a verifier's checks
+//! ([ADR 0110](https://github.com/photom/assaytrum/blob/main/docs/adr/0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md)),
+//! and in [`fields`] the fields themselves.
 
 #![cfg_attr(
     not(test),
@@ -12,12 +13,13 @@
 
 pub(crate) mod fields;
 
-use super::fields::set::{Invalid, numbered, pick};
+use super::custody::{Broken, links};
+use super::fields::set::{Fields, INSTANCE, Invalid, SIGNATURE, numbered, pick};
 use super::key::Algorithm;
-use crate::header::section::HeaderSection;
+use crate::header::section::{HeaderSection, split};
 use crate::trace::wide;
-use crate::{HeaderLimit, Limits, SignatureError};
-use fields::{Numbers, OptionTags};
+use crate::{FieldForm, HeaderLimit, Limits, SignatureError};
+use fields::{InstanceTags, Numbers, OptionTags, SignatureSet, write_instance, write_signature};
 
 /// The error where no input leads, such as a fault without a text, which takes a header section
 /// other than the fault's own. DKIM2 signing stops as at the limit of the section, so the signing
@@ -117,8 +119,10 @@ impl Signing {
 }
 
 /// The fields to write above the header section `input`, split into `section`, or the error that
-/// stops DKIM2 signing: the earlier DKIM2 fields are invalid for a verifier with the limits `limits`
-/// (DK2-015), or `checked` asks for the `exploded` flag on the first signature.
+/// stops DKIM2 signing. The new fields go on top of `input` with placeholders for what the header
+/// section doesn't show yet, and pass two checks of a verifier with the limits `limits`: that of
+/// the DKIM2 fields, with their counts, and that of the chain of custody (DK2-015, DK2-016).
+/// Nothing checks the size of a new field against `header_field_size` yet.
 fn plan(
     checked: &Checked,
     (input, section): (&[u8], &HeaderSection),
@@ -138,13 +142,27 @@ fn plan(
     }
     // Valid fields have the numbers from 1 to their count (draft-09 §9.1, §10.1).
     let adds_instance = instances == 0;
-    Ok(Plan {
+    let plan = Plan {
         numbers: Numbers {
             sequence: signatures + 1,
             instance: instances + u64::from(adds_instance),
         },
         adds_instance,
-    })
+    };
+    let raw = outgoing(checked, &plan, input);
+    let fields = match numbered(pick(&raw, &split(&raw)), limits) {
+        Ok(fields) => fields,
+        Err(invalid) => {
+            return Err(match invalid.limit() {
+                Some(limit) => SignatureError::Limit(limit),
+                None => fields_invalid(&invalid, &raw, limits),
+            });
+        }
+    };
+    match links(&fields) {
+        Ok(()) => Ok(plan),
+        Err(broken) => Err(custody_broken(&broken, &raw, &fields)),
+    }
 }
 
 /// The error for the `invalid` DKIM2 fields of the header section `raw`, read with `limits`.
@@ -155,9 +173,61 @@ fn fields_invalid(invalid: &Invalid, raw: &[u8], limits: &Limits) -> SignatureEr
     }
 }
 
+/// The error for the chain of custody of `fields`, read from the header section `raw`, which breaks
+/// at `broken`.
+fn custody_broken(broken: &Broken, raw: &[u8], fields: &Fields) -> SignatureError {
+    match broken.draft_text(raw, fields) {
+        Some(text) => SignatureError::CustodyBroken { text },
+        None => UNREACHED,
+    }
+}
+
+/// The header section `input` with the fields of `plan` on top, the DKIM2-Signature first, as a
+/// verifier gets them. Zeros stand for the hashes and the signatures, in the sizes that the real
+/// ones have.
+fn outgoing(checked: &Checked, plan: &Plan, input: &[u8]) -> Vec<u8> {
+    let mut groups = Vec::with_capacity(checked.groups.len());
+    for group in &checked.groups {
+        let mut signatures = Vec::with_capacity(group.len());
+        for signer in group {
+            signatures.push(SignatureSet {
+                selector: &signer.selector,
+                algorithm: signer.algorithm,
+                signature: vec![0; signer.signature_size],
+            });
+        }
+        groups.push(signatures);
+    }
+    let form = FieldForm::default();
+    let mut raw = Vec::new();
+    let value = write_signature(plan.numbers, &checked.tags, &groups, form);
+    push_field(SIGNATURE, &value, &mut raw);
+    if plan.adds_instance {
+        let tags = InstanceTags {
+            number: plan.numbers.instance,
+            header_hash: &[0; 32],
+            body_hash: &[0; 32],
+            recipes: None,
+        };
+        push_field(INSTANCE, &write_instance(&tags, form), &mut raw);
+    }
+    raw.extend_from_slice(input);
+    raw
+}
+
+/// Appends the field `name` with `value` and its CRLF to `raw`.
+fn push_field(name: &str, value: &[u8], raw: &mut Vec<u8>) {
+    raw.extend_from_slice(name.as_bytes());
+    raw.push(b':');
+    raw.extend_from_slice(value);
+    raw.extend_from_slice(b"\r\n");
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{UNREACHED, fields_invalid};
+    use super::{UNREACHED, custody_broken, fields_invalid};
+    use crate::dkim2::custody::links;
+    use crate::dkim2::custody::tests::{envelope, header};
     use crate::dkim2::fields::set::read;
     use crate::dkim2::fields::set::tests::{instance, section, signature};
     use crate::header::section::split;
@@ -175,5 +245,14 @@ mod tests {
         let given = fields_invalid(&invalid, raw.as_bytes(), &limits);
         assert_eq!(given, SignatureError::Dkim2FieldsInvalid { text });
         assert_eq!(fields_invalid(&invalid, b"", &limits), UNREACHED);
+        let one = envelope("<a@void.test>", &["<b@other.test>"]);
+        let raw = header(&[("2", "void.test", one.clone()), ("1", "void.test", one)]);
+        let lines = split(raw.as_bytes());
+        let fields = read(raw.as_bytes(), &lines, &limits).unwrap().unwrap();
+        let broken = links(&fields).unwrap_err();
+        let text = "FAIL: DKIM2-Signature i=2 mf= does not match the rt= of i=1".to_owned();
+        let given = custody_broken(&broken, raw.as_bytes(), &fields);
+        assert_eq!(given, SignatureError::CustodyBroken { text });
+        assert_eq!(custody_broken(&broken, b"", &fields), UNREACHED);
     }
 }

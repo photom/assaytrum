@@ -127,6 +127,7 @@ impl Signings {
 #[cfg(feature = "unstable-dkim2")]
 mod tests {
     use crate::dkim::signing::Header as DkimHeader;
+    use crate::dkim2::custody::tests::{envelope, header};
     use crate::dkim2::fields::set::read;
     use crate::dkim2::fields::set::tests::{instance, null_instance, section, signature};
     use crate::dkim2::signing::fields::Numbers;
@@ -134,17 +135,25 @@ mod tests {
     use crate::header::section::split;
     use crate::sign::dkim2_signing::{Dkim2Signer, Dkim2Signing};
     use crate::{
-        Algorithm, DkimSigning, HeaderLimit, Limits, SignatureError, SignerStatement, Signing,
-        SigningOptions, VerificationTime,
+        Algorithm, DkimSigning, HeaderLimit, Limit, Limits, SignatureError, SignerStatement,
+        Signing, SigningOptions, VerificationTime,
     };
 
     /// DKIM2 signing for `domain` with the MAIL FROM `mail_from`.
     fn signing(domain: &str, mail_from: &str) -> Dkim2Signing {
+        let mut signing = next(domain, "next.test");
+        signing.next_domain = None;
+        signing.mail_from = Some(mail_from.as_bytes().to_vec());
+        signing.rcpt_to = vec![b"<c@next.test>".to_vec()];
+        signing
+    }
+
+    /// DKIM2 signing for `domain` with the next domain `next`.
+    fn next(domain: &str, next: &str) -> Dkim2Signing {
         let statement = SignerStatement::new(Algorithm::Ed25519Sha256, vec![0; 32]);
         let signer = Dkim2Signer::new(b"sel".to_vec(), statement);
         let mut signing = Dkim2Signing::new(domain.to_owned(), vec![vec![signer]]);
-        signing.mail_from = Some(mail_from.as_bytes().to_vec());
-        signing.rcpt_to = vec![b"<c@next.test>".to_vec()];
+        signing.next_domain = Some(next.to_owned());
         signing
     }
 
@@ -179,6 +188,12 @@ mod tests {
             numbers: Numbers { sequence, instance },
             adds_instance,
         })
+    }
+
+    /// A chain of custody that breaks with `text`.
+    fn broken(text: &str) -> Header {
+        let text = text.to_owned();
+        Header::Stopped(SignatureError::CustodyBroken { text })
     }
 
     /// SIGN-026, SGN-004 and draft-09 §12.5: the `exploded` flag never stands on `i=1`.
@@ -258,6 +273,87 @@ mod tests {
         let signing = signing("void.test", "<a@void.test>");
         let planned = ended(signing, &raw, &Limits::default());
         assert_eq!(planned, plan(3, 2, false));
+    }
+
+    /// SIGN-080, DK2-015 and draft-09 §7.1, §12.2: the new signature has to match `rt=` of the
+    /// highest one.
+    #[test]
+    fn sign_080_the_new_signature_keeps_the_chain_of_custody() {
+        let first = envelope("<a@void.test>", &["<list@lists.test>"]);
+        let raw = header(&[("1", "void.test", first)]);
+        let holds = plan(2, 1, false);
+        let mail_from = "FAIL: DKIM2-Signature i=2 mf= does not match the rt= of i=1";
+        let domain = "FAIL: DKIM2-Signature i=2 d= does not match the rt= of i=1";
+        let cases = [
+            (signing("other.test", "<a@other.test>"), broken(mail_from)),
+            (signing("other.test", "<>"), broken(domain)),
+            (signing("lists.test", "<b@m.lists.test>"), holds.clone()),
+            (signing("lists.test", "<>"), holds.clone()),
+            (next("lists.test", "other.test"), holds),
+        ];
+        for (signing, expected) in cases {
+            assert_eq!(ended(signing, &raw, &Limits::default()), expected);
+        }
+    }
+
+    /// SIGN-081, DK2-015 and draft-09 §7.1, §12.3: `d=` is the domain of `nd=` below, and each
+    /// link between earlier signatures holds.
+    #[test]
+    fn sign_081_every_link_of_the_chain_holds() {
+        let first = envelope("<a@void.test>", &["<list@lists.test>"]);
+        let one = ("1", "void.test", first);
+        let two = ("2", "lists.test", "nd=other.test".to_owned());
+        let raw = header(&[two, one.clone()]);
+        let limits = Limits::default();
+        let holds = ended(signing("other.test", "<a@other.test>"), &raw, &limits);
+        assert_eq!(holds, plan(3, 1, false));
+        let below = signing("m.other.test", "<a@m.other.test>");
+        let text = "FAIL: DKIM2-Signature i=2 nd= does not match";
+        assert_eq!(ended(below, &raw, &limits), broken(text));
+        let two = envelope("<a@other.test>", &["<b@void.test>"]);
+        let raw = header(&[("2", "other.test", two), one]);
+        let text = "FAIL: DKIM2-Signature i=2 mf= does not match the rt= of i=1";
+        let above = signing("void.test", "<b@void.test>");
+        assert_eq!(ended(above, &raw, &limits), broken(text));
+    }
+
+    /// SIGN-087, DK2-016 and SAF-002: a message with as many DKIM2-Signature fields as
+    /// `dkim2_signature_count` gets no other.
+    #[test]
+    fn sign_087_a_new_signature_over_the_count_stops_signing() {
+        let raw = section(&[signature("1", "1"), instance("1")]);
+        let mut limits = Limits::default();
+        for (count, expected) in [
+            (
+                1,
+                Header::Stopped(SignatureError::Limit(Limit::Dkim2SignatureCount)),
+            ),
+            (2, plan(2, 1, false)),
+        ] {
+            limits.dkim2_signature_count = count;
+            let signing = signing("void.test", "<a@void.test>");
+            assert_eq!(ended(signing, &raw, &limits), expected);
+        }
+    }
+
+    /// SIGN-094, DK2-016 and RFC 5322 §2.2.3: a first line that starts with a space becomes part
+    /// of the new field above it, and stops signing when it breaks that field.
+    #[test]
+    fn sign_094_a_first_line_that_breaks_the_new_field_stops_signing() {
+        let earlier = [signature("1", "1"), instance("1")];
+        for (fields, text) in [
+            (section(&[]), "PERMERROR: Message-Instance m=1 syntax error"),
+            (
+                section(&earlier),
+                "PERMERROR: DKIM2-Signature i=2 syntax error",
+            ),
+        ] {
+            let text = text.to_owned();
+            let stopped = Header::Stopped(SignatureError::Dkim2FieldsInvalid { text });
+            let signing = signing("void.test", "<a@void.test>");
+            let raw = format!(" folded\r\n{fields}");
+            assert_eq!(ended(signing, &raw, &Limits::default()), stopped);
+        }
     }
 
     /// SIGN-085 and draft-09 §12.1: a message with no DKIM2 field gets `i=1` and `m=1`.

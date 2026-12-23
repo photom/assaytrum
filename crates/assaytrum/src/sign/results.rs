@@ -1,6 +1,6 @@
 //! The results of a signing.
 
-use crate::{HeaderFieldOut, HeaderLimit};
+use crate::{HeaderFieldOut, HeaderLimit, Limit};
 #[cfg(doc)]
 use crate::{SignerFailure, Signing, SigningOptions, SigningRequest};
 
@@ -51,7 +51,9 @@ pub enum SigningOutcome {
 /// | `signature.not_verified` | [`NotVerified`](Self::NotVerified) | [`Signing::answer`], with `verify` on in the signing options | VAL-143 | SGN-006 | SIGN-016 |
 /// | `signature.header_limit` | [`HeaderLimit`](Self::HeaderLimit) | The end of the header section | | SAF-002 | SIGN-027 |
 /// | `signature.from_count` | [`FromCount`](Self::FromCount) | The end of the header section, for DKIM signing | | DKS-003, ADR 0105 | SIGN-043 |
-/// | `signature.dkim2_fields_invalid` | [`Dkim2FieldsInvalid`](Self::Dkim2FieldsInvalid) | The end of the header section | | DK2-015, ADR 0110 | SIGN-078 |
+/// | `signature.dkim2_fields_invalid` | [`Dkim2FieldsInvalid`](Self::Dkim2FieldsInvalid) | The end of the header section | | DK2-015, DK2-016, ADR 0110 | SIGN-078, SIGN-094 |
+/// | `signature.custody_broken` | [`CustodyBroken`](Self::CustodyBroken) | The end of the header section | | DK2-015, ADR 0110 | SIGN-080, SIGN-081 |
+/// | `signature.limit` | [`Limit`](Self::Limit) | The end of the header section, for DKIM2 signing | | DK2-016 | SIGN-087 |
 /// | `signature.exploded_first_signature` | [`ExplodedFirstSignature`](Self::ExplodedFirstSignature) | The end of the header section | | draft-09 §12.5 | SIGN-026 |
 /// | `signature.revision_mismatch` | [`RevisionMismatch`](Self::RevisionMismatch) | The end of the message | | DK2-014 | SIGN-022, SIGN-023 |
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,12 +100,26 @@ pub enum SignatureError {
     },
     /// `signature.dkim2_fields_invalid`: a DKIM2 field of the message, or
     /// their numbering, breaks a rule of draft-09 §14.2, so the message can't
-    /// become a Fully Verified DKIM2 Message (draft-09 §13.1).
+    /// become a Fully Verified DKIM2 Message (draft-09 §13.1). A first line of
+    /// the header section that starts with a space or a tab becomes part of
+    /// the new field above it, and gives this error when it breaks that field.
     Dkim2FieldsInvalid {
         /// The text that a check gives for the same fields, such as
         /// `PERMERROR: DKIM2-Signature i=2 missing`.
         text: String,
     },
+    /// `signature.custody_broken`: a link of the chain of custody is broken,
+    /// between two earlier signatures or between the highest one and the new
+    /// one (draft-09 §7.1, §12.2).
+    CustodyBroken {
+        /// The text that a check gives for the message with the new
+        /// signature, such as
+        /// `FAIL: DKIM2-Signature i=2 mf= does not match the rt= of i=1`.
+        text: String,
+    },
+    /// `signature.limit`: a field that DKIM2 signing would write goes over
+    /// this limit, so a check with the same limits would refuse the message.
+    Limit(Limit),
     /// `signature.exploded_first_signature`: the `exploded` flag on a message
     /// with no DKIM2-Signature yet.
     ExplodedFirstSignature,
@@ -122,6 +138,8 @@ impl SignatureError {
             SignatureError::HeaderLimit(_) => "signature.header_limit",
             SignatureError::FromCount { .. } => "signature.from_count",
             SignatureError::Dkim2FieldsInvalid { .. } => "signature.dkim2_fields_invalid",
+            SignatureError::CustodyBroken { .. } => "signature.custody_broken",
+            SignatureError::Limit(_) => "signature.limit",
             SignatureError::ExplodedFirstSignature => "signature.exploded_first_signature",
             SignatureError::RevisionMismatch => "signature.revision_mismatch",
         }
@@ -171,6 +189,12 @@ impl core::fmt::Display for SignatureError {
             SignatureError::Dkim2FieldsInvalid { text } => {
                 write!(f, "the DKIM2 fields of the message are invalid: {text}")
             }
+            SignatureError::CustodyBroken { text } => {
+                write!(f, "the chain of custody is broken: {text}")
+            }
+            SignatureError::Limit(limit) => {
+                write!(f, "a field to write goes over {}", limit.name())
+            }
             SignatureError::ExplodedFirstSignature => {
                 f.write_str("the exploded flag on a message with no DKIM2-Signature field")
             }
@@ -189,7 +213,7 @@ impl std::error::Error for SignatureError {}
 #[cfg(test)]
 mod tests {
     use super::SignatureError;
-    use crate::HeaderLimit;
+    use crate::{HeaderLimit, Limit};
     use std::error::Error;
 
     /// The signer of SIGN-066 in an error: its domain and its selector.
@@ -249,6 +273,18 @@ mod tests {
                 },
                 "signature.dkim2_fields_invalid",
                 "the DKIM2 fields of the message are invalid: PERMERROR: DKIM2-Signature i=2 missing",
+            ),
+            (
+                SignatureError::CustodyBroken {
+                    text: "FAIL: DKIM2-Signature i=2 nd= does not match".to_owned(),
+                },
+                "signature.custody_broken",
+                "the chain of custody is broken: FAIL: DKIM2-Signature i=2 nd= does not match",
+            ),
+            (
+                SignatureError::Limit(Limit::RecipeSize),
+                "signature.limit",
+                "a field to write goes over recipe_size",
             ),
             (
                 SignatureError::ExplodedFirstSignature,
