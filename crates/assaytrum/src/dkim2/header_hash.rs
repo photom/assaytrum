@@ -1,16 +1,10 @@
-//! The DKIM2 header hash input (draft-09 §6.2): every header field except Message-Instance,
-//! DKIM2-Signature and the fields of §4.1, each in the `relaxed` form, in ascending order of
-//! their lowercased names, and fields with the same name from the bottom up (HCN-005). A line
-//! that isn't a header field stays out too (HCN-006).
-
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "verification and signing come later")
-)]
+//! The lines of a header section that the DKIM2 header hash takes (draft-09 §6.2): every header
+//! field except Message-Instance, DKIM2-Signature and the fields of §4.1 (HCN-005). A line that
+//! isn't a header field stays out too (HCN-006). `header_sets` puts them in the order and form of
+//! the hash input.
 
 use std::collections::BTreeMap;
 
-use crate::canonical::header::{HeaderMode, write_field};
 use crate::header::section::{HeaderLine, LineKind};
 
 /// The fields that draft-09 §4.1 lists as not signed, lowercased, apart from the two prefixes.
@@ -55,49 +49,6 @@ pub(crate) struct LeftOut {
     pub(crate) line: usize,
     /// The rule that leaves it out.
     pub(crate) rule: Rule,
-}
-
-/// Which lines a DKIM2 header hash input took and which it left out, for the trace (HCN-009).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Selection {
-    /// The indices of the fields it took, in the order they enter the hash: by lowercased name,
-    /// and fields of one name from the bottom up.
-    pub(crate) taken: Vec<usize>,
-    /// The lines it left out, in header order.
-    pub(crate) left_out: Vec<LeftOut>,
-}
-
-/// Appends the DKIM2 header hash input of the header section `input` to `output`, and gives
-/// which lines it took and left out. `lines` come from splitting `input`. Gives `None` and
-/// appends nothing when the name of a field, or a field it takes, lies outside `input`. It
-/// reads no more of a line that it leaves out.
-pub(crate) fn hash_input(
-    input: &[u8],
-    lines: &[HeaderLine],
-    output: &mut Vec<u8>,
-) -> Option<Selection> {
-    let mut left_out = Vec::new();
-    let fields = fields_by_name(input, lines, &mut left_out)?;
-    // §6.2: ascending octets of the lowercased names, and fields of one name bottom up (§5.1).
-    let mut taken = Vec::new();
-    for indices in fields.values() {
-        for index in indices.iter().rev() {
-            taken.push(*index);
-        }
-    }
-    // A failure cuts `output` back to this length, so it appends nothing.
-    let start = output.len();
-    for index in &taken {
-        let written = match lines.get(*index) {
-            Some(line) => write_field(input, line, HeaderMode::Relaxed, output),
-            None => false,
-        };
-        if !written {
-            output.truncate(start);
-            return None;
-        }
-    }
-    Some(Selection { taken, left_out })
 }
 
 /// The lines of each lowercased field name that the hash takes, in header order. Pushes the
@@ -157,9 +108,10 @@ pub(crate) fn rule_for(name: &[u8]) -> Option<Rule> {
 #[cfg(test)]
 mod tests {
     use super::Rule::{Dkim2Field, NotAField, Unsigned};
-    use super::{LeftOut, Rule, hash_input};
+    use super::{LeftOut, Rule};
     use crate::base64;
     use crate::crypto::{HashAlgorithm, HashState};
+    use crate::dkim2::header_sets::{Field, HeaderSet};
     use crate::header::section::split;
 
     /// The header section of CAN-220.
@@ -187,10 +139,18 @@ mod tests {
     fn text(header: &str) -> (String, Vec<usize>, Vec<LeftOut>) {
         let section = split(header.as_bytes());
         let lines = section.lines();
+        let set = HeaderSet::current(header.as_bytes(), lines).unwrap();
         let mut output = Vec::new();
-        let selection = hash_input(header.as_bytes(), lines, &mut output).unwrap();
+        assert!(set.hash_input(header.as_bytes(), lines, &mut output));
+        let mut taken = Vec::new();
+        for field in set.taken() {
+            let Field::Line(index) = field else {
+                panic!("no recipe gives a field: {field:?}");
+            };
+            taken.push(index);
+        }
         let bytes = String::from_utf8(output).unwrap();
-        (bytes, selection.taken, selection.left_out)
+        (bytes, taken, set.left_out().to_vec())
     }
 
     /// Checks that `input` hashes with `algorithm` to the digest that `expected` writes in base64.
@@ -285,18 +245,6 @@ mod tests {
         assert_eq!(left, [left_out(0, Unsigned), left_out(1, Unsigned)]);
         let sha256 = "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=";
         check_hash(HashAlgorithm::Sha256, &bytes, sha256);
-    }
-
-    /// Draft-09 §6.2 (HCN-005) and ADR 0004. A line from another input gives `None`, and the
-    /// output keeps what it held.
-    #[test]
-    fn can_228_lines_from_another_input_give_nothing() {
-        let long = b"A: 1\r\nB: 22222\r\n";
-        let section = split(long);
-        let lines = section.lines();
-        let mut output = b"kept".to_vec();
-        assert_eq!(hash_input(&long[..10], lines, &mut output), None);
-        assert_eq!(output, b"kept");
     }
 
     /// Draft-09 §2.7 and §6.2 (HCN-006). STEP-222 checks the caution of CAN-260. This test checks
