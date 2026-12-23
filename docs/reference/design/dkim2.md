@@ -553,3 +553,5 @@ sequenceDiagram
 | The result | The output state and the draft's string | DK2-013 |
 
 [Trace codes](../trace-codes.md#the-dkim2-tree) gives the position of each step and the parameters of each code. The tree has one step for each verifier action of draft-09 §14.2 to §14.8, in the order of the sections, with the key questions of §14.5 under the signatures of §14.6, and the result as its last step.
+
+Signing records the checks that it shares with verification under the same codes ([ADR 0118](../../adr/0118-dkim2-signing-records-the-checks-it-shares-with-verification-under-the-trace-codes-of-verification.md)). [The DKIM2 signing tree](../trace-codes.md#the-dkim2-signing-tree) gives their positions.

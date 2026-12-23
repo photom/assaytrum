@@ -44,8 +44,18 @@ impl Signings {
     }
 
     /// Ends the header section `header` for each kind of signing, with the entries of
-    /// `options`.
-    pub(super) fn header(&mut self, header: &HeaderInput, options: &SigningOptions) {
+    /// `options`, and records the steps of the checks that DKIM2 signing makes on it in
+    /// `recorder`.
+    pub(super) fn header(
+        &mut self,
+        header: &HeaderInput,
+        options: &SigningOptions,
+        #[cfg_attr(
+            not(feature = "unstable-dkim2"),
+            expect(unused_variables, reason = "only DKIM2 signing records steps here")
+        )]
+        recorder: &mut Recorder,
+    ) {
         if let Some(dkim) = &mut self.dkim {
             let split = (header.raw(), header.section());
             dkim.end_header(split, header.limit(), &options.dkim);
@@ -53,7 +63,7 @@ impl Signings {
         #[cfg(feature = "unstable-dkim2")]
         if let Some(dkim2) = &mut self.dkim2 {
             let split = (header.raw(), header.section());
-            dkim2.end_header(split, header.limit(), &options.limits);
+            dkim2.end_header(split, header.limit(), &options.limits, recorder);
         }
     }
 
@@ -132,16 +142,20 @@ impl Signings {
     }
 
     /// The outcome of DKIM2 signing, when the signing caller asked for it, with the answers of its
-    /// requests in `requests` and its fields in the form `form` (DK2-003, STR-009).
+    /// requests in `requests` and its fields in the form `form` (DK2-003, STR-009). It records
+    /// `dkim2.sign` in `recorder` (TRC-002).
     #[cfg(feature = "unstable-dkim2")]
     pub(super) fn dkim2_outcome(
         &self,
         requests: &Requests,
         form: FieldForm,
+        recorder: &mut Recorder,
     ) -> Option<SigningOutcome> {
         let dkim2 = self.dkim2.as_ref()?;
         let answers = requests.answers(SigningKind::Dkim2);
-        match dkim2.outcome(&answers, form) {
+        let outcome = dkim2.outcome(&answers, form);
+        dkim2.record(recorder, &outcome);
+        match outcome {
             Ok(fields) => Some(SigningOutcome::Written(fields)),
             Err(error) => Some(SigningOutcome::Stopped(error)),
         }
@@ -184,8 +198,9 @@ mod tests {
     use crate::sign::dkim2_signing::{
         BodyRevision, Dkim2Signer, Dkim2Signing, EarlierLines, FieldRevision, Revision,
     };
+    use crate::trace::recorder::Recorder;
     use crate::{
-        Algorithm, DkimSigning, FieldForm, HeaderFieldOut, HeaderLimit, LeadingSpace, Limit,
+        Algorithm, DkimSigning, FieldForm, HeaderFieldOut, HeaderLimit, LeadingSpace, Level, Limit,
         Limits, LineBreak, Signature, SignatureError, SignerFailure, SignerStatement, Signing,
         SigningKind, SigningOptions, SigningOutcome, VerificationTime,
     };
@@ -1015,7 +1030,8 @@ mod tests {
         let mut dkim2 = dkim2::signing::Signing::new(checked);
         let section = split(raw.as_bytes());
         let header = (raw.as_bytes(), &section);
-        dkim2.end_header(header, None, &Limits::default());
+        let mut recorder = Recorder::new(Level::Off, None, 0);
+        dkim2.end_header(header, None, &Limits::default(), &mut recorder);
         let limits = limited(Limit::Dkim2SignatureCount, 0);
         let asks = dkim2.end_message((raw.as_bytes(), section.lines()), &limits);
         assert_eq!(asks, []);

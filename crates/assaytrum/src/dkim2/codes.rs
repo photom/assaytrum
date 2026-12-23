@@ -76,10 +76,12 @@ pub(crate) enum Dkim2Code {
     PolicyRecord,
     /// `dkim2.result`: the output state of draft-09 §14.1.
     Result,
-    /// `dkim2.hint.quoted_local_part`: two local parts that differ only in quoting.
-    QuotedLocalPart,
     /// `dkim2.caution.not_a_field`: a line of the header section that isn't a header field.
     NotAField,
+    /// `dkim2.sign`: DKIM2 signing of the message (draft-09 §12).
+    Sign,
+    /// `dkim2.hint.quoted_local_part`: two local parts that differ only in quoting.
+    QuotedLocalPart,
 }
 
 /// The entries of the `dkim2` codes, in the order of the page.
@@ -338,6 +340,14 @@ pub(crate) const DKIM2_CODES: &[CodeEntry] = &[
         params: &[("raw", ParamType::Data)],
     },
     CodeEntry {
+        code: "dkim2.sign",
+        params: &[
+            ("signers", ParamType::Count),
+            ("error", ParamType::Keyword),
+            ("limit", ParamType::Keyword),
+        ],
+    },
+    CodeEntry {
         code: "dkim2.hint.quoted_local_part",
         params: &[("recorded", ParamType::Data), ("envelope", ParamType::Data)],
     },
@@ -424,6 +434,9 @@ pub(crate) const DKIM2_TEXTS: &[Text] = &[
     Text("dkim2.result", &[], " The draft gives {draft_text}."),
     Text("dkim2.result", &[], " The limit {limit} decided."),
     Text("dkim2.caution.not_a_field", &[], "The line isn't a header field, so the DKIM2 header hash leaves it out: {raw}"),
+    Text("dkim2.sign", &[], "DKIM2 signing: {outcome}. Signers: {signers}."),
+    Text("dkim2.sign", &[], " The error is {error}."),
+    Text("dkim2.sign", &[], " The limit is {limit}."),
     Text("dkim2.hint.quoted_local_part", &[], "The local parts {recorded} and {envelope} differ only in quoting, and RFC 5321 §4.1.2 treats them as one mailbox."),
 ];
 
@@ -461,8 +474,9 @@ impl Code for Dkim2Code {
             Dkim2Code::PolicyRecord => "dkim2.policy_record",
             Dkim2Code::Result => "dkim2.result",
             Dkim2Code::Verify => "dkim2.verify",
-            Dkim2Code::QuotedLocalPart => "dkim2.hint.quoted_local_part",
             Dkim2Code::NotAField => "dkim2.caution.not_a_field",
+            Dkim2Code::Sign => "dkim2.sign",
+            Dkim2Code::QuotedLocalPart => "dkim2.hint.quoted_local_part",
         }
     }
 }

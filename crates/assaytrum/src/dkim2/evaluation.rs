@@ -10,7 +10,7 @@ use super::bodies::{Bodies, Reading};
 use super::custody::{self, Chain, Envelope, Passed, Walk, awaiting_text, digits};
 use super::custody_steps::{ENVELOPE, broken_step, record_custody};
 use super::digests::instance_hashes;
-use super::field_steps::{decided_step, record_fields};
+use super::field_steps::{FIELDS, decided_step, record_fields};
 use super::fields::set::{Fields, pick, read};
 use super::from_check::{VersionCheck, checked, policy_names, versions};
 use super::from_steps::{failed_step as from_step, record_from};
@@ -136,7 +136,8 @@ impl Evaluation {
             return decide(recorder, decision, None);
         }
         let read = read(raw, section, limits);
-        record_fields(recorder, (raw, section), limits, &read);
+        let (fields, invalid) = ([SLOT, FIELDS], read.as_ref().err());
+        record_fields(recorder, &fields, (raw, section), limits, invalid);
         let picked = pick(raw, section);
         let instances = picked.instances.len();
         let signatures = picked.signatures.len();
