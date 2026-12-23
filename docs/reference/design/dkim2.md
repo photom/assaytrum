@@ -331,6 +331,7 @@ flowchart LR
 |---|---|---|
 | Message-Instance `m=k` has a body recipe with steps | A level rebuilds version `k-1` from the octets of version `k` | draft-12 §5.2, §9.2 |
 | Message-Instance `m=k` has no `r=`, or no `b` in it | Version `k-1` is the body of version `k`, and the chain names that version instead of rebuilding it | draft-12 §5.2 |
+| Message-Instance `m=k` has a null body recipe, and `k` is 2 or more | The chain ends: it has no level for version `k-1` or for any version below, whose bodies nobody can rebuild | draft-12 §5.2, §13 |
 | Message-Instance `m=1` | No level: no version comes before the first instance, and its null body recipe stops no check | ADR 0082 |
 | A level's octets | Go to the level below and to the level's own `simple` canonicalizer, whose octets the hashes of draft-12 §6.1 take | DK2-006, draft-12 §6.1 |
 | The end of the body | Each level ends in turn from the top, once the level above has handed out all of its octets | DK2-006 |
@@ -347,6 +348,7 @@ The evaluation reads the body as it arrives, while the key questions are still o
 | The current version, the highest `m=` | Its own, from the body pipeline | draft-12 §6.1 |
 | A version that a level rebuilds | Its own, from the level's canonicalizer | DK2-006, draft-12 §6.1, §9.2 |
 | A version that no body recipe changes | Those of the version whose body it is | draft-12 §5.2 |
+| A version below a null body recipe | None: the version keeps its header fields, and its body isn't known | draft-12 §5.2, §13 |
 | A version below a body recipe whose `c` step goes past the end | None: the version isn't built, and the evaluation keeps the recipe and its step | [ADR 0096](../../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
 
 Each version's body hashes come with the count of canonical octets they took, and the chain's notes come with the body.
@@ -376,6 +378,7 @@ The evaluation builds the versions from the highest `m=` down. Each built versio
 |---|---|---|
 | A hash-set of `sha256` or `sha512` whose header hash and body hash both match | PASS | draft-12 §14.7 |
 | A hash-set of `sha256` or `sha512` whose header hash or body hash differs, also one of another length than the digest | FAIL | draft-12 §14.7 |
+| A hash-set of `sha256` or `sha512` in a Message-Instance below a null body recipe | PASS when its header hash matches, and FAIL when it differs. Its body hash isn't compared, since the body isn't known | draft-12 §13, §14.7 |
 | A hash-set with another hash-name, such as `sha1` or `SHA256` | PERMERROR | DK2-010, draft-12 §2.14, §14.7 |
 | A group of hash-sets joined by `,` | PASS when every set passes, FAIL when any set fails, otherwise PERMERROR | DK2-010, draft-12 §14.7 |
 | The groups joined by `\|` | PASS when any group passes, FAIL when any group fails, otherwise PERMERROR | DK2-010, draft-12 §14.7 |
