@@ -3,7 +3,9 @@
 //! a path that differs only in quoting, a `dkim2.domain_match` for each signature, and a
 //! `dkim2.link` for each step of the walk (TRC-002).
 
-use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
+use super::codes::{
+    Dkim2Code, FROM_CALLER, FROM_SENDER, SLOT, count, data, keyword, sender_data, step,
+};
 use super::custody::{Broken, Chain, Link, Passed, Sent, SentPath, Walk, digits};
 use super::field_steps::path_rule;
 use super::fields::set::Fields;
@@ -11,7 +13,7 @@ use super::fields::signature::{Custody, Signature};
 use crate::address::envelope::{ForwardPath, Mailbox, PathError, ReversePath};
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
-use crate::{EventKind, Value};
+use crate::{EventKind, Parties, Value};
 
 /// `dkim2.custody`, child 3 of `dkim2.verify`
 /// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim2-tree)).
@@ -69,26 +71,46 @@ type Params = Vec<(&'static str, Value)>;
 /// The header section and the DKIM2 fields read from it.
 type Source<'a> = (&'a [u8], &'a Fields);
 
-/// Records `dkim2.custody` for `walk`, the chain of custody of the fields of `source` against
-/// the envelope `sent`, and a step for each check that ran. `later_passed` says whether every
-/// check of draft-09 §14 after the chain of custody passed: an `awaiting` decides the result
-/// only then (ADR 0086).
+/// Whose chain of custody a walk is.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Chained<'a> {
+    /// That of a received message, against the envelope `sent`. `later_passed` says whether
+    /// every check of draft-09 §14 after the chain of custody passed: an `awaiting` decides the
+    /// result only then (ADR 0086).
+    Received {
+        sent: &'a Sent<'a>,
+        later_passed: bool,
+    },
+    /// That of a message to sign, with the new signature at the place `new` of
+    /// [`Fields::signatures`]. It records the outgoing envelope, so there is no
+    /// `dkim2.envelope` (ADR 0110).
+    ToSign { new: usize },
+}
+
+/// Records `dkim2.custody` at `position` for `walk`, the chain of custody `chained` of the
+/// fields of `source`, and a step for each check that ran.
 pub(crate) fn record_custody(
     recorder: &mut Recorder,
-    (source, sent): (Source<'_>, &Sent<'_>),
+    position: &[u64],
+    (source, chained): (Source<'_>, Chained<'_>),
     walk: &Walk,
-    later_passed: bool,
 ) {
     if !recorder.records() {
         return;
     }
-    record_envelope(recorder, (source, sent), walk, later_passed);
     // The checks run in a fixed order and stop at the first broken rule, so counting them from
-    // 1 gives the child numbers of the trace codes.
-    let mut child = 0_u64;
+    // 1 gives the child numbers of the trace codes. The envelope check has child 1.
+    let (mut child, later_passed, new) = match chained {
+        Chained::Received { sent, later_passed } => {
+            record_envelope(recorder, (source, sent), walk, later_passed);
+            (0_u64, later_passed, None)
+        }
+        Chained::ToSign { new } => (FIRST, true, Some(new)),
+    };
     for passed in &walk.passed {
         child = child.saturating_add(1);
-        record_passed(recorder, &[SLOT, CUSTODY, child], source, *passed);
+        let position = [position, &[child]].concat();
+        record_passed(recorder, &position, (source, new), *passed);
     }
     let mut params = Vec::new();
     let (outcome, decided) = match &walk.chain {
@@ -100,14 +122,15 @@ pub(crate) fn record_custody(
         // No check of §14 runs after a broken rule.
         Err(broken) => {
             child = child.saturating_add(1);
-            record_later(recorder, &[SLOT, CUSTODY, child], source, broken);
+            let position = [position, &[child]].concat();
+            record_later(recorder, &position, source, broken);
             params.push(("check", Value::Count(child)));
             ("fail", true)
         }
     };
-    let (position, code) = ([SLOT, CUSTODY], &Dkim2Code::Custody);
+    let code = &Dkim2Code::Custody;
     let cite = ["draft-ietf-dkim-dkim2-spec-09 §14.4"];
-    let custody = step(&position, code, Some(outcome), &params, &cite, decided);
+    let custody = step(position, code, Some(outcome), &params, &cite, decided);
     recorder.record(&custody);
 }
 
@@ -121,12 +144,18 @@ pub(crate) fn broken_step(passed: &[Passed]) -> Vec<u64> {
     vec![SLOT, CUSTODY, child.saturating_add(1)]
 }
 
-/// Records the step at `position` for `passed`, a check after the envelope that passed.
-fn record_passed(recorder: &mut Recorder, position: &[u64], source: Source<'_>, passed: Passed) {
+/// Records the step at `position` for `passed`, a check after the envelope that passed. The
+/// signature at the place `new`, if given, is the new one of DKIM2 signing.
+fn record_passed(
+    recorder: &mut Recorder,
+    position: &[u64],
+    (source, new): (Source<'_>, Option<usize>),
+    passed: Passed,
+) {
     let mut params = Vec::new();
     let (code, outcome, cite): (_, _, &[&str]) = match passed {
         Passed::Domain { at } => {
-            push_domains(&mut params, source, at);
+            push_domains(&mut params, source, at, party(at, new));
             (&Dkim2Code::DomainMatch, "matched", &MATCH_CITES)
         }
         Passed::NoDomain { at } => {
@@ -149,7 +178,8 @@ fn record_later(recorder: &mut Recorder, position: &[u64], source: Source<'_>, b
     let mut params = Vec::new();
     let (code, cite): (_, &[&str]) = match *broken {
         Broken::MailFromDomain { at } => {
-            push_domains(&mut params, source, at);
+            // A new signature can't break this rule: `Signing::new` checks it (VAL-246).
+            push_domains(&mut params, source, at, FROM_SENDER);
             (&Dkim2Code::DomainMatch, &MATCH_CITES)
         }
         Broken::Next { at, below } => {
@@ -336,9 +366,18 @@ fn push_number(params: &mut Params, (raw, fields): Source<'_>, at: usize) {
     }
 }
 
+/// Who controls the domains of the signature at `at`: the signing caller for the new one of DKIM2
+/// signing, at the place `new`, and the sender for every other.
+fn party(at: usize, new: Option<usize>) -> Parties {
+    match new == Some(at) {
+        true => FROM_CALLER,
+        false => FROM_SENDER,
+    }
+}
+
 /// Adds `number`, `mail_from`, the path that `mf=` decodes to when it isn't `<>`, and `domain`,
-/// `d=` as written, of the signature at `at`.
-fn push_domains(params: &mut Params, source: Source<'_>, at: usize) {
+/// `d=` as written, of the signature at `at`, whose domains `from` controls.
+fn push_domains(params: &mut Params, source: Source<'_>, at: usize, from: Parties) {
     push_number(params, source, at);
     let Some((value, signature)) = placed(source, at) else {
         return;
@@ -346,10 +385,10 @@ fn push_domains(params: &mut Params, source: Source<'_>, at: usize) {
     if let Custody::Envelope { mail_from, .. } = &signature.custody
         && let ReversePath::Mailbox(_) = mail_from.path
     {
-        params.push(("mail_from", sender_data(&mail_from.octets)));
+        params.push(("mail_from", data(&mail_from.octets, from)));
     }
     if let Some(domain) = value.get(signature.domain.written.clone()) {
-        params.push(("domain", sender_data(domain)));
+        params.push(("domain", data(domain, from)));
     }
 }
 
@@ -448,7 +487,7 @@ fn local_part<'a>(octets: &'a [u8], mailbox: &Mailbox) -> Option<&'a [u8]> {
 
 #[cfg(test)]
 mod tests {
-    use super::{record_custody, record_envelope};
+    use super::{Chained, record_custody, record_envelope};
     use crate::dkim2::codes::{Dkim2Code, SLOT, step};
     use crate::dkim2::custody::tests::{envelope, header, null, paths};
     use crate::dkim2::custody::{Sent, check};
@@ -519,14 +558,18 @@ mod tests {
             domains.push(Domain::new(name.as_bytes(), name, CALLER).unwrap());
         }
         let walk = check(&fields, &sent, &domains);
-        let source = ((bytes, &fields), &sent);
+        let source = (bytes, &fields);
         let Record::Custody(level, later_passed) = record else {
             let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
-            record_envelope(&mut recorder, source, &walk, true);
+            record_envelope(&mut recorder, (source, &sent), &walk, true);
             return events(&mut recorder);
         };
         let mut recorder = Recorder::new(level, None, 1 << 20);
-        record_custody(&mut recorder, source, &walk, later_passed);
+        let chained = Chained::Received {
+            sent: &sent,
+            later_passed,
+        };
+        record_custody(&mut recorder, &[4, 3], (source, chained), &walk);
         // A stand-in for dkim2.verify, the top step that the evaluation records.
         recorder.record(&step(&[SLOT], &Dkim2Code::Tag, None, &[], &[], false));
         events(&mut recorder)

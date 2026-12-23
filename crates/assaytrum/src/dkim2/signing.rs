@@ -8,6 +8,7 @@ pub(crate) mod open_line;
 
 use super::bodies::{Bodies, OUTGOING, Reading};
 use super::custody::{Broken, links};
+use super::custody_steps::{Chained, record_custody};
 use super::digests::{Section, computed, earlier};
 use super::field_steps::record_fields;
 use super::fields::instance::MessageInstance;
@@ -18,7 +19,7 @@ use super::header_sets::HeaderSet;
 use super::key::Algorithm;
 use super::recipe::Recipes;
 use super::recipe_writing::{json, settled};
-use super::sign_steps::{FIELDS, record_sign};
+use super::sign_steps::{CUSTODY, FIELDS, record_sign};
 use super::signing_input::signature_input;
 use crate::crypto::rsa::{self, KeyData};
 use crate::crypto::{Digest, ed25519, mldsa, sha256};
@@ -356,7 +357,8 @@ fn verifies(request: &SigningRequest, signature: &[u8]) -> bool {
 /// of `input` with placeholders for what the header section doesn't show yet, and pass three checks
 /// of a verifier with the limits `limits`: that of the DKIM2 fields, with their counts, that of the
 /// chain of custody, and the From check (DK2-015, DK2-016). No new field goes over
-/// `header_field_size`. The recorder gets the steps of the fields of the message.
+/// `header_field_size`. The recorder gets the steps of the fields of the message and of the chain
+/// of custody.
 fn plan(
     checked: &Checked,
     (input, section): (&[u8], &HeaderSection),
@@ -396,8 +398,11 @@ fn plan(
     let raw = outgoing(checked, (&plan, &contents), input);
     let lines = split(&raw);
     let fields = accepted(&plan, (&raw, &lines), limits)?;
-    if let Err(broken) = links(&fields) {
-        return Err(custody_broken(&broken, &raw, &fields));
+    let walk = links(&fields);
+    let source = ((raw.as_slice(), &fields), Chained::ToSign { new: NEW });
+    record_custody(recorder, &CUSTODY, source, &walk);
+    if let Err(broken) = &walk.chain {
+        return Err(custody_broken(broken, &raw, &fields));
     }
     from_authentic((&raw, lines.lines()), &fields, limits)?;
     Ok((plan, highest))
@@ -697,7 +702,7 @@ mod tests {
         let raw = header(&[("2", "void.test", one.clone()), ("1", "void.test", one)]);
         let lines = split(raw.as_bytes());
         let fields = read(raw.as_bytes(), &lines, &limits).unwrap().unwrap();
-        let broken = links(&fields).unwrap_err();
+        let broken = links(&fields).chain.unwrap_err();
         let text = "FAIL: DKIM2-Signature i=2 mf= does not match the rt= of i=1".to_owned();
         let given = custody_broken(&broken, raw.as_bytes(), &fields);
         assert_eq!(given, SignatureError::CustodyBroken { text });

@@ -9,9 +9,10 @@ use crate::trace::recorder::Recorder;
 /// The trace slot of DKIM2 signing.
 const SLOT: u64 = 7;
 
-/// `dkim2.fields` of the message to sign
+/// `dkim2.fields` of the message to sign, and `dkim2.custody` with the new signature
 /// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim2-signing-tree)).
 pub(crate) const FIELDS: [u64; 2] = [SLOT, 1];
+pub(crate) const CUSTODY: [u64; 2] = [SLOT, 2];
 
 /// Records `dkim2.sign` for DKIM2 signing with `signers` signers, which `stopped` stopped if it
 /// is given. It names the limit of an error that comes from one.
@@ -239,5 +240,46 @@ mod tests {
                 assert!(!event.contains("HSM offline"), "{event}");
             }
         }
+    }
+
+    /// STEP-272, TRC-002, DK2-015, draft-09 §7.1, §14.4: the chain of custody of a first and of a
+    /// later signature, and one that the new signature breaks.
+    #[test]
+    fn step_272_the_chain_of_custody() {
+        let limits = Limits::default();
+        let signing_first = signing("void.test", "<a@void.test>", "<list@lists.test>");
+        let (_, events) = signed(signing_first, FROM, (&limits, Level::Full), &answered());
+        has(&events, &[7, 2], ("dkim2.custody", "holds"), "{}");
+        let domains = r#"{"number":"1","mail_from":{"text":"<a@void.test>","from":["caller"]},"domain":{"text":"void.test","from":["caller"]}}"#;
+        has(
+            &events,
+            &[7, 2, 2],
+            ("dkim2.domain_match", "matched"),
+            domains,
+        );
+        for position in [&[7, 2, 1][..], &[7, 2, 3]] {
+            assert!(at(&events, position).is_none(), "{position:?}");
+        }
+        let raw = first();
+        let (_, events) = signed(later(), &raw, (&limits, Level::Full), &answered());
+        has(&events, &[7, 2], ("dkim2.custody", "holds"), "{}");
+        let (one, two) = (r#""number":"1""#, r#""number":"2""#);
+        holds(&events, &[7, 2, 2], &[one, "sender"], &["caller"]);
+        holds(&events, &[7, 2, 3], &[two, "caller"], &["sender"]);
+        let link = r#"{"number":"2","below":"1","compared":"mail_from"}"#;
+        has(&events, &[7, 2, 4], ("dkim2.link", "matched"), link);
+        let other = signing("other.test", "<a@other.test>", "<c@next.test>");
+        let (_, events) = signed(other, &raw, (&limits, Level::Summary), &answered());
+        let error = r#"{"signers":1,"error":"signature.custody_broken"}"#;
+        has(&events, &[7], ("dkim2.sign", "stopped"), error);
+        has(
+            &events,
+            &[7, 2],
+            ("dkim2.custody", "fail"),
+            r#"{"check":4}"#,
+        );
+        let text = "FAIL: DKIM2-Signature i=2 mf= does not match the rt= of i=1";
+        holds(&events, &[7, 2, 4], &["dkim2.link", text], &[]);
+        assert!(at(&events, &[7, 2, 3]).is_none());
     }
 }

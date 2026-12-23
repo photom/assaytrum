@@ -501,15 +501,30 @@ pub(super) fn step<'a>(
     }
 }
 
+/// A value that the sender controls: it comes from the message or the envelope.
+pub(super) const FROM_SENDER: Parties = Parties {
+    caller: false,
+    dns: false,
+    sender: true,
+};
+
+/// A value that the signing caller gave.
+pub(super) const FROM_CALLER: Parties = Parties {
+    caller: true,
+    dns: false,
+    sender: false,
+};
+
 /// `bytes`, from the message or the envelope, as a data value.
 pub(super) fn sender_data(bytes: &[u8]) -> Value {
+    data(bytes, FROM_SENDER)
+}
+
+/// `bytes`, which `from` control, as a data value.
+pub(super) fn data(bytes: &[u8], from: Parties) -> Value {
     Value::Data(Data {
         bytes: bytes.to_vec(),
-        from: Parties {
-            caller: false,
-            dns: false,
-            sender: true,
-        },
+        from,
     })
 }
 

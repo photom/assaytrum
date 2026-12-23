@@ -862,7 +862,7 @@ Every DKIM2-Signature field gets its `dkim2.timestamp`, whichever one decides. A
 | Field | Value |
 |---|---|
 | Kind | `fact` |
-| Position | Child 3 of `dkim2.verify`, when the timestamps pass or time checks are off |
+| Position | Child 3 of `dkim2.verify`, when the timestamps pass or time checks are off, or child 2 of `dkim2.sign`, when nothing before it stopped signing |
 | Parameters | `check`: count, when the outcome is `awaiting` or `fail`, the child number of the step that decided: the `dkim2.envelope` that awaits, or the check that broke a rule |
 | Outcomes | `holds`; `awaiting`, when the `nd=` of the highest signature names a domain that the verifying caller signs as, and no other check of the chain breaks a rule; `fail` |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §14.4` |
@@ -878,7 +878,7 @@ A `fail` decides the result, since no check of draft-09 §14 runs after it. Afte
 | Field | Value |
 |---|---|
 | Kind | `fact` |
-| Position | Child 1 of `dkim2.custody` |
+| Position | Child 1 of `dkim2.custody` in a verification |
 | Parameters | `number`: number, `i=` of the highest signature as written; `next`: data, from the sender, its `nd=` as written, when it has one. When the outcome is `fail`: `rule`: keyword, `mail_from`, `rcpt_to` or `unexpected_next`; `index`: count, for `rcpt_to`, the RCPT TO that matches no path, counted from 1 in the order the verifying caller gave them; `sent`: data, from the sender, for `mail_from` and `rcpt_to`, that MAIL FROM or RCPT TO whole, as the verifying caller gave it; when `sent` doesn't parse as a path ([ADR 0102](../adr/0102-a-mail-from-or-rcpt-to-that-doesnt-parse-matches-no-path-of-a-dkim2-signature-and-its-string-shows-at-most-address-size-octets-of-it-with-no-control-octet.md)): `path_rule`: keyword, the rule of RFC 5321 that it broke, as [DKIM2 field rules](#dkim2-field-rules) names it, or `limit`: keyword, `address_size`, when it is longer than that limit (SAF-002); `path_offset`: count, the byte of `sent` where the rule failed, from 0, or for `limit` the first byte past it; `draft_text`: data, from the sender, the string of draft-09 §14.4, which shows `sent` as the result does: its first `address_size` octets, with each octet below U+0020 as U+FFFD |
 | Outcomes | `matched`; `awaiting`, when `nd=` names a domain that the verifying caller signs as, and the envelope isn't compared; `fail` |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §12.2`, `draft-ietf-dkim-dkim2-spec-09 §14.4`, and `draft-ietf-dkim-dkim2-spec-09 §12.3` when the signature has `nd=`, or `RFC 5321 §4.1.2` when the step has `path_rule` |
@@ -891,7 +891,7 @@ A `fail` decides the result, since no check of draft-09 §14 runs after it. Afte
 |---|---|
 | Kind | `fact` |
 | Position | Child 1 + k of `dkim2.custody`, for the signature with the k-th lowest `i=` |
-| Parameters | `number`: number, `i=` as written; `mail_from`: data, from the sender, the path that `mf=` decodes to, when it isn't `<>`; `domain`: data, from the sender, `d=` as written, when the step compared it; `draft_text`: data, from the sender, the string of draft-09 §14.4, when the outcome is `fail` |
+| Parameters | `number`: number, `i=` as written; `mail_from`: data, from the sender, the path that `mf=` decodes to, when it isn't `<>`; `domain`: data, from the sender, `d=` as written, when the step compared it. Both are from the caller in the new signature of a signing; `draft_text`: data, from the sender, the string of draft-09 §14.4, when the outcome is `fail` |
 | Outcomes | `matched`; `skipped`, for `mf=<>` or `nd=`, which leave no domain to compare; `fail` |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §7.1`, `draft-ietf-dkim-dkim2-spec-09 §7.2`, `draft-ietf-dkim-dkim2-spec-09 §14.4` |
 | English | "The DKIM2-Signature field {number} has no domain in mf= to compare." when the outcome is `skipped`; "The domain of {mail_from} against d={domain} of the DKIM2-Signature field {number}: {outcome}." |
@@ -1522,7 +1522,7 @@ The trace leaves out the signer's description of a failure, which only the `Sign
 
 ## DKIM2 signing
 
-The steps of DKIM2 signing (draft-09 §12), as [DKIM2](design/dkim2.md#signing) describes them. STEP-269 to STEP-271 and the signing scenarios check them. No step holds a byte of a private key (SEC-002).
+The steps of DKIM2 signing (draft-09 §12), as [DKIM2](design/dkim2.md#signing) describes them. STEP-269 to STEP-272 and the signing scenarios check them. No step holds a byte of a private key (SEC-002).
 
 ### The DKIM2 signing tree
 
@@ -1531,6 +1531,7 @@ The checks that signing shares with verification have the codes and the children
 | Parent | Child number | Step |
 |---|---|---|
 | `dkim2.sign` | 1 | `dkim2.fields`, the DKIM2 fields of the message as the signing caller gave it, when it has any. A null body recipe breaks no rule here (DK2-015) |
+| `dkim2.sign` | 2 | `dkim2.custody`, the chain of custody over the earlier signatures and the new one, which has the highest `i=`. The new signature records the outgoing envelope, so there is no envelope to compare it with, and no step has the child number 1 |
 
 A check that finds a fault stops signing, and is then on the decided path with the child that found the fault.
 
