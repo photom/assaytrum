@@ -500,7 +500,7 @@ Combined sig-sets take their draft string and their text from the set that decid
 sequenceDiagram
     participant Signing
     participant Caller as Signing caller
-    Note over Signing: options checked at Signing::new (VAL-230 to VAL-245)
+    Note over Signing: options checked at Signing::new (VAL-230 to VAL-246)
     Signing->>Signing: header section ends: check the exploded flag against the earlier signatures
     Signing->>Signing: body streams: body hash, and the rebuild from the revision
     Signing->>Signing: message ends: compare the rebuild with the highest Message-Instance
@@ -518,6 +518,8 @@ sequenceDiagram
 | assaytrum rebuilds the earlier version from the recipes it wrote, and signing stops if the hashes differ from the highest Message-Instance | DK2-014, SIGN-022 |
 | A last line with no CRLF that lines follow in the earlier version goes into the recipe as a `d` step, so verifiers that read draft-09 §5.2 either way rebuild the same body | [ADR 0087](../../adr/0087-a-dkim2-copy-step-emits-each-line-with-crlf-also-a-last-line-that-has-none.md), SIGN-041 |
 | `mf=` and `rt=` record the outgoing envelope, or `nd=` replaces them | draft-09 §10.5 to §10.7, VAL-237 |
+| `mf=` and `rt=` hold no source route | RFC 5321 §4.1.2, [ADR 0016](../../adr/0016-dkim2-compares-local-parts-as-written-and-ignores-source-routes.md) |
+| `Signing::new` refuses a MAIL FROM whose domain is neither `d=` nor a subdomain of it, since no verifier passes that signature | draft-09 §10.8, VAL-246 |
 | `exploded` on a message with no DKIM2-Signature yet stops signing | draft-09 §12.5, SIGN-026 |
 | `i=` is one more than the highest DKIM2-Signature, and `m=` names the highest Message-Instance | draft-09 §10.1, §10.2 |
 | Each signer of each group gets its own signing request, unhashed for `mldsa44` | SGN-002, DK2-009 |

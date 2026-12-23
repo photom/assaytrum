@@ -381,18 +381,18 @@ fn link(below: usize, lower: &Signature, at: usize, upper: &Signature) -> Result
 /// Whether the lookup form `first`, Parameter1, matches `second`, Parameter2, under the relaxed
 /// domain match. `None` stands for an address literal or `<Postmaster>`, which never match
 /// (§7.2 step 2), and for a domain with no lookup form.
-fn relaxed_match(first: Option<&str>, second: Option<&str>) -> bool {
+pub(crate) fn relaxed_match(first: Option<&str>, second: Option<&str>) -> bool {
     matches!(relaxed_forms(first, second), Relaxed::Match { .. })
 }
 
 /// The lookup form of `name`, or `None` for no domain or a domain with no lookup form. Each
 /// comparison converts a domain once, outside its loop over `rt=` addresses.
-fn form(name: Option<&DomainName>) -> Option<String> {
+pub(crate) fn form(name: Option<&DomainName>) -> Option<String> {
     name?.lookup()
 }
 
 /// The domain of `host`, or `None` for an address literal.
-fn host_name(host: &Host) -> Option<&DomainName> {
+pub(crate) fn host_name(host: &Host) -> Option<&DomainName> {
     match host {
         Host::Domain(name) => Some(name),
         Host::Literal(..) => None,

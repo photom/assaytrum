@@ -1,5 +1,5 @@
-//! The rules of [`Dkim2Signing`], the options of DKIM2 signing (VAL-230 to VAL-241). The rules of
-//! its revision are in [`revision`].
+//! The rules of [`Dkim2Signing`], the options of DKIM2 signing (VAL-230 to VAL-241, VAL-246). The
+//! rules of its revision are in [`revision`].
 
 use super::revision;
 use crate::address::dkim::{dkim2_domain, selector};
@@ -10,6 +10,7 @@ use crate::address::parts::Host;
 use crate::crypto::rsa::KeyData;
 use crate::crypto::{ed25519, mldsa};
 use crate::dkim::key_check::RSA_FEWEST_BITS;
+use crate::dkim2::custody::{form, host_name, relaxed_match};
 use crate::dkim2::fields::signature::nonce_fault;
 use crate::dkim2::keys::key_name;
 use crate::idna::lookup::lookup_form;
@@ -70,7 +71,9 @@ pub(super) fn validate(
     if signing.rcpt_to.len() > as_size(limits.rcpt_to_count) {
         return Err(SigningOptionsError::RcptToLimit);
     }
-    check_paths(signing, as_size(limits.address_size))?;
+    if let Some(sender) = check_paths(signing, as_size(limits.address_size))? {
+        check_mail_from(&sender, &signing.domain)?;
+    }
     if let Some(domain) = &signing.next_domain {
         check_domain(domain, SignaturePlace::Dkim2NextDomain)?;
     }
@@ -218,12 +221,20 @@ fn check_custody(signing: &Dkim2Signing) -> Result<(), SigningOptionsError> {
 
 /// Checks that the outgoing MAIL FROM is a Reverse-path and each RCPT TO a Forward-path, and that
 /// each has at most `limit` octets, as given and as the field records it (VAL-238, draft-09
-/// §10.5, §10.6).
-fn check_paths(signing: &Dkim2Signing, limit: usize) -> Result<(), SigningOptionsError> {
+/// §10.5, §10.6). Gives the mailbox of MAIL FROM, or `None` for `<>` or no MAIL FROM.
+fn check_paths(
+    signing: &Dkim2Signing,
+    limit: usize,
+) -> Result<Option<Mailbox>, SigningOptionsError> {
+    let mut sender = None;
     if let Some(mail_from) = &signing.mail_from {
         let holds = match reverse_path(mail_from, limit) {
             Ok(ReversePath::Null) => true,
-            Ok(ReversePath::Mailbox(mailbox)) => records(mail_from, &mailbox, limit),
+            Ok(ReversePath::Mailbox(mailbox)) => {
+                let holds = records(mail_from, &mailbox, limit);
+                sender = Some(mailbox);
+                holds
+            }
             Err(_) => false,
         };
         if !holds {
@@ -242,7 +253,19 @@ fn check_paths(signing: &Dkim2Signing, limit: usize) -> Result<(), SigningOption
             return Err(SigningOptionsError::PathInvalid { place });
         }
     }
-    Ok(())
+    Ok(sender)
+}
+
+/// Checks that the domain of `sender`, the mailbox of MAIL FROM, is `domain`, the `d=`, or a
+/// subdomain of it, as a verifier compares them (VAL-246, draft-09 §7.1 item 2, §10.8). An address
+/// literal never matches (§7.2 step 2).
+fn check_mail_from(sender: &Mailbox, domain: &str) -> Result<(), SigningOptionsError> {
+    let first = form(host_name(&sender.host));
+    let second = lookup_form(domain).ok();
+    match relaxed_match(first.as_deref(), second.as_deref()) {
+        true => Ok(()),
+        false => Err(SigningOptionsError::MailFromMismatch),
+    }
 }
 
 /// Whether the field can record `path`, which parsed as `mailbox`, in at most `limit` octets.
@@ -294,10 +317,10 @@ mod tests {
         signer("sel", rsa(256, &[1, 0, 1]))
     }
 
-    /// DKIM2 signing for `domain` with `groups`, with an outgoing envelope.
+    /// DKIM2 signing for `domain` with `groups`, with an outgoing envelope from `domain`.
     fn signing(domain: &str, groups: Vec<Vec<Dkim2Signer>>) -> Dkim2Signing {
         let mut signing = Dkim2Signing::new(domain.to_owned(), groups);
-        signing.mail_from = Some(b"<a@void.test>".to_vec());
+        signing.mail_from = Some(format!("<a@{domain}>").into_bytes());
         signing.rcpt_to = vec![b"<b@void.test>".to_vec()];
         signing
     }
@@ -570,6 +593,42 @@ mod tests {
         options.limits.address_size = 15;
         let error = Signing::new(options).unwrap_err();
         let place = SignaturePlace::Dkim2RcptTo { index: 0 };
+        assert_eq!(error, SigningOptionsError::PathInvalid { place });
+    }
+
+    /// API-247, VAL-246 and draft-09 §7.2, §10.8: the domain of the outgoing MAIL FROM is `d=` or
+    /// a subdomain of it, unless the path is `<>`.
+    #[test]
+    fn api_247_the_signing_domain_covers_mail_from() {
+        let refused = [
+            ("void.test", "<a@other.test>"),
+            ("void.test", "<a@evoid.test>"),
+            ("void.test", "<a@[192.0.2.1]>"),
+            ("mail.void.test", "<a@void.test>"),
+        ];
+        for (domain, path) in refused {
+            let mut signing = signing(domain, vec![vec![first()]]);
+            signing.mail_from = Some(path.as_bytes().to_vec());
+            let error = Signing::new(options(signing)).unwrap_err();
+            assert_eq!(error, SigningOptionsError::MailFromMismatch, "{path}");
+            assert_eq!(error.code(), "signing_options.mail_from_mismatch");
+            let message = "signing_options.mail_from_mismatch: the domain of dkim2.mail_from is \
+                           neither the signing domain nor a subdomain of it";
+            assert_eq!(error.to_string(), message);
+        }
+        let covered = [
+            ("void.test", "<a@VOID.test>"),
+            ("void.test", "<a@b.void.test>"),
+            ("void.test", "<>"),
+            ("ü.test", "<a@b.xn--tda.test>"),
+        ];
+        for (domain, path) in covered {
+            let mut signing = signing(domain, vec![vec![first()]]);
+            signing.mail_from = Some(path.as_bytes().to_vec());
+            assert!(Signing::new(options(signing)).is_ok(), "{path}");
+        }
+        let error = sent(Some("<a@other.test>"), &["<b@void.test>", "b"]).unwrap_err();
+        let place = SignaturePlace::Dkim2RcptTo { index: 1 };
         assert_eq!(error, SigningOptionsError::PathInvalid { place });
     }
 

@@ -13,7 +13,7 @@ use crate::{DkimSigning, FieldForm, Level, Limits, LimitsError, VerificationTime
 /// the time and sets every other field to its default, and then sets the other
 /// public fields, at least one of `dkim` and `dkim2`. `SigningOptions` checks
 /// nothing while the signing caller builds it: [`Signing::new`] checks every
-/// rule at once, VAL-249 to VAL-251 and VAL-220 to VAL-245, the rules of
+/// rule at once, VAL-249 to VAL-251 and VAL-220 to VAL-246, the rules of
 /// [`Limits`] included. Verification has options of its own, [`CheckOptions`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -173,6 +173,7 @@ impl core::fmt::Display for SignaturePlace {
 /// | `signing_options.no_signer` | `NoSigner`, with `unstable-dkim2` | [`Signing::new`] | VAL-231 | DK2-009 |
 /// | `signing_options.dkim2_envelope_invalid` | `Dkim2EnvelopeInvalid`, with `unstable-dkim2` | [`Signing::new`] | VAL-237 | DK2-003 |
 /// | `signing_options.path_invalid` | `PathInvalid`, with `unstable-dkim2` | [`Signing::new`] | VAL-238 | ADS-020, ADS-021 |
+/// | `signing_options.mail_from_mismatch` | `MailFromMismatch`, with `unstable-dkim2` | [`Signing::new`] | VAL-246 | DK2-003 |
 /// | `signing_options.rcpt_to_limit` | `RcptToLimit`, with `unstable-dkim2` | [`Signing::new`] | VAL-239 | SAF-004 |
 /// | `signing_options.nonce_invalid` | `NonceInvalid`, with `unstable-dkim2` | [`Signing::new`] | VAL-241 | DK2-003 |
 /// | `signing_options.revision_invalid` | `RevisionInvalid`, with `unstable-dkim2` | [`Signing::new`] | VAL-242 to VAL-245 | DK2-014 |
@@ -304,6 +305,12 @@ pub enum SigningOptionsError {
         /// The outgoing path that breaks the rule.
         place: SignaturePlace,
     },
+    /// `signing_options.mail_from_mismatch`: an outgoing MAIL FROM whose
+    /// domain is neither `d=` nor a subdomain of it, or is an address literal
+    /// (DK2-003, draft-09 §7.2, §10.8). Available with the `unstable-dkim2`
+    /// feature.
+    #[cfg(feature = "unstable-dkim2")]
+    MailFromMismatch,
     /// `signing_options.rcpt_to_limit`: more outgoing RCPT TO paths than
     /// `rcpt_to_count` (SAF-004). Available with the `unstable-dkim2` feature.
     #[cfg(feature = "unstable-dkim2")]
@@ -352,6 +359,8 @@ impl SigningOptionsError {
             SigningOptionsError::Dkim2EnvelopeInvalid => "signing_options.dkim2_envelope_invalid",
             #[cfg(feature = "unstable-dkim2")]
             SigningOptionsError::PathInvalid { .. } => "signing_options.path_invalid",
+            #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::MailFromMismatch => "signing_options.mail_from_mismatch",
             #[cfg(feature = "unstable-dkim2")]
             SigningOptionsError::RcptToLimit => "signing_options.rcpt_to_limit",
             #[cfg(feature = "unstable-dkim2")]
@@ -431,6 +440,11 @@ impl core::fmt::Display for SigningOptionsError {
                 write!(f, "{code}: {place} {text}")
             }
             #[cfg(feature = "unstable-dkim2")]
+            SigningOptionsError::MailFromMismatch => {
+                let text = "is neither the signing domain nor a subdomain of it";
+                write!(f, "{code}: the domain of dkim2.mail_from {text}")
+            }
+            #[cfg(feature = "unstable-dkim2")]
             SigningOptionsError::RcptToLimit => {
                 write!(f, "{code}: more outgoing RCPT TO paths than rcpt_to_count")
             }
@@ -501,6 +515,7 @@ impl std::error::Error for SigningOptionsError {
             | SigningOptionsError::NoSigner { .. }
             | SigningOptionsError::Dkim2EnvelopeInvalid
             | SigningOptionsError::PathInvalid { .. }
+            | SigningOptionsError::MailFromMismatch
             | SigningOptionsError::RcptToLimit
             | SigningOptionsError::NonceInvalid
             | SigningOptionsError::RevisionInvalid { .. } => None,
