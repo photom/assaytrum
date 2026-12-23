@@ -135,6 +135,27 @@ assaytrum never writes `policy.dmarc`: RFC 9989 §9.1 defines it as the policy a
 
 The `dkim2` result follows AR-004: one result, the values of authres-02 §3.1, and `header.d` and `header.i` as authres-02 §3.2 says. Its comment, which authres-02 §3.3 describes, is decided with the DKIM2 verifier.
 
+| `Dkim2Reason` | Result | `reason` |
+|---|---|---|
+| `NoFields` | `none` | `no DKIM2 header fields found` |
+| `Verified` | `pass` | `signatures and chain of custody verified` |
+| `Fields` | `permerror` | `DKIM2 header fields not valid` |
+| `Timestamps` | `fail` | `timestamp out of range` |
+| `ChainOfCustody` | `fail` | `chain of custody broken` |
+| `AwaitingSignature` | `fail` | `message awaits the next signature` |
+| `Keys` | `temperror` | `public key unavailable` |
+| `Keys` | `permerror` | `public key missing or not usable` |
+| `Signatures` | `fail` | `signature did not verify` |
+| `Signatures` | `permerror` | `signature could not be checked` |
+| `Hashes` | `fail` | `header or body hash did not match` |
+| `Hashes` | `permerror` | `hash algorithm not supported` |
+| `AuthenticFrom` | `fail` | `From field not authentic` |
+| `AuthenticFrom` | `temperror` | `domain policy unavailable` |
+| `AuthenticFrom` | `permerror` | `domain policy not usable` |
+| `Limit` | `permerror` | `limit reached` |
+
+The result value is the state (authres-02 §3.1). Four reasons occur with more than one state, and there the state selects the phrase too: a check that a key, a hash algorithm or a policy record stopped compared nothing.
+
 | Property | Value | Written when | Requirements |
 |---|---|---|---|
 | `header.d` | `d=` as written | One DKIM2-Signature field within `dkim2_signature_count` has a tag list that parses, an `i=` whose value is 1, and a `d=` that keeps its rule, even if another of its tags breaks | authres-02 §3.2.1, AR-004, [ADR 0099](../../adr/0099-the-dkim2-header-d-and-header-i-of-a-field-failure-come-from-the-tags-that-keep-their-rules.md) |
