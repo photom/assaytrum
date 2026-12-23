@@ -80,3 +80,24 @@ path = "fuzz_targets/header_section.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "header_addresses"
+path = "fuzz_targets/header_addresses.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "envelope_addresses"
+path = "fuzz_targets/envelope_addresses.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "domain_name"
+path = "fuzz_targets/domain_name.rs"
+test = false
+doc = false
+bench = false
