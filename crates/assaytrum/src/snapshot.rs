@@ -1401,7 +1401,7 @@ fn invalid(member: &str) -> DocumentError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::SnapshotResolver;
     use super::{
         DocumentError, Snapshot, SnapshotAnswer, SnapshotSuffix, StoredRecord, StoredResult,
@@ -1675,11 +1675,11 @@ mod tests {
     /// DMC-011 and DNS-006: a suffix of 0 labels, and a TXT string of 256 octets (API-906).
     #[test]
     fn api_906_members_out_of_range_are_refused() {
-        let zero = format!(
-            r#"{{"name":{},"result":"suffix","labels":0}}"#,
-            json("void.test")
-        );
-        assert_eq!(snapshot("", &zero), Err(invalid("labels")));
+        for labels in [0, 3] {
+            let name = json("void.test");
+            let suffix = format!(r#"{{"name":{name},"result":"suffix","labels":{labels}}}"#);
+            assert_eq!(snapshot("", &suffix), Err(invalid("labels")));
+        }
         let long = "a".repeat(256);
         let rest = format!(r#""result":"records","records":[[{}]]"#, json(&long));
         assert_eq!(
@@ -1737,7 +1737,7 @@ mod tests {
 
     /// A snapshot in the fixed form of Trace format, Bytes, with every shape of answer, the TXT
     /// record of RES-025, and both results of a suffix answer.
-    const FIXED: &str = concat!(
+    pub(crate) const FIXED: &str = concat!(
         r#"{"v":[1,0],"type":"snapshot","answers":["#,
         r#"{"type":"PTR","name":{"text":"3.2.0.192.in-addr.arpa","from":["sender"]},"result":"records","records":[{"text":"mx.void.test","from":["dns"]}]},"#,
         r#"{"type":"A","name":{"text":"a.void.test","from":["dns"]},"result":"records","records":["192.0.2.1"]},"#,

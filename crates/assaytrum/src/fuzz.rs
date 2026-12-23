@@ -9,6 +9,7 @@ mod body;
 mod header;
 mod json_text;
 mod key_records;
+mod snapshots;
 
 use core::ops::Range;
 
@@ -38,6 +39,7 @@ pub use body::body;
 pub use header::header_section;
 pub use json_text::json_text;
 pub use key_records::key_record;
+pub use snapshots::snapshot;
 
 /// The grammars of a tag list (HDR-006).
 const GRAMMARS: [Grammar; 3] = [Grammar::Dkim, Grammar::DkimUtf8, Grammar::Dkim2];
