@@ -23,12 +23,14 @@ const KEY_CITES: [&str; 2] = [
     "draft-ietf-dkim-dkim2-dns-03 §3",
 ];
 
-/// The cites of `dkim2.key_record`.
+/// The cites of `dkim2.key_record`, and the one it adds for `exponent`: the exponent that the
+/// signing algorithm uses (ADR 0043).
 const RECORD_CITES: [&str; 3] = [
     "draft-ietf-dkim-dkim2-dns-03 §3",
     "draft-ietf-dkim-dkim2-dns-03 §4",
     "draft-ietf-dkim-dkim2-spec-09 §14.5",
 ];
+const EXPONENT_CITE: &str = "draft-ietf-dkim-dkim2-spec-09 §3.2";
 
 /// The parties of a key name, which `s=` and `d=` of the sender build, or of a policy name,
 /// which the From domain builds (DNS-008).
@@ -183,6 +185,7 @@ fn record_key_record(
     (key, decided): (&Result<Key, KeyFailure>, bool),
 ) {
     let mut params = vec![("record", dns_data(text))];
+    let mut cite = RECORD_CITES.to_vec();
     // The outcome, and whether the record explains a missing key.
     let (outcome, explains) = match (discarded(text), key) {
         (true, _) => {
@@ -201,6 +204,9 @@ fn record_key_record(
         }
         (false, Err(KeyFailure::Key(fault))) => {
             params.push(("problem", keyword(fault_keyword(*fault))));
+            if matches!(fault, KeyFault::Exponent) {
+                cite.push(EXPONENT_CITE);
+            }
             ("permerror", true)
         }
         // A record comes only from an answer, so the question was asked and answered.
@@ -213,7 +219,7 @@ fn record_key_record(
         code,
         Some(outcome),
         &params,
-        &RECORD_CITES,
+        &cite,
         decided && explains,
     ));
 }

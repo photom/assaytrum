@@ -665,8 +665,8 @@ pub(crate) mod tests {
         Some(format!("FAIL: DKIM2-Signature {text}"))
     }
 
-    /// draft-09 §7.1 item 2, §7.2, §14.4, ADR 0085: `d=` against `mf=`, the lowest `i=` first and
-    /// before the walk.
+    /// PATH-065, PATH-066, ADS-005, ADS-024, draft-09 §7.1 item 2, §7.2, §14.4, ADR 0085: `d=`
+    /// against `mf=`, the lowest `i=` first and before the walk.
     #[test]
     fn dv2_010_d_against_mf() {
         let sub = envelope("<a@sub.void.test>", &["<b@void.test>"]);

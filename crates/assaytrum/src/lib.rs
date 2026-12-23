@@ -192,6 +192,9 @@ mod dkim2;
 mod dmarc;
 mod dns;
 mod driver;
+#[cfg(test)]
+#[cfg(feature = "unstable-dkim2")]
+mod end_to_end;
 mod event;
 #[cfg(feature = "fuzzing")]
 #[doc(hidden)]
