@@ -71,7 +71,7 @@ impl Canonicalizer {
     /// | VAL-603 | `rebuild` | Each Message-Instance value parses, at most `message_instance_count` of them, and each has an `m=` of its own of at least 1 | [`canonicalizer.instance_invalid`](CanonicalizerError::InstanceInvalid), with the parse error | DK2-006, SAF-002, draft-09 §9.1 | API-603, API-607, API-608, API-612 |
     /// | VAL-604 | `rebuild` | `version` is below the highest instance, and every instance from the highest down to `version` is given | [`canonicalizer.instance_missing`](CanonicalizerError::InstanceMissing), which names the instance | DK2-006 | API-604 |
     /// | VAL-605 | `rebuild` | No recipe on the way is a null body recipe | [`canonicalizer.null_recipe`](CanonicalizerError::NullRecipe) | DK2-007 | API-605 |
-    /// | VAL-606 | `rebuild` | Each recipe keeps its `c` steps in ascending order without overlap, and stays within `recipe_step_count`, `recipe_size` and `recipe_depth` | [`canonicalizer.recipe_invalid`](CanonicalizerError::RecipeInvalid), with the step or the limit | DK2-007, SAF-002, draft-09 §5.2 | API-606, API-609 |
+    /// | VAL-606 | `rebuild` | Each recipe keeps its `c` steps in ascending order without overlap, and stays within `recipe_step_count`, `recipe_size` and `recipe_depth` | [`canonicalizer.recipe_invalid`](CanonicalizerError::RecipeInvalid), with the Message-Instance and the step or the limit | DK2-007, SAF-002, draft-09 §5.2 | API-606, API-609 |
     ///
     /// Requirements: STR-012.
     #[cfg_attr(
@@ -184,7 +184,7 @@ impl Canonicalizer {
     /// | ID | Input | Rule | Error code | Requirement | Scenario |
     /// |---|---|---|---|---|---|
     /// | VAL-615 | `output` | Holds at least 1 byte | [`canonicalizer.buffer_empty`](CanonicalizerError::BufferEmpty) | STR-003 | API-615 |
-    /// | VAL-616 | `rebuild` of [`new`](Self::new) | Every line that a recipe copies lies within the body | [`canonicalizer.recipe_invalid`](CanonicalizerError::RecipeInvalid), with the step | DK2-007 | API-616 |
+    /// | VAL-616 | `rebuild` of [`new`](Self::new) | Every line that a recipe copies lies within the body | [`canonicalizer.recipe_invalid`](CanonicalizerError::RecipeInvalid), with the Message-Instance and the step | DK2-007 | API-616 |
     ///
     /// Requirements: STR-012.
     pub fn finish(&mut self, output: &mut [u8]) -> Result<Finish, CanonicalizerError> {
@@ -331,6 +331,10 @@ pub enum CanonicalizerError {
     /// draft-09 §5.2 or names a line past the end of the body, or a recipe that
     /// reaches a limit.
     RecipeInvalid {
+        /// The `m=` of the Message-Instance that holds the recipe. `None` when
+        /// that value has no `m=`, or one that isn't a number of at most 64
+        /// bits.
+        instance: Option<u64>,
         /// The step that broke the rule, counted from 1.
         step: Option<u64>,
         /// The limit the recipe reached.
@@ -381,8 +385,16 @@ impl core::fmt::Display for CanonicalizerError {
                 f,
                 "{code}: a null body recipe on the way to the version asked for"
             ),
-            CanonicalizerError::RecipeInvalid { step, limit } => {
-                write!(f, "{code}: a recipe is invalid")?;
+            CanonicalizerError::RecipeInvalid {
+                instance,
+                step,
+                limit,
+            } => {
+                write!(f, "{code}: a recipe")?;
+                if let Some(instance) = instance {
+                    write!(f, " of Message-Instance {instance}")?;
+                }
+                f.write_str(" is invalid")?;
                 if let Some(step) = step {
                     write!(f, " at step {step}")?;
                 }

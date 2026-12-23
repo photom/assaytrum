@@ -95,7 +95,9 @@ impl Rebuilt {
                     let complete = true;
                     return Ok(Finish { written, complete });
                 }
-                Err(rejected) => return Err(broken_step(rejected.step)),
+                Err(rejected) => {
+                    return Err(broken_step(Some(rejected.instance), rejected.step));
+                }
             }
         }
         let complete = false;
@@ -219,17 +221,25 @@ mod tests {
     /// DK2-007: a step past the end of the body, which each later `finish` names again.
     #[test]
     fn api_616_a_step_past_the_end() {
-        let recipes = [None, Some(r#"{"b":[{"c":[1,20]}]}"#)];
-        let mut canonicalizer = canonicalizer(1, values(&recipes));
-        let (body, mut output) = ("A\r\n".repeat(10), [0; 64]);
-        let progress = canonicalizer.canonicalize(body.as_bytes(), &mut output);
-        assert_eq!(progress.unwrap().read, 30);
-        for _ in 0..2 {
-            let (step, limit) = (Some(1), None);
-            let expected = CanonicalizerError::RecipeInvalid { step, limit };
-            assert_eq!(canonicalizer.finish(&mut output), Err(expected));
+        let (past, kept) = (
+            Some(r#"{"b":[{"c":[1,20]}]}"#),
+            Some(r#"{"b":[{"c":[1,9]}]}"#),
+        );
+        for (recipes, instance) in [([None, past, kept], 2), ([None, kept, past], 3)] {
+            let mut canonicalizer = canonicalizer(1, values(&recipes));
+            let (body, mut output) = ("A\r\n".repeat(10), [0; 64]);
+            let progress = canonicalizer.canonicalize(body.as_bytes(), &mut output);
+            assert_eq!(progress.unwrap().read, 30);
+            for _ in 0..2 {
+                let expected = CanonicalizerError::RecipeInvalid {
+                    instance: Some(instance),
+                    step: Some(1),
+                    limit: None,
+                };
+                assert_eq!(canonicalizer.finish(&mut output), Err(expected));
+            }
+            let ended = canonicalizer.canonicalize(b"A\r\n", &mut output);
+            assert_eq!(ended, Err(CanonicalizerError::Ended));
         }
-        let ended = canonicalizer.canonicalize(b"A\r\n", &mut output);
-        assert_eq!(ended, Err(CanonicalizerError::Ended));
     }
 }

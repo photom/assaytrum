@@ -159,12 +159,13 @@ fn instance(number: usize, steps: Option<&Steps>) -> Vec<u8> {
 }
 
 /// What the canonicalizer streams for `body` with `rebuild`, in chunks and with room for output
-/// of these sizes, or the number of the step that it names. `None` for any other end.
+/// of these sizes, or the numbers of the Message-Instance and of the step that it names. `None` for
+/// any other end.
 fn stream(
     rebuild: Option<Rebuild>,
     body: &[u8],
     (chunk, room): (usize, usize),
-) -> Option<Result<Vec<u8>, u64>> {
+) -> Option<Result<Vec<u8>, (u64, u64)>> {
     let limits = Limits::default();
     let mut canonicalizer =
         Canonicalizer::new(CanonicalizerMode::Dkim2, None, rebuild, &limits).ok()?;
@@ -193,9 +194,10 @@ fn stream(
                 }
             }
             Err(CanonicalizerError::RecipeInvalid {
+                instance: Some(instance),
                 step: Some(step),
                 limit: None,
-            }) => return Some(Err(step)),
+            }) => return Some(Err((instance, step))),
             Err(_) => return None,
         }
     }
@@ -204,16 +206,16 @@ fn stream(
 /// Rebuilds each version of a body from up to three body recipes (CAN-352). The first octets of
 /// `input` choose the size of a chunk, the room for output in each call and the recipes. The rest
 /// is the current body, or its first 32 octets repeated are. Returns whether the canonicalizer
-/// streams the body hash input of each version, or names the step that copies a line past the end,
-/// as applying the recipes to the lines of the whole body does.
+/// streams the body hash input of each version, or names the recipe and the step that copies a line
+/// past the end, as applying the recipes to the lines of the whole body does.
 pub fn body_versions(input: &[u8]) -> bool {
     let (kept, _) = run(input);
     kept
 }
 
-/// What [`body_versions`] returns, with version 1, or the number of the step that breaks a
-/// version on the way to it.
-fn run(input: &[u8]) -> (bool, Result<Vec<u8>, u64>) {
+/// What [`body_versions`] returns, with version 1, or the numbers of the Message-Instance and of the
+/// step that break a version on the way to it.
+fn run(input: &[u8]) -> (bool, Result<Vec<u8>, (u64, u64)>) {
     let mut choices = Choices(input);
     // A repeated body fills the buffer of a version more than once.
     let repeated = if choices.below(16) == 15 { 2_000 } else { 1 };
@@ -237,11 +239,14 @@ fn run(input: &[u8]) -> (bool, Result<Vec<u8>, u64>) {
     let mut expected = Ok(body.clone());
     for (version, steps) in [1, 2, 3].into_iter().zip(&recipes).rev() {
         if let (Ok(above), Some(steps)) = (&expected, steps) {
-            expected = earlier(above, steps);
+            expected = match earlier(above, steps) {
+                Ok(body) => Ok(body),
+                Err(step) => Err((version + 1, step)),
+            };
         }
         let hash_input = match &expected {
             Ok(body) => Ok(hashed(body)),
-            Err(step) => Err(*step),
+            Err(broken) => Err(*broken),
         };
         let rebuild = Rebuild::new(version, instances.clone());
         kept &= stream(Some(rebuild), &body, sizes) == Some(hash_input);
