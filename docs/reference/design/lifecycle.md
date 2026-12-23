@@ -206,7 +206,7 @@ stateDiagram-v2
     Ended --> [*]
 ```
 
-A body chunk after the first `finish` gives `canonicalizer.ended`. Once the output is complete, `finish` writes nothing and says so. A call that gives an error leaves the canonicalizer as it was, in Streaming or Ended. The output doesn't depend on where the chunks are cut (STR-005).
+A body chunk after the first `finish` gives `canonicalizer.ended`. Once the output is complete, `finish` writes nothing and says so. A call refused with `canonicalizer.ended` or `canonicalizer.buffer_empty` leaves the canonicalizer as it was, in Streaming or Ended. When a recipe copies a line past the end of the body, `finish` gives `canonicalizer.recipe_invalid`, and so does each `finish` after it (DK2-007). The output doesn't depend on where the chunks are cut (STR-005).
 
 ## Driver
 

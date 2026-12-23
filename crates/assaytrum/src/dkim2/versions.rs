@@ -207,6 +207,11 @@ impl Chain {
         notes
     }
 
+    /// The room, which holds the octets of the last output until the caller takes the next.
+    pub(crate) fn room(&self) -> &[u8] {
+        &self.room
+    }
+
     /// The output of `written` octets of `version` at the start of the room.
     fn output(&self, version: u64, written: usize) -> Option<Output<'_>> {
         let bytes = self.room.get(..written)?;
@@ -245,6 +250,11 @@ impl Chain {
 }
 
 impl ChainPass<'_, '_> {
+    /// Octets of the chunk that the chain has read.
+    pub(crate) fn read(&self) -> usize {
+        self.read
+    }
+
     /// The next canonical octets of a version, or `None` when the chain has read the whole
     /// chunk and handed out what it can.
     pub(crate) fn output(&mut self) -> Option<Output<'_>> {
