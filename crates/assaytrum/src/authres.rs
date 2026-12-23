@@ -1,5 +1,6 @@
 //! Authentication-Results header fields (RFC 8601).
 
+mod dmarc;
 mod parser;
 mod spf;
 mod values;
