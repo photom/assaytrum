@@ -133,7 +133,7 @@ assaytrum never writes `policy.dmarc`: RFC 9989 §9.1 defines it as the policy a
 
 ## DKIM2
 
-The `dkim2` result follows AR-004: one result, the values of authres-02 §3.1, and `header.d` and `header.i` as authres-02 §3.2 says. Its comment, which authres-02 §3.3 describes, is decided with the DKIM2 verifier.
+The `dkim2` result follows AR-004: one result, the values of authres-02 §3.1, and `header.d` and `header.i` as authres-02 §3.2 says. A result other than `pass` or `none` also has the text of the DKIM2 result in a [comment](#comments), as authres-02 §3.3 asks.
 
 | `Dkim2Reason` | Result | `reason` |
 |---|---|---|
@@ -192,7 +192,7 @@ The verifying caller puts the field above the header section. If the line below 
 
 ## Comments
 
-Each comment is a fixed text. The only values in it are a count and a policy keyword from a fixed set, so no other value from the message, the envelope or DNS enters it. A reader can't rely on comments (RFC 8601 §2.2), so each one repeats a fact that the result's type carries.
+Each comment but the one of a `dkim2` result is a fixed text. The only values in it are a count and a policy keyword from a fixed set, so no other value from the message, the envelope or DNS enters it. A reader can't rely on comments (RFC 8601 §2.2), so each one repeats a fact that the result's type carries.
 
 | Comment | Place | When | Requirements |
 |---|---|---|---|
@@ -203,11 +203,23 @@ Each comment is a fixed text. The only values in it are a count and a policy key
 | `(test mode)` | After the result value of a `dmarc` result | The record asks for test mode | DMC-007 |
 | `(pass rests on testing keys)` | After the result value of a `dmarc` result | DMC-008 applies | DMC-008 |
 | `(policy p=reject)`, with the tag and keyword that applied | After the result value of a `dmarc` result | The policy tag that applied holds `none`, `quarantine` or `reject`, written in lowercase | DMC-006 |
+| `(FAIL: DKIM2-Signature i=1 signature expired)`, or another `Dkim2Result::text` | After the result value of a `dkim2` result | The result isn't `pass` or `none`, and `text` isn't `None` | AR-004, authres-02 §3.3 |
+
+The text of a DKIM2 result can hold values from the message, the envelope and DNS, so the writer changes it for the comment ([ADR 0117](../../adr/0117-a-dkim2-result-other-than-pass-carries-a-text-and-its-authentication-results-comment-shows-it-in-ascii-up-to-400-characters.md)):
+
+| Part of the text | In the comment | Requirements |
+|---|---|---|
+| `(`, `)` and `\` | A quoted-pair | authres-02 §3.3.2, RFC 5322 §3.2.2 |
+| A control character, DEL included, and each character outside ASCII | `?` | RFC 5322 §3.2.2, RFC 6532 §3.2 |
+| The middle of a text over 400 characters | `...` between the first 200 characters and the last 197 | authres-02 §3.3.2, RFC 5322 §2.1.1 |
+| A space | A space, or a fold when the next word doesn't fit on the line | RFC 5322 §3.2.2 |
+
+The text can name a recipient that no `rt=` of the message lists, such as a blind copy. A verifying caller that delivers one copy of the message to several recipients can set `Dkim2Result::text` to `None` before it generates the field.
 
 ## Folding
 
 | Rule | Requirements |
 |---|---|
 | Each result starts on a new line: the `;` before it ends the line above, and a fold begins its line | RFC 5322 §2.2.3 |
-| A result whose line would pass 78 characters, with the `;` after it, folds before a property, a `reason` or a comment. A value is never folded | RFC 5322 §2.1.1 |
+| A result whose line would pass 78 characters, with the `;` after it, folds before a property, a `reason` or a comment, and at a space in the comment of a `dkim2` result. A value is never folded | RFC 5322 §2.1.1 |
 | The value starts with a space or without one, as `FieldForm` asks. A fold is the line break that `FieldForm` asks for, followed by one tab | STR-009 |

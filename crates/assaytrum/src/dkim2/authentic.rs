@@ -328,7 +328,7 @@ impl Unauthentic {
         }
     }
 
-    /// The text for the version checked against the signature at `at` of `fields` (ADR 0103):
+    /// The text for the version checked against the signature at `at` of `fields` (ADR 0117):
     /// the draft string, or the policy's own text with the values that `limits` sets.
     pub(crate) fn text(
         &self,
@@ -359,7 +359,7 @@ impl FromFailed {
         self.why.draft_text(raw, fields, self.relevant.at)
     }
 
-    /// The text for the check that decides (ADR 0103), with the values that `limits` sets.
+    /// The text for the check that decides (ADR 0117), with the values that `limits` sets.
     pub(crate) fn text(&self, raw: &[u8], fields: &Fields, limits: &Limits) -> Option<String> {
         self.why.text(raw, fields, self.relevant.at, limits)
     }
@@ -1047,7 +1047,7 @@ mod tests {
         (draft, failure.text(raw, &fields, (0, &domain), limits))
     }
 
-    /// KEY-095, REC-054, SAF-002, ADR 0027, ADR 0103, draft-09 §14.8: a malformed record and a
+    /// KEY-095, REC-054, SAF-002, ADR 0027, ADR 0117, draft-09 §14.8: a malformed record and a
     /// refused question get a text of their own, a failure with a draft text takes it as its
     /// text, and the combined From checks take the text of the check that decides.
     #[test]

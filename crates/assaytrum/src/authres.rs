@@ -133,6 +133,7 @@ fn u_label(label: &str) -> String {
 /// | [`generate`](Self::generate) writes one result for all the DKIM signatures after `dkim_signature_count`, and leaves out a property with a value over 320 octets, so a sender can't make the field too large | AR-006, [ADR 0114](https://github.com/photom/assaytrum/blob/main/docs/adr/0114-a-generated-authentication-results-field-has-one-result-for-the-dkim-signatures-past-the-limit-and-no-value-over-320-octets.md) |
 /// | [`generate`](Self::generate) builds each `reason` and comment from the typed reasons, so it works at every trace level | AR-002 |
 /// | [`generate`](Self::generate) writes `dkim2=none` for a message without DKIM2 fields, when the results hold DKIM2 | AR-004 |
+/// | [`generate`](Self::generate) puts the text of a DKIM2 result other than PASS and NONE in a comment, escaped, in ASCII and up to 400 characters | AR-004, [ADR 0117](https://github.com/photom/assaytrum/blob/main/docs/adr/0117-a-dkim2-result-other-than-pass-carries-a-text-and-its-authentication-results-comment-shows-it-in-ascii-up-to-400-characters.md) |
 /// | [`generate`](Self::generate) adds a comment that says time checks were off, when they were | TIM-005 |
 /// | [`carries_authserv_id`](Self::carries_authserv_id) compares after converting A-labels to U-labels, as RFC 8601 §5 asks for internationalized messages, and without regard to the case of ASCII letters, so a field that names the verifying caller's ID in any of these forms matches | AR-005, [ADR 0116](https://github.com/photom/assaytrum/blob/main/docs/adr/0116-an-authentication-results-field-carries-an-authserv-id-that-is-equal-without-regard-to-ascii-case-and-a-labels.md) |
 /// | assaytrum deletes no field. The verifying caller decides whether to delete a field that carries its authserv-id | AR-005, GEN-006 |
@@ -166,6 +167,11 @@ impl AuthenticationResults {
     /// ([ADR 0115](https://github.com/photom/assaytrum/blob/main/docs/adr/0115-signing-stops-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md)).
     /// When it starts that way, the caller refuses the message, or puts
     /// another field between the two.
+    ///
+    /// The comment of a `dkim2` result can name a recipient, also one of a
+    /// blind copy. A caller that delivers one copy of the message to several
+    /// recipients can set the `text` of the DKIM2 result to `None` first
+    /// ([ADR 0117](https://github.com/photom/assaytrum/blob/main/docs/adr/0117-a-dkim2-result-other-than-pass-carries-a-text-and-its-authentication-results-comment-shows-it-in-ascii-up-to-400-characters.md)).
     ///
     /// # Parameters
     ///
@@ -881,7 +887,11 @@ mod tests {
             assert_eq!(format!(" {other}"), field.replace("\r\n", "\n"));
             let mut starts = 0;
             for line in other.split('\n') {
-                starts += usize::from(line.starts_with('\t') && line.contains(" reason="));
+                let method = line.split_once('=');
+                starts += usize::from(matches!(
+                    method,
+                    Some(("\tspf" | "\tdkim" | "\tdkim2" | "\tdmarc", _))
+                ));
             }
             assert_eq!(starts, expected.len(), "{other}");
         }

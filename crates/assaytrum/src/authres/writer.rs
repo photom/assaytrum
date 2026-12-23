@@ -16,6 +16,16 @@ const NAME: &str = "Authentication-Results";
 /// octets of RFC 5322 §2.1.1 even when each octet needs a backslash (ADR 0114).
 const VALUE_OCTETS: usize = 320;
 
+/// The most characters of a text in a comment, before escaping. Its line stays within 998 octets
+/// even when each of them needs a backslash (ADR 0117).
+#[cfg(feature = "unstable-dkim2")]
+const TEXT_CHARACTERS: usize = 400;
+
+/// The characters that a longer text keeps at its start. `...` and its end fill the rest of
+/// `TEXT_CHARACTERS`.
+#[cfg(feature = "unstable-dkim2")]
+const TEXT_START: usize = 200;
+
 /// One result as the items that a line can end between: the method with its result, the comments,
 /// the reason and the properties.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +44,30 @@ impl ResultItems {
     /// Adds a comment. `text` is a fixed text with no parenthesis or backslash.
     pub(super) fn comment(&mut self, text: &str) {
         self.items.push(format!("({text})").into_bytes());
+    }
+
+    /// Adds a comment with `text`, which can hold what a sender or a DNS publisher wrote. A
+    /// character that not every comment can hold shows as `?`: a control character (RFC 5322
+    /// §3.2.2), or one outside ASCII (RFC 6532 §3.2). A line can end at each space (ADR 0117).
+    #[cfg(feature = "unstable-dkim2")]
+    pub(super) fn escaped_comment(&mut self, text: &str) {
+        let mut item = String::from("(");
+        for character in shortened(text).chars() {
+            match character {
+                // The other spaces of a run start the next item, so no line holds white space alone.
+                ' ' if !item.is_empty() && !item.ends_with(' ') => {
+                    self.items.push(core::mem::take(&mut item).into_bytes());
+                }
+                '(' | ')' | '\\' => {
+                    item.push('\\');
+                    item.push(character);
+                }
+                ' '..='~' => item.push(character),
+                _ => item.push('?'),
+            }
+        }
+        item.push(')');
+        self.items.push(item.into_bytes());
     }
 
     /// Adds the reason, a fixed phrase with no quote or backslash (AR-002).
@@ -78,6 +112,28 @@ impl ResultItems {
         }
         self.items.push(item);
     }
+}
+
+/// `text`, with `...` in place of its middle when it is longer than `TEXT_CHARACTERS`. The fixed
+/// words of a DKIM2 text stand at both ends.
+#[cfg(feature = "unstable-dkim2")]
+fn shortened(text: &str) -> String {
+    let characters = text.chars().count();
+    if characters <= TEXT_CHARACTERS {
+        return text.to_owned();
+    }
+    let mut short = String::new();
+    // The end begins where its characters, `...` and the start come to `TEXT_CHARACTERS`.
+    let end = characters.saturating_sub(TEXT_CHARACTERS - TEXT_START - "...".len());
+    for (index, character) in text.chars().enumerate() {
+        if index == TEXT_START {
+            short.push_str("...");
+        }
+        if index < TEXT_START || index >= end {
+            short.push(character);
+        }
+    }
+    short
 }
 
 /// Whether `text` holds a control character other than a tab.

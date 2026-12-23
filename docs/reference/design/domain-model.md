@@ -404,7 +404,7 @@ classDiagram
 |---|---|---|
 | `SpfOutcome` | `none`, `neutral`, `pass`, `fail`, `softfail`, `temperror`, `permerror` | SPF-003 |
 | `DkimOutcome` | `success`, `permfail`, `tempfail` for each signature, and `permerror` for the whole check when a header limit stops it | RFC 6376 §3.9, DKV-004, SAF-002 |
-| `Dkim2State` | `NONE`, `PASS`, `FAIL`, `PERMERROR`, `TEMPERROR`, with the text of draft-09 §14, and a text of assaytrum's own where the draft has none. A message that awaits the verifying caller's signature is `FAIL` with the reason `AwaitingSignature`, no draft text, and a text of assaytrum's own | DK2-013, ADR 0086, ADR 0103 |
+| `Dkim2State` | `NONE`, `PASS`, `FAIL`, `PERMERROR`, `TEMPERROR`, with the text of draft-09 §14, and a text of assaytrum's own where the draft has none. A message that awaits the verifying caller's signature is `FAIL` with the reason `AwaitingSignature`, no draft text, and a text of assaytrum's own | DK2-013, ADR 0086, ADR 0117 |
 | `DmarcOutcome` | `pass`, `fail`, `none`, `temperror`, `permerror`, `threat` with its cases, or not applied with the reason | DMC-002, DMC-006 |
 | `PolicyTag` | `p`, `sp` or `np` with its published value, undetermined, `none` for a missing or invalid tag with a valid `rua`, or no policy | DMC-006, REC-032, ADR 0023 |
 | `AlignmentStatus` | aligned, not aligned, or unknown when the identifier's organizational domain is unknown | DMC-005, DMC-011 |

@@ -113,7 +113,7 @@ impl CountLimit {
         }
     }
 
-    /// The text for more fields than the limit, with the value that `limits` sets (ADR 0103).
+    /// The text for more fields than the limit, with the value that `limits` sets (ADR 0117).
     fn text(self, limits: &Limits) -> String {
         let (count, kind) = match self {
             CountLimit::MessageInstanceCount => (limits.message_instance_count, "Message-Instance"),
@@ -394,7 +394,7 @@ impl Invalid {
         Some(format!("PERMERROR: {text}"))
     }
 
-    /// The text for the fault in the header section `raw` (ADR 0103): its draft string, or a
+    /// The text for the fault in the header section `raw` (ADR 0117): its draft string, or a
     /// string of assaytrum's own with the value that `limits` sets for a limit, and with a
     /// field with no digits named by its place.
     pub(crate) fn text(&self, raw: &[u8], limits: &Limits) -> Option<String> {
@@ -691,7 +691,7 @@ pub(crate) mod tests {
         assert_eq!(text(&both), "Message-Instance m=2 has a null recipe");
     }
 
-    /// SAF-002, DK2-013, ADR 0103, draft-09 §14.2: a count limit gives the value the caller set,
+    /// SAF-002, DK2-013, ADR 0117, draft-09 §14.2: a count limit gives the value the caller set,
     /// a field with no digits is named by its place among the fields of its kind, and a fault
     /// with a draft string takes it as its text.
     #[test]

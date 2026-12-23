@@ -56,7 +56,7 @@ pub(crate) enum State {
 }
 
 /// The text for a header section that the splitter stopped at `limit`, with the value that
-/// `limits` sets (ADR 0103). The draft has no string for it.
+/// `limits` sets (ADR 0117). The draft has no string for it.
 pub(crate) fn section_text(limit: HeaderLimit, limits: &Limits) -> String {
     let problem = match limit {
         HeaderLimit::HeaderFieldCount => {
@@ -74,7 +74,7 @@ pub(crate) fn section_text(limit: HeaderLimit, limits: &Limits) -> String {
 }
 
 #[cfg(doc)]
-use crate::CheckResults;
+use crate::{AuthenticationResults, CheckResults};
 use crate::{Data, Limit, Position};
 
 /// The result of DKIM2 verification (DK2-013). Available with the
@@ -93,7 +93,7 @@ pub struct Dkim2Result {
     /// in, for a state other than PASS. `None` where the draft has no string
     /// (DK2-013).
     pub draft_text: Option<String>,
-    /// The text for a state other than PASS (ADR 0103): the string of
+    /// The text for a state other than PASS (ADR 0117): the string of
     /// `draft_text` when the draft has one, otherwise a string of
     /// assaytrum's own in the same form, as
     /// [DKIM2](https://github.com/photom/assaytrum/blob/main/docs/reference/design/dkim2.md#the-text-of-a-result)
@@ -108,10 +108,11 @@ pub struct Dkim2Result {
     /// limits of that place, such as the 512 octets of an SMTP reply line
     /// and the HT and printable ASCII of its text (RFC 5321 §4.2,
     /// §4.5.3.1.5).
-    /// When assaytrum's Authentication-Results writer puts the text in a
-    /// comment, it builds the comment from the values apart, escapes "(",
-    /// ")" and "\\" as quoted-pair, and limits the length of each value
-    /// (authres-02 §3.3.2).
+    ///
+    /// [`AuthenticationResults::generate`] puts the text of a result other than
+    /// NONE and PASS in a comment, escaped, in ASCII and up to 400 characters.
+    /// The text can name a recipient, so a caller that delivers one copy of the
+    /// message to several recipients can set `text` to `None` first (ADR 0117).
     pub text: Option<String>,
     /// The `header.d` property of authres-02 §3.2 (AR-004).
     pub header_d: Option<Data>,
@@ -261,7 +262,7 @@ mod tests {
         }
     }
 
-    /// DV2-053, SAF-002, ADR 0103: the text of each header section limit gives the value that
+    /// DV2-053, SAF-002, ADR 0117: the text of each header section limit gives the value that
     /// the caller set.
     #[test]
     fn dv2_053_the_text_of_a_header_section_limit() {

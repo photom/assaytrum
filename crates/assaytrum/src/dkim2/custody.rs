@@ -493,7 +493,7 @@ pub(super) fn digits<'a>(raw: &'a [u8], fields: &Fields, at: usize) -> Option<&'
     placed.field.sequence.digits(raw.get(placed.value.clone())?)
 }
 
-/// The text of a message that awaits the verifying caller's signature (ADR 0086, ADR 0103):
+/// The text of a message that awaits the verifying caller's signature (ADR 0086, ADR 0117):
 /// the highest signature, at `at` of `fields`, with its `i=` digits and its `nd=` as the header
 /// section `raw` writes them. The draft has no string for it. `None` when the signature has no
 /// `nd=`, or when `raw` doesn't hold them.
@@ -957,7 +957,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// DV2-052, ADR 0086, ADR 0103, draft-09 §12.3, §14.4: the text of a message that awaits the
+    /// DV2-052, ADR 0086, ADR 0117, draft-09 §12.3, §14.4: the text of a message that awaits the
     /// caller's signature names `nd=` as the field writes it.
     #[test]
     fn dv2_052_the_text_of_an_awaited_signature() {

@@ -126,7 +126,7 @@ impl KeyFailure {
         public_key_text(raw, fields, (at, selector), (state, problem))
     }
 
-    /// The text for the signature at `at` of `fields` and the selector `selector` (ADR 0103):
+    /// The text for the signature at `at` of `fields` and the selector `selector` (ADR 0117):
     /// the draft string, or for a refused question, a string of assaytrum's own with the value
     /// that `limits` sets for `dns_question_count`.
     pub(crate) fn text(
@@ -169,7 +169,7 @@ pub(super) fn public_key_text(
 }
 
 /// The end of the text for a question that the check refused, with the value that `limits`
-/// sets for `dns_question_count` (ADR 0103).
+/// sets for `dns_question_count` (ADR 0117).
 pub(super) fn not_fetched(limits: &Limits) -> String {
     let count = limits.dns_question_count;
     format!(
@@ -308,7 +308,7 @@ mod tests {
         assert!(!mismatch.temporary());
     }
 
-    /// DV2-051, SAF-002, ADR 0103, draft-09 §14.5: a refused key question gives the limit that
+    /// DV2-051, SAF-002, ADR 0117, draft-09 §14.5: a refused key question gives the limit that
     /// the caller set, and a failure with a draft string takes it as its text.
     #[test]
     fn dv2_051_the_text_of_a_key() {
