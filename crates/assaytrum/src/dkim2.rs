@@ -115,9 +115,9 @@ pub struct Dkim2Result {
     /// The text can name a recipient, so a caller that delivers one copy of the
     /// message to several recipients can set `text` to `None` first (ADR 0117).
     pub text: Option<String>,
-    /// The `header.d` property of authres-02 §3.2 (AR-004).
+    /// The `header.d` property of authres-03 §3.2 (AR-004).
     pub header_d: Option<Data>,
-    /// The `header.i` property of authres-02 §3.2 (AR-004).
+    /// The `header.i` property of authres-03 §3.2 (AR-004).
     pub header_i: Option<Data>,
     /// The result's place in the trace (DMC-005).
     pub position: Position,
@@ -152,18 +152,18 @@ pub enum Dkim2Reason {
     NoFields,
     /// Every check passed, for `Pass` (DK2-013).
     Verified,
-    /// The DKIM2 header fields aren't valid, for `Permerror` (draft-09
+    /// The DKIM2 header fields aren't valid, for `Permerror` (draft-12
     /// §14.2).
     Fields {
         /// The trace step that decided the state.
         step: Position,
     },
-    /// A timestamp check failed, for `Fail` (draft-09 §14.3).
+    /// A timestamp check failed, for `Fail` (draft-12 §14.3).
     Timestamps {
         /// The trace step that decided the state.
         step: Position,
     },
-    /// The chain of custody check failed, for `Fail` (draft-09 §14.4).
+    /// The chain of custody check failed, for `Fail` (draft-12 §14.4).
     ChainOfCustody {
         /// The trace step that decided the state.
         step: Position,
@@ -173,19 +173,19 @@ pub enum Dkim2Reason {
     /// [`CheckOptions::dkim2_next_domains`](crate::CheckOptions::dkim2_next_domains),
     /// and every other check passed: the message isn't yet Fully Verified
     /// and awaits the verifying caller's signature, for `Fail` with no draft
-    /// text (draft-09 §12.3, §14.1, §14.4, ADR 0086).
+    /// text (draft-12 §12.3, §14.1, §14.4, ADR 0086).
     AwaitingSignature {
         /// The trace step that found the `nd=`.
         step: Position,
     },
     /// A public key couldn't be fetched, or its key record can't be used,
-    /// for `Temperror` or `Permerror` (draft-09 §14.5, REC-053).
+    /// for `Temperror` or `Permerror` (draft-12 §14.5, REC-053).
     Keys {
         /// The trace step that decided the state.
         step: Position,
     },
     /// The signature verification failed, for `Fail` or `Permerror`
-    /// (draft-09 §14.6).
+    /// (draft-12 §14.6).
     Signatures {
         /// The trace step that decided the state.
         step: Position,
@@ -193,14 +193,14 @@ pub enum Dkim2Reason {
     /// The body or header hashes didn't match, for `Fail`. For `Permerror`,
     /// `h=` names a hash algorithm that assaytrum doesn't implement, or a
     /// step of a recipe copies past the end, so an earlier version can't be
-    /// rebuilt (draft-09 §14.2, §14.7, ADR 0096).
+    /// rebuilt (draft-12 §14.2, §14.7, ADR 0096).
     Hashes {
         /// The trace step that decided the state.
         step: Position,
     },
     /// A From header field isn't Authentic, for `Fail`, or the Domain Policy
     /// Record that decides couldn't be fetched, for `Temperror`, or can't be
-    /// used, for `Permerror` (draft-09 §14.8, REC-054). A policy question
+    /// used, for `Permerror` (draft-12 §14.8, REC-054). A policy question
     /// refused past `dns_question_count` gives `Limit` instead when its check
     /// decides (SAF-002).
     AuthenticFrom {
@@ -224,7 +224,7 @@ mod tests {
     use super::signatures::{Failed, SetError};
     use crate::{HeaderLimit, Limit, Limits};
 
-    /// DV2-055, SAF-002, GEN-005, ADR 0098, draft-09 §14.5, §14.8: a later failure gives the
+    /// DV2-055, SAF-002, GEN-005, ADR 0098, draft-12 §14.5, §14.8: a later failure gives the
     /// limit that decided its PERMERROR, and none for a TEMPERROR or a FAIL.
     #[test]
     fn dv2_055_the_limit_of_a_later_failure() {

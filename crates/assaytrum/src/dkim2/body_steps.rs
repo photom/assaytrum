@@ -1,4 +1,4 @@
-//! The trace step of the DKIM2 body hash of one version (draft-09 §6.1, TRC-010):
+//! The trace step of the DKIM2 body hash of one version (draft-12 §6.1, TRC-010):
 //! `dkim2.body_hash`, with the `body.*` steps of the body as received under the highest
 //! Message-Instance.
 
@@ -13,7 +13,7 @@ use crate::trace::recorder::Recorder;
 const BODY_HASH: u64 = 2;
 
 /// The cite of `dkim2.body_hash`, which the `body.*` steps under it add to their own.
-const HASH_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-09 §6.1"];
+const HASH_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-12 §6.1"];
 
 /// Records the body hash of a version at child 2 of the step of its instance, `instance`, which
 /// `decided` puts on the decided path or not: the digests of `body` with their canonical octets,
@@ -108,20 +108,20 @@ mod tests {
         positions
     }
 
-    /// TRC-010, DK2-006, STR-011, draft-09 §6.1: the body hash of the body as received, with
+    /// TRC-010, DK2-006, STR-011, draft-12 §6.1: the body hash of the body as received, with
     /// its digests and octets, and the body steps under it, which also cite §6.1 (STEP-225).
     #[test]
     fn step_225_the_body_hash_of_the_body_as_received() {
         let events = steps((Level::Full, true), true);
         has_step(&events, &BODY_HASH, ("dkim2.body_hash", None), &digests(5));
-        let cite = r#""cite":["draft-ietf-dkim-dkim2-spec-09 §6.1"]"#;
+        let cite = r#""cite":["draft-ietf-dkim-dkim2-spec-12 §6.1"]"#;
         assert!(at(&events, &BODY_HASH).unwrap().contains(cite));
         let end =
-            r#""cite":["RFC 6376 §3.4.3","RFC 6376 §3.4.4","draft-ietf-dkim-dkim2-spec-09 §6.1"]"#;
+            r#""cite":["RFC 6376 §3.4.3","RFC 6376 §3.4.4","draft-ietf-dkim-dkim2-spec-12 §6.1"]"#;
         let empty = [r#""code":"body.empty_lines""#, r#""lines":1"#, end];
         holds(&events, &child(2), &empty, &[]);
         let cites =
-            r#""cite":["RFC 5322 §2.3","RFC 5321 §2.3.8","draft-ietf-dkim-dkim2-spec-09 §6.1"]"#;
+            r#""cite":["RFC 5322 §2.3","RFC 5321 §2.3.8","draft-ietf-dkim-dkim2-spec-12 §6.1"]"#;
         let bare = [
             r#""kind":"caution","code":"body.bare_cr_lf""#,
             r#""cr":1,"lf":0"#,
@@ -131,7 +131,7 @@ mod tests {
         assert_eq!(below(&events), [child(2), child(6), BODY_HASH.to_vec()]);
     }
 
-    /// TRC-010, DK2-006, draft-09 §6.1: the body hash of a lower version has no body steps
+    /// TRC-010, DK2-006, draft-12 §6.1: the body hash of a lower version has no body steps
     /// (STEP-226).
     #[test]
     fn step_226_the_body_hash_of_a_lower_version() {

@@ -1,4 +1,4 @@
-//! The trace steps of draft-09 §14.4: `dkim2.custody`, and a step for each check of the chain
+//! The trace steps of draft-12 §14.4: `dkim2.custody`, and a step for each check of the chain
 //! of custody that ran, in the order it ran: `dkim2.envelope`, with the hint of ADS-024 below
 //! a path that differs only in quoting, a `dkim2.domain_match` for each signature, and a
 //! `dkim2.link` for each step of the walk (TRC-002).
@@ -29,40 +29,40 @@ pub(crate) const ENVELOPE: [u64; 3] = [SLOT, CUSTODY, FIRST];
 
 /// The cites of `dkim2.envelope`.
 const ENVELOPE_CITES: [&str; 2] = [
-    "draft-ietf-dkim-dkim2-spec-09 §12.2",
-    "draft-ietf-dkim-dkim2-spec-09 §14.4",
+    "draft-ietf-dkim-dkim2-spec-12 §12.2",
+    "draft-ietf-dkim-dkim2-spec-12 §14.4",
 ];
 
 /// The cites of `dkim2.envelope` when the highest signature has `nd=`.
 const NEXT_CITES: [&str; 3] = [
-    "draft-ietf-dkim-dkim2-spec-09 §12.2",
-    "draft-ietf-dkim-dkim2-spec-09 §14.4",
-    "draft-ietf-dkim-dkim2-spec-09 §12.3",
+    "draft-ietf-dkim-dkim2-spec-12 §12.2",
+    "draft-ietf-dkim-dkim2-spec-12 §14.4",
+    "draft-ietf-dkim-dkim2-spec-12 §12.3",
 ];
 
 /// The cites of `dkim2.envelope` when a MAIL FROM or RCPT TO breaks a rule of RFC 5321.
 const UNPARSED_CITES: [&str; 3] = [
-    "draft-ietf-dkim-dkim2-spec-09 §12.2",
-    "draft-ietf-dkim-dkim2-spec-09 §14.4",
+    "draft-ietf-dkim-dkim2-spec-12 §12.2",
+    "draft-ietf-dkim-dkim2-spec-12 §14.4",
     "RFC 5321 §4.1.2",
 ];
 
 /// The cites of `dkim2.domain_match`.
 const MATCH_CITES: [&str; 3] = [
-    "draft-ietf-dkim-dkim2-spec-09 §7.1",
-    "draft-ietf-dkim-dkim2-spec-09 §7.2",
-    "draft-ietf-dkim-dkim2-spec-09 §14.4",
+    "draft-ietf-dkim-dkim2-spec-12 §7.1",
+    "draft-ietf-dkim-dkim2-spec-12 §7.2",
+    "draft-ietf-dkim-dkim2-spec-12 §14.4",
 ];
 
 /// The cites of `dkim2.link`, and of `dkim2.link` for `d=` against the `nd=` below.
 const LINK_CITES: [&str; 2] = [
-    "draft-ietf-dkim-dkim2-spec-09 §7.1",
-    "draft-ietf-dkim-dkim2-spec-09 §14.4",
+    "draft-ietf-dkim-dkim2-spec-12 §7.1",
+    "draft-ietf-dkim-dkim2-spec-12 §14.4",
 ];
 const LINK_NEXT_CITES: [&str; 3] = [
-    "draft-ietf-dkim-dkim2-spec-09 §7.1",
-    "draft-ietf-dkim-dkim2-spec-09 §14.4",
-    "draft-ietf-dkim-dkim2-spec-09 §12.3",
+    "draft-ietf-dkim-dkim2-spec-12 §7.1",
+    "draft-ietf-dkim-dkim2-spec-12 §14.4",
+    "draft-ietf-dkim-dkim2-spec-12 §12.3",
 ];
 
 /// The parameters of a step, in the order its entry lists them.
@@ -75,7 +75,7 @@ type Source<'a> = (&'a [u8], &'a Fields);
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Chained<'a> {
     /// That of a received message, against the envelope `sent`. `later_passed` says whether
-    /// every check of draft-09 §14 after the chain of custody passed: an `awaiting` decides the
+    /// every check of draft-12 §14 after the chain of custody passed: an `awaiting` decides the
     /// result only then (ADR 0086).
     Received {
         sent: &'a Sent<'a>,
@@ -129,7 +129,7 @@ pub(crate) fn record_custody(
         }
     };
     let code = &Dkim2Code::Custody;
-    let cite = ["draft-ietf-dkim-dkim2-spec-09 §14.4"];
+    let cite = ["draft-ietf-dkim-dkim2-spec-12 §14.4"];
     let custody = step(position, code, Some(outcome), &params, &cite, decided);
     recorder.record(&custody);
 }
@@ -173,7 +173,7 @@ fn record_passed(
 }
 
 /// Records the step at `position` for `broken`, a rule of a check after the envelope, with the
-/// string of draft-09 §14.4.
+/// string of draft-12 §14.4.
 fn record_later(recorder: &mut Recorder, position: &[u64], source: Source<'_>, broken: &Broken) {
     let mut params = Vec::new();
     let (code, cite): (_, &[&str]) = match *broken {
@@ -298,7 +298,7 @@ fn push_broken<'a>(
     Some(cite)
 }
 
-/// Adds `draft_text`, the string of draft-09 §14.4 for `broken`.
+/// Adds `draft_text`, the string of draft-12 §14.4 for `broken`.
 fn push_text(params: &mut Params, (raw, fields): Source<'_>, broken: &Broken) {
     if let Some(text) = broken.draft_text(raw, fields) {
         params.push(("draft_text", sender_data(text.as_bytes())));
@@ -319,7 +319,7 @@ fn record_hint(recorder: &mut Recorder, envelope: &[u64], recorded: &[u8], sent:
         code: &Dkim2Code::QuotedLocalPart,
         outcome: None,
         params: &params,
-        cite: &["RFC 5321 §4.1.2", "draft-ietf-dkim-dkim2-spec-09 §14.4"],
+        cite: &["RFC 5321 §4.1.2", "draft-ietf-dkim-dkim2-spec-12 §14.4"],
         decided: true,
     });
 }
@@ -580,7 +580,7 @@ mod tests {
         format!(r#"{{"text":"{text}","from":["sender"]}}"#)
     }
 
-    /// TRC-002, draft-09 §12.2, §12.3, §14.4, ADR 0085: an envelope that matches, an `nd=`
+    /// TRC-002, draft-12 §12.2, §12.3, §14.4, ADR 0085: an envelope that matches, an `nd=`
     /// that awaits the caller, and one that the caller doesn't sign as (STEP-200).
     #[test]
     fn step_200_the_envelope() {
@@ -589,8 +589,8 @@ mod tests {
         let events = steps(&signatures, "<a@void.test>", &["<c@void.test>"], &[]);
         let matched = concat!(
             r#""code":"dkim2.envelope","outcome":"matched","params":{"number":"2"},"#,
-            r#""cite":["draft-ietf-dkim-dkim2-spec-09 §12.2","#,
-            r#""draft-ietf-dkim-dkim2-spec-09 §14.4"]"#
+            r#""cite":["draft-ietf-dkim-dkim2-spec-12 §12.2","#,
+            r#""draft-ietf-dkim-dkim2-spec-12 §14.4"]"#
         );
         holds(&events, &[4, 3, 1], &[matched], &[]);
         assert!(at(&events, &[4, 3]).is_none());
@@ -603,7 +603,7 @@ mod tests {
             r#""outcome":"awaiting","params":{{"number":"2","next":{}}}"#,
             data("next.void.test")
         );
-        let cite = r#""draft-ietf-dkim-dkim2-spec-09 §12.3"]"#;
+        let cite = r#""draft-ietf-dkim-dkim2-spec-12 §12.3"]"#;
         holds(&events, &[4, 3, 1], &[&awaiting, cite], &[]);
         let events = steps(&signatures, from, &to, &[]);
         let text = data("FAIL: DKIM2-Signature i=2 unexpected nd= tag");
@@ -614,7 +614,7 @@ mod tests {
         holds(&events, &[4, 3, 1], &[&unexpected, cite], &[]);
     }
 
-    /// ADS-024, DK2-013, draft-09 §12.2, §14.4, RFC 5321 §4.1.2: an envelope that fails names
+    /// ADS-024, DK2-013, draft-12 §12.2, §14.4, RFC 5321 §4.1.2: an envelope that fails names
     /// the path, and the hint shows the local parts that differ only in quoting (STEP-201,
     /// PATH-063, PATH-067).
     #[test]
@@ -632,7 +632,7 @@ mod tests {
         );
         holds(&events, &[4, 3, 1], &[&failed], &[]);
         let hint = format!(
-            r#""kind":"hint","code":"dkim2.hint.quoted_local_part","params":{{"recorded":{},"envelope":{}}},"cite":["RFC 5321 §4.1.2","draft-ietf-dkim-dkim2-spec-09 §14.4"]"#,
+            r#""kind":"hint","code":"dkim2.hint.quoted_local_part","params":{{"recorded":{},"envelope":{}}},"cite":["RFC 5321 §4.1.2","draft-ietf-dkim-dkim2-spec-12 §14.4"]"#,
             data("a"),
             data(r#"\"a\""#)
         );
@@ -655,7 +655,7 @@ mod tests {
         assert!(at(&events, &[4, 3, 1, 1]).is_none());
     }
 
-    /// TRC-002, draft-09 §12.2, §14.4, RFC 5321 §4.1.2, ADR 0102: a MAIL FROM or RCPT TO that
+    /// TRC-002, draft-12 §12.2, §14.4, RFC 5321 §4.1.2, ADR 0102: a MAIL FROM or RCPT TO that
     /// doesn't parse gives the rule it broke or the limit, and the byte where the parser stopped
     /// (STEP-255).
     #[test]
@@ -665,7 +665,7 @@ mod tests {
         let to = ["<b@void.test>"];
         let events = steps(&signatures, "a@void.test", &to, &[]);
         let failed = format!(
-            r#""outcome":"fail","params":{{"number":"1","rule":"mail_from","sent":{},"path_rule":"Path","path_offset":0,"draft_text":{}}},"cite":["draft-ietf-dkim-dkim2-spec-09 §12.2","draft-ietf-dkim-dkim2-spec-09 §14.4","RFC 5321 §4.1.2"]"#,
+            r#""outcome":"fail","params":{{"number":"1","rule":"mail_from","sent":{},"path_rule":"Path","path_offset":0,"draft_text":{}}},"cite":["draft-ietf-dkim-dkim2-spec-12 §12.2","draft-ietf-dkim-dkim2-spec-12 §14.4","RFC 5321 §4.1.2"]"#,
             data("a@void.test"),
             data("FAIL: DKIM2-Signature i=1 MAIL FROM a@void.test did not match")
         );
@@ -683,12 +683,12 @@ mod tests {
         let long = format!("<{}@void.test>", "a".repeat(1024 - 11));
         let events = steps(&signatures, &long, &to, &[]);
         let limit = r#""limit":"address_size","path_offset":1024,"#;
-        let cite = r#"},"cite":["draft-ietf-dkim-dkim2-spec-09 §12.2","draft-ietf-dkim-dkim2-spec-09 §14.4"]"#;
+        let cite = r#"},"cite":["draft-ietf-dkim-dkim2-spec-12 §12.2","draft-ietf-dkim-dkim2-spec-12 §14.4"]"#;
         holds(&events, &[4, 3, 1], &[limit, cite], &["path_rule"]);
         assert!(at(&events, &[4, 3, 1, 1]).is_none());
     }
 
-    /// TRC-002, draft-09 §14.4, ADR 0102: `sent` keeps a MAIL FROM that doesn't parse whole, and
+    /// TRC-002, draft-12 §14.4, ADR 0102: `sent` keeps a MAIL FROM that doesn't parse whole, and
     /// `draft_text` shows its first `address_size` octets with no control octet (STEP-256).
     #[test]
     fn step_256_the_trace_keeps_the_whole_value() {
@@ -719,7 +719,7 @@ mod tests {
         holds(&events, &[4, 3, 1], &[&sent, &text], &[]);
     }
 
-    /// TRC-002, draft-09 §7.1, §14.4: a chain that holds gives a step for each check, in the
+    /// TRC-002, draft-12 §7.1, §14.4: a chain that holds gives a step for each check, in the
     /// order the checks ran (STEP-202).
     #[test]
     fn step_202_a_chain_that_holds() {
@@ -736,7 +736,7 @@ mod tests {
             data("void.test")
         );
         let cite =
-            r#""cite":["draft-ietf-dkim-dkim2-spec-09 §7.1","draft-ietf-dkim-dkim2-spec-09 §7.2","#;
+            r#""cite":["draft-ietf-dkim-dkim2-spec-12 §7.1","draft-ietf-dkim-dkim2-spec-12 §7.2","#;
         holds(&events, &[4, 3, 3], &[&domain, cite], &[]);
         let link = concat!(
             r#""code":"dkim2.link","outcome":"matched","#,
@@ -748,7 +748,7 @@ mod tests {
         assert!(at(&events, &[4, 3, 5]).is_none());
     }
 
-    /// DK2-013, draft-09 §7.1, §14.4, ADR 0085: the steps stop at the check that broke a rule,
+    /// DK2-013, draft-12 §7.1, §14.4, ADR 0085: the steps stop at the check that broke a rule,
     /// which carries the string, and the parent names it (STEP-203).
     #[test]
     fn step_203_the_check_that_fails() {
@@ -793,7 +793,7 @@ mod tests {
         assert!(at(&events, &[4, 3, 3]).is_none());
     }
 
-    /// draft-09 §12.3, §14.4, ADR 0085: an `nd=` that awaits the caller, one that the caller
+    /// draft-12 §12.3, §14.4, ADR 0085: an `nd=` that awaits the caller, one that the caller
     /// doesn't sign as, and a `d=` above an `nd=` that names another domain (STEP-204).
     #[test]
     fn step_204_the_next_domain() {
@@ -832,12 +832,12 @@ mod tests {
         let failed = format!(
             r#""outcome":"fail","params":{{"number":"3","below":"2","compared":"next","draft_text":{text}}}"#
         );
-        let cite = r#""draft-ietf-dkim-dkim2-spec-09 §12.3"]"#;
+        let cite = r#""draft-ietf-dkim-dkim2-spec-12 §12.3"]"#;
         holds(&events, &[4, 3, 6], &[&failed, cite], &[]);
         holds(&events, &[4, 3], &[r#""params":{"check":6}"#], &[]);
     }
 
-    /// TRC-004, draft-09 §14.1, ADR 0086: at the summary level, `awaiting` is on the decided
+    /// TRC-004, draft-12 §14.1, ADR 0086: at the summary level, `awaiting` is on the decided
     /// path only when every check after the chain of custody passed, a `fail` always, and a
     /// chain that holds never (STEP-205).
     #[test]

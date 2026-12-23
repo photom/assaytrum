@@ -30,22 +30,22 @@ const FROM_CITES: [&str; 2] = [
 
 /// The cites of `dkim2.from_version`, then with a match of a subdomain.
 const VERSION_CITES: [&str; 3] = [
-    "draft-ietf-dkim-dkim2-spec-09 §7.1",
-    "draft-ietf-dkim-dkim2-spec-09 §11",
-    "draft-ietf-dkim-dkim2-spec-09 §14.8",
+    "draft-ietf-dkim-dkim2-spec-12 §7.1",
+    "draft-ietf-dkim-dkim2-spec-12 §11",
+    "draft-ietf-dkim-dkim2-spec-12 §14.8",
 ];
 const SUBDOMAIN_CITES: [&str; 4] = [
-    "draft-ietf-dkim-dkim2-spec-09 §7.1",
-    "draft-ietf-dkim-dkim2-spec-09 §11",
-    "draft-ietf-dkim-dkim2-spec-09 §11.1",
-    "draft-ietf-dkim-dkim2-spec-09 §14.8",
+    "draft-ietf-dkim-dkim2-spec-12 §7.1",
+    "draft-ietf-dkim-dkim2-spec-12 §11",
+    "draft-ietf-dkim-dkim2-spec-12 §11.1",
+    "draft-ietf-dkim-dkim2-spec-12 §14.8",
 ];
 
 /// The cites of `dkim2.from_version` with a From field that doesn't parse.
 const PARSE_CITES: [&str; 4] = [
-    "draft-ietf-dkim-dkim2-spec-09 §7.1",
-    "draft-ietf-dkim-dkim2-spec-09 §11",
-    "draft-ietf-dkim-dkim2-spec-09 §14.8",
+    "draft-ietf-dkim-dkim2-spec-12 §7.1",
+    "draft-ietf-dkim-dkim2-spec-12 §11",
+    "draft-ietf-dkim-dkim2-spec-12 §14.8",
     "RFC 5322 §3.6.2",
 ];
 
@@ -64,7 +64,7 @@ type Params = Vec<(&'static str, Value)>;
 /// The header section and its DKIM2 fields.
 type Source<'a> = (&'a [u8], &'a Fields);
 
-/// Which domain of a match lost its leftmost labels (draft-09 §7.1 item 3).
+/// Which domain of a match lost its leftmost labels (draft-12 §7.1 item 3).
 #[derive(Debug, Clone, Copy)]
 enum Direction {
     /// The From domain, which then matches `d=`.
@@ -174,7 +174,7 @@ pub(crate) fn record_new(
 
 /// Records `dkim2.from` at `position` for DKIM2 signing of a message with a header recipe that
 /// copies past the end, so the check has no earlier version to read. `text` is the string of
-/// draft-09 §14.2 for the recipe (ADR 0096).
+/// draft-12 §14.2 for the recipe (ADR 0096).
 pub(crate) fn record_unbuilt(recorder: &mut Recorder, position: &[u64], text: &str) {
     if !recorder.records() {
         return;
@@ -467,7 +467,7 @@ mod tests {
     /// The one signature `i=1` with `m=2` and `d=mail.void.test`.
     const LATE: &[(u64, u64, &str)] = &[(1, 2, "mail.void.test")];
 
-    /// DK2-012, draft-09 §11, §14.8, ADR 0092: every version, read or not (STEP-236).
+    /// DK2-012, draft-12 §11, §14.8, ADR 0092: every version, read or not (STEP-236).
     #[test]
     fn step_236_every_version() {
         let versions = vec![
@@ -487,7 +487,7 @@ mod tests {
         has(&events, &[4, 6, 3], (code, "authentic"), &third);
     }
 
-    /// DK2-012, draft-09 §11.1, ADR 0092: a version below the first signature, and a match of a
+    /// DK2-012, draft-12 §11.1, ADR 0092: a version below the first signature, and a match of a
     /// subdomain (STEP-237).
     #[test]
     fn step_237_unsigned_and_a_subdomain() {
@@ -521,7 +521,7 @@ mod tests {
         vec![(1, 1, Err(several)), (3, 2, Err(other))]
     }
 
-    /// DK2-012, draft-09 §14.8, ADR 0092: failures, and the lowest version that decides
+    /// DK2-012, draft-12 §14.8, ADR 0092: failures, and the lowest version that decides
     /// (STEP-238).
     #[test]
     fn step_238_the_version_that_decides() {
@@ -566,7 +566,7 @@ mod tests {
         positions
     }
 
-    /// TRC-004, draft-09 §14.1, ADR 0092: the version that decided is on the path (STEP-239).
+    /// TRC-004, draft-12 §14.1, ADR 0092: the version that decided is on the path (STEP-239).
     #[test]
     fn step_239_the_decided_path() {
         assert_eq!(path(true), [vec![4, 6], vec![4, 6, 1]]);
@@ -582,7 +582,7 @@ mod tests {
         from(raw, versions, (Level::Full, true))
     }
 
-    /// DK2-012, draft-09 §11, §14.8, ADR 0092: each problem of the From fields (STEP-240).
+    /// DK2-012, draft-12 §11, §14.8, ADR 0092: each problem of the From fields (STEP-240).
     #[test]
     fn step_240_each_problem() {
         let not_authentic = "FAIL: DKIM2-Signature i=1 matching From is not authentic";
@@ -664,7 +664,7 @@ mod tests {
         let raw = header(1, ONE);
         let code = "dkim2.from_version";
         let draft = "FAIL: DKIM2-Signature i=1 matching From is not authentic";
-        let cites = r#""draft-ietf-dkim-dkim2-spec-09 §14.8","RFC 5322 §3.6.2"]"#;
+        let cites = r#""draft-ietf-dkim-dkim2-spec-12 §14.8","RFC 5322 §3.6.2"]"#;
         for (error, more) in cases {
             let events = failing(&raw, NotAuthentic::Unparsable(error));
             let expected = version("1", "void.test", &problem("unparsable", &more, draft));
@@ -690,7 +690,7 @@ mod tests {
         vec![(1, 1, forbidden()), (3, 2, forbidden())]
     }
 
-    /// TRC-004, DK2-012, draft-09 §11.1, ADR 0092: the policy question of each version, and the
+    /// TRC-004, DK2-012, draft-12 §11.1, ADR 0092: the policy question of each version, and the
     /// path through the version that decides (STEP-245).
     #[test]
     fn step_245_the_policy_of_each_version() {

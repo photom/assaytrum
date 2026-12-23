@@ -34,7 +34,7 @@ fn fits(input: &[u8], data: &[u8]) -> bool {
 
 /// What [`key_record`] checks of a DKIM2 key record. `dkim` is what the reader of DKIM key records
 /// gave for it. Both readers drop a record that begins with another `v=` than `DKIM1`, whatever
-/// follows it (RFC 6376 §3.6.1, dns-03 §4.1), and one record is never several.
+/// follows it (RFC 6376 §3.6.1, dns-04 §4.1), and one record is never several.
 #[cfg(feature = "unstable-dkim2")]
 fn dkim2_key(input: &[u8], dkim: &KeyRead) -> bool {
     let dropped = *dkim == KeyRead::Dropped(Dropped::Version);
@@ -58,7 +58,7 @@ fn dkim2_key(input: &[u8], dkim: &KeyRead) -> bool {
 }
 
 /// What [`key_record`] checks of a Domain Policy Record. A record doesn't apply when its first tag
-/// isn't `v=DKIM1` (dns-03 §5), and one record is never several.
+/// isn't `v=DKIM1` (dns-04 §5), and one record is never several.
 #[cfg(feature = "unstable-dkim2")]
 fn policy(input: &[u8]) -> bool {
     match policy::read(&[input]) {
@@ -77,7 +77,7 @@ mod tests {
     use crate::dkim::key::{Dropped, KeyRead, read_key};
     use crate::random::Random;
 
-    /// REC-050 to REC-053, SAF-001, RFC 6376 §3.6.1 and dns-03 §4: records of up to 64 KiB, among
+    /// REC-050 to REC-053, SAF-001, RFC 6376 §3.6.1 and dns-04 §4: records of up to 64 KiB, among
     /// which each outcome of a DKIM key record comes up.
     #[test]
     fn key_090_any_key_record() {

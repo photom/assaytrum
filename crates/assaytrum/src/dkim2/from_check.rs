@@ -25,7 +25,7 @@ const FROM: &[u8] = b"From";
 type Section<'a> = (&'a [u8], &'a [HeaderLine]);
 
 /// The From fields of each version, version `k` at place `k-1`, each from the bottom up: in the
-/// form of draft-09 §6.2, which tells whether a version changed them, and as written, which the
+/// form of draft-12 §6.2, which tells whether a version changed them, and as written, which the
 /// check reads.
 type FromFields<'v> = (Vec<Vec<Vec<u8>>>, Vec<Vec<&'v [u8]>>);
 
@@ -56,7 +56,7 @@ pub(crate) type Checked<'a> = (OneOrMore<FromCheck>, BTreeMap<usize, Asked<'a>>)
 
 /// The checks of the versions of `fields` that the From check reads, in ascending order, from
 /// the header section `raw`, split into `lines`, with the address lists read under `limits`
-/// (draft-09 §11, §14.8, ADR 0092), or why the From check doesn't run.
+/// (draft-12 §11, §14.8, ADR 0092), or why the From check doesn't run.
 pub(crate) fn versions(
     section: Section<'_>,
     fields: &Fields,
@@ -136,7 +136,7 @@ fn version_check(
 }
 
 /// The policy names of `checks`, in lookup form, by ascending version: one for each version whose
-/// `d=` matches the From domain as its subdomain, unless the name has no lookup form (dns-03 §5,
+/// `d=` matches the From domain as its subdomain, unless the name has no lookup form (dns-04 §5,
 /// ADR 0094). Two versions with the same From domain give the name twice.
 pub(crate) fn policy_names(checks: &OneOrMore<VersionCheck>) -> Vec<String> {
     let mut names = Vec::new();
@@ -150,7 +150,7 @@ pub(crate) fn policy_names(checks: &OneOrMore<VersionCheck>) -> Vec<String> {
     names
 }
 
-/// The From checks of `versions` with the answers to their policy names in `answers` (draft-09
+/// The From checks of `versions` with the answers to their policy names in `answers` (draft-12
 /// §11.1, §14.8): a version whose `d=` matches the From domain as its subdomain is Authentic when
 /// the answer authorizes the subdomains. `None` when a policy name has no answer.
 pub(crate) fn checked<'a>(
@@ -286,7 +286,7 @@ pub(crate) mod tests {
         labels.join(".")
     }
 
-    /// DV2-067, DK2-012, DNS-008, ADR 0092, ADR 0094, dns-03 §5, draft-09 §11, §14.8: the
+    /// DV2-067, DK2-012, DNS-008, ADR 0092, ADR 0094, dns-04 §5, draft-12 §11, §14.8: the
     /// versions that the From check reads when the header section ends, and their policy
     /// names by ascending version.
     #[test]
@@ -352,7 +352,7 @@ pub(crate) mod tests {
     /// Each version with its policy name and the place of its answer, if it asked one.
     type ShownPolicies = Vec<(usize, Option<(String, usize)>)>;
 
-    /// DV2-068, DK2-012, REC-054, ADR 0094, dns-03 §5, draft-09 §11.1, §14.8: the From check
+    /// DV2-068, DK2-012, REC-054, ADR 0094, dns-04 §5, draft-12 §11.1, §14.8: the From check
     /// with the answers to its policy names.
     #[test]
     fn dv2_068_the_policy_answers() {

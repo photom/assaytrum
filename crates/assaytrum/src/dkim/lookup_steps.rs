@@ -22,7 +22,7 @@ use crate::trace::writer::Step;
 const KEY_CITES: &[&str] = &["RFC 6376 §3.6.2.2", "RFC 6376 §6.1.2"];
 
 /// The cites of `dkim.caution.several_key_records`.
-const SEVERAL_CITES: &[&str] = &["RFC 6376 §3.6.2.2", "draft-ietf-dkim-dkim2-dns-03 §3"];
+const SEVERAL_CITES: &[&str] = &["RFC 6376 §3.6.2.2", "draft-ietf-dkim-dkim2-dns-04 §3"];
 
 /// `dns.txt`, the key lookup, child 1 of `dkim.key` ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim-tree)).
 const KEY_LOOKUP: u64 = 1;
@@ -282,7 +282,7 @@ pub(crate) mod tests {
             &[3, 1, 5],
             &[r#""outcome":"found","params":{"selected":2}"#],
         );
-        let caution = r#""kind":"caution","code":"dkim.caution.several_key_records","params":{"records":2},"cite":["RFC 6376 §3.6.2.2","draft-ietf-dkim-dkim2-dns-03 §3"]"#;
+        let caution = r#""kind":"caution","code":"dkim.caution.several_key_records","params":{"records":2},"cite":["RFC 6376 §3.6.2.2","draft-ietf-dkim-dkim2-dns-04 §3"]"#;
         holds(&events, &[3, 1, 5, 4], &[caution]);
         assert!(at(&events, &[3, 1, 5, 2]).is_none(), "{events:?}");
         assert!(at(&events, &[3, 1, 5, 3]).is_none(), "{events:?}");

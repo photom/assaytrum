@@ -1,4 +1,4 @@
-//! The chain of custody of a message (draft-09 §7.1, §12.2, §12.3, §14.4), in the order of
+//! The chain of custody of a message (draft-12 §7.1, §12.2, §12.3, §14.4), in the order of
 //! §14.4, the lowest `i=` first within each check (ADR 0085): the envelope against the highest
 //! DKIM2-Signature, then `d=` against `mf=` for each signature, then the walk from `i=2` up.
 
@@ -10,7 +10,7 @@ use crate::address::envelope::{ForwardPath, PathError, ReversePath, forward_path
 use crate::address::parts::{DomainName, Host};
 use crate::address::{Domain, same_name};
 
-/// A rule of the chain of custody that the fields broke (draft-09 §14.4). Each `at` and `below`
+/// A rule of the chain of custody that the fields broke (draft-12 §14.4). Each `at` and `below`
 /// is a place in [`Fields::signatures`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Broken {
@@ -126,7 +126,7 @@ pub(crate) enum Chain {
     Awaiting { at: usize },
 }
 
-/// A check of the chain of custody that passed (draft-09 §14.4). Each `at` and `below` is a
+/// A check of the chain of custody that passed (draft-12 §14.4). Each `at` and `below` is a
 /// place in [`Fields::signatures`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Passed {
@@ -145,7 +145,7 @@ pub(crate) enum Passed {
     Link { at: usize, below: usize, kind: Link },
 }
 
-/// What a signature of the walk compared with the one below it (draft-09 §7.1 item 1).
+/// What a signature of the walk compared with the one below it (draft-12 §7.1 item 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Link {
     /// The domain of its `mf=` against the `rt=` addresses below.
@@ -258,7 +258,7 @@ fn envelope(
     Ok(Chain::Holds)
 }
 
-/// The octets of the path `sent` that the string of draft-09 §14.4 shows: the first
+/// The octets of the path `sent` that the string of draft-12 §14.4 shows: the first
 /// `address_size` of a value over that limit, and otherwise all of them (ADR 0102).
 fn shown<T>(sent: &SentPath<T>) -> Vec<u8> {
     let octets = sent.octets.as_slice();
@@ -423,8 +423,8 @@ fn address_name(path: &ForwardPath) -> Option<&DomainName> {
 }
 
 impl Broken {
-    /// The signature that the string of draft-09 §14.4 names after `DKIM2-Signature`, a place in
-    /// [`Fields::signatures`], to which the failure is attributed (authres-02 §3.2.2).
+    /// The signature that the string of draft-12 §14.4 names after `DKIM2-Signature`, a place in
+    /// [`Fields::signatures`], to which the failure is attributed (authres-03 §3.2.2).
     pub(crate) fn signature(&self) -> usize {
         match *self {
             Broken::MailFrom { at, .. }
@@ -439,7 +439,7 @@ impl Broken {
         }
     }
 
-    /// The string of draft-09 §14.4, with the `i=` digits as written in the header section
+    /// The string of draft-12 §14.4, with the `i=` digits as written in the header section
     /// `raw` (ADR 0080), and the octets of a path of the envelope that `sent` holds, cleaned
     /// (ADR 0102).
     pub(crate) fn draft_text(&self, raw: &[u8], fields: &Fields) -> Option<String> {
@@ -478,7 +478,7 @@ impl Broken {
     }
 }
 
-/// The octets `sent`, of a MAIL FROM or RCPT TO, as the string of draft-09 §14.4 shows them:
+/// The octets `sent`, of a MAIL FROM or RCPT TO, as the string of draft-12 §14.4 shows them:
 /// invalid UTF-8 and each octet below U+0020 as U+FFFD (ADR 0102).
 fn cleaned(sent: &[u8]) -> String {
     let mut text = String::new();
@@ -665,12 +665,12 @@ pub(crate) mod tests {
         }
     }
 
-    /// The string of draft-09 §14.4 for `text`.
+    /// The string of draft-12 §14.4 for `text`.
     fn fail(text: &str) -> Option<String> {
         Some(format!("FAIL: DKIM2-Signature {text}"))
     }
 
-    /// PATH-065, PATH-066, ADS-005, ADS-024, draft-09 §7.1 item 2, §7.2, §14.4, ADR 0085: `d=`
+    /// PATH-065, PATH-066, ADS-005, ADS-024, draft-12 §7.1 item 2, §7.2, §14.4, ADR 0085: `d=`
     /// against `mf=`, the lowest `i=` first and before the walk.
     #[test]
     fn dv2_010_d_against_mf() {
@@ -686,7 +686,7 @@ pub(crate) mod tests {
         assert_eq!(chain(&two), broken);
     }
 
-    /// draft-09 §7.1 item 1, §14.4, ADR 0080: `mf=` against the `rt=` below, with the digits as
+    /// draft-12 §7.1 item 1, §14.4, ADR 0080: `mf=` against the `rt=` below, with the digits as
     /// written.
     #[test]
     fn dv2_011_mf_against_the_rt_below() {
@@ -706,7 +706,7 @@ pub(crate) mod tests {
         assert_eq!(chain(&zero), text);
     }
 
-    /// draft-09 §7.1 item 1, §14.4, ADR 0085: `d=` against the `rt=` below, for `mf=<>` and for
+    /// draft-12 §7.1 item 1, §14.4, ADR 0085: `d=` against the `rt=` below, for `mf=<>` and for
     /// `nd=`.
     #[test]
     fn dv2_012_d_against_the_rt_below() {
@@ -733,7 +733,7 @@ pub(crate) mod tests {
         assert_eq!(chain(&none), text);
     }
 
-    /// draft-09 §7.1 item 1, §12.3, §14.4, ADR 0085: the `d=` above an `nd=`.
+    /// draft-12 §7.1 item 1, §12.3, §14.4, ADR 0085: the `d=` above an `nd=`.
     #[test]
     fn dv2_013_the_d_above_an_nd() {
         let next = String::from("nd=next.void.test");
@@ -750,7 +750,7 @@ pub(crate) mod tests {
         assert_eq!(chain(&fields), text);
     }
 
-    /// draft-09 §12.2, §14.4, ADR 0016, ADR 0085: MAIL FROM against `mf=` of the highest
+    /// draft-12 §12.2, §14.4, ADR 0016, ADR 0085: MAIL FROM against `mf=` of the highest
     /// signature, before `d=` against `mf=`.
     #[test]
     fn dv2_014_mail_from() {
@@ -774,7 +774,7 @@ pub(crate) mod tests {
         assert_eq!(text(found), Err(String::from(line)));
     }
 
-    /// draft-09 §12.2, §14.4, ADS-024, ADR 0085: each RCPT TO against `rt=` of the highest
+    /// draft-12 §12.2, §14.4, ADS-024, ADR 0085: each RCPT TO against `rt=` of the highest
     /// signature.
     #[test]
     fn dv2_015_rcpt_to() {
@@ -805,7 +805,7 @@ pub(crate) mod tests {
         assert_eq!(found, Err((line, broken)));
     }
 
-    /// draft-09 §12.2, §14.4, ADS-020, ADS-021, ADR 0102: a MAIL FROM or RCPT TO that doesn't
+    /// draft-12 §12.2, §14.4, ADS-020, ADS-021, ADR 0102: a MAIL FROM or RCPT TO that doesn't
     /// parse matches no path.
     #[test]
     fn dv2_071_a_value_that_isnt_a_path() {
@@ -847,7 +847,7 @@ pub(crate) mod tests {
         assert_eq!(text(awaiting), Ok(Chain::Awaiting { at: 0 }));
     }
 
-    /// draft-09 §12.2, §14.4, ADR 0102: the string shows each octet below U+0020 of a MAIL FROM
+    /// draft-12 §12.2, §14.4, ADR 0102: the string shows each octet below U+0020 of a MAIL FROM
     /// that doesn't parse as U+FFFD, as it shows invalid UTF-8, and keeps DEL.
     #[test]
     fn dv2_072_the_string_holds_no_control_octet() {
@@ -880,7 +880,7 @@ pub(crate) mod tests {
         );
     }
 
-    /// draft-09 §12.3, §14.4, ADR 0085: an `nd=` in the highest signature, for a caller that
+    /// draft-12 §12.3, §14.4, ADR 0085: an `nd=` in the highest signature, for a caller that
     /// signs as its domain and for one that doesn't.
     #[test]
     fn dv2_016_an_nd_in_the_highest_signature() {
@@ -903,7 +903,7 @@ pub(crate) mod tests {
         assert_eq!(text(after), Err(line));
     }
 
-    /// draft-09 §7.1, §12.3, §14.4, ADR 0085: the checks that passed, in the order they ran,
+    /// draft-12 §7.1, §12.3, §14.4, ADR 0085: the checks that passed, in the order they ran,
     /// up to the first failure (DV2-042).
     #[test]
     fn dv2_042_the_checks_that_passed() {
@@ -944,7 +944,7 @@ pub(crate) mod tests {
         assert_eq!(walk.chain, Ok(Chain::Awaiting { at: 1 }));
     }
 
-    /// ADS-024, draft-09 §12.2, §14.4, RFC 5321 §4.1.2: a RCPT TO that fails names the first
+    /// ADS-024, draft-12 §12.2, §14.4, RFC 5321 §4.1.2: a RCPT TO that fails names the first
     /// path of `rt=` that differs from it only in quoting (DV2-043).
     #[test]
     fn dv2_043_the_path_that_differs_in_quoting() {
@@ -962,7 +962,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// DV2-052, ADR 0086, ADR 0117, draft-09 §12.3, §14.4: the text of a message that awaits the
+    /// DV2-052, ADR 0086, ADR 0117, draft-12 §12.3, §14.4: the text of a message that awaits the
     /// caller's signature names `nd=` as the field writes it.
     #[test]
     fn dv2_052_the_text_of_an_awaited_signature() {

@@ -1,5 +1,5 @@
 //! The recipes of a new Message-Instance, from the changes that a Reviser describes (DK2-014):
-//! their steps, and the JSON object of `r=` that holds them (draft-09 §5).
+//! their steps, and the JSON object of `r=` that holds them (draft-12 §5).
 
 use std::sync::Arc;
 
@@ -27,7 +27,7 @@ pub(crate) fn described(revision: &Revision, form: FieldForm) -> Option<Recipes>
 }
 
 /// The header recipes of `fields`, or `None` when no field changed. Each gives all the earlier
-/// values of its name, so it copies no field of the message (draft-09 §5.1).
+/// values of its name, so it copies no field of the message (draft-12 §5.1).
 fn header_recipes(fields: &[FieldRevision], form: FieldForm) -> Option<Vec<(String, Vec<Step>)>> {
     if fields.is_empty() {
         return None;
@@ -44,7 +44,7 @@ fn header_recipes(fields: &[FieldRevision], form: FieldForm) -> Option<Vec<(Stri
 }
 
 /// `value`, a field value in the form `form`, on one line: without the line breaks of its folds,
-/// and with the SP that the receiving side removed (draft-09 §5.1, STR-008).
+/// and with the SP that the receiving side removed (draft-12 §5.1, STR-008).
 fn unfolded(value: &[u8], form: FieldForm) -> Vec<u8> {
     let mut line = Vec::with_capacity(value.len() + 1);
     if form.leading_space == LeadingSpace::Removed {
@@ -59,7 +59,7 @@ fn unfolded(value: &[u8], form: FieldForm) -> Vec<u8> {
     line
 }
 
-/// The steps of the body recipe that `runs` describe (draft-09 §5.2).
+/// The steps of the body recipe that `runs` describe (draft-12 §5.2).
 fn body_steps(runs: &[EarlierLines]) -> Arc<[Step]> {
     let mut steps = Vec::with_capacity(runs.len());
     for run in runs {
@@ -87,7 +87,7 @@ fn step_number(value: u64) -> StepNumber {
 }
 
 /// Adds `line` to the last of `steps` when its form fits, and otherwise as a step of its own: `u`
-/// only when `line` isn't UTF-8 (draft-09 §5).
+/// only when `line` isn't UTF-8 (draft-12 §5).
 fn push_line(line: Vec<u8>, steps: &mut Vec<Step>) {
     let needed = match std::str::from_utf8(&line) {
         Ok(_) => LineForm::Utf8,
@@ -180,7 +180,7 @@ fn given<'a>(
     None
 }
 
-/// The JSON object of `r=` that holds `recipes`, with no white space (draft-09 §5).
+/// The JSON object of `r=` that holds `recipes`, with no white space (draft-12 §5).
 pub(crate) fn json(recipes: &Recipes) -> Vec<u8> {
     let mut text = Vec::from(b"{");
     if let Some(header) = &recipes.header {
@@ -212,7 +212,7 @@ fn separate(index: usize, text: &mut Vec<u8>) {
     }
 }
 
-/// Appends `steps`, one recipe, as an array of steps (draft-09 §5).
+/// Appends `steps`, one recipe, as an array of steps (draft-12 §5).
 fn write_steps(steps: &[Step], text: &mut Vec<u8>) {
     text.push(b'[');
     for (index, step) in steps.iter().enumerate() {
@@ -228,7 +228,7 @@ fn write_steps(steps: &[Step], text: &mut Vec<u8>) {
     text.push(b']');
 }
 
-/// Appends the `d` or `u` step, as `form` says, that adds `values` (draft-09 §5).
+/// Appends the `d` or `u` step, as `form` says, that adds `values` (draft-12 §5).
 fn write_lines(form: LineForm, values: &[Vec<u8>], text: &mut Vec<u8>) {
     text.extend_from_slice(match form {
         LineForm::Utf8 => b"{\"d\":[",
@@ -278,7 +278,7 @@ mod tests {
         assert_eq!(String::from_utf8(json(&recipes)).unwrap(), expected);
     }
 
-    /// SIGN-074, DK2-014 and draft-09 §5, §5.1: each changed field gives a recipe with its
+    /// SIGN-074, DK2-014 and draft-12 §5, §5.1: each changed field gives a recipe with its
     /// earlier values, and `u` only where `d` can't hold one.
     #[test]
     fn sign_074_the_header_recipes_of_a_revision() {
@@ -297,7 +297,7 @@ mod tests {
         gives(&revision, FieldForm::default(), expected);
     }
 
-    /// SIGN-075, DK2-014, STR-008 and draft-09 §5.1: the recipe holds the value that the message
+    /// SIGN-075, DK2-014, STR-008 and draft-12 §5.1: the recipe holds the value that the message
     /// had, whichever form the signing caller gives it in.
     #[test]
     fn sign_075_the_values_in_the_form_of_a_milter() {
@@ -313,7 +313,7 @@ mod tests {
         gives(&revision, form, expected);
     }
 
-    /// SIGN-076, DK2-014 and draft-09 §5, §5.2: the body recipe follows the description, a null
+    /// SIGN-076, DK2-014 and draft-12 §5, §5.2: the body recipe follows the description, a null
     /// recipe is `null`, and no change gives no recipes.
     #[test]
     fn sign_076_the_body_recipe_of_a_revision() {
@@ -334,7 +334,7 @@ mod tests {
         assert_eq!(described(&Revision::default(), FieldForm::default()), None);
     }
 
-    /// SIGN-077, DK2-014, DK2-007 and draft-09 §5: the reader of `r=` finds the steps that
+    /// SIGN-077, DK2-014, DK2-007 and draft-12 §5: the reader of `r=` finds the steps that
     /// assaytrum wrote.
     #[test]
     fn sign_077_the_reader_finds_the_steps_written() {
@@ -401,7 +401,7 @@ mod tests {
         EarlierLines::Replaced(replaced)
     }
 
-    /// SIGN-041, SIGN-105, DK2-014, ADR 0087 and draft-09 §5.2: a last line with no CRLF goes into
+    /// SIGN-041, SIGN-105, DK2-014, ADR 0087 and draft-12 §5.2: a last line with no CRLF goes into
     /// a `d` or `u` step when lines follow it and the step can hold it.
     #[test]
     fn sign_041_a_last_line_with_no_crlf() {
@@ -423,7 +423,7 @@ mod tests {
         }
     }
 
-    /// SIGN-103, DK2-008, DK2-014, ADR 0008 and draft-09 §5.2, §6.1: the empty lines at the end of
+    /// SIGN-103, DK2-008, DK2-014, ADR 0008 and draft-12 §5.2, §6.1: the empty lines at the end of
     /// the body go into `d` steps, and an empty line above another line stays in its `c` step.
     #[test]
     fn sign_103_empty_lines_at_the_end_of_the_body() {

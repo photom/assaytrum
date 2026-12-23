@@ -50,7 +50,7 @@ impl OpenLine {
     }
 
     /// The octets kept of the line, once the body has ended, or `None` when the line holds a CR or
-    /// LF, which no string of a recipe can (draft-09 §5.2). A body that ends with CRLF, or has no
+    /// LF, which no string of a recipe can (draft-12 §5.2). A body that ends with CRLF, or has no
     /// octet, gives an empty line.
     pub(crate) fn string(&self) -> Option<&[u8]> {
         match self.breaks {

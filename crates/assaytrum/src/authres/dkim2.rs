@@ -1,4 +1,4 @@
-//! The `dkim2` result of an Authentication-Results field (authres-02 §3). The typed reason and the
+//! The `dkim2` result of an Authentication-Results field (authres-03 §3). The typed reason and the
 //! state select a fixed phrase (AR-002, ADR 0056), and a comment holds the text (ADR 0117).
 
 use super::writer::ResultItems;
@@ -173,7 +173,7 @@ pub(super) mod tests {
         }
     }
 
-    /// authres-02 §3.2: the domain of the first signature, and the number of the one that failed.
+    /// authres-03 §3.2: the domain of the first signature, and the number of the one that failed.
     #[test]
     fn arh_053_dkim2_properties() {
         let reason = Dkim2Reason::Limit(Limit::RsaKeyBits);
@@ -216,7 +216,7 @@ pub(super) mod tests {
         comment.strip_suffix(end).unwrap().to_owned()
     }
 
-    /// AR-004, ADR 0117, THR-023, authres-02 §3.3.2, RFC 5322 §3.2.2 and RFC 6532 §3.2: no character
+    /// AR-004, ADR 0117, THR-023, authres-03 §3.3.2, RFC 5322 §3.2.2 and RFC 6532 §3.2: no character
     /// of the text ends the comment, and none is outside printable ASCII.
     #[test]
     fn arh_060_dkim2_texts_in_a_comment() {
@@ -233,7 +233,7 @@ pub(super) mod tests {
         assert_eq!(field_with(None), expected);
     }
 
-    /// AR-004, ADR 0117, authres-02 §3.3.2 and RFC 5322 §2.1.1: a long text loses its middle.
+    /// AR-004, ADR 0117, authres-03 §3.3.2 and RFC 5322 §2.1.1: a long text loses its middle.
     #[test]
     fn arh_061_long_dkim2_texts() {
         let (start, end) = ("é".repeat(200), "b".repeat(197));

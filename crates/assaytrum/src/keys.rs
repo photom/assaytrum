@@ -211,7 +211,7 @@ impl MemorySigner {
     }
 
     /// Adds an ML-DSA-44 key pair made from a seed, and gives its statement,
-    /// whose public key has 1,312 octets (dns-03 §4.2). Available with the
+    /// whose public key has 1,312 octets (dns-04 §4.2). Available with the
     /// `unstable-dkim2` feature.
     ///
     /// # Parameters
@@ -262,7 +262,7 @@ impl MemorySigner {
     ///
     /// - `request`: a signing request from a signing.
     /// - `random`: for `Mldsa44`, the random value of the hedged variant
-    ///   (draft-09 §3.4). `None` for the other algorithms.
+    ///   (draft-12 §3.5). `None` for the other algorithms.
     ///
     /// # Validation
     ///
@@ -1074,7 +1074,7 @@ mod tests {
         assert!(failure.description.starts_with("signer.key_failed: "));
     }
 
-    /// SIGN-010, SGN-005 and draft-09 §3.4: two random values give two
+    /// SIGN-010, SGN-005 and draft-12 §3.5: two random values give two
     /// ML-DSA-44 signatures of the same input, and both verify.
     #[cfg(feature = "unstable-dkim2")]
     #[test]

@@ -50,7 +50,7 @@ pub struct CheckOptions {
     /// text. A highest DKIM2-Signature whose `nd=` names one of them, in
     /// lookup form and without regard to ASCII case, leaves the message
     /// awaiting the caller's signature, which isn't a failure of the chain
-    /// of custody (draft-09 §12.3, ADR 0086). Default empty. Available with
+    /// of custody (draft-12 §12.3, ADR 0086). Default empty. Available with
     /// the `unstable-dkim2` feature.
     #[cfg(feature = "unstable-dkim2")]
     pub dkim2_next_domains: Vec<String>,

@@ -116,7 +116,7 @@ pub(super) fn validate(
 }
 
 /// The lookup form of `domain`, the `d=` or `nd=` at `place`, or the error when it isn't an
-/// RFC 5321 Domain, in A-labels or U-labels, with a lookup form (VAL-230, VAL-240, draft-09
+/// RFC 5321 Domain, in A-labels or U-labels, with a lookup form (VAL-230, VAL-240, draft-12
 /// §10.7, §10.8).
 fn domain_form(domain: &str, place: SignaturePlace) -> Result<String, SigningOptionsError> {
     if dkim2_domain(domain.as_bytes(), Octets::Utf8).is_ok()
@@ -128,7 +128,7 @@ fn domain_form(domain: &str, place: SignaturePlace) -> Result<String, SigningOpt
 }
 
 /// Every signer of `groups` with its place, in order, or the error when there is no group or a
-/// group has no signer (VAL-231, draft-09 §10.9).
+/// group has no signer (VAL-231, draft-12 §10.9).
 fn placed(groups: &[Vec<Dkim2Signer>]) -> Result<Vec<Placed<'_>>, SigningOptionsError> {
     if groups.is_empty() {
         return Err(SigningOptionsError::NoSigner { group: None });
@@ -151,7 +151,7 @@ fn placed(groups: &[Vec<Dkim2Signer>]) -> Result<Vec<Placed<'_>>, SigningOptions
 
 /// The lookup form of the selector of each of `signers`, and that of its key name at `domain` in
 /// ASCII lowercase, each in order, or the error with the place of the first signer whose selector
-/// isn't one, in A-labels or U-labels, or makes a key name with no lookup form (VAL-232, dns-03
+/// isn't one, in A-labels or U-labels, or makes a key name with no lookup form (VAL-232, dns-04
 /// §3, ADS-004).
 fn selectors(
     signers: &[Placed<'_>],
@@ -180,7 +180,7 @@ fn selectors(
 
 /// Checks that no two of `signers` have the same selector, so the same key name in `names`, and
 /// gives the error with the place of the first signer whose selector an earlier one has (VAL-233,
-/// draft-09 §10.9, ADS-003).
+/// draft-12 §10.9, ADS-003).
 fn check_repeats(signers: &[Placed<'_>], names: Vec<String>) -> Result<(), SigningOptionsError> {
     let mut earlier = BTreeSet::new();
     for (signer, name) in signers.iter().zip(names) {
@@ -195,7 +195,7 @@ fn check_repeats(signers: &[Placed<'_>], names: Vec<String>) -> Result<(), Signi
 }
 
 /// What the rules learn from the key that `signer` states, or the error when the key doesn't
-/// decode for its algorithm (VAL-234, dns-03 §4, ADR 0026).
+/// decode for its algorithm (VAL-234, dns-04 §4, ADR 0026).
 fn stated_key(signer: &Placed<'_>) -> Result<StatedKey, SigningOptionsError> {
     let statement = &signer.options.statement;
     let key = &statement.public_key;
@@ -232,8 +232,8 @@ fn stated_key(signer: &Placed<'_>) -> Result<StatedKey, SigningOptionsError> {
 }
 
 /// Checks each RSA key of `keys`, with the signer that states it: first that its modulus has
-/// 1,024 to `rsa_key_bits` bits (VAL-235, draft-09 §3.2, SAF-002), then that its public exponent
-/// is 65537 (VAL-236, draft-09 §3.2). The error carries the place of the first signer that breaks
+/// 1,024 to `rsa_key_bits` bits (VAL-235, draft-12 §3.2, SAF-002), then that its public exponent
+/// is 65537 (VAL-236, draft-12 §3.2). The error carries the place of the first signer that breaks
 /// the rule.
 fn check_rsa_keys(
     keys: &[(&Placed<'_>, StatedKey)],
@@ -265,7 +265,7 @@ fn check_rsa_keys(
 }
 
 /// `nd=` when `signing` has `next_domain` alone, or `mf=` and `rt=` when it has `mail_from` and at
-/// least one `rcpt_to` (VAL-237, draft-09 §10, §10.7), under the rules of its domain or its paths
+/// least one `rcpt_to` (VAL-237, draft-12 §10, §10.7), under the rules of its domain or its paths
 /// (VAL-238 to VAL-240, VAL-246). `domain` is `d=`, and `limits` gives `rcpt_to_count`,
 /// `rt_entry_count` and `address_size`.
 fn custody(
@@ -311,7 +311,7 @@ fn custody(
 
 /// The octets that `mf=` records for the outgoing MAIL FROM `path`, and its mailbox, or `None` for
 /// `<>`. Gives `None` when `path` isn't a Reverse-path of at most `limit` octets, as given and as
-/// recorded (VAL-238, draft-09 §10.5).
+/// recorded (VAL-238, draft-12 §10.5).
 fn recorded_mail_from(path: &[u8], limit: usize) -> Option<(Vec<u8>, Option<Mailbox>)> {
     match reverse_path(path, limit).ok()? {
         ReversePath::Null => Some((path.to_vec(), None)),
@@ -320,7 +320,7 @@ fn recorded_mail_from(path: &[u8], limit: usize) -> Option<(Vec<u8>, Option<Mail
 }
 
 /// The octets that `rt=` records for the outgoing RCPT TO `path`, or `None` when it isn't a
-/// Forward-path of at most `limit` octets, as given and as recorded (VAL-238, draft-09 §10.6).
+/// Forward-path of at most `limit` octets, as given and as recorded (VAL-238, draft-12 §10.6).
 fn recorded_rcpt_to(path: &[u8], limit: usize) -> Option<Vec<u8>> {
     match forward_path(path, limit).ok()? {
         ForwardPath::Postmaster => Some(path.to_vec()),
@@ -329,7 +329,7 @@ fn recorded_rcpt_to(path: &[u8], limit: usize) -> Option<Vec<u8>> {
 }
 
 /// Checks that the domain of `sender`, the mailbox of MAIL FROM, is `domain`, the `d=` in lookup
-/// form, or a subdomain of it, as a verifier compares them (VAL-246, draft-09 §7.1 item 2,
+/// form, or a subdomain of it, as a verifier compares them (VAL-246, draft-12 §7.1 item 2,
 /// §10.8). An address literal never matches (§7.2 step 2).
 fn check_mail_from(sender: &Mailbox, domain: &str) -> Result<(), SigningOptionsError> {
     let sender = form(host_name(&sender.host));
@@ -340,7 +340,7 @@ fn check_mail_from(sender: &Mailbox, domain: &str) -> Result<(), SigningOptionsE
 }
 
 /// The octets that `mf=` or `rt=` records for `path`, which parsed as `mailbox`: the local part
-/// as given and the domain in lookup form (draft-09 §18), or the address literal as given, in
+/// as given and the domain in lookup form (draft-12 §18), or the address literal as given, in
 /// angle brackets. A source route stays out, since RFC 5321 §4.1.2 has systems ignore it and
 /// §4.1.1.3 strip it. `None` when the domain has no lookup form, or for more than `limit` octets.
 fn recorded(path: &[u8], mailbox: &Mailbox, limit: usize) -> Option<Vec<u8>> {
@@ -458,7 +458,7 @@ mod tests {
         assert!(!signing.verify);
     }
 
-    /// API-230, VAL-230, VAL-250, ADS-008 and draft-09 §10.8: `d=` is an RFC 5321 Domain with a
+    /// API-230, VAL-230, VAL-250, ADS-008 and draft-12 §10.8: `d=` is an RFC 5321 Domain with a
     /// lookup form, and a DKIM2 signature alone is a signature to add.
     #[test]
     fn api_230_a_domain_is_a_domain_with_a_lookup_form() {
@@ -475,7 +475,7 @@ mod tests {
         }
     }
 
-    /// API-231, VAL-231 and draft-09 §10.9: a DKIM2 signature has a group, and each group a
+    /// API-231, VAL-231 and draft-12 §10.9: a DKIM2 signature has a group, and each group a
     /// signer.
     #[test]
     fn api_231_a_dkim2_signature_has_a_signer_in_each_group() {
@@ -490,7 +490,7 @@ mod tests {
         assert_eq!(error.to_string(), message);
     }
 
-    /// SIGN-092, DK2-003, ADS-002 and draft-09 §18: DKIM2 signing keeps the tag values that the
+    /// SIGN-092, DK2-003, ADS-002 and draft-12 §18: DKIM2 signing keeps the tag values that the
     /// rules checked, with domains in lookup form.
     #[test]
     fn sign_092_signing_keeps_the_checked_dkim2_values() {
@@ -528,7 +528,7 @@ mod tests {
         assert_eq!((&tags.nonce, tags.flags), (&None, Dkim2Flags::default()));
     }
 
-    /// SIGN-093, DK2-009 and draft-09 §10.9: DKIM2 signing keeps the signers of each group.
+    /// SIGN-093, DK2-009 and draft-12 §10.9: DKIM2 signing keeps the signers of each group.
     #[test]
     fn sign_093_signing_keeps_the_signers_of_each_group() {
         let ed25519 = SignerStatement::new(Algorithm::Ed25519Sha256, vec![0; 32]);
@@ -550,7 +550,7 @@ mod tests {
         assert_eq!(kept, [vec![first, second], vec![third]]);
     }
 
-    /// API-232, VAL-232, DNS-008 and dns-03 §3: a selector matches `selector`, in A-labels or
+    /// API-232, VAL-232, DNS-008 and dns-04 §3: a selector matches `selector`, in A-labels or
     /// U-labels, and its key name has a lookup form.
     #[test]
     fn api_232_a_selector_makes_a_key_name() {
@@ -565,7 +565,7 @@ mod tests {
         assert!(created("void.test", vec![group]).is_ok());
     }
 
-    /// API-233, VAL-233, ADS-003 and draft-09 §10.9: no selector appears twice, whatever its
+    /// API-233, VAL-233, ADS-003 and draft-12 §10.9: no selector appears twice, whatever its
     /// case, in one group or in two.
     #[test]
     fn api_233_a_selector_appears_once() {
@@ -589,7 +589,7 @@ mod tests {
         assert_eq!(error, repeated);
     }
 
-    /// API-234, VAL-234, DK2-011 and dns-03 §4: a stated key decodes for its algorithm.
+    /// API-234, VAL-234, DK2-011 and dns-04 §4: a stated key decodes for its algorithm.
     #[test]
     fn api_234_a_stated_key_decodes_for_its_algorithm() {
         let sizes = [
@@ -616,7 +616,7 @@ mod tests {
         assert!(created("void.test", groups).is_ok());
     }
 
-    /// API-235, VAL-235, SAF-002 and draft-09 §3.2: a stated RSA modulus has 1,024 to
+    /// API-235, VAL-235, SAF-002 and draft-12 §3.2: a stated RSA modulus has 1,024 to
     /// `rsa_key_bits` bits.
     #[test]
     fn api_235_the_bits_of_a_stated_rsa_key() {
@@ -631,7 +631,7 @@ mod tests {
         assert!(created("void.test", vec![group]).is_ok());
     }
 
-    /// SIGN-005, VAL-236 and draft-09 §3.2: DKIM2 takes no RSA key with an exponent other than
+    /// SIGN-005, VAL-236 and draft-12 §3.2: DKIM2 takes no RSA key with an exponent other than
     /// 65537.
     #[test]
     fn sign_005_dkim2_refuses_the_exponent_3() {
@@ -647,7 +647,7 @@ mod tests {
         assert_eq!(error.to_string(), message);
     }
 
-    /// API-237, VAL-237 and draft-09 §10.7: a DKIM2 signature has `nd=` alone, or both `mf=` and
+    /// API-237, VAL-237 and draft-12 §10.7: a DKIM2 signature has `nd=` alone, or both `mf=` and
     /// `rt=`.
     #[test]
     fn api_237_the_next_domain_or_the_envelope() {
@@ -674,7 +674,7 @@ mod tests {
         assert!(sent(Some("<a@void.test>"), &["<b@void.test>"]).is_ok());
     }
 
-    /// API-238, VAL-238, ADS-020, ADS-021 and draft-09 §10.5, §10.6, §18: each outgoing path is
+    /// API-238, VAL-238, ADS-020, ADS-021 and draft-12 §10.5, §10.6, §18: each outgoing path is
     /// one of RFC 5321 §4.1.2, and a domain in it has a lookup form.
     #[test]
     fn api_238_the_outgoing_paths() {
@@ -698,7 +698,7 @@ mod tests {
         }
     }
 
-    /// API-238, VAL-238, ADS-007 and draft-09 §18: an outgoing path has at most `address_size`
+    /// API-238, VAL-238, ADS-007 and draft-12 §18: an outgoing path has at most `address_size`
     /// octets, as given and with its domain in lookup form.
     #[test]
     fn api_238_the_size_of_an_outgoing_path() {
@@ -721,7 +721,7 @@ mod tests {
         assert_eq!(error, SigningOptionsError::PathInvalid { place });
     }
 
-    /// API-247, VAL-246 and draft-09 §7.2, §10.8: the domain of the outgoing MAIL FROM is `d=` or
+    /// API-247, VAL-246 and draft-12 §7.2, §10.8: the domain of the outgoing MAIL FROM is `d=` or
     /// a subdomain of it, unless the path is `<>`.
     #[test]
     fn api_247_the_signing_domain_covers_mail_from() {
@@ -779,7 +779,7 @@ mod tests {
         }
     }
 
-    /// API-240, VAL-240 and draft-09 §10.7: `nd=` is a Domain with a lookup form.
+    /// API-240, VAL-240 and draft-12 §10.7: `nd=` is a Domain with a lookup form.
     #[test]
     fn api_240_the_next_domain_has_a_lookup_form() {
         let long = format!("{}.void.test", "a".repeat(64));
@@ -790,7 +790,7 @@ mod tests {
         assert!(error.to_string().starts_with(message));
     }
 
-    /// API-241, VAL-241 and draft-09 §10.3: a nonce has at most 64 characters of printable ASCII
+    /// API-241, VAL-241 and draft-12 §10.3: a nonce has at most 64 characters of printable ASCII
     /// other than `;`.
     #[test]
     fn api_241_the_nonce() {

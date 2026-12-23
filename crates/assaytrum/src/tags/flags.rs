@@ -1,4 +1,4 @@
-//! The flags of a DKIM2-Signature `f=` value (draft-09 §10.10, HDR-007): textstrings joined by
+//! The flags of a DKIM2-Signature `f=` value (draft-12 §10.10, HDR-007): textstrings joined by
 //! `,`.
 
 #![cfg_attr(
@@ -10,7 +10,7 @@ use core::ops::Range;
 
 use super::groups::fws;
 
-/// A textstring's own FWS plus the FWS of the rule around it (draft-09 §2.14).
+/// A textstring's own FWS plus the FWS of the rule around it (draft-12 §2.14).
 const NAME_FOLDS: usize = 2;
 
 /// Why an `f=` value doesn't decode. Offsets count from the value's start.
@@ -23,7 +23,7 @@ pub(crate) enum FlagsError {
 }
 
 /// The flags of the `f=` value `input`, as ranges of the value, in order. Flag names match as
-/// written (draft-09 §2.14).
+/// written (draft-12 §2.14).
 pub(crate) fn flags(input: &[u8]) -> Result<Vec<Range<usize>>, FlagsError> {
     let mut flags = Vec::new();
     let mut at = 0;
@@ -42,7 +42,7 @@ pub(crate) fn flags(input: &[u8]) -> Result<Vec<Range<usize>>, FlagsError> {
 }
 
 /// Reads the textstring at `start`, without its FWS: letters, digits, `-` and `_`
-/// (draft-09 §2.14).
+/// (draft-12 §2.14).
 fn name(input: &[u8], start: usize) -> Result<Range<usize>, FlagsError> {
     let mut end = start;
     while let Some(octet) = input.get(end).copied() {
@@ -71,7 +71,7 @@ mod tests {
         String::from_utf8(names.join(&b'|')).unwrap()
     }
 
-    /// HDR-007, draft-09 §2.14, §10.10: flags joined by `,`, with an FWS on each side of the
+    /// HDR-007, draft-12 §2.14, §10.10: flags joined by `,`, with an FWS on each side of the
     /// comma, matched as written.
     #[test]
     fn tag_066_flags() {
@@ -81,7 +81,7 @@ mod tests {
         assert_eq!(names("Exploded"), "Exploded");
     }
 
-    /// HDR-007, draft-09 §2.14, §10.10: values that break sig-f-tag.
+    /// HDR-007, draft-12 §2.14, §10.10: values that break sig-f-tag.
     #[test]
     fn tag_067_flag_errors() {
         let cases = [

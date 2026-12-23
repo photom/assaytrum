@@ -1,4 +1,4 @@
-//! The lines of a header section that the DKIM2 header hash takes (draft-09 §6.2): every header
+//! The lines of a header section that the DKIM2 header hash takes (draft-12 §6.2): every header
 //! field except Message-Instance, DKIM2-Signature and the fields of §4.1 (HCN-005). A line that
 //! isn't a header field stays out too (HCN-006). `header_sets` puts them in the order and form of
 //! the hash input.
@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::header::section::{HeaderLine, LineKind};
 
-/// The fields that draft-09 §4.1 lists as not signed, lowercased, apart from the two prefixes.
+/// The fields that draft-12 §4.1 lists as not signed, lowercased, apart from the two prefixes.
 const UNSIGNED: [&[u8]; 14] = [
     b"apparently-to",
     b"arc-authentication-results",
@@ -25,20 +25,20 @@ const UNSIGNED: [&[u8]; 14] = [
     b"x400-trace",
 ];
 
-/// `Received-*` and `X-*` of draft-09 §4.1: every name that begins with one of these.
+/// `Received-*` and `X-*` of draft-12 §4.1: every name that begins with one of these.
 const UNSIGNED_PREFIXES: [&[u8]; 2] = [b"received-", b"x-"];
 
-/// The fields that draft-09 §6.2 leaves out, lowercased.
+/// The fields that draft-12 §6.2 leaves out, lowercased.
 const DKIM2_FIELDS: [&[u8]; 2] = [b"message-instance", b"dkim2-signature"];
 
 /// Why a line of the header section stays out of the DKIM2 header hash (HCN-009).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rule {
-    /// A field that draft-09 §4.1 lists as not signed.
+    /// A field that draft-12 §4.1 lists as not signed.
     Unsigned,
-    /// A Message-Instance or DKIM2-Signature field (draft-09 §6.2).
+    /// A Message-Instance or DKIM2-Signature field (draft-12 §6.2).
     Dkim2Field,
-    /// A line that isn't a header field (HCN-006, draft-09 §2.7 and §6.2).
+    /// A line that isn't a header field (HCN-006, draft-12 §2.7 and §6.2).
     NotAField,
 }
 
@@ -167,7 +167,7 @@ mod tests {
         LeftOut { line, rule }
     }
 
-    /// Draft-09 §3.1, §4.1 and §6.2. STEP-222 checks the trace of HCN-009. This test checks the
+    /// Draft-12 §3.1, §4.1 and §6.2. STEP-222 checks the trace of HCN-009. This test checks the
     /// input, its hashes and the lines behind the trace.
     #[test]
     fn can_220_dkim2_fields_and_trace_fields_stay_out() {
@@ -190,7 +190,7 @@ mod tests {
         check_hash(HashAlgorithm::Sha512, &bytes, sha512);
     }
 
-    /// Draft-09 §4.1 and §6.2.
+    /// Draft-12 §4.1 and §6.2.
     #[test]
     fn can_221_the_lists_of_sections_4_1_and_6_2_match_without_case() {
         let (bytes, taken, left) = text(CAN_221);
@@ -208,7 +208,7 @@ mod tests {
         assert_eq!(left, expected);
     }
 
-    /// Draft-09 §5.1 and §6.2.
+    /// Draft-12 §5.1 and §6.2.
     #[test]
     fn can_222_fields_with_one_name_go_from_the_bottom_up() {
         let (bytes, taken, _) = text("Comments: 1\r\nCOMMENTS: 2\r\n");
@@ -216,7 +216,7 @@ mod tests {
         assert_eq!(taken, [1, 0]);
     }
 
-    /// Draft-09 §6.2.
+    /// Draft-12 §6.2.
     #[test]
     fn can_223_names_compare_octet_by_octet() {
         let header = concat!(
@@ -230,7 +230,7 @@ mod tests {
         assert_eq!(text(header).0, expected);
     }
 
-    /// Draft-09 §6.2 and §5.1: only the order of two fields with one name counts.
+    /// Draft-12 §6.2 and §5.1: only the order of two fields with one name counts.
     #[test]
     fn can_282_fields_in_every_order() {
         let fields = [
@@ -257,7 +257,7 @@ mod tests {
         assert_ne!(text("To: 1\r\nCc: d\r\nTo: 2\r\n").0, swapped);
     }
 
-    /// Draft-09 §6.2, with the `relaxed` form of HCN-002.
+    /// Draft-12 §6.2, with the `relaxed` form of HCN-002.
     #[test]
     fn can_224_each_field_gets_the_relaxed_form() {
         let header = "SUBJect:  A \t B \r\nTo: a@void.test,\r\n\tb@void.test\r\n";
@@ -265,7 +265,7 @@ mod tests {
         assert_eq!(text(header).0, expected);
     }
 
-    /// Draft-09 §3.1 and §6.2.
+    /// Draft-12 §3.1 and §6.2.
     #[test]
     fn can_225_only_fields_left_out_give_an_empty_input() {
         let (bytes, taken, left) = text("Received: x\r\nX-Spam: y\r\n");
@@ -276,7 +276,7 @@ mod tests {
         check_hash(HashAlgorithm::Sha256, &bytes, sha256);
     }
 
-    /// Draft-09 §2.7 and §6.2 (HCN-006). STEP-222 checks the caution of CAN-260. This test checks
+    /// Draft-12 §2.7 and §6.2 (HCN-006). STEP-222 checks the caution of CAN-260. This test checks
     /// the rule behind it.
     #[test]
     fn can_260_a_line_that_is_no_field_stays_out() {

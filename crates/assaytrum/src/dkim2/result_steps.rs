@@ -11,7 +11,7 @@ use crate::{HeaderLimit, Limit};
 /// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim2-tree)).
 pub(crate) const RESULT: u64 = 7;
 
-/// What `dkim2.verify` says of the header section (draft-09 §14).
+/// What `dkim2.verify` says of the header section (draft-12 §14).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Verify {
     /// The fields of each kind in the header section, also past the count limits.
@@ -26,7 +26,7 @@ pub(crate) enum Verify {
 }
 
 /// The cite of `dkim2.verify`.
-const VERIFY_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-09 §14"];
+const VERIFY_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-12 §14"];
 
 /// Records `dkim2.verify` for `verify`, on the decided path.
 pub(crate) fn record_verify(recorder: &mut Recorder, verify: Verify) {
@@ -130,11 +130,11 @@ mod tests {
         events(&mut recorder)
     }
 
-    /// DK2-003, DK2-013, SAF-002, draft-09 §14: the top step counts the fields of each kind, or
+    /// DK2-003, DK2-013, SAF-002, draft-12 §14: the top step counts the fields of each kind, or
     /// names the header limit that stopped DKIM2, on the decided path (STEP-248).
     #[test]
     fn step_248_the_top_step() {
-        let cite = r#""cite":["draft-ietf-dkim-dkim2-spec-09 §14"]"#;
+        let cite = r#""cite":["draft-ietf-dkim-dkim2-spec-12 §14"]"#;
         let checked = ("dkim2.verify", "checked");
         let counts = Verify::Checked {
             instances: 2,

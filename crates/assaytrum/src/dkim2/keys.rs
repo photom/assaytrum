@@ -1,4 +1,4 @@
-//! The public key of each selector of a DKIM2 signature (draft-09 §14.5, dns-03 §3, REC-053): the
+//! The public key of each selector of a DKIM2 signature (draft-12 §14.5, dns-04 §3, REC-053): the
 //! key name that the question asks for, and the key that the answer gives for the signature's
 //! algorithm, or why it gives none, with the string of §14.5.
 
@@ -12,7 +12,7 @@ use crate::dns::{Answer, Record};
 use crate::idna::lookup::lookup_form;
 use crate::{Limit, Limits};
 
-/// Why a selector has no key to verify with (draft-09 §14.5).
+/// Why a selector has no key to verify with (draft-12 §14.5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum KeyFailure {
     /// The key name has no lookup form within ADS-004, so no question goes out (ADR 0089):
@@ -35,7 +35,7 @@ pub(crate) enum KeyFailure {
 }
 
 /// The lookup form of the key name `<selector>._domainkey.<domain>`, or `None` when it has none
-/// within ADS-004 (dns-03 §3, DNS-008).
+/// within ADS-004 (dns-04 §3, DNS-008).
 pub(crate) fn key_name(selector: &[u8], domain: &[u8]) -> Option<String> {
     let selector = core::str::from_utf8(selector).ok()?;
     let domain = core::str::from_utf8(domain).ok()?;
@@ -73,7 +73,7 @@ pub(crate) fn key(lookup: &Lookup<'_>, algorithm: Algorithm) -> Result<Key, KeyF
 }
 
 /// The text of each TXT record of `records`, with its strings joined with nothing between them
-/// (dns-03 §3, §5).
+/// (dns-04 §3, §5).
 pub(super) fn record_texts(records: &[Record]) -> Vec<Vec<u8>> {
     let mut texts = Vec::with_capacity(records.len());
     for record in records {
@@ -99,13 +99,13 @@ impl KeyFailure {
         }
     }
 
-    /// Whether the failure is TEMPERROR, which a later question can turn into a key (draft-09
+    /// Whether the failure is TEMPERROR, which a later question can turn into a key (draft-12
     /// §14.5, §14.6).
     pub(crate) fn temporary(&self) -> bool {
         matches!(self, KeyFailure::Failed(_) | KeyFailure::Limited(_))
     }
 
-    /// The string of draft-09 §14.5 for the signature at `at` of `fields`, with the `i=` digits
+    /// The string of draft-12 §14.5 for the signature at `at` of `fields`, with the `i=` digits
     /// and the selector `selector`, a range of the signature's field, as the header section `raw`
     /// writes them (ADR 0080). `None` for a refused question, for which the draft has no string,
     /// or when `raw` doesn't hold them.
@@ -150,7 +150,7 @@ impl KeyFailure {
     }
 }
 
-/// `<state>: DKIM2-Signature i=<x> public key <s1> <problem>`, the form of draft-09 §14.5, for
+/// `<state>: DKIM2-Signature i=<x> public key <s1> <problem>`, the form of draft-12 §14.5, for
 /// the signature at `at` of `fields` and the selector `selector`, a range of the signature's
 /// field, with the `i=` digits and the selector as the header section `raw` writes them (ADR
 /// 0080). `None` when `raw` doesn't hold them.
@@ -245,7 +245,7 @@ mod tests {
         (draft, failure.text(raw, &fields, (0, &selector), limits))
     }
 
-    /// KEY-083, dns-03 §3, DNS-008, ADS-004, ADR 0089, RFC 1035 §2.3.4: the key name.
+    /// KEY-083, dns-04 §3, DNS-008, ADS-004, ADR 0089, RFC 1035 §2.3.4: the key name.
     #[test]
     fn key_083_the_key_name() {
         let name = key_name(b"sel", b"void.test");
@@ -259,7 +259,7 @@ mod tests {
         assert_eq!(key_name(b"sel", domain.as_bytes()), None);
     }
 
-    /// KEY-084, REC-053, GEN-005, dns-03 §3, draft-09 §14.5: the key that an answer gives.
+    /// KEY-084, REC-053, GEN-005, dns-04 §3, draft-12 §14.5: the key that an answer gives.
     #[test]
     fn key_084_the_key_of_an_answer() {
         let record = format!("v=DKIM1; k=ed25519; p={ED25519}");
@@ -292,7 +292,7 @@ mod tests {
         }
     }
 
-    /// KEY-085, draft-09 §14.5, ADR 0080, ADR 0089, SAF-002: the string of each key failure.
+    /// KEY-085, draft-12 §14.5, ADR 0080, ADR 0089, SAF-002: the string of each key failure.
     #[test]
     fn key_085_the_strings() {
         let expected = "PERMERROR: DKIM2-Signature i=01 public key sel does not exist";
@@ -308,7 +308,7 @@ mod tests {
         assert!(!mismatch.temporary());
     }
 
-    /// DV2-051, SAF-002, ADR 0117, draft-09 §14.5: a refused key question gives the limit that
+    /// DV2-051, SAF-002, ADR 0117, draft-12 §14.5: a refused key question gives the limit that
     /// the caller set, and a failure with a draft string takes it as its text.
     #[test]
     fn dv2_051_the_text_of_a_key() {

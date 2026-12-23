@@ -1,5 +1,5 @@
 //! The DKIM2 evaluation of one message (DK2-013). It reads the DKIM2 fields of the header
-//! section and decides the result of draft-09 §14.2. A message whose fields pass goes on to the
+//! section and decides the result of draft-12 §14.2. A message whose fields pass goes on to the
 //! timestamps of §14.3 and the chain of custody of §14.4, which decide the result when they
 //! fail, and then to the later checks. The steps go under the `dkim2` slot.
 
@@ -35,11 +35,11 @@ use crate::tags::number::Number;
 use crate::trace::recorder::Recorder;
 use crate::{Data, HeaderLimit, Limits, Position, VerificationTime};
 
-/// The string of draft-09 §14.2 for a message with no DKIM2 field, which ADR 0117 gives as both
+/// The string of draft-12 §14.2 for a message with no DKIM2 field, which ADR 0117 gives as both
 /// the draft string and the text.
 const NONE_TEXT: &str = "NONE: No DKIM2 header fields found";
 
-/// What a check of draft-09 §14 decided: a result without `header.d`, which the whole message
+/// What a check of draft-12 §14 decided: a result without `header.d`, which the whole message
 /// gives (ADR 0099), and without its position, which is always `dkim2.result`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Decision {
@@ -47,7 +47,7 @@ pub(crate) struct Decision {
     pub(crate) state: Dkim2State,
     /// The step that decided it.
     pub(crate) reason: Dkim2Reason,
-    /// The string of draft-09 §14, where the draft has one.
+    /// The string of draft-12 §14, where the draft has one.
     pub(crate) draft_text: Option<String>,
     /// The text of ADR 0117.
     pub(crate) text: Option<String>,
@@ -55,7 +55,7 @@ pub(crate) struct Decision {
     pub(crate) header_i: Option<Data>,
 }
 
-/// An evaluation whose fields passed draft-09 §14.2, §14.3 and §14.4, while the later checks
+/// An evaluation whose fields passed draft-12 §14.2, §14.3 and §14.4, while the later checks
 /// run.
 pub(crate) struct Checking {
     /// The fields, read from the header section that the check lends on each later call
@@ -106,7 +106,7 @@ enum Body {
 pub(crate) enum Evaluation {
     /// The result is decided.
     Decided(Box<Dkim2Result>),
-    /// The fields passed draft-09 §14.2, §14.3 and §14.4, and the later checks run.
+    /// The fields passed draft-12 §14.2, §14.3 and §14.4, and the later checks run.
     Checking(Box<Checking>),
 }
 
@@ -114,7 +114,7 @@ impl Evaluation {
     /// Starts the evaluation of `raw`, the header section that `section` splits, with
     /// `header_limit`, the header limit that stopped the splitter, if one did (SAF-002), under
     /// `limits`, at `time`, with time checks on or off, for `party`: the envelope and the domains
-    /// that the verifying caller signs as. It records `dkim2.verify`, the steps of draft-09
+    /// that the verifying caller signs as. It records `dkim2.verify`, the steps of draft-12
     /// §14.2 to §14.4 that run, and `dkim2.result` when they decide.
     pub(crate) fn start(
         (raw, section): (&[u8], &HeaderSection),
@@ -196,7 +196,7 @@ impl Evaluation {
         }
     }
 
-    /// Ends the body. An evaluation whose signatures passed compares the hashes now (draft-09
+    /// Ends the body. An evaluation whose signatures passed compares the hashes now (draft-12
     /// §14.7) in `header`, the header section that it started with, and one whose signatures
     /// are still unchecked compares them once they pass. When the hashes pass now, the
     /// evaluation lists its names again for the From check.
@@ -251,7 +251,7 @@ impl Evaluation {
 
     /// Takes `lookups`, the answers to the questions of [`Self::asked`] in that order, which the
     /// check hands over from its question table once each has one, under `limits`. The first
-    /// hand-over checks the signatures (draft-09 §14.5, §14.6) and records their steps. Once
+    /// hand-over checks the signatures (draft-12 §14.5, §14.6) and records their steps. Once
     /// they pass and the body ends, the hashes follow (§14.7), and once the hashes pass, the From
     /// check (§14.8): in the same hand-over when the body ended before it, and in the next
     /// otherwise. A check that doesn't pass decides, and so does a From check that passes, the
@@ -404,7 +404,7 @@ impl Dkim2 {
 }
 
 impl Checking {
-    /// Runs the timestamp checks of draft-09 §14.3 on `fields`, read from the header section
+    /// Runs the timestamp checks of draft-12 §14.3 on `fields`, read from the header section
     /// `raw`, which `section` splits, at the time of `time`, with time checks on or off, and
     /// records their steps. A failure decides the result, since no check of §14 runs after it.
     /// Otherwise the chain of custody runs, for the envelope and domains of `party`, under
@@ -436,7 +436,7 @@ impl Checking {
         decide(recorder, decision, header_d)
     }
 
-    /// Runs the chain of custody of draft-09 §14.4 on `fields`, read from the header section
+    /// Runs the chain of custody of draft-12 §14.4 on `fields`, read from the header section
     /// `raw`, which `section` splits, against the envelope for a caller that signs as
     /// `signs_as`. A broken rule decides the result, since no check of §14 runs after it, and
     /// its steps are recorded at once. A chain that holds or awaits the caller's signature is
@@ -596,7 +596,7 @@ impl Checking {
 
     /// Compares the hashes in `header` once the signatures passed and the body ended, whichever
     /// came last, with their steps on the decided path. A result other than PASS decides at once, since
-    /// every check before the hashes passed (draft-09 §14.1). Hashes that pass go on to the From
+    /// every check before the hashes passed (draft-12 §14.1). Hashes that pass go on to the From
     /// check with the lookups and limits of `handed`, when the check handed them over now.
     fn hashes(
         mut self: Box<Self>,
@@ -779,7 +779,7 @@ fn hash_decision(
 
 /// The `header.i` property for a failure of the Message-Instance numbered `number` of `fields`:
 /// the `i=` of the one DKIM2-Signature whose `m=` has that value, and none when two or none have
-/// it (authres-02 §3.2.2, ADR 0099).
+/// it (authres-03 §3.2.2, ADR 0099).
 fn instance_named(raw: &[u8], fields: &Fields, number: Number) -> Option<Data> {
     let mut naming = None;
     for (at, placed) in fields.signatures.iter().enumerate() {
@@ -1014,7 +1014,7 @@ pub(crate) mod tests {
         (start, finish.0, finish.1)
     }
 
-    /// The parts of the result that the answer of `keyless` decides, draft-09 §14.5: the key of
+    /// The parts of the result that the answer of `keyless` decides, draft-12 §14.5: the key of
     /// the signature `i=1` that the DNS doesn't hold, and of PASS, each with `header.d`
     /// `void.test`.
     fn keyless_and_pass() -> (Parts, Parts) {
@@ -1080,7 +1080,7 @@ pub(crate) mod tests {
         vec![instance("2"), instance("1"), signature("1", "1"), broken]
     }
 
-    /// DV2-058, DK2-013, AR-004, ADR 0117, ADR 0098, ADR 0099, draft-09 §14.1, §14.2: the result
+    /// DV2-058, DK2-013, AR-004, ADR 0117, ADR 0098, ADR 0099, draft-12 §14.1, §14.2: the result
     /// that the DKIM2 fields decide.
     #[test]
     fn dv2_058_the_result_of_the_fields() {
@@ -1144,7 +1144,7 @@ pub(crate) mod tests {
         assert_eq!((fields.instances.len(), fields.signatures.len()), (2, 2));
     }
 
-    /// STEP-249, TRC-002, DK2-013, draft-09 §14.1, §14.2: the steps of an evaluation that the
+    /// STEP-249, TRC-002, DK2-013, draft-12 §14.1, §14.2: the steps of an evaluation that the
     /// DKIM2 fields decide, or that goes on to the later checks.
     #[test]
     fn step_249_the_steps_of_the_fields() {
@@ -1191,7 +1191,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// DV2-059, DK2-013, TIM-002, ADR 0099, authres-02 §3.2.2, draft-09 §14.1, §14.3: a timestamp
+    /// DV2-059, DK2-013, TIM-002, ADR 0099, authres-03 §3.2.2, draft-12 §14.1, §14.3: a timestamp
     /// that fails decides the result once the evaluation starts.
     #[test]
     fn dv2_059_the_timestamps_decide_first() {
@@ -1220,7 +1220,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// STEP-250, TRC-002, TIM-004, draft-09 §14.1, §14.3: the timestamp steps and `dkim2.result`
+    /// STEP-250, TRC-002, TIM-004, draft-12 §14.1, §14.3: the timestamp steps and `dkim2.result`
     /// once the evaluation starts, for a timestamp that fails.
     #[test]
     fn step_250_the_steps_of_the_timestamps() {
@@ -1243,7 +1243,7 @@ pub(crate) mod tests {
         has(&events, &[4, 7], ("dkim2.result", "pass"), "{}");
     }
 
-    /// DV2-060, DK2-013, ADR 0085, ADR 0086, ADR 0117, authres-02 §3.2.2, draft-09 §12.3, §14.1,
+    /// DV2-060, DK2-013, ADR 0085, ADR 0086, ADR 0117, authres-03 §3.2.2, draft-12 §12.3, §14.1,
     /// §14.4: a broken chain of custody decides the result once the evaluation starts, and an
     /// `nd=` that awaits the caller's signature decides it only after later checks that pass.
     #[test]
@@ -1282,7 +1282,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// STEP-251, TRC-002, ADR 0086, draft-09 §14.1, §14.4: the steps of the chain of custody,
+    /// STEP-251, TRC-002, ADR 0086, draft-12 §14.1, §14.4: the steps of the chain of custody,
     /// once the evaluation starts for a broken chain, and once the later checks pass for a chain
     /// that holds or awaits the caller's signature.
     #[test]
@@ -1333,7 +1333,7 @@ pub(crate) mod tests {
         raw
     }
 
-    /// DV2-061, DNS-005, DNS-007, DNS-008, ADS-003, ADR 0089, dns-03 §3, draft-09 §14.5: the key
+    /// DV2-061, DNS-005, DNS-007, DNS-008, ADS-003, ADR 0089, dns-04 §3, draft-12 §14.5: the key
     /// questions by ascending `i=` and in `s=` order, each key name once, until the check has
     /// their answers.
     #[test]
@@ -1360,7 +1360,7 @@ pub(crate) mod tests {
         assert!(decided.questions().is_empty());
     }
 
-    /// DV2-067, DNS-005, DNS-007, DNS-008, ADR 0094, dns-03 §5, draft-09 §11, §14.8: the policy
+    /// DV2-067, DNS-005, DNS-007, DNS-008, ADR 0094, dns-04 §5, draft-12 §11, §14.8: the policy
     /// names after the key names, by ascending version, and none when the From check can't read
     /// the versions.
     #[test]
@@ -1438,7 +1438,7 @@ pub(crate) mod tests {
         signed(&both, &[("S1S1", 1, ONE, true), ("S2S2", 0, TWO, true)])
     }
 
-    /// DV2-063, DK2-009, DK2-010, ADR 0095, draft-09 §14.1, §14.6: signatures that pass leave the
+    /// DV2-063, DK2-009, DK2-010, ADR 0095, draft-12 §14.1, §14.6: signatures that pass leave the
     /// result to the later checks, and a missing answer leaves the evaluation checking.
     #[test]
     fn dv2_063_the_signatures_pass() {
@@ -1456,7 +1456,7 @@ pub(crate) mod tests {
         assert_eq!(short.asked(), Some(names.to_vec()));
     }
 
-    /// DV2-063, DK2-009, DK2-010, DK2-013, ADR 0090, ADR 0117, ADR 0095, ADR 0098, draft-09
+    /// DV2-063, DK2-009, DK2-010, DK2-013, ADR 0090, ADR 0117, ADR 0095, ADR 0098, draft-12
     /// §14.1, §14.5, §14.6: a failed signature decides once the check hands over the answers.
     #[test]
     fn dv2_063_the_signatures_decide() {
@@ -1601,7 +1601,7 @@ pub(crate) mod tests {
         (evaluation, events(&mut recorder))
     }
 
-    /// DV2-066, DK2-006, DK2-010, DK2-013, ADR 0088, ADR 0096, ADR 0099, draft-09 §14.1, §14.7:
+    /// DV2-066, DK2-006, DK2-010, DK2-013, ADR 0088, ADR 0096, ADR 0099, draft-12 §14.1, §14.7:
     /// the hashes decide once the signatures passed and the body ended.
     #[test]
     fn dv2_066_the_hashes_decide() {
@@ -1653,7 +1653,7 @@ pub(crate) mod tests {
         (state, reason, strings)
     }
 
-    /// DV2-069, DK2-012, DK2-013, REC-054, SAF-002, ADR 0092, ADR 0098, ADR 0099, draft-09 §11.1,
+    /// DV2-069, DK2-012, DK2-013, REC-054, SAF-002, ADR 0092, ADR 0098, ADR 0099, draft-12 §11.1,
     /// §14.1, §14.8: the From check decides once the hashes pass, with the answers that the
     /// check hands over again when the hashes pass at the end of the body.
     #[test]
@@ -1736,7 +1736,7 @@ pub(crate) mod tests {
         (parts(decided.result().unwrap()), events(&mut recorder))
     }
 
-    /// DV2-070, DK2-013, ADR 0085, ADR 0086, draft-09 §12.3, §13, §14.1: whole messages from the
+    /// DV2-070, DK2-013, ADR 0085, ADR 0086, draft-12 §12.3, §13, §14.1: whole messages from the
     /// start of the evaluation to its result.
     #[test]
     fn dv2_070_whole_messages() {
@@ -1754,7 +1754,7 @@ pub(crate) mod tests {
         assert_eq!(waits, (Dkim2State::Fail, reason, strings));
     }
 
-    /// STEP-254, TRC-002, DK2-013, draft-09 §14.1: the steps of a whole message that passes.
+    /// STEP-254, TRC-002, DK2-013, draft-12 §14.1: the steps of a whole message that passes.
     #[test]
     fn step_254_the_steps_of_a_whole_message() {
         let raw = hashed(true);

@@ -1,4 +1,4 @@
-//! The trace steps of draft-09 §14.2: `dkim2.fields`, a `dkim2.field` for each DKIM2 field,
+//! The trace steps of draft-12 §14.2: `dkim2.fields`, a `dkim2.field` for each DKIM2 field,
 //! and a `dkim2.tag` for each tag of a field whose tag list parses (TRC-002, PAR-002). Offsets
 //! count in the raw field, name included.
 
@@ -30,13 +30,13 @@ pub(crate) const FIELDS: u64 = 1;
 const FIRST_TAG: u64 = 1;
 
 /// The cite of `dkim2.fields`.
-const FIELDS_CITE: &str = "draft-ietf-dkim-dkim2-spec-09 §14.2";
+const FIELDS_CITE: &str = "draft-ietf-dkim-dkim2-spec-12 §14.2";
 
 /// The cites of a numbering rule that the fields break together.
 const NUMBERING_CITES: [&str; 3] = [
-    "draft-ietf-dkim-dkim2-spec-09 §9.1",
-    "draft-ietf-dkim-dkim2-spec-09 §10.1",
-    "draft-ietf-dkim-dkim2-spec-09 §10.2",
+    "draft-ietf-dkim-dkim2-spec-12 §9.1",
+    "draft-ietf-dkim-dkim2-spec-12 §10.1",
+    "draft-ietf-dkim-dkim2-spec-12 §10.2",
 ];
 
 /// The parameters of a step, in the order its entry lists them.
@@ -45,9 +45,9 @@ type Params = Vec<(&'static str, Value)>;
 /// The kind of a DKIM2 field, which picks its reader.
 #[derive(Debug, Clone, Copy)]
 enum Kind {
-    /// A Message-Instance field (draft-09 §9).
+    /// A Message-Instance field (draft-12 §9).
     Instance,
-    /// A DKIM2-Signature field (draft-09 §10).
+    /// A DKIM2-Signature field (draft-12 §10).
     Signature,
 }
 
@@ -197,23 +197,23 @@ fn record_field(
     decided: bool,
 ) {
     // The parameters of the rule that the field broke, the range of the `m=` or `i=` digits,
-    // and the string of draft-09 §14.2, the last two only when the field has digits to name it
+    // and the string of draft-12 §14.2, the last two only when the field has digits to name it
     // by (ADR 0080).
     let mut broke = Vec::new();
-    let mut cite = vec!["draft-ietf-dkim-dkim2-spec-09 §8", FIELDS_CITE];
+    let mut cite = vec!["draft-ietf-dkim-dkim2-spec-12 §8", FIELDS_CITE];
     let (name, read): (_, Result<Range<usize>, _>) = match kind {
         Kind::Instance => {
-            cite.push("draft-ietf-dkim-dkim2-spec-09 §9");
+            cite.push("draft-ietf-dkim-dkim2-spec-12 §9");
             let read = match instance::read(field, limits) {
                 Ok(read) => Ok(read.number.written),
                 Err(invalid) => {
                     fault_params((field, base), &invalid.fault, &mut broke);
                     // §9.2 defines `r=`, and §5 the schema of the recipes it decodes to.
                     if let Fault::Recipe { .. } | Fault::Recipes { .. } = invalid.fault {
-                        cite.push("draft-ietf-dkim-dkim2-spec-09 §9.2");
+                        cite.push("draft-ietf-dkim-dkim2-spec-12 §9.2");
                     }
                     if let Fault::Recipe { .. } = invalid.fault {
-                        cite.push("draft-ietf-dkim-dkim2-spec-09 §5");
+                        cite.push("draft-ietf-dkim-dkim2-spec-12 §5");
                     }
                     Err((invalid.number.clone(), invalid.draft_text(field)))
                 }
@@ -221,14 +221,14 @@ fn record_field(
             ("message_instance", read)
         }
         Kind::Signature => {
-            cite.push("draft-ietf-dkim-dkim2-spec-09 §10");
+            cite.push("draft-ietf-dkim-dkim2-spec-12 §10");
             let read = match signature::read(field, limits) {
                 Ok(read) => Ok(read.sequence.written),
                 Err(invalid) => {
                     signature_params((field, base), &invalid.fault, &mut broke);
                     // The exploded flag's rule stands outside §10, and a path's in RFC 5321.
                     if let SignatureFault::Exploded = invalid.fault {
-                        cite.push("draft-ietf-dkim-dkim2-spec-09 §12.5");
+                        cite.push("draft-ietf-dkim-dkim2-spec-12 §12.5");
                     }
                     if let SignatureFault::Path {
                         error: PathFault::Syntax { .. },
@@ -355,7 +355,7 @@ fn signature_params((field, base): (&[u8], usize), fault: &SignatureFault, param
     push_rule(base, found, params);
 }
 
-/// The rule, the name of the tag and the offset in the value where a tag list breaks draft-09
+/// The rule, the name of the tag and the offset in the value where a tag list breaks draft-12
 /// §8: the rule of the grammar, or a name that occurs again.
 pub(crate) fn list_rule<'a>(
     field: &'a [u8],
@@ -393,7 +393,7 @@ fn named_rule(rule: &str, name: &str, params: &mut Params) {
     params.push(("tag", sender_data(name.as_bytes())));
 }
 
-/// The ABNF name of the `i=`, `m=` or `t=` value, by draft-09 §10.1, §10.2 and §10.4.
+/// The ABNF name of the `i=`, `m=` or `t=` value, by draft-12 §10.1, §10.2 and §10.4.
 fn number_rule(tag: NumberTag) -> &'static str {
     match tag {
         NumberTag::Sequence => "sig-i-tag",
@@ -402,7 +402,7 @@ fn number_rule(tag: NumberTag) -> &'static str {
     }
 }
 
-/// The keyword of the rule that an `s=` value broke, by the ABNF of draft-09 §10.9, and the
+/// The keyword of the rule that an `s=` value broke, by the ABNF of draft-12 §10.9, and the
 /// offset in the value where it broke it.
 fn signatures_rule(error: &GroupsError) -> (&'static str, usize) {
     match error {
@@ -432,7 +432,7 @@ pub(super) fn path_rule(rule: PathRule) -> &'static str {
     }
 }
 
-/// The keyword of the rule that an `h=` value broke, by the ABNF of draft-09 §9.3, and the
+/// The keyword of the rule that an `h=` value broke, by the ABNF of draft-12 §9.3, and the
 /// offset in the value where it broke it.
 pub(crate) fn hashes_rule(error: &GroupsError) -> (&'static str, usize) {
     match error {
@@ -469,7 +469,7 @@ fn recipes_params(start: usize, error: &RecipeError, params: &mut Params) {
     params.push(("json_offset", count(at)));
 }
 
-/// Pushes the parameters of recipes that break the schema of draft-09 §5 or the rules of §5.1
+/// Pushes the parameters of recipes that break the schema of draft-12 §5 or the rules of §5.1
 /// and §5.2.
 fn recipe_params(fault: &recipe::Fault, params: &mut Params) {
     let Some(rule) = recipe_rule(fault) else {
@@ -550,7 +550,7 @@ pub(crate) mod tests {
         format!("DKIM2-Signature: i=1; m={instance}; {tags}; rt=PGJAdm9pZC50ZXN0Pg==\r\n")
     }
 
-    /// A DKIM2-Signature field with every tag that draft-09 §10 requires: `mf=` holds `<>`, and
+    /// A DKIM2-Signature field with every tag that draft-12 §10 requires: `mf=` holds `<>`, and
     /// `rt=` `<b@void.test>`. Its value starts at byte 16 of the raw field.
     const SIGNED: &str = concat!(
         " i=1; m=1; t=1700000000; d=void.test; s=one:rsa-sha256:AAAA; ",
@@ -657,7 +657,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// TRC-002, PAR-002, DK2-004, draft-09 §8, §14.2: each field gets its kind, its number and
+    /// TRC-002, PAR-002, DK2-004, draft-12 §8, §14.2: each field gets its kind, its number and
     /// a tag step for each tag in the raw field, counted from the top over both kinds
     /// (STEP-186).
     #[test]
@@ -667,7 +667,7 @@ pub(crate) mod tests {
         let valid = r#""code":"dkim2.fields","outcome":"valid""#;
         holds(&events, &[4, 1], &[valid], &["params"]);
         let signed = r#""outcome":"valid","params":{"kind":"signature","number":"1"}"#;
-        let cite = r#""draft-ietf-dkim-dkim2-spec-09 §10"]"#;
+        let cite = r#""draft-ietf-dkim-dkim2-spec-12 §10"]"#;
         holds(&events, &[4, 1, 1], &[signed, cite], &[]);
         let field = r#""outcome":"valid","params":{"kind":"message_instance","number":"1"}"#;
         holds(&events, &[4, 1, 2], &[field], &[]);
@@ -678,7 +678,7 @@ pub(crate) mod tests {
         assert!(at(&events, &[4, 1, 2, 3]).is_none());
     }
 
-    /// DK2-013, draft-09 §9.3, §14.2: a field that fails its own checks carries its string,
+    /// DK2-013, draft-12 §9.3, §14.2: a field that fails its own checks carries its string,
     /// and `dkim2.fields` names it by its place among the fields of both kinds. A field that
     /// `fields::set::read` never reached still gets its own outcome (STEP-187).
     #[test]
@@ -696,7 +696,7 @@ pub(crate) mod tests {
         holds(&events, &[4, 1, 1], &[r#""outcome":"valid""#], &[]);
     }
 
-    /// PAR-001, DK2-013, ADR 0080, draft-09 §8: a field whose tag list doesn't parse has no
+    /// PAR-001, DK2-013, ADR 0080, draft-12 §8: a field whose tag list doesn't parse has no
     /// number, no string and no tag step (STEP-188).
     #[test]
     fn step_188_the_tag_list_fails() {
@@ -707,7 +707,7 @@ pub(crate) mod tests {
         assert_eq!(events.len(), 3, "{events:?}");
     }
 
-    /// DK2-013, draft-09 §9.1, §14.2: fields that each pass and break the numbering together
+    /// DK2-013, draft-12 §9.1, §14.2: fields that each pass and break the numbering together
     /// give the rule, the number and the string on `dkim2.fields` (STEP-189).
     #[test]
     fn step_189_the_numbering_fails() {
@@ -717,12 +717,12 @@ pub(crate) mod tests {
         holds(&events, &[4, 1, 2], &[r#""outcome":"valid""#], &[]);
         let rule = r#""rule":"instance_missing","number":"1","draft_text":{"text":"PERMERROR: Message-Instance m=1 missing""#;
         let cite =
-            r#""cite":["draft-ietf-dkim-dkim2-spec-09 §14.2","draft-ietf-dkim-dkim2-spec-09 §9.1""#;
+            r#""cite":["draft-ietf-dkim-dkim2-spec-12 §14.2","draft-ietf-dkim-dkim2-spec-12 §9.1""#;
         let parts = [r#""outcome":"permerror""#, rule, cite];
         holds(&events, &[4, 1], &parts, &[r#""field":"#]);
     }
 
-    /// SAF-002, DK2-013, draft-09 §14.2: a count over its limit leaves every field unread, and a
+    /// SAF-002, DK2-013, draft-12 §14.2: a count over its limit leaves every field unread, and a
     /// message with no DKIM2 field gets no step (STEP-190).
     #[test]
     fn step_190_a_count_limit() {
@@ -740,7 +740,7 @@ pub(crate) mod tests {
         assert_eq!(none.len(), 1, "{none:?}");
     }
 
-    /// PAR-001, DK2-013, draft-09 §8, §9, §9.3: a Message-Instance field that fails names the
+    /// PAR-001, DK2-013, draft-12 §8, §9, §9.3: a Message-Instance field that fails names the
     /// rule, the tag and the offset in the raw field, or the tag it lacks (STEP-191).
     #[test]
     fn step_191_the_rule_a_field_broke() {
@@ -761,7 +761,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// SAF-002, DK2-007, draft-09 §5, §9.2, §14.2: recipes that break RFC 8259, a step that
+    /// SAF-002, DK2-007, draft-12 §5, §9.2, §14.2: recipes that break RFC 8259, a step that
     /// breaks the schema and a recipe over `recipe_step_count`, each citing §9.2 for `r=` and
     /// the last two §5 for the schema (STEP-192).
     #[test]
@@ -773,8 +773,8 @@ pub(crate) mod tests {
         let tag = r#""tag":{"text":"r","from":["sender"]}"#;
         let prefix = "PERMERROR: Message-Instance m=1";
         let step = r#""step":{"text":"{\"c\":[1]}""#;
-        let value = r#""draft-ietf-dkim-dkim2-spec-09 §9.2"]"#;
-        let schema = r#""draft-ietf-dkim-dkim2-spec-09 §9.2","draft-ietf-dkim-dkim2-spec-09 §5"]"#;
+        let value = r#""draft-ietf-dkim-dkim2-spec-12 §9.2"]"#;
+        let schema = r#""draft-ietf-dkim-dkim2-spec-12 §9.2","draft-ietf-dkim-dkim2-spec-12 §5"]"#;
         let cases = [
             (
                 "eyJiIjo=",
@@ -810,7 +810,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// PAR-001, SAF-002, DK2-007, draft-09 §5, §8, §9: each other rule of a Message-Instance
+    /// PAR-001, SAF-002, DK2-007, draft-12 §5, §8, §9: each other rule of a Message-Instance
     /// field gives its keyword, with the offset in the raw field or in the JSON (STEP-193).
     #[test]
     fn step_193_each_rule_keyword() {
@@ -891,7 +891,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// PAR-001, DK2-013, draft-09 §8, §10, §10.9: a DKIM2-Signature field that breaks a rule of
+    /// PAR-001, DK2-013, draft-12 §8, §10, §10.9: a DKIM2-Signature field that breaks a rule of
     /// its value names the rule, the tag and the offset in the raw field (STEP-194).
     #[test]
     fn step_194_signature_rule_keywords() {
@@ -928,7 +928,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// PAR-001, ADS-001, draft-09 §10.5, §10.6, RFC 5321 §4.1.2, §4.1.3: a path of `mf=` or `rt=`
+    /// PAR-001, ADS-001, draft-12 §10.5, §10.6, RFC 5321 §4.1.2, §4.1.3: a path of `mf=` or `rt=`
     /// that decodes but breaks RFC 5321 names the rule, the tag, the path and the offset in it,
     /// and cites RFC 5321 (STEP-195).
     #[test]
@@ -953,7 +953,7 @@ pub(crate) mod tests {
             ),
             ("Pg==", "Pg==,PGFAPg==", "Domain", "rt", "<a@>", 3),
         ];
-        let cite = r#""draft-ietf-dkim-dkim2-spec-09 §10","RFC 5321 §4.1.2"]"#;
+        let cite = r#""draft-ietf-dkim-dkim2-spec-12 §10","RFC 5321 §4.1.2"]"#;
         for (from, to, rule, tag, path, offset) in cases {
             let events = steps(&[signed(&SIGNED.replace(from, to))]);
             let part = format!(
@@ -963,7 +963,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// SAF-002, DK2-013, draft-09 §10, §10.7, §12.5: the limits of a DKIM2-Signature field name
+    /// SAF-002, DK2-013, draft-12 §10, §10.7, §12.5: the limits of a DKIM2-Signature field name
     /// their tag, and a field that lacks a tag, has a tag it must not, or carries the exploded
     /// flag at `i=1` names the rule without an offset (STEP-196).
     #[test]
@@ -1015,7 +1015,7 @@ pub(crate) mod tests {
         let missing = r#""rule":"missing_tag","missing":"t","#;
         holds(&events, &[4, 1, 1], &[missing], &[r#""offset":"#]);
         let events = steps(&[signed(&SIGNED.replace("Pg==", "Pg==; f=exploded"))]);
-        let cite = r#""draft-ietf-dkim-dkim2-spec-09 §10","draft-ietf-dkim-dkim2-spec-09 §12.5"]"#;
+        let cite = r#""draft-ietf-dkim-dkim2-spec-12 §10","draft-ietf-dkim-dkim2-spec-12 §12.5"]"#;
         holds(&events, &[4, 1, 1], &[cite], &[]);
     }
 }

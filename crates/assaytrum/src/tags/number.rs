@@ -17,7 +17,7 @@ pub(crate) enum Digits {
     DkimLength,
     /// DKIM `v=`: `1*DIGIT` (RFC 6376 §3.5).
     DkimVersion,
-    /// DKIM2 `t=`, `m=` and `i=`: `1*DIGIT` (draft-09 §9.1, §10.1, §10.2,
+    /// DKIM2 `t=`, `m=` and `i=`: `1*DIGIT` (draft-12 §9.1, §10.1, §10.2,
     /// §10.4).
     #[cfg_attr(
         not(any(test, feature = "fuzzing", feature = "unstable-dkim2")),

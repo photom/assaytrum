@@ -580,7 +580,7 @@ fn groups_error_within(error: GroupsError, input: &[u8]) -> bool {
     }
 }
 
-/// The groups of DKIM2 `h=` (draft-09 §9.3).
+/// The groups of DKIM2 `h=` (draft-12 §9.3).
 fn hashes(input: &[u8]) -> bool {
     match groups::hashes(input) {
         Ok(groups) => {
@@ -595,7 +595,7 @@ fn hashes(input: &[u8]) -> bool {
     }
 }
 
-/// The groups of DKIM2 `s=` (draft-09 §10.9).
+/// The groups of DKIM2 `s=` (draft-12 §10.9).
 fn signatures(input: &[u8]) -> bool {
     match groups::signatures(input) {
         Ok(groups) => {
@@ -610,7 +610,7 @@ fn signatures(input: &[u8]) -> bool {
     }
 }
 
-/// The flags of DKIM2 `f=` (draft-09 §10.10).
+/// The flags of DKIM2 `f=` (draft-12 §10.10).
 fn flags(input: &[u8]) -> bool {
     match flags::flags(input) {
         Ok(read) => {
@@ -625,7 +625,7 @@ fn flags(input: &[u8]) -> bool {
     }
 }
 
-/// The recipes of DKIM2 `r=` within `limits` (draft-09 §9.2). The decoded JSON is shorter than
+/// The recipes of DKIM2 `r=` within `limits` (draft-12 §9.2). The decoded JSON is shorter than
 /// `input`, so each offset into it and its size must lie within the length of `input`.
 fn recipes(input: &[u8], limits: &Limits) -> bool {
     match recipe::recipes(input, limits) {

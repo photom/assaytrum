@@ -1,4 +1,4 @@
-//! The trace steps of draft-09 §14.7: a `dkim2.hash_set` for each hash-set of a Message-Instance
+//! The trace steps of draft-12 §14.7: a `dkim2.hash_set` for each hash-set of a Message-Instance
 //! (TRC-002, DK2-010).
 
 use core::ops::Range;
@@ -29,17 +29,17 @@ const HASHES: u64 = 5;
 
 /// The cites of `dkim2.hashes`.
 const HASHES_CITES: [&str; 2] = [
-    "draft-ietf-dkim-dkim2-spec-09 §13",
-    "draft-ietf-dkim-dkim2-spec-09 §14.7",
+    "draft-ietf-dkim-dkim2-spec-12 §13",
+    "draft-ietf-dkim-dkim2-spec-12 §14.7",
 ];
 
 /// The cite of `dkim2.hash_set` and `dkim2.instance`.
-const SET_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-09 §14.7"];
+const SET_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-12 §14.7"];
 
 /// The cites of a `dkim2.instance` whose recipe step went past the end (ADR 0096).
 const RECIPE_CITES: [&str; 2] = [
-    "draft-ietf-dkim-dkim2-spec-09 §14.7",
-    "draft-ietf-dkim-dkim2-spec-09 §14.2",
+    "draft-ietf-dkim-dkim2-spec-12 §14.7",
+    "draft-ietf-dkim-dkim2-spec-12 §14.2",
 ];
 
 /// The child number before the first hash-set: children 1 and 2 of `dkim2.instance` are its
@@ -125,7 +125,7 @@ pub(crate) fn record_hashes(
         record_instance(recorder, (&position, deciding && names), place, &source);
     }
     // A result that isn't PASS decides once every check before the hashes passed, even when the
-    // hashes finished before the signatures (draft-09 §14.1).
+    // hashes finished before the signatures (draft-12 §14.1).
     let (outcome, decided) = match &combined {
         Ok(()) => ("passed", false),
         Err(failed) => (failed_outcome(&failed.failed), deciding),
@@ -204,7 +204,7 @@ pub(crate) fn record_instance(
 /// on the decided path whose outcome gives the state.
 pub(crate) fn failed_step(fields: &Fields, failed: &InstanceFailed) -> Vec<u64> {
     let mut position = vec![SLOT, HASHES];
-    // Valid fields hold the instance with a finite `m=` (draft-09 §14.2), so this returns only
+    // Valid fields hold the instance with a finite `m=` (draft-12 §14.2), so this returns only
     // past `dkim2.hashes`, which is on the decided path too.
     let Some(placed) = fields.instances.get(failed.at) else {
         return position;
@@ -279,7 +279,7 @@ fn named_set(instance: &MessageInstance, failed: &Failed) -> Option<u64> {
     None
 }
 
-/// The outcome of a step for `failed`. Hashes give no TEMPERROR (draft-09 §14.7).
+/// The outcome of a step for `failed`. Hashes give no TEMPERROR (draft-12 §14.7).
 fn failed_outcome(failed: &Failed) -> &'static str {
     match failed.fails() {
         true => "fail",
@@ -475,7 +475,7 @@ mod tests {
         format!(r#","draft_text":{{"text":"{text}","from":["sender"]}}"#)
     }
 
-    /// DK2-010, draft-09 §14.7, ADR 0088: each hash-set with its group, hash-name and the
+    /// DK2-010, draft-12 §14.7, ADR 0088: each hash-set with its group, hash-name and the
     /// hashes it compared, and its own string (STEP-217).
     #[test]
     fn step_217_the_hash_sets() {
@@ -503,7 +503,7 @@ mod tests {
         has(&events, &FIRST, (HASH_SET, "permerror"), &unknown);
     }
 
-    /// TRC-004, draft-09 §14.7, ADR 0088: at the summary level, the set that the instance's
+    /// TRC-004, draft-12 §14.7, ADR 0088: at the summary level, the set that the instance's
     /// result names, or the set that names each group's result when every group fails, and no
     /// set below an instance that passes or is off the path (STEP-218).
     #[test]
@@ -554,8 +554,8 @@ mod tests {
 
     /// The cites of an instance whose recipe step went past the end.
     const RECIPE_CITES: &str = concat!(
-        r#""cite":["draft-ietf-dkim-dkim2-spec-09 §14.7","#,
-        r#""draft-ietf-dkim-dkim2-spec-09 §14.2"]"#
+        r#""cite":["draft-ietf-dkim-dkim2-spec-12 §14.7","#,
+        r#""draft-ietf-dkim-dkim2-spec-12 §14.2"]"#
     );
 
     /// The header section with the Message-Instance `m=2`, whose `h=` is `highest`, above
@@ -683,7 +683,7 @@ mod tests {
         format!(r#"{{"number":"{number}"{more}}}"#)
     }
 
-    /// DK2-010, draft-09 §14.7, ADR 0096: each Message-Instance by `m=`, and the instance that
+    /// DK2-010, draft-12 §14.7, ADR 0096: each Message-Instance by `m=`, and the instance that
     /// decides (STEP-219).
     #[test]
     fn step_219_the_instances() {
@@ -708,7 +708,7 @@ mod tests {
         set(1, "sha256", &more)
     }
 
-    /// DK2-007, DK2-010, draft-09 §14.2, §14.7, ADR 0096: the highest `m=` with the combined
+    /// DK2-007, DK2-010, draft-12 §14.2, §14.7, ADR 0096: the highest `m=` with the combined
     /// state decides, FAIL outranks PERMERROR, and a recipe step past the end gives its holder
     /// PERMERROR and leaves the instances below it out (STEP-220).
     #[test]
@@ -737,7 +737,7 @@ mod tests {
         has(&events, &HASHES, (HASHES_CODE, "permerror"), highest);
     }
 
-    /// TRC-004, draft-09 §14.1, ADR 0096: at the summary level, the hashes, the instance that
+    /// TRC-004, draft-12 §14.1, ADR 0096: at the summary level, the hashes, the instance that
     /// decided and the sets its result names, once every check before the hashes passed
     /// (STEP-221).
     #[test]
@@ -780,7 +780,7 @@ mod tests {
         positions
     }
 
-    /// HCN-009, TRC-010, draft-09 §6.1, §6.2: each built version gets its header hash and its
+    /// HCN-009, TRC-010, draft-12 §6.1, §6.2: each built version gets its header hash and its
     /// body hash, and only the highest instance's body hash describes the body as received
     /// (STEP-228).
     #[test]
@@ -812,7 +812,7 @@ mod tests {
         assert_eq!(children(&events, &highest), [empty]);
     }
 
-    /// TRC-004, draft-09 §14.7, ADR 0088: the header hash or the body hash of the instance that
+    /// TRC-004, draft-12 §14.7, ADR 0088: the header hash or the body hash of the instance that
     /// decided is on the path when a set its result names differs in that hash (STEP-229).
     #[test]
     fn step_229_the_hash_steps_on_the_decided_path() {
@@ -859,7 +859,7 @@ mod tests {
         assert!(at(&events, &[INSTANCE.as_slice(), &[4]].concat()).is_none());
     }
 
-    /// STEP-253, TRC-004, ADR 0088, ADR 0096, draft-09 §14.7: the step that decides the hashes.
+    /// STEP-253, TRC-004, ADR 0088, ADR 0096, draft-12 §14.7: the step that decides the hashes.
     #[test]
     fn step_253_the_step_that_decides() {
         let recipes = concat!(

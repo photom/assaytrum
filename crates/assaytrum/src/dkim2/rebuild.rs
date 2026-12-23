@@ -1,5 +1,5 @@
 //! The rebuild of one earlier body from the body that a stage reads in chunks, as one body
-//! recipe describes it (draft-09 §5.2). Lines end at CRLF, a bare CR or LF is an octet of its
+//! recipe describes it (draft-12 §5.2). Lines end at CRLF, a bare CR or LF is an octet of its
 //! line (ADR 0037), and line numbers count the raw body (ADR 0008). The stage holds its place,
 //! never a line of the body (DK2-006).
 
@@ -13,14 +13,14 @@ use crate::tags::number::Number;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Note {
     /// The `c` step at `step` copied `line`, the first empty line of the end of the raw body
-    /// that it copied, which draft-09 §6.1 drops (ADR 0008).
+    /// that it copied, which draft-12 §6.1 drops (ADR 0008).
     RawLine { step: usize, line: u64 },
     /// The `c` step at `step` copied `line`, the last line of a body with no CRLF, and wrote a
     /// CRLF after it (ADR 0087).
     AddedLineEnding { step: usize, line: u64 },
 }
 
-/// The `c` step at `step` names a line past the end of the body (draft-09 §5.2, §14.2).
+/// The `c` step at `step` names a line past the end of the body (draft-12 §5.2, §14.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PastEnd {
     /// The place of the step in the recipe, from 0.
@@ -394,7 +394,7 @@ mod tests {
         rebuild(steps, body, 4096, 4096).unwrap().0
     }
 
-    /// The DKIM2 body hash of `body`: SHA-256 over its `simple` canonical form (draft-09 §6.1).
+    /// The DKIM2 body hash of `body`: SHA-256 over its `simple` canonical form (draft-12 §6.1).
     fn body_hash(mut rest: &[u8]) -> Vec<u8> {
         let mut canonicalizer = BodyCanonicalizer::new(BodyMode::Simple, None);
         let (mut state, mut out) = (HashState::new(HashAlgorithm::Sha256), [0; 64]);
@@ -412,14 +412,14 @@ mod tests {
         state.finish().as_bytes().to_vec()
     }
 
-    /// DK2-008, ADR 0087, draft-09 §5.2: a copied last line with no CRLF gets one.
+    /// DK2-008, ADR 0087, draft-12 §5.2: a copied last line with no CRLF gets one.
     #[test]
     fn can_340_a_copied_last_line_gets_crlf() {
         let steps = [copy(2, 2), data(&["X"])];
         assert_eq!(rebuilt(&steps, "A\r\nB"), "B\r\nX\r\n");
     }
 
-    /// ADR 0087, draft-09 §5.2, §6.1: the rebuilt body that ends with the copied line.
+    /// ADR 0087, draft-12 §5.2, §6.1: the rebuilt body that ends with the copied line.
     #[test]
     fn can_341_the_last_line_alone() {
         let rebuilt = rebuilt(&[copy(1, 2)], "A\r\nB");
@@ -430,14 +430,14 @@ mod tests {
     /// The steps and the body of CAN-342 and CAN-343.
     const BODY: &str = "L1\r\nL2\r\nL3\r\nL4\r\n";
 
-    /// DK2-006, draft-09 §5.2: d steps, skipped lines, and lines after the last step.
+    /// DK2-006, draft-12 §5.2: d steps, skipped lines, and lines after the last step.
     #[test]
     fn can_342_steps_in_order() {
         let steps = [data(&["A"]), copy(2, 3), data(&["B", "C"])];
         assert_eq!(rebuilt(&steps, BODY), "A\r\nL2\r\nL3\r\nB\r\nC\r\n");
     }
 
-    /// DK2-006, draft-09 §5.2: one octet per chunk or the whole body, with room for one octet.
+    /// DK2-006, draft-12 §5.2: one octet per chunk or the whole body, with room for one octet.
     #[test]
     fn can_343_one_octet_at_a_time() {
         let steps = [data(&["A"]), copy(2, 3), data(&["B", "C"])];
@@ -449,7 +449,7 @@ mod tests {
         assert_eq!(crlf.unwrap().0, "B\r\nX\r\n");
     }
 
-    /// DK2-007, draft-09 §14.2: a c step that names a line past the end.
+    /// DK2-007, draft-12 §14.2: a c step that names a line past the end.
     #[test]
     fn can_344_a_copy_past_the_end() {
         let inside = rebuild(&[copy(2, 3)], "L1\r\nL2\r\n", 4096, 4096);
@@ -458,7 +458,7 @@ mod tests {
         assert_eq!(after.unwrap_err(), PastEnd { step: 1 });
     }
 
-    /// ADR 0037, ADR 0087, draft-09 §5.2: a bare CR and a bare LF are octets of their line, also a
+    /// ADR 0037, ADR 0087, draft-12 §5.2: a bare CR and a bare LF are octets of their line, also a
     /// CR that ends the body.
     #[test]
     fn can_345_bare_cr_and_lf() {

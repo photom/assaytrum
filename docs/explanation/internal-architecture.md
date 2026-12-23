@@ -57,7 +57,7 @@ The canonicalizer carries a small state from one chunk to the next instead of th
 | Spaces or tabs (relaxed) | One flag | Text follows: one space is hashed. A line ending follows, or the body ends: they are dropped. |
 | A `\r` without its `\n` | One flag | A `\n` follows: a line ended. Another byte follows, or the body ends: the `\r` is a bare CR, which is hashed as an octet of the body (STR-011). |
 | Empty lines | A count of line endings not yet hashed | Text follows: they are all hashed. The body ends: they are dropped. |
-| A line with bytes hashed and no line ending yet | One flag | A line ending follows: the flag clears. The body ends: a CRLF is hashed, because RFC 6376 §3.4.3 and §3.4.4 and draft-09 §6.1 add one to a body without a trailing CRLF. `simple` and the DKIM2 body hash also hash one for a body that has nothing else to hash. |
+| A line with bytes hashed and no line ending yet | One flag | A line ending follows: the flag clears. The body ends: a CRLF is hashed, because RFC 6376 §3.4.3 and §3.4.4 and draft-12 §6.1 add one to a body without a trailing CRLF. `simple` and the DKIM2 body hash also hash one for a body that has nothing else to hash. |
 
 The state stays the same size however large the message is. Each DKIM or DKIM2 aggregate holds one body pipeline, with a canonicalizer for each distinct body form that its signatures need, so every chunk passes through each of them once, and the protocol hashes what comes out. Tests feed each message split at every chunk size, from 1 byte to the whole message, and require the same hash every time (STR-005).
 
@@ -110,7 +110,7 @@ Each check reads the records it fetches with a parser of its own, written from i
 
 ## DKIM2 chains in one pass
 
-To check the signature of an earlier hop, the verifier rebuilds that hop's version of the body from the current one and hashes it. Draft-09 §5.1 and §5.2 require the copy steps of a recipe to be in ascending order and not to overlap, so each earlier version takes its lines from the version after it in the order they stream past.
+To check the signature of an earlier hop, the verifier rebuilds that hop's version of the body from the current one and hashes it. Draft-12 §5.1 and §5.2 require the copy steps of a recipe to be in ascending order and not to overlap, so each earlier version takes its lines from the version after it in the order they stream past.
 
 ```mermaid
 flowchart LR
@@ -121,7 +121,7 @@ flowchart LR
     r2 --> v1["Hash of version 1"]
 ```
 
-Each rebuild keeps only its position in its recipe, and the lines of the recipe's `d` and `u` steps, which arrived with the header fields. A `d` step holds lines as UTF-8 text, and a `u` step holds them in base64 when they aren't valid UTF-8 (draft-09 §5.2). The DKIM2 module turns each recipe into copy and insert steps, and the Message context applies them to the stream. [External architecture](external-architecture.md#dkim2-chains) gives what a caller can rely on.
+Each rebuild keeps only its position in its recipe, and the lines of the recipe's `d` and `u` steps, which arrived with the header fields. A `d` step holds lines as UTF-8 text, and a `u` step holds them in base64 when they aren't valid UTF-8 (draft-12 §5.2). The DKIM2 module turns each recipe into copy and insert steps, and the Message context applies them to the stream. [External architecture](external-architecture.md#dkim2-chains) gives what a caller can rely on.
 
 ## Recording the trace
 

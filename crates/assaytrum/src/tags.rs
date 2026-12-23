@@ -1,5 +1,5 @@
 //! The tag=value list parser that DKIM and DKIM2 share (RFC 6376 §3.2,
-//! draft-09 §8, HDR-006). It keeps each tag as byte ranges into the input
+//! draft-12 §8, HDR-006). It keeps each tag as byte ranges into the input
 //! (PAR-002), and the value decoders read the values.
 
 pub(crate) mod canon;
@@ -26,8 +26,8 @@ pub(crate) enum Grammar {
     /// that holds UTF-8 is itself an internationalized header field (RFC 6532
     /// §3), whose values RFC 8616 §5 lets hold UTF-8 (HDR-006).
     DkimUtf8,
-    /// draft-09 §8, with ASCII values: Message-Instance and DKIM2-Signature
-    /// fields, DKIM2 key records and Domain Policy Records (dns-03 §2.4).
+    /// draft-12 §8, with ASCII values: Message-Instance and DKIM2-Signature
+    /// fields, DKIM2 key records and Domain Policy Records (dns-04 §2.4).
     #[cfg_attr(
         not(any(test, feature = "fuzzing", feature = "unstable-dkim2")),
         expect(dead_code, reason = "only DKIM2 reads these lists")
@@ -46,7 +46,7 @@ pub(crate) struct Tag {
     pub(crate) value: Range<usize>,
 }
 
-/// A tag list that parsed, with no name twice (RFC 6376 §3.2, draft-09 §8).
+/// A tag list that parsed, with no name twice (RFC 6376 §3.2, draft-12 §8).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TagList {
     /// The tags in list order.
@@ -60,7 +60,7 @@ pub(crate) enum TagListError {
     /// (PAR-001).
     Syntax(Rule, usize),
     /// A name that an earlier tag-spec already has: its range where it occurs
-    /// again (RFC 6376 §3.2, draft-09 §8).
+    /// again (RFC 6376 §3.2, draft-12 §8).
     Duplicate(Range<usize>),
 }
 
@@ -81,7 +81,7 @@ pub(crate) enum Rule {
 }
 
 impl Rule {
-    /// The rule's trace keyword: its name in RFC 6376 §3.2, which draft-09 §8
+    /// The rule's trace keyword: its name in RFC 6376 §3.2, which draft-12 §8
     /// keeps.
     pub(crate) fn keyword(self) -> &'static str {
         match self {
@@ -100,7 +100,7 @@ impl TagList {
         let mut tags = Vec::new();
         let mut names = Vec::new();
         let outcome = read(input, grammar, &mut tags, &mut names);
-        // RFC 6376 §3.2, draft-09 §8: a repeated name makes the whole list
+        // RFC 6376 §3.2, draft-12 §8: a repeated name makes the whole list
         // invalid. A repeat among the complete tag-specs comes before the
         // fault that stopped the reading, if any (PAR-005).
         if let Some(name) = first_repeat(&mut names) {
@@ -219,7 +219,7 @@ fn tag_value(
     let around_empty = match grammar {
         // RFC 6376 §3.2, erratum 5070: [FWS] "=" [FWS] [tag-value [FWS]]
         Grammar::Dkim | Grammar::DkimUtf8 => 1,
-        // draft-09 §8: [FWS] "=" [FWS] tag-value [FWS], tag-value optional
+        // draft-12 §8: [FWS] "=" [FWS] tag-value [FWS], tag-value optional
         Grammar::Dkim2 => 2,
     };
     let first = white_space(input, start, around_empty)?;

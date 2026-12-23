@@ -48,13 +48,13 @@ fn verified(
     (text, trace)
 }
 
-/// The string of draft-09 §14.5 for the key of the selector `sel`, which starts with `state`
+/// The string of draft-12 §14.5 for the key of the selector `sel`, which starts with `state`
 /// and ends with `problem`.
 fn key_text(state: &str, problem: &str) -> String {
     format!("{state}: DKIM2-Signature i=1 public key sel {problem}")
 }
 
-/// REC-053, draft-09 §14.5, dns-03 §3, §4.1, §4.3: answers with no key for the signature.
+/// REC-053, draft-12 §14.5, dns-04 §3, §4.1, §4.3: answers with no key for the signature.
 #[test]
 fn key_050_to_055_answers_with_no_key() {
     let (keys, [ed25519, mldsa44, _]) = keys();
@@ -83,7 +83,7 @@ fn key_050_to_055_answers_with_no_key() {
     }
 }
 
-/// REC-053, DK2-011, ADR 0026, ADR 0043, draft-09 §3.2, §14.5, dns-03 §4: the tags and the key
+/// REC-053, DK2-011, ADR 0026, ADR 0043, draft-12 §3.2, §14.5, dns-04 §4: the tags and the key
 /// type of a record that holds a key.
 #[test]
 fn key_056_to_059_the_key_of_a_record() {
@@ -111,12 +111,12 @@ fn key_056_to_059_the_key_of_a_record() {
             step.contains(&format!("\"problem\":\"{problem}\"")),
             "{step}"
         );
-        let exponent = "\"draft-ietf-dkim-dkim2-spec-09 §3.2\"";
+        let exponent = "\"draft-ietf-dkim-dkim2-spec-12 §3.2\"";
         assert_eq!(step.contains(exponent), cites, "{step}");
     }
 }
 
-/// HCN-009, draft-09 §4.1, §6.2: the full trace of a message lists the fields that the header
+/// HCN-009, draft-12 §4.1, §6.2: the full trace of a message lists the fields that the header
 /// hash took, in canonical form, then the ones it left out.
 #[test]
 fn can_227_the_fields_of_the_header_hash() {
@@ -144,7 +144,7 @@ fn can_227_the_fields_of_the_header_hash() {
     }
 }
 
-/// TRC-011, DK2-013, draft-09 §14.2: the step of a field that doesn't read holds the string of
+/// TRC-011, DK2-013, draft-12 §14.2: the step of a field that doesn't read holds the string of
 /// the draft.
 #[test]
 fn step_012_the_string_of_a_syntax_error() {

@@ -1,4 +1,4 @@
-//! The trace steps of draft-09 §14.6: `dkim2.signatures`, a `dkim2.signature` for each
+//! The trace steps of draft-12 §14.6: `dkim2.signatures`, a `dkim2.signature` for each
 //! DKIM2-Signature, and a `dkim2.sig_set` for each of its sig-sets (TRC-002, DK2-010).
 
 use core::ops::Range;
@@ -22,15 +22,15 @@ const SIGNATURES: u64 = 4;
 
 /// The cites of `dkim2.signatures`.
 const SIGNATURES_CITES: [&str; 2] = [
-    "draft-ietf-dkim-dkim2-spec-09 §13",
-    "draft-ietf-dkim-dkim2-spec-09 §14.6",
+    "draft-ietf-dkim-dkim2-spec-12 §13",
+    "draft-ietf-dkim-dkim2-spec-12 §14.6",
 ];
 
 /// The cite of `dkim2.sig_set`, and the cites of one with `too_short`.
-const SET_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-09 §14.6"];
+const SET_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-12 §14.6"];
 const SHORT_CITES: [&str; 2] = [
-    "draft-ietf-dkim-dkim2-spec-09 §14.6",
-    "draft-ietf-dkim-dkim2-spec-09 §3.2",
+    "draft-ietf-dkim-dkim2-spec-12 §14.6",
+    "draft-ietf-dkim-dkim2-spec-12 §3.2",
 ];
 
 /// The parameters of a step, in the order its entry lists them.
@@ -178,7 +178,7 @@ fn named_set(sets: &Groups<Checked>, failed: &Failed) -> Option<u64> {
     for group in sets {
         for set in group {
             child += 1;
-            // draft-09 §14.2 lets no selector repeat in s=, so a selector names one set.
+            // draft-12 §14.2 lets no selector repeat in s=, so a selector names one set.
             if set.selector == *selector {
                 return Some(child);
             }
@@ -237,7 +237,7 @@ fn decides(combined: &Result<(), Failed>, set: &Checked, named: Option<&Range<us
     match combined {
         Ok(()) => false,
         Err(Failed::NoGroupPassed) => named == Some(&set.selector),
-        // draft-09 §14.2 lets no selector repeat in s=, so a selector names one set.
+        // draft-12 §14.2 lets no selector repeat in s=, so a selector names one set.
         Err(Failed::Incorrect { selector } | Failed::Error { selector, .. }) => {
             *selector == set.selector
         }
@@ -399,7 +399,7 @@ mod tests {
         format!(r#","draft_text":{{"text":"{text}","from":["sender"]}}"#)
     }
 
-    /// DK2-009, DK2-010, draft-09 §14.6: each set with its group, selector and sig-name
+    /// DK2-009, DK2-010, draft-12 §14.6: each set with its group, selector and sig-name
     /// (STEP-211).
     #[test]
     fn step_211_the_sets() {
@@ -412,7 +412,7 @@ mod tests {
         has(&events, &SECOND, (SIG_SET, "fail"), &set(2, SET_B, &fail));
     }
 
-    /// DK2-010, SAF-002, draft-09 §3.2, §14.5, §14.6, ADR 0090: the problems of a set's own
+    /// DK2-010, SAF-002, draft-12 §3.2, §14.5, §14.6, ADR 0090: the problems of a set's own
     /// check, and a key that couldn't be had (STEP-212).
     #[test]
     fn step_212_the_problems_of_a_set() {
@@ -463,7 +463,7 @@ mod tests {
         positions
     }
 
-    /// TRC-004, draft-09 §14.6, ADR 0090: at the summary level, the set that the signature's
+    /// TRC-004, draft-12 §14.6, ADR 0090: at the summary level, the set that the signature's
     /// result names, or the first set that fails in each group when every group fails, and
     /// no set below a signature that passes or is off the path (STEP-213).
     #[test]
@@ -568,7 +568,7 @@ mod tests {
         format!(r#"{{"number":"{number}"{more}}}"#)
     }
 
-    /// DK2-010, DK2-013, draft-09 §14.6, ADR 0095: each signature with its sets, and the
+    /// DK2-010, DK2-013, draft-12 §14.6, ADR 0095: each signature with its sets, and the
     /// signature that decides (STEP-214).
     #[test]
     fn step_214_the_signatures() {
@@ -587,7 +587,7 @@ mod tests {
         has(&events, &PARENT, (SIGNATURES, "passed"), "{}");
     }
 
-    /// draft-09 §13, §14.6, ADR 0090, ADR 0095: TEMPERROR from the lowest `i=`, a FAIL with
+    /// draft-12 §13, §14.6, ADR 0090, ADR 0095: TEMPERROR from the lowest `i=`, a FAIL with
     /// several groups, which names no set, and a limit, which has no string (STEP-215).
     #[test]
     fn step_215_what_a_signature_names() {
@@ -608,7 +608,7 @@ mod tests {
         has(&events, &LOWEST, (SIGNATURE_CODE, "permerror"), &named);
     }
 
-    /// TRC-004, draft-09 §14.6, ADR 0095: at the summary level, the signatures, the signature
+    /// TRC-004, draft-12 §14.6, ADR 0095: at the summary level, the signatures, the signature
     /// that decides and its set, and nothing when every signature passes (STEP-216).
     #[test]
     fn step_216_the_decided_path() {
@@ -638,7 +638,7 @@ mod tests {
         events(&mut recorder)
     }
 
-    /// TRC-002, TRC-004, DNS-007, draft-09 §14.5, §14.6, ADR 0090: the `dkim2.key` of each set
+    /// TRC-002, TRC-004, DNS-007, draft-12 §14.5, §14.6, ADR 0090: the `dkim2.key` of each set
     /// that has a key, under its set, and the key steps on the decided path (STEP-252).
     #[test]
     fn step_252_the_key_steps() {

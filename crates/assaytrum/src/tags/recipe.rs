@@ -1,4 +1,4 @@
-//! The recipes of a Message-Instance `r=` value (draft-09 §9.2): the base64
+//! The recipes of a Message-Instance `r=` value (draft-12 §9.2): the base64
 //! of a JSON object (§5), read within `recipe_size` and `recipe_depth`
 //! (SAF-002). The DKIM2 check reads its keys and steps.
 
@@ -19,7 +19,7 @@ pub(crate) enum RecipeError {
     Value(Base64Error),
     /// The decoded JSON holds this many octets, more than `recipe_size`.
     Size(usize),
-    /// The decoded JSON breaks RFC 8259 or draft-09 §5 at this offset of the
+    /// The decoded JSON breaks RFC 8259 or draft-12 §5 at this offset of the
     /// decoded octets.
     Json(usize),
     /// An array or object opens at this offset of the decoded octets deeper

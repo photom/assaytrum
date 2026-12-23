@@ -1,4 +1,4 @@
-//! The DKIM2 signing input (draft-09 §12.8 and §14.6): the Message-Instance fields, then the
+//! The DKIM2 signing input (draft-12 §12.8 and §14.6): the Message-Instance fields, then the
 //! earlier DKIM2-Signature fields, then the signature's own field with each signature value in
 //! its `s=` tag emptied, each field with its name lowercased, its folds removed and all its WSP
 //! deleted (HCN-007).
@@ -189,7 +189,7 @@ mod tests {
         &section.as_bytes()[lines[index].raw.clone()]
     }
 
-    /// Draft-09 §12.8 and §14.6.
+    /// Draft-12 §12.8 and §14.6.
     #[test]
     fn can_240_the_input_of_i_1_leaves_out_later_fields() {
         let expected = concat!(
@@ -199,7 +199,7 @@ mod tests {
         assert_eq!(text(&[3], &[], line(SECTION, 2)), expected);
     }
 
-    /// Draft-09 §12.8 and §14.6.
+    /// Draft-12 §12.8 and §14.6.
     #[test]
     fn can_241_the_input_of_i_2_orders_the_fields_and_deletes_the_wsp() {
         let expected = concat!(
@@ -211,7 +211,7 @@ mod tests {
         assert_eq!(text(&[3, 1], &[2], line(SECTION, 0)), expected);
     }
 
-    /// Draft-09 §10.9 and §14.6.
+    /// Draft-12 §10.9 and §14.6.
     #[test]
     fn can_242_selectors_algorithms_and_punctuation_stay() {
         let own = concat!(
@@ -223,7 +223,7 @@ mod tests {
         assert!(input.ends_with(end), "{input}");
     }
 
-    /// Draft-09 §12.8 and ADR 0004. A line past the end gives `false`, and the output keeps
+    /// Draft-12 §12.8 and ADR 0004. A line past the end gives `false`, and the output keeps
     /// what it held.
     #[test]
     fn can_247_a_line_past_the_end_gives_nothing() {
@@ -233,7 +233,7 @@ mod tests {
         assert_eq!(output, b"kept");
     }
 
-    /// Draft-09 §10.9 and §14.2, and ADR 0004. A field whose `s=` doesn't decode gives
+    /// Draft-12 §10.9 and §14.2, and ADR 0004. A field whose `s=` doesn't decode gives
     /// `false`, and the output keeps what it held.
     #[test]
     fn can_248_an_s_value_that_does_not_decode_gives_nothing() {
@@ -243,7 +243,7 @@ mod tests {
         assert_eq!(output, b"kept");
     }
 
-    /// Draft-09 §10.9 and §14.6. The whole message-sig goes, the fold inside it included.
+    /// Draft-12 §10.9 and §14.6. The whole message-sig goes, the fold inside it included.
     #[test]
     fn can_249_a_folded_signature_value_goes_whole() {
         let own = b"DKIM2-Signature: i=1; m=1; d=void.test; s=sel1:ed25519-sha256:CC\r\n CC\r\n";
@@ -280,7 +280,7 @@ mod tests {
         folded
     }
 
-    /// HCN-007, draft-09 §12.8 and §14.6: a verifier builds the signing input of each signature
+    /// HCN-007, draft-12 §12.8 and §14.6: a verifier builds the signing input of each signature
     /// from the fields read, each from its line, by ascending `m=` and `i=`. No white space in
     /// the fields changes it.
     #[test]

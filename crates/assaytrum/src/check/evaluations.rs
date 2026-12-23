@@ -219,7 +219,7 @@ impl Evaluations {
                 questions.push((QuestionType::Txt, name.to_owned()));
             }
         }
-        // draft-09 §14.5, §14.8: DKIM2 keys and Domain Policy Records are TXT records.
+        // draft-12 §14.5, §14.8: DKIM2 keys and Domain Policy Records are TXT records.
         #[cfg(feature = "unstable-dkim2")]
         if let Some(dkim2) = &self.dkim2 {
             for name in dkim2.questions() {
@@ -288,7 +288,7 @@ impl Evaluations {
     pub(super) fn dkim2_hand_over(&self) -> Option<Vec<(QuestionType, &str)>> {
         let names = self.dkim2.as_ref()?.hand_over()?;
         let mut questions = Vec::new();
-        // draft-09 §14.5, §14.8: DKIM2 keys and Domain Policy Records are TXT records.
+        // draft-12 §14.5, §14.8: DKIM2 keys and Domain Policy Records are TXT records.
         for name in names {
             questions.push((QuestionType::Txt, name));
         }
@@ -2287,7 +2287,7 @@ mod tests {
         question.clone()
     }
 
-    /// RUN-022, CHK-002, DK2-013, draft-09 §14.2: a DKIM2 check of a header
+    /// RUN-022, CHK-002, DK2-013, draft-12 §14.2: a DKIM2 check of a header
     /// section with no DKIM2 field finishes with `none`, and its trace holds
     /// the step of the header section, which DKIM2 reads.
     #[cfg(feature = "unstable-dkim2")]
@@ -2307,7 +2307,7 @@ mod tests {
         }
     }
 
-    /// RUN-023, CHK-001, CHK-002, ADS-021, ADR 0101, draft-09 §14.4: the
+    /// RUN-023, CHK-001, CHK-002, ADS-021, ADR 0101, draft-12 §14.4: the
     /// check parses RCPT TO when the envelope arrives, and the DKIM2
     /// evaluation compares it with the chain of custody when the header
     /// section ends. A chain that holds leaves the later checks to run.
@@ -2335,7 +2335,7 @@ mod tests {
         assert_eq!(dkim2.draft_text.as_deref(), Some(text));
     }
 
-    /// RUN-024, CHK-001, CHK-002, DNS-007, DK2-013, draft-09 §14.1: a DKIM2
+    /// RUN-024, CHK-001, CHK-002, DNS-007, DK2-013, draft-12 §14.1: a DKIM2
     /// check of a whole message passes whether the key answer comes before
     /// the end of the body or after it.
     #[cfg(feature = "unstable-dkim2")]
@@ -2368,7 +2368,7 @@ mod tests {
         }
     }
 
-    /// RUN-025, CHK-002, DNS-007, SAF-002, ADR 0098, draft-09 §14.5: the
+    /// RUN-025, CHK-002, DNS-007, SAF-002, ADR 0098, draft-12 §14.5: the
     /// check hands DKIM2 a key question that it refused, past
     /// `dns_question_count`, as a lookup that reached that limit.
     #[cfg(feature = "unstable-dkim2")]
@@ -2389,7 +2389,7 @@ mod tests {
         assert_eq!(dkim2.text.as_deref(), Some(text));
     }
 
-    /// RUN-026, CHK-001, DK2-013, ADR 0086, draft-09 §12.3, §14.4: a DKIM2
+    /// RUN-026, CHK-001, DK2-013, ADR 0086, draft-12 §12.3, §14.4: a DKIM2
     /// check hands the evaluation the domains that its options name, so an
     /// `nd=` that names one awaits the verifying caller's signature, and one
     /// that names none breaks the chain of custody.

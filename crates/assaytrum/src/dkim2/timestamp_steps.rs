@@ -1,4 +1,4 @@
-//! The trace steps of draft-09 §14.3: `dkim2.timestamps`, and a `dkim2.timestamp` for each
+//! The trace steps of draft-12 §14.3: `dkim2.timestamps`, and a `dkim2.timestamp` for each
 //! DKIM2-Signature field from the lowest `i=` up (TRC-002, TIM-004).
 
 use super::codes::{Dkim2Code, SLOT, keyword, sender_data, step};
@@ -12,7 +12,7 @@ use crate::trace::recorder::Recorder;
 pub(crate) const TIMESTAMPS: u64 = 2;
 
 /// The cite of both steps.
-const CITE: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-09 §14.3"];
+const CITE: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-12 §14.3"];
 
 /// The failure of `timestamps`, the lowest `i=` whose check failed, with the position of its
 /// `dkim2.timestamp`, numbered as `record_timestamps` numbers it. With time checks off, no check
@@ -174,7 +174,7 @@ mod tests {
         events(&mut recorder)
     }
 
-    /// TRC-002, DK2-013, ADR 0080, draft-09 §14.3: a step for each signature in the order of
+    /// TRC-002, DK2-013, ADR 0080, draft-12 §14.3: a step for each signature in the order of
     /// `i=`, with its digits as written, and the parent names the child that decided
     /// (STEP-197).
     #[test]
@@ -184,7 +184,7 @@ mod tests {
             r#""code":"dkim2.timestamp","outcome":"fail","params":{"number":"01","#,
             r#""t":"1698000000","stale":"expired","draft_text":{"#,
             r#""text":"FAIL: DKIM2-Signature i=01 signature expired","from":["sender"]}},"#,
-            r#""cite":["draft-ietf-dkim-dkim2-spec-09 §14.3"]"#
+            r#""cite":["draft-ietf-dkim-dkim2-spec-12 §14.3"]"#
         );
         holds(&events, &[4, 2, 1], &[expired], &[]);
         let passed = r#""outcome":"passed","params":{"number":"2","t":"1699990000"}"#;
@@ -192,13 +192,13 @@ mod tests {
         let parent = concat!(
             r#""code":"dkim2.timestamps","outcome":"fail","#,
             r#""params":{"time":1700000000,"signature":1},"#,
-            r#""cite":["draft-ietf-dkim-dkim2-spec-09 §14.3"]"#
+            r#""cite":["draft-ietf-dkim-dkim2-spec-12 §14.3"]"#
         );
         holds(&events, &[4, 2], &[parent], &[]);
         assert!(at(&events, &[4, 2, 3]).is_none());
     }
 
-    /// DK2-013, HDR-013, draft-09 §14.3: each signature carries its own outcome, the lowest
+    /// DK2-013, HDR-013, draft-12 §14.3: each signature carries its own outcome, the lowest
     /// `i=` that failed decides, and a `t=` too large for 64 bits keeps its digits (STEP-198).
     #[test]
     fn step_198_the_lowest_i_decides() {
@@ -221,7 +221,7 @@ mod tests {
         holds(&single, &[4, 2], &[passed], &["signature"]);
     }
 
-    /// TIM-002, TIM-004, draft-09 §14.3: with time checks off, each step says what its check
+    /// TIM-002, TIM-004, draft-12 §14.3: with time checks off, each step says what its check
     /// would have given, and none fails (STEP-199).
     #[test]
     fn step_199_time_checks_off() {

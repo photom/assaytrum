@@ -1,4 +1,4 @@
-//! The `header.d` and `header.i` properties of a DKIM2 result (authres-02 §3.2, AR-004,
+//! The `header.d` and `header.i` properties of a DKIM2 result (authres-03 §3.2, AR-004,
 //! ADR 0099).
 
 use core::ops::Range;
@@ -118,7 +118,7 @@ fn value(field: &[u8], digits: Option<Range<usize>>) -> Option<Number> {
 }
 
 /// The name that `d=` writes in `field`, as a range of the field, when it keeps its rule
-/// (draft-09 §10.7).
+/// (draft-12 §10.7).
 fn domain(field: &[u8], list: &TagList) -> Option<Range<usize>> {
     for tag in list.tags() {
         if field.get(tag.name.clone()) != Some(b"d") {
@@ -173,7 +173,7 @@ mod tests {
         sent(header_i(raw.as_bytes(), &section, limits, &invalid))
     }
 
-    /// DV2-056, AR-004, ADR 0099, authres-02 §3.2.1: the `d=` of the one field with `i=1`, even
+    /// DV2-056, AR-004, ADR 0099, authres-03 §3.2.1: the `d=` of the one field with `i=1`, even
     /// when the field fails elsewhere.
     #[test]
     fn dv2_056_header_d() {

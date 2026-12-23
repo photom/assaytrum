@@ -1,4 +1,4 @@
-//! The DKIM2 fields of one message (draft-09 §14.2): the Message-Instance and DKIM2-Signature
+//! The DKIM2 fields of one message (draft-12 §14.2): the Message-Instance and DKIM2-Signature
 //! fields of the header section, each read on its own, then their numbering and the instances
 //! that no signature covers.
 
@@ -13,10 +13,10 @@ use crate::tags::number::Number;
 use crate::trace::wide;
 use crate::{Limit, Limits};
 
-/// The name of a Message-Instance field (draft-09 §9).
+/// The name of a Message-Instance field (draft-12 §9).
 pub(crate) const INSTANCE: &str = "Message-Instance";
 
-/// The name of a DKIM2-Signature field (draft-09 §10).
+/// The name of a DKIM2-Signature field (draft-12 §10).
 pub(crate) const SIGNATURE: &str = "DKIM2-Signature";
 
 /// One field that passed its own checks, with the value's range in the header section.
@@ -30,7 +30,7 @@ pub(crate) struct Placed<T> {
     pub(crate) field: T,
 }
 
-/// The DKIM2 fields of a message that passed the checks of draft-09 §14.2.
+/// The DKIM2 fields of a message that passed the checks of draft-12 §14.2.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Fields {
     /// The Message-Instance fields, from the top of the header section.
@@ -152,7 +152,7 @@ pub(crate) fn pick<'a>(raw: &'a [u8], section: &HeaderSection) -> Picked<'a> {
         let Some(bytes) = raw.get(value.clone()) else {
             continue;
         };
-        // draft-09 §9, §10: the ABNF quotes the field names, which ignore case (RFC 5234 §2.3).
+        // draft-12 §9, §10: the ABNF quotes the field names, which ignore case (RFC 5234 §2.3).
         if line.has_name(raw, INSTANCE) {
             picked.instances.push((place, value.clone(), bytes));
         } else if line.has_name(raw, SIGNATURE) {
@@ -223,7 +223,7 @@ pub(crate) fn numbered(picked: Picked<'_>, limits: &Limits) -> Result<Fields, In
 }
 
 /// Checks the numbering of fields that each passed their own checks: the `m=` numbering, the
-/// `i=` numbering, then the instances that no signature covers (draft-09 §9.1, §10.1, §14.2).
+/// `i=` numbering, then the instances that no signature covers (draft-12 §9.1, §10.1, §14.2).
 fn numbering(
     instances: Vec<Placed<MessageInstance>>,
     signatures: Vec<Placed<Signature>>,
@@ -244,9 +244,9 @@ fn numbering(
     match lowest_break(&instance_numbers) {
         Some(Break::Missing(number)) => return Err(Invalid::InstanceMissing(number)),
         Some(Break::Duplicated(number)) => return Err(Invalid::InstanceDuplicated(number)),
-        // draft-09 §12.1: a message with DKIM2 fields has at least `m=1`.
+        // draft-12 §12.1: a message with DKIM2 fields has at least `m=1`.
         None if count == 0 => return Err(Invalid::InstanceMissing(1)),
-        // draft-09 §10.2: a signature's `m=` names the highest Message-Instance when it was
+        // draft-12 §10.2: a signature's `m=` names the highest Message-Instance when it was
         // added, which the message holds. 0 names one that no message holds, and with no gap
         // from 1 to the count, no Message-Instance here holds 0. The lower number goes first.
         None if names_zero => return Err(Invalid::InstanceMissing(0)),
@@ -368,11 +368,11 @@ impl Invalid {
         }
     }
 
-    /// The string of draft-09 §14.2 for the fault in the header section `raw`, or `None` where
+    /// The string of draft-12 §14.2 for the fault in the header section `raw`, or `None` where
     /// the draft has none.
     pub(crate) fn draft_text(&self, raw: &[u8]) -> Option<String> {
         let text = match self {
-            // draft-09 §14.2 has no string for a limit (DK2-013).
+            // draft-12 §14.2 has no string for a limit (DK2-013).
             Invalid::Limit(_) => return None,
             Invalid::Instance { value, invalid, .. } => {
                 return invalid.draft_text(raw.get(value.clone())?);
@@ -505,14 +505,14 @@ pub(crate) mod tests {
             .to_owned()
     }
 
-    /// DK2-013, draft-09 §14.2: a message with no DKIM2 field.
+    /// DK2-013, draft-12 §14.2: a message with no DKIM2 field.
     #[test]
     fn dv2_001_no_dkim2_field() {
         let dkim = vec!["DKIM-Signature: v=1\r\n".to_owned()];
         assert_eq!(outcome(&dkim, &Limits::default()).0, Ok(None));
     }
 
-    /// DK2-003, draft-09 §9.1, §10.1, §14.2: fields numbered without gaps, newest at the top.
+    /// DK2-003, draft-12 §9.1, §10.1, §14.2: fields numbered without gaps, newest at the top.
     #[test]
     fn dv2_002_a_valid_set() {
         let fields = valid(&header(&["2", "1"], &[("2", "2"), ("1", "1")]));
@@ -520,7 +520,7 @@ pub(crate) mod tests {
         assert!(fields.instances_in_order && fields.signatures_in_order);
     }
 
-    /// DK2-013, draft-09 §14.2: each field's own checks come first, Message-Instance fields
+    /// DK2-013, draft-12 §14.2: each field's own checks come first, Message-Instance fields
     /// before DKIM2-Signature fields, and from the top within each kind.
     #[test]
     fn dv2_003_which_fault_decides() {
@@ -540,7 +540,7 @@ pub(crate) mod tests {
         assert_eq!(text(&two), "Message-Instance m=2 syntax error");
     }
 
-    /// DK2-013, draft-09 §9.1, §10.2, §12.1, §14.2: the lowest number that breaks `m=` numbering.
+    /// DK2-013, draft-12 §9.1, §10.2, §12.1, §14.2: the lowest number that breaks `m=` numbering.
     #[test]
     fn dv2_004_the_instance_numbering() {
         let cases = [
@@ -561,7 +561,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// DK2-013, draft-09 §10.1, §14.2: the lowest number that breaks the `i=` numbering.
+    /// DK2-013, draft-12 §10.1, §14.2: the lowest number that breaks the `i=` numbering.
     #[test]
     fn dv2_005_the_signature_numbering() {
         let gap = header(&["1"], &[("1", "1"), ("3", "1")]);
@@ -573,7 +573,7 @@ pub(crate) mod tests {
         assert_eq!(text(&zero), "DKIM2-Signature i=2 missing");
     }
 
-    /// DK2-013, draft-09 §14.2: a Message-Instance above every signature's `m=`.
+    /// DK2-013, draft-12 §14.2: a Message-Instance above every signature's `m=`.
     #[test]
     fn dv2_006_an_instance_not_signed() {
         let fields = header(&["2", "1"], &[("1", "1")]);
@@ -627,7 +627,7 @@ pub(crate) mod tests {
         vec![field, signature("1", "1")]
     }
 
-    /// DV2-054, SAF-002, DK2-013, ADR 0098, draft-09 §14.2: a field failure that a limit decides
+    /// DV2-054, SAF-002, DK2-013, ADR 0098, draft-12 §14.2: a field failure that a limit decides
     /// gives the limit, also where the draft gives the case a string.
     #[test]
     fn dv2_054_the_limit_of_a_field_failure() {
@@ -664,7 +664,7 @@ pub(crate) mod tests {
         assert_eq!(limit_of(&missing, &Limits::default()), None);
     }
 
-    /// DK2-003, draft-09 §9.1, RFC 5322 §3.6: fields out of order pass, and the fields say so.
+    /// DK2-003, draft-12 §9.1, RFC 5322 §3.6: fields out of order pass, and the fields say so.
     #[test]
     fn dv2_008_fields_out_of_order() {
         let fields = valid(&header(&["1", "3", "2"], &[("1", "3"), ("2", "3")]));
@@ -691,7 +691,7 @@ pub(crate) mod tests {
         assert_eq!(text(&both), "Message-Instance m=2 has a null recipe");
     }
 
-    /// SAF-002, DK2-013, ADR 0117, draft-09 §14.2: a count limit gives the value the caller set,
+    /// SAF-002, DK2-013, ADR 0117, draft-12 §14.2: a count limit gives the value the caller set,
     /// a field with no digits is named by its place among the fields of its kind, and a fault
     /// with a draft string takes it as its text.
     #[test]

@@ -8,7 +8,7 @@ pub(crate) const LARGEST_SECONDS: u64 = 999_999_999_999;
 ///
 /// The core reads no clock, so the caller passes this time (TIM-001, DKS-004).
 /// RFC 6376 §3.5 asks for the time the message was first received at the
-/// verifier's administrative domain, and draft-09 §14.3 measures DKIM2
+/// verifier's administrative domain, and draft-12 §14.3 measures DKIM2
 /// timestamps against the time the message was accepted over SMTP. A verifying
 /// caller that checks a stored message later passes the time it was received,
 /// not the current time.

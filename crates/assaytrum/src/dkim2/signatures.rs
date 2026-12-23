@@ -1,4 +1,4 @@
-//! The signatures of a DKIM2-Signature (draft-09 §14.6): each sig-set of `s=` checked with the
+//! The signatures of a DKIM2-Signature (draft-12 §14.6): each sig-set of `s=` checked with the
 //! key of its selector over the signing input of §12.8, which gives the set its intermediate
 //! result, and the sets combined by `sig-all` and `sig-any`, with the string of the set that
 //! decides (ADR 0090).
@@ -15,11 +15,11 @@ use crate::crypto::sha256;
 use crate::tags::groups::{Groups, OneOrMore, SignatureValue};
 use crate::{Limit, Limits};
 
-/// The fewest bits of an RSA modulus that draft-09 §3.2 lets a signer use. DKIM has its own
+/// The fewest bits of an RSA modulus that draft-12 §3.2 lets a signer use. DKIM has its own
 /// floor from RFC 8301 §3.2, which a later revision of either text can move apart.
 const RSA_FEWEST_BITS: u64 = 1024;
 
-/// The intermediate result of one sig-set (draft-09 §14.6).
+/// The intermediate result of one sig-set (draft-12 §14.6).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SetResult {
     /// PASS: the signature verifies.
@@ -30,7 +30,7 @@ pub(crate) enum SetResult {
     Error(SetError),
 }
 
-/// Why a sig-set has TEMPERROR or PERMERROR (draft-09 §14.5, §14.6), with the string that
+/// Why a sig-set has TEMPERROR or PERMERROR (draft-12 §14.5, §14.6), with the string that
 /// follows `DKIM2-Signature i=<x>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SetError {
@@ -62,7 +62,7 @@ pub(crate) struct Checked {
     pub(crate) result: SetResult,
 }
 
-/// Why the sig-sets of a DKIM2-Signature don't give PASS (draft-09 §14.6, ADR 0090).
+/// Why the sig-sets of a DKIM2-Signature don't give PASS (draft-12 §14.6, ADR 0090).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Failed {
     /// FAIL with one group: the first set in it that failed.
@@ -81,7 +81,7 @@ pub(crate) enum Failed {
 /// signatures.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SignatureCheck {
-    /// `i=`, which runs from 1 to the count of signatures once the fields are valid (draft-09
+    /// `i=`, which runs from 1 to the count of signatures once the fields are valid (draft-12
     /// §14.2), so the place of the field in `Fields::signature_order` is one less.
     pub(crate) number: usize,
     /// The place of the field in `Fields::signatures`.
@@ -102,7 +102,7 @@ pub(crate) struct SignatureSets {
 }
 
 impl SignatureSets {
-    /// The signature with the combined result of its sets (draft-09 §14.6).
+    /// The signature with the combined result of its sets (draft-12 §14.6).
     pub(crate) fn check(&self) -> SignatureCheck {
         let result = combine(&self.sets);
         SignatureCheck {
@@ -163,11 +163,11 @@ pub(crate) fn check_set(
             };
             public.verify_sha256(&sha256(input), signature)
         }
-        // draft-09 §3.3: Ed25519 signs the SHA-256 of the signing input.
+        // draft-12 §3.3: Ed25519 signs the SHA-256 of the signing input.
         (Algorithm::Ed25519Sha256, Key::Ed25519(public)) => {
             public.verify(&sha256(input), signature)
         }
-        // draft-09 §3.4: pure ML-DSA signs the signing input itself.
+        // draft-12 §3.5: pure ML-DSA signs the signing input itself.
         (Algorithm::MlDsa44, Key::MlDsa44(public)) => public.verify(input, signature),
         // The key check fits the key to the algorithm, so this is a key of another type, which
         // verifies nothing (§14.5).
@@ -189,7 +189,7 @@ fn rsa_key(der: &[u8]) -> Option<PublicKey> {
 }
 
 /// Combines `groups`, the sig-sets of `s=` with their results, by `sig-all` and `sig-any`
-/// (draft-09 §14.6).
+/// (draft-12 §14.6).
 pub(crate) fn combine(groups: &Groups<Checked>) -> Result<(), Failed> {
     let Some(mut decided) = group(&groups.first) else {
         return Ok(());
@@ -221,7 +221,7 @@ pub(crate) fn combine(groups: &Groups<Checked>) -> Result<(), Failed> {
     }
 }
 
-/// Combines `checks`, the DKIM2-Signature fields, as `sig-all` in draft-09 §14.6 step 6
+/// Combines `checks`, the DKIM2-Signature fields, as `sig-all` in draft-12 §14.6 step 6
 /// (ADR 0095): FAIL when a signature fails, TEMPERROR when every signature that doesn't pass is
 /// TEMPERROR, and PERMERROR otherwise. The lowest `i=` whose state is the combined one decides,
 /// in whatever order `checks` holds them, also when the draft has no string for it.
@@ -267,7 +267,7 @@ enum Decided<'a> {
     Perm((&'a Range<usize>, &'a SetError)),
 }
 
-/// The result of `sets`, a group joined by `,` (draft-09 §14.6 step 6), or `None` when every set
+/// The result of `sets`, a group joined by `,` (draft-12 §14.6 step 6), or `None` when every set
 /// passes. Each result names the first set in the group that has it.
 fn group(sets: &OneOrMore<Checked>) -> Option<Decided<'_>> {
     let (mut failed, mut temporary, mut permanent) = (None, None, None);
@@ -324,7 +324,7 @@ impl Failed {
         }
     }
 
-    /// The state of the signature (draft-09 §14.6).
+    /// The state of the signature (draft-12 §14.6).
     pub(crate) fn state(&self) -> State {
         match self {
             Failed::Incorrect { .. } | Failed::NoGroupPassed => State::Fail,
@@ -333,7 +333,7 @@ impl Failed {
         }
     }
 
-    /// The string of draft-09 §14.6 or §14.5 for the signature at `at` of `fields`, with the
+    /// The string of draft-12 §14.6 or §14.5 for the signature at `at` of `fields`, with the
     /// `i=` digits and the selector as the header section `raw` writes them (ADR 0080), or
     /// `None` for a limit, for which the draft has no string, or when `raw` doesn't hold them.
     pub(crate) fn draft_text(&self, raw: &[u8], fields: &Fields, at: usize) -> Option<String> {
@@ -448,7 +448,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// DV2-025, DK2-009, draft-09 §3.3, §14.6: an `ed25519-sha256` signature.
+    /// DV2-025, DK2-009, draft-12 §3.3, §14.6: an `ed25519-sha256` signature.
     #[test]
     fn dv2_025_ed25519() {
         let secret = ed25519::SecretKey::from_bytes(&[7; 32]);
@@ -464,7 +464,7 @@ pub(crate) mod tests {
         assert_eq!(short, SetResult::Incorrect);
     }
 
-    /// DV2-026, DK2-009, DK2-010, SAF-002, draft-09 §3.2, §14.6: an `rsa-sha256` signature, and
+    /// DV2-026, DK2-009, DK2-010, SAF-002, draft-12 §3.2, §14.6: an `rsa-sha256` signature, and
     /// the sizes of an RSA key.
     #[test]
     fn dv2_026_rsa() {
@@ -499,7 +499,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// DV2-027, DK2-009, draft-09 §3.4, §14.6: an `mldsa44` signature.
+    /// DV2-027, DK2-009, draft-12 §3.5, §14.6: an `mldsa44` signature.
     #[test]
     fn dv2_027_ml_dsa_44() {
         let secret = mldsa::SecretKey::from_seed(&[9; 32]);
@@ -510,7 +510,7 @@ pub(crate) mod tests {
         assert_eq!(check(mldsa, &key, OTHER, &signature), SetResult::Incorrect);
     }
 
-    /// DV2-028, draft-09 §14.5, §14.6: a key failure, and a key of another type.
+    /// DV2-028, draft-12 §14.5, §14.6: a key failure, and a key of another type.
     #[test]
     fn dv2_028_key_failures() {
         let failed = Err(KeyFailure::Failed(None));
@@ -606,7 +606,7 @@ pub(crate) mod tests {
     /// The `s=` value of the groups `a` and `b`.
     const TWO_GROUPS: &str = "a:ed25519-sha256:AAAA|b:ed25519-sha256:AAAA";
 
-    /// DV2-029, DK2-010, draft-09 §14.6, ADR 0090: one group of sets.
+    /// DV2-029, DK2-010, draft-12 §14.6, ADR 0090: one group of sets.
     #[test]
     fn dv2_029_one_group() {
         let (pass, fail) = (SetResult::Pass, SetResult::Incorrect);
@@ -625,7 +625,7 @@ pub(crate) mod tests {
         assert_eq!(combined(ONE_GROUP, &[over, pass]), Err(None));
     }
 
-    /// DV2-030, DK2-010, draft-09 §14.6, ADR 0090: several groups.
+    /// DV2-030, DK2-010, draft-12 §14.6, ADR 0090: several groups.
     #[test]
     fn dv2_030_several_groups() {
         let (pass, fail) = (SetResult::Pass, SetResult::Incorrect);
@@ -712,7 +712,7 @@ pub(crate) mod tests {
         Err((number.to_owned(), Some(text)))
     }
 
-    /// DV2-044, DK2-010, draft-09 §13, §14.6, ADR 0095: two signatures combine as sig-all.
+    /// DV2-044, DK2-010, draft-12 §13, §14.6, ADR 0095: two signatures combine as sig-all.
     #[test]
     fn dv2_044_signatures_combine_as_sig_all() {
         assert_eq!(signatures((Gives::Pass, Gives::Pass)), Ok(()));
@@ -727,7 +727,7 @@ pub(crate) mod tests {
         assert_eq!(signatures((Gives::Pass, Gives::Temporary)), fetched_b);
     }
 
-    /// DV2-045, draft-09 §13, §14.6, ADR 0095: the lowest `i=` with the combined state decides,
+    /// DV2-045, draft-12 §13, §14.6, ADR 0095: the lowest `i=` with the combined state decides,
     /// also when it has no string.
     #[test]
     fn dv2_045_the_lowest_signature_decides() {
@@ -751,7 +751,7 @@ pub(crate) mod tests {
         (draft, failed.text(raw, &fields, 0, limits))
     }
 
-    /// DV2-051, SAF-002, ADR 0117, draft-09 §3.2, §14.5, §14.6: a key over `rsa_key_bits` and a
+    /// DV2-051, SAF-002, ADR 0117, draft-12 §3.2, §14.5, §14.6: a key over `rsa_key_bits` and a
     /// refused key question give the limit that the caller set, and a set with a draft string
     /// takes it as its text.
     #[test]

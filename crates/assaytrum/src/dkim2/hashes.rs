@@ -1,5 +1,5 @@
 //! The comparison of the hash-sets in a Message-Instance's `h=` with the header and body hashes
-//! of the version it describes (draft-09 §14.7), and the string of §14.7 for a result other than
+//! of the version it describes (draft-12 §14.7), and the string of §14.7 for a result other than
 //! PASS.
 
 use core::ops::Range;
@@ -11,7 +11,7 @@ use super::recipe::BrokenStep;
 use crate::crypto::{Digest, HashAlgorithm};
 use crate::tags::groups::{HashValues, OneOrMore};
 
-/// The hashes of the version of one Message-Instance, for both algorithms of draft-09 §3.1, which
+/// The hashes of the version of one Message-Instance, for both algorithms of draft-12 §3.1, which
 /// every verifier implements (§3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Computed {
@@ -24,7 +24,7 @@ pub(crate) struct Computed {
     pub(crate) body: Option<BodyHashes>,
 }
 
-/// Why a Message-Instance doesn't give PASS in the hash check (draft-09 §14.7, ADR 0088,
+/// Why a Message-Instance doesn't give PASS in the hash check (draft-12 §14.7, ADR 0088,
 /// ADR 0096). Each `algorithm` is the range of a hash-name in the field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Failed {
@@ -37,7 +37,7 @@ pub(crate) enum Failed {
     /// FAIL: `h=` has more than one group, none passes, and a group fails.
     NoGroupPassed,
     /// PERMERROR: no group passes or fails, and `algorithm` holds the first hash-name in `h=`
-    /// that names no hash of draft-09 §3.1.
+    /// that names no hash of draft-12 §3.1.
     Unknown { algorithm: Range<usize> },
     /// PERMERROR: the instance's own hashes pass, and `step`, a `c` step of its recipes, names a
     /// body line or a header field past the end of the version it reads (ADR 0096).
@@ -48,7 +48,7 @@ pub(crate) enum Failed {
 /// instances.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InstanceCheck {
-    /// `m=`, which runs from 1 to the count of instances once the fields are valid (draft-09
+    /// `m=`, which runs from 1 to the count of instances once the fields are valid (draft-12
     /// §14.2).
     pub(crate) number: usize,
     /// The place of the field in `Fields::instances`.
@@ -62,7 +62,7 @@ pub(crate) struct InstanceCheck {
 /// instances and for the trace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InstanceHashes<'f> {
-    /// `m=`, which runs from 1 to the count of instances once the fields are valid (draft-09
+    /// `m=`, which runs from 1 to the count of instances once the fields are valid (draft-12
     /// §14.2).
     pub(crate) number: usize,
     /// The place of the field in `Fields::instances`.
@@ -71,7 +71,7 @@ pub(crate) struct InstanceHashes<'f> {
     pub(crate) version: Version<'f>,
 }
 
-/// The version that a Message-Instance describes (draft-09 §13), whose header recipes live as
+/// The version that a Message-Instance describes (draft-12 §13), whose header recipes live as
 /// long as `'f`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Version<'f> {
@@ -96,28 +96,28 @@ pub(crate) struct InstanceFailed {
     pub(crate) failed: Failed,
 }
 
-/// What a hash-set compares with the hashes of its version (draft-09 §14.7).
+/// What a hash-set compares with the hashes of its version (draft-12 §14.7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SetHashes {
     /// `sha256` or `sha512`: whether its header hash and its body hash match the computed ones.
     /// `body` is `None` when the version's body isn't known.
     Compared { header: bool, body: Option<bool> },
-    /// Another hash-name, which names no hash of draft-09 §3.1.
+    /// Another hash-name, which names no hash of draft-12 §3.1.
     Unknown,
 }
 
-/// The intermediate result of a hash-set, or of a group of them (draft-09 §14.7).
+/// The intermediate result of a hash-set, or of a group of them (draft-12 §14.7).
 enum Verdict {
     /// PASS.
     Pass,
     /// FAIL, from the first hash-set that fails.
     Fail(Failed),
-    /// PERMERROR, with the first hash-name that names no hash of draft-09 §3.1.
+    /// PERMERROR, with the first hash-name that names no hash of draft-12 §3.1.
     Unknown(Range<usize>),
 }
 
 /// The algorithm of the hash-set `set` of `field`: `sha256` or `sha512`, matched as written, or
-/// `None` for another hash-name (draft-09 §2.14, §3.1).
+/// `None` for another hash-name (draft-12 §2.14, §3.1).
 pub(crate) fn algorithm(field: &[u8], set: &HashValues) -> Option<HashAlgorithm> {
     match field.get(set.algorithm.clone()) {
         Some(b"sha256") => Some(HashAlgorithm::Sha256),
@@ -127,7 +127,7 @@ pub(crate) fn algorithm(field: &[u8], set: &HashValues) -> Option<HashAlgorithm>
 }
 
 /// Compares the hash-sets of `instance`, read from `field`, with `computed`. `h=` passes when any
-/// group passes, and fails when any group fails. Any other result is PERMERROR (draft-09 §14.7).
+/// group passes, and fails when any group fails. Any other result is PERMERROR (draft-12 §14.7).
 /// Without the hashes of the body, the header hashes alone decide.
 pub(crate) fn compare(
     field: &[u8],
@@ -162,7 +162,7 @@ pub(crate) fn holder(hashes: Result<(), Failed>, broken: Option<BrokenStep>) -> 
     }
 }
 
-/// Combines `checks`, the Message-Instances, as `hash-all` in draft-09 §14.7 step 4 (ADR 0096):
+/// Combines `checks`, the Message-Instances, as `hash-all` in draft-12 §14.7 step 4 (ADR 0096):
 /// FAIL when an instance fails, and PERMERROR otherwise. An instance whose version isn't built
 /// takes no part. The highest `m=` whose state is the combined one decides, in whatever order
 /// `checks` holds them.
@@ -189,7 +189,7 @@ pub(crate) fn combine_instances(checks: &[InstanceCheck]) -> Result<(), Instance
 }
 
 /// The intermediate result of `sets`, a group read from `field`: PASS when every set passes,
-/// FAIL when any set fails, otherwise PERMERROR (draft-09 §14.7).
+/// FAIL when any set fails, otherwise PERMERROR (draft-12 §14.7).
 fn group(field: &[u8], sets: &OneOrMore<HashValues>, computed: &Computed) -> Verdict {
     let mut verdict = set_verdict(field, &sets.first, computed);
     for set in &sets.rest {
@@ -263,7 +263,7 @@ impl InstanceHashes<'_> {
 
 impl SetHashes {
     /// The intermediate result of the hash-set whose hash-name is `algorithm`. The header hash
-    /// is compared first (draft-09 §14.7, ADR 0088).
+    /// is compared first (draft-12 §14.7, ADR 0088).
     pub(crate) fn result(self, algorithm: &Range<usize>) -> Result<(), Failed> {
         let algorithm = algorithm.clone();
         match self {
@@ -281,7 +281,7 @@ impl SetHashes {
 }
 
 impl Failed {
-    /// Whether the result is FAIL, and not PERMERROR (draft-09 §14.7). Hashes give no TEMPERROR.
+    /// Whether the result is FAIL, and not PERMERROR (draft-12 §14.7). Hashes give no TEMPERROR.
     pub(crate) fn fails(&self) -> bool {
         match self {
             Failed::HeaderMismatch { .. } | Failed::BodyMismatch { .. } | Failed::NoGroupPassed => {
@@ -301,7 +301,7 @@ impl Failed {
         }
     }
 
-    /// The string of draft-09 §14.7, or of §14.2 for a recipe step, with the `m=` digits and the
+    /// The string of draft-12 §14.7, or of §14.2 for a recipe step, with the `m=` digits and the
     /// hash-name as `field` writes them (ADR 0080), or `None` when `field` isn't the field that
     /// `instance` was read from, or when its recipes hold no `c` step that a recipe's result
     /// names.
@@ -323,7 +323,7 @@ impl Failed {
                 let name = written(field, algorithm)?;
                 format!("PERMERROR: Message-Instance m={digits} algorithm {name} unknown")
             }
-            // draft-09 §14.2 gives the string of an invalid recipe step (ADR 0096).
+            // draft-12 §14.2 gives the string of an invalid recipe step (ADR 0096).
             Failed::Recipe { step } => {
                 let quoted = instance.recipes.as_ref()?.quote(*step)?;
                 format!("PERMERROR: Message-Instance m={digits} recipe {quoted} is invalid")
@@ -428,7 +428,7 @@ pub(crate) mod tests {
         ))
     }
 
-    /// DV2-017, draft-09 §6.1, §6.2, §14.7: one hash-set.
+    /// DV2-017, draft-12 §6.1, §6.2, §14.7: one hash-set.
     #[test]
     fn dv2_017_one_hash_set() {
         let sha256 = HashAlgorithm::Sha256;
@@ -445,7 +445,7 @@ pub(crate) mod tests {
         assert_eq!(check("1", &short, &computed), header);
     }
 
-    /// DV2-018, DK2-010, draft-09 §2.14, §3.1, §14.7, ADR 0080: hash-names that name no hash.
+    /// DV2-018, DK2-010, draft-12 §2.14, §3.1, §14.7, ADR 0080: hash-names that name no hash.
     #[test]
     fn dv2_018_unknown_hash_names() {
         let computed = both();
@@ -455,7 +455,7 @@ pub(crate) mod tests {
         assert_eq!(check("01", &upper, &computed), unknown("01", "SHA256"));
     }
 
-    /// DV2-019, DK2-010, draft-09 §14.7: one group of several hash-sets.
+    /// DV2-019, DK2-010, draft-12 §14.7: one group of several hash-sets.
     #[test]
     fn dv2_019_one_group() {
         let (sha256, sha512) = (HashAlgorithm::Sha256, HashAlgorithm::Sha512);
@@ -483,7 +483,7 @@ pub(crate) mod tests {
         assert_eq!(check("1", &hashes, &computed), expected);
     }
 
-    /// SIGN-098, DK2-014 and draft-09 §14.7: the hash-sets of a version whose body isn't known.
+    /// SIGN-098, DK2-014 and draft-12 §14.7: the hash-sets of a version whose body isn't known.
     #[test]
     fn sign_098_header_hashes_without_body_hashes() {
         let (sha256, sha512) = (HashAlgorithm::Sha256, HashAlgorithm::Sha512);
@@ -506,7 +506,7 @@ pub(crate) mod tests {
         assert_eq!(check("1", &hashes, &computed), expected);
     }
 
-    /// DV2-020, DK2-010, draft-09 §14.7: several groups.
+    /// DV2-020, DK2-010, draft-12 §14.7: several groups.
     #[test]
     fn dv2_020_several_groups() {
         let (sha256, sha512) = (HashAlgorithm::Sha256, HashAlgorithm::Sha512);
@@ -624,7 +624,7 @@ pub(crate) mod tests {
         ))
     }
 
-    /// DK2-010, draft-09 §13, §14.7, ADR 0096: the instances combine as hash-all, and the
+    /// DK2-010, draft-12 §13, §14.7, ADR 0096: the instances combine as hash-all, and the
     /// highest `m=` with the combined state decides (DV2-046).
     #[test]
     fn dv2_046_the_highest_instance_decides() {
@@ -651,7 +651,7 @@ pub(crate) mod tests {
         assert_eq!(combined(&unknown_twice, None), unknown("2", "sha1"));
     }
 
-    /// DK2-007, draft-09 §14.2, §14.7, ADR 0096: a recipe past the end gives the instance that
+    /// DK2-007, draft-12 §14.2, §14.7, ADR 0096: a recipe past the end gives the instance that
     /// holds it PERMERROR only when its own hashes pass (DV2-047).
     #[test]
     fn dv2_047_a_recipe_past_the_end() {
@@ -664,7 +664,7 @@ pub(crate) mod tests {
         assert_eq!(text(&sha1), unknown("2", "sha1"));
     }
 
-    /// draft-09 §13, §14.7, ADR 0096: an instance whose version isn't built takes no part
+    /// draft-12 §13, §14.7, ADR 0096: an instance whose version isn't built takes no part
     /// (DV2-048).
     #[test]
     fn dv2_048_versions_that_are_not_built() {
@@ -678,7 +678,7 @@ pub(crate) mod tests {
         assert_eq!(combined(&failing, Some(1)), body);
     }
 
-    /// DK2-007, draft-09 §14.2, ADR 0081, ADR 0096: the string quotes the step past the end with
+    /// DK2-007, draft-12 §14.2, ADR 0081, ADR 0096: the string quotes the step past the end with
     /// its numbers as written, and the place in its recipe names it (DV2-049).
     #[test]
     fn dv2_049_the_step_as_written() {

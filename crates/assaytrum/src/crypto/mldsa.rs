@@ -1,9 +1,9 @@
-//! ML-DSA-44 (FIPS 204) for DKIM2's `mldsa44` (draft-09 §3.4): the public key of a
+//! ML-DSA-44 (FIPS 204) for DKIM2's `mldsa44` (draft-12 §3.5): the public key of a
 //! `k=mldsa44` key record, verification, and signing with a key held in memory. DKIM2 uses pure
 //! ML-DSA, ML-DSA.Sign and ML-DSA.Verify (FIPS 204 Algorithms 2 and 3), over the signing input
 //! unhashed and with the context string `DKIM2`.
 //!
-//! Signing uses the hedged variant that draft-09 §3.4 recommends, with a 32-octet random value
+//! Signing uses the hedged variant that draft-12 §3.5 recommends, with a 32-octet random value
 //! that the signing caller gives for each signature ([ADR 0071]).
 //!
 //! [ADR 0071]: https://github.com/photom/assaytrum/blob/main/docs/adr/0071-signing-goes-through-a-signer-the-caller-supplies-the-caller-can-have-each-signature-verified-and-the-memory-signer-takes-random-values-from-the-caller.md
@@ -14,7 +14,7 @@ use ml_dsa::{
 };
 use zeroize::zeroize_stack;
 
-/// Octets of a public key (FIPS 204 Table 2, dkim2-dns-03 §4.3).
+/// Octets of a public key (FIPS 204 Table 2, dkim2-dns-04 §4.3).
 pub(crate) const PUBLIC_KEY_LEN: usize = 1312;
 
 /// Octets of a signature (FIPS 204 Table 2).
@@ -23,7 +23,7 @@ pub(crate) const SIGNATURE_LEN: usize = 2420;
 /// Octets of a seed and of a random value (FIPS 204 Algorithms 2 and 6).
 pub(crate) const SEED_LEN: usize = 32;
 
-/// The context string of every DKIM2 signature (draft-09 §3.4).
+/// The context string of every DKIM2 signature (draft-12 §3.5).
 const CONTEXT: &[u8] = b"DKIM2";
 
 /// Octets of the stack that are zeroed after `ml-dsa` has made a key (ADR 0109). In a debug
@@ -37,7 +37,7 @@ const USE_STACK: usize = 320 << 10;
 /// Why octets aren't an ML-DSA-44 public key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PublicKeyError {
-    /// Not 1,312 octets (draft-09 §14.5, dkim2-dns-03 §4.3): the number of octets given.
+    /// Not 1,312 octets (draft-12 §14.5, dkim2-dns-04 §4.3): the number of octets given.
     Length(usize),
 }
 
@@ -103,8 +103,8 @@ impl SecretKey {
     }
 
     /// The signature of `message` with the context string `DKIM2`, by the hedged variant of
-    /// ML-DSA.Sign with `random` as its 32-octet random value (FIPS 204 Algorithm 2, draft-09
-    /// §3.4). `None` if the signing loop finds no signature, which FIPS 204 Appendix C
+    /// ML-DSA.Sign with `random` as its 32-octet random value (FIPS 204 Algorithm 2, draft-12
+    /// §3.5). `None` if the signing loop finds no signature, which FIPS 204 Appendix C
     /// allows.
     pub(crate) fn sign(
         &self,
@@ -211,7 +211,7 @@ mod tests {
         Sha256::digest(label.as_bytes()).into()
     }
 
-    /// draft-09 §14.5 and dkim2-dns-03 §4.3.
+    /// draft-12 §14.5 and dkim2-dns-04 §4.3.
     #[test]
     fn key_060_ml_dsa_44_key_data_has_1312_octets() {
         let public = SecretKey::from_seed(&octets("KEY-060"))
@@ -232,7 +232,7 @@ mod tests {
         );
     }
 
-    /// draft-09 §3.4 and FIPS 204 Algorithm 3.
+    /// draft-12 §3.5 and FIPS 204 Algorithm 3.
     #[test]
     fn key_061_ml_dsa_44_signatures_verify_with_the_dkim2_context() {
         let key = SecretKey::from_seed(&octets("KEY-061"));
@@ -248,7 +248,7 @@ mod tests {
         assert!(!public.verify(b"another message", &signature));
     }
 
-    /// draft-09 §3.4: the hedged variant takes the caller's random value.
+    /// draft-12 §3.5: the hedged variant takes the caller's random value.
     #[test]
     fn sign_039_ml_dsa_44_signs_with_the_callers_random_value() {
         let key = SecretKey::from_seed(&octets("SIGN-039"));

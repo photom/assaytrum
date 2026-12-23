@@ -1,6 +1,6 @@
-//! The header fields of each version of a message (draft-09 §5.1): the header recipes of
+//! The header fields of each version of a message (draft-12 §5.1): the header recipes of
 //! Message-Instance `m=k` rebuild the fields of version `k-1` from those of version `k`, and
-//! the header hash of draft-09 §6.2 reads each version's fields. The header section is held
+//! the header hash of draft-12 §6.2 reads each version's fields. The header section is held
 //! whole, so a version's set refers to its lines and to the values of the recipes.
 
 use std::collections::BTreeMap;
@@ -53,7 +53,7 @@ impl<'a> HeaderSet<'a> {
     }
 
     /// The fields of the version before this one, which the header recipes `recipes`, each a
-    /// lowercase field name with its steps, rebuild (draft-09 §5.1), or the first `c` step that
+    /// lowercase field name with its steps, rebuild (draft-12 §5.1), or the first `c` step that
     /// names a field past the count of its name (§14.2).
     pub(crate) fn earlier(
         mut self,
@@ -91,7 +91,7 @@ impl<'a> HeaderSet<'a> {
     }
 
     /// The fields of `name`, a field name in any case, each in the `relaxed` form that the hash
-    /// takes, from the bottom up (draft-09 §6.2). `input` and `lines` are those of the current
+    /// takes, from the bottom up (draft-12 §6.2). `input` and `lines` are those of the current
     /// header section. `None` when a field lies outside `input`.
     pub(crate) fn relaxed(
         &self,
@@ -142,7 +142,7 @@ impl<'a> HeaderSet<'a> {
         &self.left_out
     }
 
-    /// Appends the DKIM2 header hash input of this version to `output` (draft-09 §6.2): the
+    /// Appends the DKIM2 header hash input of this version to `output` (draft-12 §6.2): the
     /// names in ascending order, each name's fields from the bottom up, each in the `relaxed`
     /// form. `input` and `lines` are those of the current header section. Gives `false` and
     /// appends nothing when a field lies outside `input`.
@@ -285,7 +285,7 @@ pub(crate) mod tests {
     /// The header section of CAN-360 and CAN-363.
     const THREE: &str = "Subject: S3\r\nTo: t\r\nSubject: S2\r\nSubject: S1\r\n";
 
-    /// HCN-005, draft-09 §5.1, §6.2: a d step's value in the relaxed form.
+    /// HCN-005, draft-12 §5.1, §6.2: a d step's value in the relaxed form.
     #[test]
     fn can_226_a_given_field_is_relaxed() {
         let steps = recipe("subject", vec![data(&["  Hi \t there "])]);
@@ -293,7 +293,7 @@ pub(crate) mod tests {
         assert_eq!(earlier(header, &steps), "subject:Hi there\r\n");
     }
 
-    /// HCN-005, draft-09 §5.1, §6.2: copies count from the bottom and keep their order.
+    /// HCN-005, draft-12 §5.1, §6.2: copies count from the bottom and keep their order.
     #[test]
     fn can_360_copies_from_the_bottom() {
         let steps = recipe("subject", vec![copy(2, 3)]);
@@ -301,14 +301,14 @@ pub(crate) mod tests {
         assert_eq!(earlier(THREE, &steps), expected);
     }
 
-    /// draft-09 §5.1, §6.2: an empty recipe removes every field of its name.
+    /// draft-12 §5.1, §6.2: an empty recipe removes every field of its name.
     #[test]
     fn can_361_an_empty_recipe() {
         let header = "Subject: S\r\nTo: t\r\n";
         assert_eq!(earlier(header, &recipe("to", vec![])), "subject:S\r\n");
     }
 
-    /// draft-09 §5.1, §6.2: a d step gives a field that the current version doesn't have.
+    /// draft-12 §5.1, §6.2: a d step gives a field that the current version doesn't have.
     #[test]
     fn can_362_a_new_field() {
         let steps = recipe("cc", vec![data(&["c@void.test"])]);
@@ -316,7 +316,7 @@ pub(crate) mod tests {
         assert_eq!(earlier("Subject: S\r\n", &steps), expected);
     }
 
-    /// DK2-007, draft-09 §5.1, §14.2: a c step past the count of its name.
+    /// DK2-007, draft-12 §5.1, §14.2: a c step past the count of its name.
     #[test]
     fn can_363_a_copy_past_the_count() {
         let section = split(THREE.as_bytes());
@@ -328,7 +328,7 @@ pub(crate) mod tests {
         assert_eq!(broken, BrokenStep { recipe, step: 0 });
     }
 
-    /// draft-09 §5.1, §6.2, §9.2: version 1 copies a field that version 2 got from a d step.
+    /// draft-12 §5.1, §6.2, §9.2: version 1 copies a field that version 2 got from a d step.
     #[test]
     fn can_364_versions_one_after_another() {
         let header = "Subject: New\r\n";
@@ -348,7 +348,7 @@ pub(crate) mod tests {
         data(&[value])
     }
 
-    /// HCN-005, draft-09 §6.2 and ADR 0004: a field outside the input cuts the output back.
+    /// HCN-005, draft-12 §6.2 and ADR 0004: a field outside the input cuts the output back.
     #[test]
     fn can_366_a_failure_appends_nothing() {
         let header = "A: 1\r\nB: 22222\r\n";

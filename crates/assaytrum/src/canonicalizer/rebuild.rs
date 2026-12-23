@@ -1,5 +1,5 @@
 //! The DKIM2 mode of the public canonicalizer with a rebuild: the Message-Instance values that
-//! the caller gives, and the chain of earlier versions that verification runs too (draft-09 §5.2,
+//! the caller gives, and the chain of earlier versions that verification runs too (draft-12 §5.2,
 //! DK2-006, STR-012).
 
 use core::ops::Range;
@@ -160,7 +160,7 @@ mod tests {
         }
     }
 
-    /// STR-012, DK2-006, draft-09 §5.2: the body hash of instance 1 is the SHA-256 of
+    /// STR-012, DK2-006, draft-12 §5.2: the body hash of instance 1 is the SHA-256 of
     /// `A\r\nB\r\n`.
     #[test]
     fn can_305_the_body_hash_of_an_earlier_version() {
@@ -190,7 +190,7 @@ mod tests {
         }
     }
 
-    /// STR-012, draft-09 §5.2, §6.1: a version that no body recipe changes, and no rebuild.
+    /// STR-012, draft-12 §5.2, §6.1: a version that no body recipe changes, and no rebuild.
     #[test]
     fn can_309_an_unchanged_version_and_the_current_body() {
         let recipes = [None, None, Some(r#"{"b":[{"c":[2,2]}]}"#), None];
@@ -202,7 +202,7 @@ mod tests {
         }
     }
 
-    /// STR-012, draft-09 §6.1: DKIM2 has no `l=`.
+    /// STR-012, draft-12 §6.1: DKIM2 has no `l=`.
     #[test]
     fn api_601_a_length_in_the_dkim2_mode() {
         let error = Canonicalizer::new(Dkim2, Some(5), None, &Limits::default()).unwrap_err();

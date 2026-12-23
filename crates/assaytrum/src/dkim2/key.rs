@@ -1,6 +1,6 @@
-//! DKIM2 key records (dns-03 §3, §4, REC-053): the TXT records at a selector, the one record
+//! DKIM2 key records (dns-04 §3, §4, REC-053): the TXT records at a selector, the one record
 //! that applies, its tags, and the key check, which decodes the key data of `p=` for the
-//! signature's algorithm. Each problem names the string of draft-09 §14.5 for it.
+//! signature's algorithm. Each problem names the string of draft-12 §14.5 for it.
 
 use crate::base64::{self, Base64Error};
 use crate::crypto::rsa::KeyData;
@@ -26,7 +26,7 @@ pub(crate) struct KeyRecord {
     pub(crate) data: Vec<u8>,
 }
 
-/// The key type of `k=`, compared as written (dns-03 §4.2).
+/// The key type of `k=`, compared as written (dns-04 §4.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeyType {
     /// `rsa`, also when the record has no `k=`.
@@ -39,7 +39,7 @@ pub(crate) enum KeyType {
     Other,
 }
 
-/// A problem with the records at a selector, with the string of draft-09 §14.5.
+/// A problem with the records at a selector, with the string of draft-12 §14.5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Problem {
     /// No record is left once those whose first tag is `v=` with another value than `DKIM1`
@@ -53,7 +53,7 @@ pub(crate) enum Problem {
     Revoked,
 }
 
-/// A rule of a DKIM2 key record (draft-09 §8, dns-03 §4).
+/// A rule of a DKIM2 key record (draft-12 §8, dns-04 §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeyRule {
     /// A rule of the tag list.
@@ -68,7 +68,7 @@ pub(crate) enum KeyRule {
     KeyData,
 }
 
-/// Reads `records`, the TXT records at a selector, each with its strings joined (dns-03 §3).
+/// Reads `records`, the TXT records at a selector, each with its strings joined (dns-04 §3).
 pub(crate) fn read(records: &[&[u8]]) -> KeyRead {
     let mut left = None;
     for record in records {
@@ -90,7 +90,7 @@ pub(crate) fn read(records: &[&[u8]]) -> KeyRead {
 }
 
 /// Whether `record` is discarded: it begins with `v=` and another value than `DKIM1`, whatever
-/// the rest of it holds (dns-03 §3, §4.1).
+/// the rest of it holds (dns-04 §3, §4.1).
 pub(crate) fn discarded(record: &[u8]) -> bool {
     !matches!(version(record), None | Some(b"DKIM1"))
 }
@@ -106,7 +106,7 @@ fn read_record(record: &[u8]) -> Result<KeyRecord, Problem> {
             return Err(Problem::Syntax(KeyRule::Duplicate, name.start));
         }
     };
-    // dns-03 §4.2: with no `k=`, the key type is `rsa`.
+    // dns-04 §4.2: with no `k=`, the key type is `rsa`.
     let mut key_type = KeyType::Rsa;
     let mut data = None;
     for (index, tag) in list.tags().iter().enumerate() {
@@ -116,29 +116,29 @@ fn read_record(record: &[u8]) -> Result<KeyRecord, Problem> {
             continue;
         };
         match name {
-            // dns-03 §4.1: v= "MUST be the first tag in the record".
+            // dns-04 §4.1: v= "MUST be the first tag in the record".
             b"v" if index > 0 => {
                 return Err(Problem::Syntax(KeyRule::VersionPlace, tag.name.start));
             }
             b"k" => key_type = read_key_type(value, tag.value.start)?,
             b"p" => data = Some(read_data(value, tag.value.start)?),
-            // dns-03 §4: DKIM2 ignores `h=`, `n=`, `s=` and `t=`, and draft-09 §8 a tag it
+            // dns-04 §4: DKIM2 ignores `h=`, `n=`, `s=` and `t=`, and draft-12 §8 a tag it
             // doesn't know.
             _ => {}
         }
     }
-    // dns-03 §4: the p= tag MUST be present.
+    // dns-04 §4: the p= tag MUST be present.
     let Some(data) = data else {
         return Err(Problem::Syntax(KeyRule::KeyData, record.len()));
     };
-    // dns-03 §4.3: an empty value means that the key has been revoked.
+    // dns-04 §4.3: an empty value means that the key has been revoked.
     if data.is_empty() {
         return Err(Problem::Revoked);
     }
     Ok(KeyRecord { key_type, data })
 }
 
-/// Reads `k=`, a hyphenated-word (dns-03 §2.3, §4.2), whose value starts at `start` in the
+/// Reads `k=`, a hyphenated-word (dns-04 §2.3, §4.2), whose value starts at `start` in the
 /// record, and compares it as written.
 fn read_key_type(value: &[u8], start: usize) -> Result<KeyType, Problem> {
     match hyphenated_word(value, 0) {
@@ -153,7 +153,7 @@ fn read_key_type(value: &[u8], start: usize) -> Result<KeyType, Problem> {
     })
 }
 
-/// Reads `p=`, a base64string or nothing (dns-03 §4.3), whose value starts at `start` in the
+/// Reads `p=`, a base64string or nothing (dns-04 §4.3), whose value starts at `start` in the
 /// record. An empty value gives no octets.
 fn read_data(value: &[u8], start: usize) -> Result<Vec<u8>, Problem> {
     if value.is_empty() {
@@ -167,7 +167,7 @@ fn read_data(value: &[u8], start: usize) -> Result<Vec<u8>, Problem> {
     }
 }
 
-/// Reads the hyphenated-word at `at` in `value` (dns-03 §2.3) and gives the offset after it, or
+/// Reads the hyphenated-word at `at` in `value` (dns-04 §2.3) and gives the offset after it, or
 /// the offset of the first octet that breaks the rule: the octet at `at` when it isn't a letter,
 /// the octet after a `-` when it can't go on with the word, or a `-` that ends the value.
 pub(super) fn hyphenated_word(value: &[u8], at: usize) -> Result<usize, usize> {
@@ -192,7 +192,7 @@ pub(super) fn hyphenated_word(value: &[u8], at: usize) -> Result<usize, usize> {
 
 /// The value of the `v=` that `record` begins with, past one FWS, or `None` when its first tag
 /// isn't `v=`. It's read without the tag-list grammar, so a record that breaks the grammar
-/// still has one (dns-03 §3, §4.1, §5).
+/// still has one (dns-04 §3, §4.1, §5).
 pub(super) fn version(record: &[u8]) -> Option<&[u8]> {
     let name = fws(record, 0, 1);
     if record.get(name) != Some(&b'v') {
@@ -255,16 +255,16 @@ pub(crate) enum Key {
     MlDsa44(Box<mldsa::PublicKey>),
 }
 
-/// Why a key record's key can't verify a signature, with the string of draft-09 §14.5.
+/// Why a key record's key can't verify a signature, with the string of draft-12 §14.5.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeyFault {
     /// `k=` names another type than the signature's algorithm takes: `algorithm mismatch`.
     Type,
-    /// An RSA key whose public exponent isn't 65537 (draft-09 §3.2, ADR 0043): `algorithm
+    /// An RSA key whose public exponent isn't 65537 (draft-12 §3.2, ADR 0043): `algorithm
     /// mismatch`. Only key data that passes the checks of [`KeyFault::Malformed`] gets here.
     Exponent,
     /// Key data of the wrong form or size for its type, or with values that no key of the type
-    /// has (dns-03 §4.2, §4.3, RFC 8017 §3.1, RFC 8032 §5.1.3): `is malformed`.
+    /// has (dns-04 §4.2, §4.3, RFC 8017 §3.1, RFC 8032 §5.1.3): `is malformed`.
     Malformed,
 }
 
@@ -291,7 +291,7 @@ pub(crate) fn check(record: KeyRecord, algorithm: Algorithm) -> Result<Key, KeyF
 }
 
 /// Checks `der`, the key data of an `rsa` record: one of the two forms of ADR 0026, with the
-/// public exponent 65537 (draft-09 §3.2, ADR 0043).
+/// public exponent 65537 (draft-12 §3.2, ADR 0043).
 fn check_rsa(der: Vec<u8>) -> Result<Key, KeyFault> {
     let (modulus_bits, exponent) = match KeyData::decode(&der) {
         Ok(data) => (data.modulus_bits(), data.exponent_is_65537()),
@@ -304,7 +304,7 @@ fn check_rsa(der: Vec<u8>) -> Result<Key, KeyFault> {
 }
 
 impl KeyFault {
-    /// The string of draft-09 §14.5 that follows `public key <s1>`.
+    /// The string of draft-12 §14.5 that follows `public key <s1>`.
     pub(crate) fn text(self) -> &'static str {
         match self {
             KeyFault::Type | KeyFault::Exponent => "algorithm mismatch",
@@ -314,7 +314,7 @@ impl KeyFault {
 }
 
 impl Problem {
-    /// The string of draft-09 §14.5 that follows `public key <s1>`.
+    /// The string of draft-12 §14.5 that follows `public key <s1>`.
     pub(crate) fn text(self) -> &'static str {
         match self {
             Problem::Missing => "does not exist",
@@ -359,7 +359,7 @@ mod tests {
     /// The octets of `AAAA`.
     const ZEROS: [u8; 3] = [0, 0, 0];
 
-    /// REC-053, dns-03 §2.1, §3, §4.1, draft-09 §14.5: the record that applies.
+    /// REC-053, dns-04 §2.1, §3, §4.1, draft-12 §14.5: the record that applies.
     #[test]
     fn key_062_the_record_that_applies() {
         assert_eq!(text(&[]), "does not exist");
@@ -377,7 +377,7 @@ mod tests {
         }
     }
 
-    /// REC-053, dns-03 §2.4, §4, §4.1 to §4.3: records that break a rule.
+    /// REC-053, dns-04 §2.4, §4, §4.1 to §4.3: records that break a rule.
     #[test]
     fn key_063_syntax_errors() {
         let cases = [
@@ -395,7 +395,7 @@ mod tests {
         }
     }
 
-    /// REC-053, DK2-011, dns-03 §4, §4.2, §4.3: a revoked key, the key types, and the tags
+    /// REC-053, DK2-011, dns-04 §4, §4.2, §4.3: a revoked key, the key types, and the tags
     /// DKIM2 ignores.
     #[test]
     fn key_064_revoked_keys_and_key_types() {
@@ -427,7 +427,7 @@ mod tests {
     /// The Ed25519 public key of RFC 8463 Appendix A.2.
     const ED25519: &str = "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=";
 
-    /// DK2-011, ADR 0026, dns-03 §4.2, §4.3: keys of each type that fit their algorithms.
+    /// DK2-011, ADR 0026, dns-04 §4.2, §4.3: keys of each type that fit their algorithms.
     #[test]
     fn key_065_keys_of_each_type() {
         let spki = base64::decode(RFC_8463.as_bytes()).unwrap();
@@ -459,7 +459,7 @@ mod tests {
         assert_eq!(public.to_bytes().to_vec(), mldsa);
     }
 
-    /// REC-053, DK2-011, dns-03 §4.2, §4.3, draft-09 §14.5, RFC 8017 §3.1, RFC 8032 §5.1.3:
+    /// REC-053, DK2-011, dns-04 §4.2, §4.3, draft-12 §14.5, RFC 8017 §3.1, RFC 8032 §5.1.3:
     /// key data of the wrong form or size, or values that no key of its type has.
     #[test]
     fn key_066_malformed_key_data() {
@@ -499,7 +499,7 @@ mod tests {
         }
     }
 
-    /// REC-053, ADR 0043, draft-09 §3.2, §14.5: a key type that doesn't fit, and an RSA key
+    /// REC-053, ADR 0043, draft-12 §3.2, §14.5: a key type that doesn't fit, and an RSA key
     /// whose exponent isn't 65537.
     #[test]
     fn key_067_algorithm_mismatches() {

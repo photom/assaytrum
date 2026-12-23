@@ -52,9 +52,9 @@ The caller sets these in `Limits`, part of the options of each check and each si
 | `answer_size` | 65,535 | 512 to 16,777,216 | Octets of record data and description in one DNS answer, and of the description in one public suffix answer | Answer input | The check takes a DNS answer as a temporary failure that names the limit (GEN-005), and a public suffix answer as unavailable without its description, with a trace step that names the limit | The largest DNS message, whose length field has 16 bits (RFC 1035 §4.2.2) | SAF-004 |
 | `dkim2_signature_count` | 32 | 1 to 1,000 | DKIM2-Signature fields | DKIM2 | PERMERROR | Each hop adds one | SAF-002 |
 | `message_instance_count` | 32 | 1 to 1,000 | Message-Instance fields | DKIM2 | PERMERROR | Each hop that changes the message adds one | SAF-002 |
-| `recipe_step_count` | 10,000 | 1 to 1,000,000 | Steps in one recipe | Recipe parser | PERMERROR, with `Message-Instance m=<x> JSON is unacceptably complex` | Draft-09 §14.2 lets a verifier refuse recipes that are too complex | SAF-002, DK2-007 |
+| `recipe_step_count` | 10,000 | 1 to 1,000,000 | Steps in one recipe | Recipe parser | PERMERROR, with `Message-Instance m=<x> JSON is unacceptably complex` | Draft-12 §14.2 lets a verifier refuse recipes that are too complex | SAF-002, DK2-007 |
 | `recipe_size` | 65,536 | 1 to 16,777,216 | Octets of one recipe's decoded JSON | `r=` decoder, before the JSON reader | As `recipe_step_count` | A recipe in a field within `header_field_size` stays under it | SAF-002 |
-| `recipe_depth` | 8 | 1 to 64 | Levels of nesting in recipe JSON | JSON reader | As `recipe_step_count` | The recipe schema of draft-09 §5 nests five levels | PAR-005, PRS-005 |
+| `recipe_depth` | 8 | 1 to 64 | Levels of nesting in recipe JSON | JSON reader | As `recipe_step_count` | The recipe schema of draft-12 §5 nests five levels | PAR-005, PRS-005 |
 | `spf_void_lookup_count` | 2 | 0 to 10 | Void lookups in one SPF evaluation | SPF | `permerror` | RFC 7208 §4.6.4 | SPF-006 |
 | `trace_size` | 1,048,576 | 1,024 to 268,435,456 | Octets of trace events other than the root event, written, read or not, or held back at the summary level | Recorder | At the full level the trace stops at the first event that doesn't fit. At the summary level that event is dropped and later events that fit are still held. The root event always goes out and says the trace was cut short. Results stay the same | Holds the header hash inputs of every signature within the other limits (HCN-009) | TRC-005 |
 | `trace_place_count` | 16 | 0 to 10,000 | Places listed for each kind of body change, and for bare CR and LF in the body and the header section | Body and header section steps | The count stays exact, the list stops and says it was cut short | Enough to find the first changes | TRC-010 |
@@ -94,7 +94,7 @@ No caller can change these.
 | DMARC tree walk | 8 queries | RFC 9989 §4.10 | The walk takes the shortcut of §4.10 |
 | DKIM `t=` and `x=` | 12 digits | RFC 6376 §3.5 | A longer value counts as infinite (HDR-013) |
 | DKIM `l=` | 76 digits | RFC 6376 §3.5 | A value too large to hold is larger than the body (HDR-013) |
-| DKIM2 signature time | From 14 days before the message was accepted to 1 day after | Draft-09 §14.3 | FAIL, unless the verifying caller turned time checks off (TIM-002) |
-| RSA key size | At least 1,024 bits | RFC 8301 §3.2, draft-09 §3.2 | DKIM PERMFAIL, DKIM2 PERMERROR, and a signer statement refused (SGN-003) |
-| DKIM2 RSA public exponent | Exactly 65537 | Draft-09 §3.2 | PERMERROR "algorithm mismatch" (REC-053) |
+| DKIM2 signature time | From 14 days before the message was accepted to 1 day after | Draft-12 §14.3 | FAIL, unless the verifying caller turned time checks off (TIM-002) |
+| RSA key size | At least 1,024 bits | RFC 8301 §3.2, draft-12 §3.2 | DKIM PERMFAIL, DKIM2 PERMERROR, and a signer statement refused (SGN-003) |
+| DKIM2 RSA public exponent | Exactly 65537 | Draft-12 §3.2 | PERMERROR "algorithm mismatch" (REC-053) |
 | Ed25519 and ML-DSA-44 public keys | 32 and 1,312 octets | RFC 8463 §4.2, dns-03 §4 | Malformed key (REC-051, DK2-011) |

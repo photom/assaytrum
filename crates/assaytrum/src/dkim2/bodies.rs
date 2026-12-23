@@ -1,7 +1,7 @@
-//! The body of each version of a message as it arrives (draft-09 §6.1, §9.2): the current
+//! The body of each version of a message as it arrives (draft-12 §6.1, §9.2): the current
 //! version through a `simple` form of the body pipeline, which also gives the facts of the body
 //! as received (TRC-010), and the earlier versions through the chain of versions. Each version's
-//! canonical octets go to a `sha256` and a `sha512` hash, the two of draft-09 §3.1, as they come,
+//! canonical octets go to a `sha256` and a `sha512` hash, the two of draft-12 §3.1, as they come,
 //! so no version is held whole (DK2-006).
 
 use std::collections::BTreeMap;
@@ -20,7 +20,7 @@ use crate::trace::wide;
 /// so it counts these two from 1, whatever `m=` they get.
 pub(crate) const OUTGOING: usize = 2;
 
-/// The body hashes of one version, with both hashes of draft-09 §3.1, and the count of canonical
+/// The body hashes of one version, with both hashes of draft-12 §3.1, and the count of canonical
 /// octets they took (§6.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BodyHashes {
@@ -52,7 +52,7 @@ pub(crate) struct Bodies {
 #[derive(Debug)]
 pub(crate) struct Reading {
     /// The count of Message-Instance fields, which is the `m=` of the current version, the
-    /// highest, once they are valid (draft-09 §14.2).
+    /// highest, once they are valid (draft-12 §14.2).
     count: usize,
     /// The pipeline of the current version.
     pipeline: BodyPipeline,
@@ -214,7 +214,7 @@ fn hash_rebuilt(rebuilt: &mut BTreeMap<u64, Hashing>, output: &Output<'_>) {
 }
 
 /// Sets the body hashes of `version` in `versions`. The versions of valid fields run from 1 to
-/// the count of Message-Instance fields (draft-09 §14.2), which is the length of `versions`.
+/// the count of Message-Instance fields (draft-12 §14.2), which is the length of `versions`.
 fn put(versions: &mut [Option<BodyHashes>], version: u64, hashes: BodyHashes) {
     if let Some(at) = place(version)
         && let Some(slot) = versions.get_mut(at)
@@ -280,7 +280,7 @@ mod tests {
         whole
     }
 
-    /// DV2-064, DK2-006, DK2-008, ADR 0087, ADR 0096, draft-09 §5.2, §6.1, §9.2: the body hashes
+    /// DV2-064, DK2-006, DK2-008, ADR 0087, ADR 0096, draft-12 §5.2, §6.1, §9.2: the body hashes
     /// of each version, with the facts of the body as received and the chain's notes.
     #[test]
     fn dv2_064_the_body_of_each_version() {

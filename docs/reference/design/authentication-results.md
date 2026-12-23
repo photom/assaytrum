@@ -158,12 +158,12 @@ The result value is the state (authres-02 §3.1). Four reasons occur with more t
 
 | Property | Value | Written when | Requirements |
 |---|---|---|---|
-| `header.d` | `d=` as written | One DKIM2-Signature field within `dkim2_signature_count` has a tag list that parses, an `i=` whose value is 1, and a `d=` that keeps its rule, even if another of its tags breaks | authres-02 §3.2.1, AR-004, [ADR 0099](../../adr/0099-the-dkim2-header-d-and-header-i-of-a-field-failure-come-from-the-tags-that-keep-their-rules.md) |
+| `header.d` | `d=` as written | One DKIM2-Signature field within `dkim2_signature_count` has a tag list that parses, an `i=` whose value is 1, and a `d=` that keeps its rule, even if another of its tags breaks | authres-03 §3.2.1, AR-004, [ADR 0099](../../adr/0099-the-dkim2-header-d-and-header-i-of-a-field-failure-come-from-the-tags-that-keep-their-rules.md) |
 | `header.i` | The `i=` of the signature that the failure is attributed to, as the draft string names it (ADR 0080): its digits as written, or the value for a duplicated `i=` | The result isn't `pass` or `none`, and the failure names one signature | authres-02 §3.2.2, AR-004, [ADR 0099](../../adr/0099-the-dkim2-header-d-and-header-i-of-a-field-failure-come-from-the-tags-that-keep-their-rules.md) |
 
 `header.d` appears with every result, as for DKIM1. Only with `pass` is it an authenticated identity (authres-02 §3.2.1). A header section that a header limit stopped gives neither property, since DKIM2 reads no field of it.
 
-A failure of draft-09 §14.2 names a signature as follows. Each DKIM2-Signature field within `dkim2_signature_count` is read as far as its tag list, and its `i=` and `m=` count only where they keep their rule.
+A failure of draft-12 §14.2 names a signature as follows. Each DKIM2-Signature field within `dkim2_signature_count` is read as far as its tag list, and its `i=` and `m=` count only where they keep their rule.
 
 | Failure | Signature named |
 |---|---|
@@ -172,7 +172,7 @@ A failure of draft-09 §14.2 names a signature as follows. Each DKIM2-Signature 
 | A Message-Instance field fails its own checks with an `m=` that keeps its rule, is missing, is duplicated, or has a null body recipe | The one DKIM2-Signature field whose `m=` has that value, if its `i=` keeps its rule. None when two fields or none have it, or when the `m=` is too large to hold |
 | More fields of a kind than its count limit, a missing `i=`, or a Message-Instance field that no signature covers | None |
 
-A timestamp failure of draft-09 §14.3 names the signature that its draft string names, the lowest `i=` whose `t=` fails. A failure of the chain of custody of draft-09 §14.4 names the signature that follows `DKIM2-Signature` in its draft string: the highest signature for the envelope, the signature whose `d=` doesn't match its `mf=`, the signature with `nd=` for an `nd=` that the signature above doesn't match, and the upper signature of the other links. A message that awaits the verifying caller's signature names the highest signature. The checks of draft-09 §14.5 to §14.8 name their signature with their steps. A failure of the hashes of §14.7 names the one DKIM2-Signature whose `m=` has the value of the Message-Instance that decides, and none when two or none have it. A failure of the From check of §14.8 names the signature that the deciding version is checked against, which its draft string names.
+A timestamp failure of draft-12 §14.3 names the signature that its draft string names, the lowest `i=` whose `t=` fails. A failure of the chain of custody of draft-12 §14.4 names the signature that follows `DKIM2-Signature` in its draft string: the highest signature for the envelope, the signature whose `d=` doesn't match its `mf=`, the signature with `nd=` for an `nd=` that the signature above doesn't match, and the upper signature of the other links. A message that awaits the verifying caller's signature names the highest signature. The checks of draft-12 §14.5 to §14.8 name their signature with their steps. A failure of the hashes of §14.7 names the one DKIM2-Signature whose `m=` has the value of the Message-Instance that decides, and none when two or none have it. A failure of the From check of §14.8 names the signature that the deciding version is checked against, which its draft string names.
 
 ## Values
 
@@ -209,9 +209,9 @@ The text of a DKIM2 result can hold values from the message, the envelope and DN
 
 | Part of the text | In the comment | Requirements |
 |---|---|---|
-| `(`, `)` and `\` | A quoted-pair | authres-02 §3.3.2, RFC 5322 §3.2.2 |
+| `(`, `)` and `\` | A quoted-pair | authres-03 §3.3.2, RFC 5322 §3.2.2 |
 | A control character, DEL included, and each character outside ASCII | `?` | RFC 5322 §3.2.2, RFC 6532 §3.2 |
-| The middle of a text over 400 characters | `...` between the first 200 characters and the last 197 | authres-02 §3.3.2, RFC 5322 §2.1.1 |
+| The middle of a text over 400 characters | `...` between the first 200 characters and the last 197 | authres-03 §3.3.2, RFC 5322 §2.1.1 |
 | A space | A space, or a fold when the next word doesn't fit on the line | RFC 5322 §3.2.2 |
 
 The text can name a recipient that no `rt=` of the message lists, such as a blind copy. A verifying caller that delivers one copy of the message to several recipients can set `Dkim2Result::text` to `None` before it generates the field.

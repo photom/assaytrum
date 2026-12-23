@@ -1,4 +1,4 @@
-//! The body state machine (RFC 6376 §3.4.3, §3.4.4, draft-09 §6.1) and the `l=` cut (§3.5).
+//! The body state machine (RFC 6376 §3.4.3, §3.4.4, draft-12 §6.1) and the `l=` cut (§3.5).
 //! The caller pushes input chunks and pulls output (STR-003). Between calls it holds counts,
 //! flags and at most one octet of output, and no reference to a chunk (STR-007). When the
 //! trace asks for places, it also holds up to the limit of them for each kind of change
@@ -12,7 +12,7 @@ const HTAB: u8 = b'\t';
 
 use super::places::{BodyFacts, Note, Tracker};
 
-/// A body canonicalization. The DKIM2 body input is `Simple` (draft-09 §6.1).
+/// A body canonicalization. The DKIM2 body input is `Simple` (draft-12 §6.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BodyMode {
     /// `simple` (RFC 6376 §3.4.3).
@@ -459,7 +459,7 @@ mod tests {
         check_cut(Simple, Some(6), b"A\r\n", b"A\r\n", 3);
     }
 
-    /// STR-005. `simple` is also the form of the DKIM2 body hash (draft-09 §6.1).
+    /// STR-005. `simple` is also the form of the DKIM2 body hash (draft-12 §6.1).
     #[test]
     fn can_086_any_body_in_any_chunks() {
         let parts = ["a", "b", " ", "\t", "\r", "\n", "\r\n"];

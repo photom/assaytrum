@@ -1,5 +1,5 @@
-//! The Message-Instance and DKIM2-Signature fields (draft-09 §9, §10): their tag lists, the
-//! tags each one defines, and what makes one field invalid, with the string that draft-09
+//! The Message-Instance and DKIM2-Signature fields (draft-12 §9, §10): their tag lists, the
+//! tags each one defines, and what makes one field invalid, with the string that draft-12
 //! §14.2 gives for it.
 
 pub(crate) mod instance;
@@ -36,7 +36,7 @@ pub(crate) fn size(value: u32) -> usize {
 }
 
 /// The first tag name of `list` that holds an ASCII uppercase letter, as its range in `field`.
-/// draft-09 §9 and §10 require lowercase names (ADR 0079).
+/// draft-12 §9 and §10 require lowercase names (ADR 0079).
 fn uppercase_name(field: &[u8], list: &TagList) -> Option<Range<usize>> {
     for tag in list.tags() {
         let Some(name) = field.get(tag.name.clone()) else {
@@ -51,7 +51,7 @@ fn uppercase_name(field: &[u8], list: &TagList) -> Option<Range<usize>> {
     None
 }
 
-/// The string of draft-09 §14.2, `PERMERROR: <label>=<digits> <problem>`, with the digits of
+/// The string of draft-12 §14.2, `PERMERROR: <label>=<digits> <problem>`, with the digits of
 /// `number` in `field`, or `None` when the field has no digits to name it by (ADR 0080).
 fn permerror(
     field: &[u8],
@@ -84,7 +84,7 @@ fn own_text(
 }
 
 /// The digits of the tag `name` in `list`, as their range in `field`, when its value is
-/// `1*DIGIT`: the number that a string of draft-09 §14.2 names the field by (ADR 0080).
+/// `1*DIGIT`: the number that a string of draft-12 §14.2 names the field by (ADR 0080).
 pub(crate) fn number(field: &[u8], list: &TagList, name: &[u8]) -> Option<Range<usize>> {
     for tag in list.tags() {
         if field.get(tag.name.clone()) != Some(name) {

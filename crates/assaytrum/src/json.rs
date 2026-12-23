@@ -1,6 +1,6 @@
 //! The reader and the writer of the documents that traces, snapshots and demo
 //! cases share (TRC-007): I-JSON texts (RFC 7493), written in one fixed form.
-//! The reader also reads the JSON of DKIM2 recipes (draft-09 §2, §5).
+//! The reader also reads the JSON of DKIM2 recipes (draft-12 §2, §5).
 
 use std::collections::BTreeSet;
 
@@ -83,7 +83,7 @@ pub(crate) enum Json {
     /// An array, its values in document order.
     Array(Vec<Json>),
     /// An object, its members in document order, no two with the same name
-    /// (RFC 7493 §2.3, draft-09 §5).
+    /// (RFC 7493 §2.3, draft-12 §5).
     Object(Vec<(String, Json)>),
 }
 
@@ -136,8 +136,8 @@ pub(crate) enum Dialect {
     /// I-JSON (RFC 7493), whose strings hold no noncharacter: traces,
     /// snapshots and demo cases (TRC-007).
     IJson,
-    /// RFC 8259, as DKIM2 recipes use it (draft-09 §2), with the unique
-    /// names and UTF-8 strings of draft-09 §5, which plain RFC 8259 leaves
+    /// RFC 8259, as DKIM2 recipes use it (draft-12 §2), with the unique
+    /// names and UTF-8 strings of draft-12 §5, which plain RFC 8259 leaves
     /// open (RFC 8259 §4, §8.2).
     #[cfg_attr(
         not(any(test, feature = "fuzzing", feature = "unstable-dkim2")),
@@ -151,7 +151,7 @@ pub(crate) enum Dialect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum JsonError {
     /// The document isn't one JSON text of its dialect: the byte at this
-    /// offset breaks RFC 8259, RFC 7493 §2 or draft-09 §5.
+    /// offset breaks RFC 8259, RFC 7493 §2 or draft-12 §5.
     Malformed { offset: usize },
     /// The array or object that opens at this offset is nested deeper than
     /// the limit (PAR-005).
@@ -354,7 +354,7 @@ impl Reader<'_> {
     }
 
     /// Reads a member name and the colon after it. The name differs from the
-    /// names before it in its object (RFC 7493 §2.3, draft-09 §5).
+    /// names before it in its object (RFC 7493 §2.3, draft-12 §5).
     fn name(&mut self, names: &mut BTreeSet<String>) -> Result<String, JsonError> {
         self.skip_space();
         let start = self.at;
@@ -433,7 +433,7 @@ impl Reader<'_> {
     /// Reads the four hex digits of a six-character escape, and the escape
     /// of the low surrogate after them when they give a high surrogate. A
     /// surrogate that isn't half of such a pair breaks RFC 7493 §2.1 and
-    /// draft-09 §5.
+    /// draft-12 §5.
     fn unicode_escape(&mut self, start: usize) -> Result<char, JsonError> {
         self.at += 1;
         let first = self.code_unit()?;

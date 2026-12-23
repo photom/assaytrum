@@ -1,5 +1,5 @@
 //! The groups of DKIM2 `h=` and `s=` (HDR-007): the hash sets of a Message-Instance field
-//! (draft-09 §9.3) and the signatures of a DKIM2-Signature field (§10.9). Sets joined by `,`
+//! (draft-12 §9.3) and the signatures of a DKIM2-Signature field (§10.9). Sets joined by `,`
 //! form a group, and `|` separates two groups.
 
 #![cfg_attr(
@@ -14,13 +14,13 @@ use std::vec;
 
 use crate::base64::{self, Base64Error};
 
-/// A textstring's own FWS (draft-09 §2.14) plus the FWS of the rule around it.
+/// A textstring's own FWS (draft-12 §2.14) plus the FWS of the rule around it.
 const NAME_FOLDS: usize = 2;
 
 /// One hash-set of `h=`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HashValues {
-    /// The hash-name, matched as written (draft-09 §2.14): a range of the value, which the
+    /// The hash-name, matched as written (draft-12 §2.14): a range of the value, which the
     /// Message-Instance reader moves to count from the start of the field.
     pub(crate) algorithm: Range<usize>,
     /// The header hash, decoded.
@@ -35,7 +35,7 @@ pub(crate) struct HashValues {
 pub(crate) struct SignatureValue {
     /// The selector, a range that holds an RFC 5321 Domain.
     pub(crate) selector: Range<usize>,
-    /// The sig-name, matched as written (draft-09 §2.14).
+    /// The sig-name, matched as written (draft-12 §2.14).
     pub(crate) algorithm: Range<usize>,
     /// The message-sig as written, folds included, which the signing input empties (HCN-007).
     pub(crate) written: Range<usize>,
@@ -44,7 +44,7 @@ pub(crate) struct SignatureValue {
 }
 
 /// One or more items: the sets of a group, or the groups of a value, which the grammar of
-/// draft-09 §9.3 and §10.9 never leaves empty.
+/// draft-12 §9.3 and §10.9 never leaves empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OneOrMore<T> {
     /// The first item.
@@ -163,13 +163,13 @@ impl Set for SignatureValue {
 }
 
 /// The groups of a Message-Instance `h=` value, `hash-all *( [FWS] "|" [FWS] hash-all )`, in
-/// order. An algorithm named twice makes the value invalid (draft-09 §9.3).
+/// order. An algorithm named twice makes the value invalid (draft-12 §9.3).
 pub(crate) fn hashes(input: &[u8]) -> Result<Groups<HashValues>, GroupsError> {
     groups(input)
 }
 
 /// The groups of a DKIM2-Signature `s=` value, `sig-all *( [FWS] "|" [FWS] sig-all )`, in
-/// order. A selector named twice, as written, makes the value invalid (draft-09 §8, §10.9).
+/// order. A selector named twice, as written, makes the value invalid (draft-12 §8, §10.9).
 pub(crate) fn signatures(input: &[u8]) -> Result<Groups<SignatureValue>, GroupsError> {
     groups(input)
 }
@@ -260,7 +260,7 @@ fn colon(input: &[u8], at: usize) -> Result<usize, GroupsError> {
     }
 }
 
-/// Reads the textstring at `start`, without its FWS: letters, digits, `-` and `_` (draft-09 §2.14).
+/// Reads the textstring at `start`, without its FWS: letters, digits, `-` and `_` (draft-12 §2.14).
 fn text(input: &[u8], start: usize) -> Result<Range<usize>, GroupsError> {
     let mut end = start;
     while let Some(octet) = input.get(end).copied() {
@@ -275,7 +275,7 @@ fn text(input: &[u8], start: usize) -> Result<Range<usize>, GroupsError> {
     Ok(start..end)
 }
 
-/// Reads the selector at `start`, an RFC 5321 Domain (draft-09 §3.6): sub-domains joined by dots,
+/// Reads the selector at `start`, an RFC 5321 Domain (draft-12 §3.7): sub-domains joined by dots,
 /// each of letters, digits and hyphens that starts and ends with a letter or digit (§4.1.2).
 /// The lengths of labels and names are the DKIM2 check's rule (ADS-004).
 fn selector(input: &[u8], start: usize) -> Result<Range<usize>, GroupsError> {
@@ -333,7 +333,7 @@ fn shifted(error: Base64Error, start: usize) -> Base64Error {
 }
 
 /// Skips `count` optional FWS at `at`: none, or WSP with up to `count` folds. A CRLF folds only
-/// before WSP (draft-09 §2.12).
+/// before WSP (draft-12 §2.12).
 pub(crate) fn fws(input: &[u8], mut at: usize, count: usize) -> usize {
     if count == 0 {
         return at;

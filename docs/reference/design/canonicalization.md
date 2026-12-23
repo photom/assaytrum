@@ -47,14 +47,14 @@ flowchart LR
 
 | Step | `simple` | `relaxed` | DKIM2 body input | Requirements |
 |---|---|---|---|---|
-| WSP at the end of a line | Kept | Removed | Kept | RFC 6376 §3.4.3, §3.4.4, draft-09 §6.1 |
+| WSP at the end of a line | Kept | Removed | Kept | RFC 6376 §3.4.3, §3.4.4, draft-12 §6.1 |
 | A run of WSP inside a line | Kept | One SP | Kept | RFC 6376 §3.4.4 |
 | Empty lines at the end | Removed | Removed, counting lines that held only WSP | Removed | RFC 6376 §3.4.3, §3.4.4 |
 | A body with no CRLF at its end | Gets one | Gets one, if it isn't empty | Gets one | RFC 6376 §3.4.3, §3.4.4 |
 | An empty body | `\r\n` | Empty | `\r\n` | CAN-001, CAN-020, CAN-041 |
 | A bare CR or LF | An octet | An octet, which isn't WSP and ends no line | An octet | STR-011 |
 
-The DKIM2 body input is DKIM's `simple` (draft-09 §6.1).
+The DKIM2 body input is DKIM's `simple` (draft-12 §6.1).
 
 ## The body state machine
 
@@ -112,7 +112,7 @@ flowchart LR
 | The hash takes the first `l=` canonical octets | RFC 6376 §3.5, DKV-006 | CAN-120 |
 | An `l=` larger than the canonical body gets no special rule: the hash covers the whole body and differs from the signer's if the signer hashed more | ADR 0009, DKV-008 | CAN-121, CAN-122 |
 | The result and the trace report the canonical octets after the cut | DKV-006 | CAN-120 |
-| DKIM2 has no `l=` | draft-09 §6.1 | API-601 |
+| DKIM2 has no `l=` | draft-12 §6.1 | API-601 |
 
 ## Places in the body
 
@@ -168,7 +168,7 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    fields["Header fields"] --> drop["Leave out Message-Instance, DKIM2-Signature, the names of draft-09 §4.1, and malformed lines"]
+    fields["Header fields"] --> drop["Leave out Message-Instance, DKIM2-Signature, the names of draft-12 §4.1, and malformed lines"]
     drop --> relax["relaxed form"]
     relax --> sort["Sort by the octets of the lowercased name. Fields of one name go from the bottom up"]
     sort --> hash["Header hash in the Message-Instance h= tag"]

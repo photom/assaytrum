@@ -219,7 +219,7 @@ mod tests {
         assert_eq!(lines(comments), ["dkim/1=fail policy.expired=[1362471462]"]);
     }
 
-    /// RFC 8601 §2.2 with RFC 2045 §5.1 and RFC 6532 §3.2, and authres-02 §3.
+    /// RFC 8601 §2.2 with RFC 2045 §5.1 and RFC 6532 §3.2, and authres-03 §3.
     #[test]
     fn arh_005_006_012_reasons_and_dkim2() {
         let reason = r#"void.test; dkim=fail reason="bad signature" header.d=void.test"#;

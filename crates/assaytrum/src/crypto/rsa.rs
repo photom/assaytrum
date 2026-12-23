@@ -1,6 +1,6 @@
 //! RSA: the key data of a `k=rsa` key record, as an RSAPublicKey or a SubjectPublicKeyInfo
 //! ([ADR 0026]), and RSASSA-PKCS1-v1_5 verification with SHA-256 (RFC 8017 §8.2.2), which
-//! `rsa-sha256` uses in DKIM (RFC 6376 §3.3.1) and DKIM2 (draft-09 §3.2).
+//! `rsa-sha256` uses in DKIM (RFC 6376 §3.3.1) and DKIM2 (draft-12 §3.2).
 //!
 //! Reading key data applies no size limit. It gives the sizes of the modulus and the exponent,
 //! so the DKIM and DKIM2 steps apply their limits (DKV-003, [ADR 0043]) before a [`PublicKey`]
@@ -128,7 +128,7 @@ impl<'a> KeyData<'a> {
         self.exponent_bits
     }
 
-    /// Whether the public exponent is 65537, which DKIM2 requires (draft-09 §3.2).
+    /// Whether the public exponent is 65537, which DKIM2 requires (draft-12 §3.2).
     #[cfg_attr(
         not(any(test, feature = "unstable-dkim2", feature = "fuzzing")),
         expect(dead_code, reason = "only DKIM2 asks for it")
@@ -365,7 +365,7 @@ pub(crate) mod tests {
         assert!(KeyData::decode(&spki(&null, 0, inner)).is_ok());
     }
 
-    /// RFC 8301 §3.2, draft-09 §3.2 and ADR 0043: the key sizes and exponents that a verifier
+    /// RFC 8301 §3.2, draft-12 §3.2 and ADR 0043: the key sizes and exponents that a verifier
     /// accepts are limits of the DKIM and DKIM2 steps, so reading applies none and gives the
     /// sizes.
     #[test]

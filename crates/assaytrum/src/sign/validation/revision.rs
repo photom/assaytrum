@@ -1,5 +1,5 @@
 //! The rules of [`Revision`], the changes that a Reviser describes (VAL-242 to VAL-245). They keep
-//! out what no recipe can hold (draft-09 §5.1, §5.2).
+//! out what no recipe can hold (draft-12 §5.1, §5.2).
 
 use crate::dkim2::header_hash::rule_for;
 use crate::header::is_field_name;
@@ -19,7 +19,7 @@ pub(super) fn validate(revision: &Revision, folds: LineBreak) -> Result<(), Sign
 }
 
 /// Checks that each `Unchanged` run of `runs` starts after the one before it, from line 1 on, and
-/// ends no earlier than it starts (VAL-242, draft-09 §5.2).
+/// ends no earlier than it starts (VAL-242, draft-12 §5.2).
 fn check_unchanged(runs: &[EarlierLines]) -> Result<(), SigningOptionsError> {
     let mut before = 0;
     for (index, run) in runs.iter().enumerate() {
@@ -36,7 +36,7 @@ fn check_unchanged(runs: &[EarlierLines]) -> Result<(), SigningOptionsError> {
 }
 
 /// Checks that each `Replaced` run of `runs` has a line, and that no line holds a CR or an LF
-/// (VAL-243, draft-09 §5, §5.2).
+/// (VAL-243, draft-12 §5, §5.2).
 fn check_replaced(runs: &[EarlierLines]) -> Result<(), SigningOptionsError> {
     for (index, run) in runs.iter().enumerate() {
         let EarlierLines::Replaced(lines) = run else {
@@ -55,7 +55,7 @@ fn check_replaced(runs: &[EarlierLines]) -> Result<(), SigningOptionsError> {
 }
 
 /// Checks that each name of `fields` is a `field-name`, that DKIM2 signs the fields it names, and
-/// that no earlier entry has it in any case (VAL-244, draft-09 §5.1).
+/// that no earlier entry has it in any case (VAL-244, draft-12 §5.1).
 fn check_names(fields: &[FieldRevision]) -> Result<(), SigningOptionsError> {
     let mut earlier = BTreeSet::new();
     for (index, field) in fields.iter().enumerate() {
@@ -72,7 +72,7 @@ fn check_names(fields: &[FieldRevision]) -> Result<(), SigningOptionsError> {
 }
 
 /// Checks that each earlier value of `fields` holds a CR or an LF only in a fold, as `folds`
-/// writes it, which the recipe leaves out (VAL-245, draft-09 §5.1).
+/// writes it, which the recipe leaves out (VAL-245, draft-12 §5.1).
 fn check_values(fields: &[FieldRevision], folds: LineBreak) -> Result<(), SigningOptionsError> {
     for (index, field) in fields.iter().enumerate() {
         for value in &field.earlier_values {
@@ -188,7 +188,7 @@ mod tests {
         assert!(error.to_string().starts_with(&message));
     }
 
-    /// API-242, VAL-242, DK2-014 and draft-09 §5.2: runs of unchanged lines start at line 1 or
+    /// API-242, VAL-242, DK2-014 and draft-12 §5.2: runs of unchanged lines start at line 1 or
     /// later and ascend without overlap.
     #[test]
     fn api_242_the_unchanged_lines_ascend() {
@@ -200,7 +200,7 @@ mod tests {
         assert!(body(vec![unchanged(1, 4), added, unchanged(5, 5)]).is_ok());
     }
 
-    /// API-243, VAL-243, DK2-014 and draft-09 §5, §5.2: a run of earlier lines has a line, and
+    /// API-243, VAL-243, DK2-014 and draft-12 §5, §5.2: a run of earlier lines has a line, and
     /// no line holds a CR or an LF.
     #[test]
     fn api_243_the_replaced_lines_fit_a_step() {
@@ -217,7 +217,7 @@ mod tests {
         assert!(body(vec![EarlierLines::Replaced(lines)]).is_ok());
     }
 
-    /// API-244, VAL-244, DK2-014 and draft-09 §5.1: each changed field has a name that DKIM2
+    /// API-244, VAL-244, DK2-014 and draft-12 §5.1: each changed field has a name that DKIM2
     /// signs, once.
     #[test]
     fn api_244_the_names_of_the_changed_fields() {
@@ -228,7 +228,7 @@ mod tests {
         assert!(header(&[("Subject", b" Old"), ("To", b" b@void.test")]).is_ok());
     }
 
-    /// API-245, VAL-245, DK2-014 and draft-09 §5.1: an earlier value holds a CR or an LF only in
+    /// API-245, VAL-245, DK2-014 and draft-12 §5.1: an earlier value holds a CR or an LF only in
     /// a fold.
     #[test]
     fn api_245_the_earlier_values_break_only_in_folds() {
@@ -244,7 +244,7 @@ mod tests {
         assert!(header(&[("Subject", b" Old\r\n text\r\n\tand more")]).is_ok());
     }
 
-    /// API-246, VAL-245, STR-008 and draft-09 §5.1: an earlier value has the folds of
+    /// API-246, VAL-245, STR-008 and draft-12 §5.1: an earlier value has the folds of
     /// `field_form`, as a milter gives them.
     #[test]
     fn api_246_the_folds_have_the_field_form() {

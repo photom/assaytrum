@@ -49,7 +49,7 @@ rsa = { version = "0.10.0", default-features = false, features = ["encoding", "h
 # zeroes the keys it holds, except for what ADR 0109 lists.
 zeroize = { version = "1.9.2", default-features = false }
 # ML-DSA-44 verification and signing with keys in memory, for DKIM2 only
-# (ADR 0049, draft-09 §3.4). rand_core takes the signing caller's random value
+# (ADR 0049, draft-12 §3.5). rand_core takes the signing caller's random value
 # for the hedged variant and zeroize zeroes the dropped key (SEC-001). The
 # default features getrandom, alloc and pkcs8 stay off (IO-001).
 ml-dsa = { version = "0.1.2", default-features = false, features = ["rand_core", "zeroize"], optional = true }
