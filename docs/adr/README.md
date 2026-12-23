@@ -114,6 +114,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0108](0108-assaytrum-zeroes-its-own-copies-of-a-private-key-and-documents-what-the-cryptography-crates-leave.md) | assaytrum zeroes its own copies of a private key, and documents what the cryptography crates leave | Superseded by ADR 0109 |
 | [0109](0109-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-or-ml-dsa-44-key.md) | assaytrum zeroes the stack after a cryptography crate has worked with an Ed25519 or ML-DSA-44 key | Accepted |
 | [0110](0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md) | DKIM2 signing stops when the earlier fields, the chain of custody or the From field break a rule, hashes with SHA-256, and writes its tags in a fixed order | Accepted |
+| [0111](0111-each-area-lists-the-parameter-types-of-its-trace-codes-and-event-parse-sits-in-the-application-layer.md) | Each area lists the parameter types of its trace codes, and `Event::parse` sits in the application layer | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

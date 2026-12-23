@@ -87,6 +87,52 @@ pub(crate) enum Json {
     Object(Vec<(String, Json)>),
 }
 
+impl Json {
+    /// Appends the value to `out` in the fixed form of
+    /// [Trace format](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-format.md#bytes):
+    /// no white space between tokens, and members in their order. The depth limit of the reader
+    /// bounds the recursion.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the reader of trace events comes later")
+    )]
+    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+        match self {
+            Json::Null => out.extend_from_slice(b"null"),
+            Json::Bool(true) => out.extend_from_slice(b"true"),
+            Json::Bool(false) => out.extend_from_slice(b"false"),
+            Json::Number(text) => out.extend_from_slice(text.as_bytes()),
+            Json::String(text) => write_string(text, out),
+            Json::Array(items) => {
+                out.push(b'[');
+                for (index, item) in items.iter().enumerate() {
+                    separate(index, out);
+                    item.write(out);
+                }
+                out.push(b']');
+            }
+            Json::Object(members) => {
+                out.push(b'{');
+                for (index, (name, value)) in members.iter().enumerate() {
+                    separate(index, out);
+                    write_string(name, out);
+                    out.push(b':');
+                    value.write(out);
+                }
+                out.push(b'}');
+            }
+        }
+    }
+}
+
+/// Appends the comma before every item of a list or an object but the
+/// first.
+pub(crate) fn separate(index: usize, out: &mut Vec<u8>) {
+    if index > 0 {
+        out.push(b',');
+    }
+}
+
 /// The JSON that [`read_as`] accepts. Both read UTF-8 text with no lone
 /// surrogate and no name twice in an object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -536,6 +582,18 @@ mod tests {
             ("c".to_owned(), Json::String("x".to_owned())),
         ];
         assert_eq!(read_text(text), Ok(Json::Object(members)));
+    }
+
+    /// TRC-007: a value that is read goes out in the fixed form of Trace format.
+    #[test]
+    fn step_262_a_value_is_written_in_the_fixed_form() {
+        let text =
+            br#" { "b" : [ null , true , false , -1.5e3 , [ ] ] , "a\"" : { "c" : "\u0041\n" } } "#;
+        let value = read_text(text).unwrap();
+        let mut out = Vec::new();
+        value.write(&mut out);
+        let expected = r#"{"b":[null,true,false,-1.5e3,[]],"a\"":{"c":"A\n"}}"#;
+        assert_eq!(String::from_utf8(out).unwrap(), expected);
     }
 
     #[test]
