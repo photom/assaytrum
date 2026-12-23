@@ -255,54 +255,79 @@ impl Signing {
     /// The header fields to add, as [`new_fields`] gives them in `form`, with the signatures in
     /// `answers`, which pairs each request with its answer in the order of `s=`. The error is the one
     /// that stopped DKIM2 signing before the requests, or that of the first signer in this order
-    /// whose answer [`signature_of`] refuses (SGN-004).
+    /// whose answer [`signature_of`] refuses (SGN-004). The recorder gets `dkim2.sign`, and the step
+    /// of a new Message-Instance when the signers were asked (TRC-002).
     pub(crate) fn outcome(
         &self,
         answers: &[Answered<'_>],
         form: FieldForm,
-    ) -> Result<Vec<HeaderFieldOut>, SignatureError> {
-        let (plan, contents) = match &self.state {
-            State::Asked(plan, contents) => (plan, contents),
-            State::Stopped(error) => return Err(error.clone()),
-            State::Open | State::Planned(..) => return Err(UNREACHED),
-        };
-        let mut answers = answers.iter();
-        let mut groups = Vec::with_capacity(self.checked.groups.len());
-        for group in &self.checked.groups {
-            let mut signatures = Vec::with_capacity(group.len());
-            for signer in group {
-                let signature = signature_of(signer, self.checked.verify, answers.next())?;
-                signatures.push(signer.set(signature.bytes.clone()));
-            }
-            groups.push(signatures);
-        }
-        Ok(new_fields(&self.checked, (plan, contents), &groups, form))
-    }
-
-    /// Records the new Message-Instance that signing had ready for its requests, and `dkim2.sign`,
-    /// with the fields or the error of `outcome`, which [`Signing::outcome`] gave (TRC-002).
-    pub(crate) fn record(
-        &self,
         recorder: &mut Recorder,
-        outcome: &Result<Vec<HeaderFieldOut>, SignatureError>,
-    ) {
+    ) -> Result<Vec<HeaderFieldOut>, SignatureError> {
+        let outcome = match &self.state {
+            State::Asked(plan, contents) => self.signed((plan, contents), answers, form, recorder),
+            State::Stopped(error) => Err(error.clone()),
+            State::Open | State::Planned(..) => Err(UNREACHED),
+        };
         let mut signers = 0;
         for group in &self.checked.groups {
             signers += group.len();
         }
-        if let State::Asked(plan, _) = &self.state
-            && plan.adds_instance
-        {
-            // `new_fields` gives the Message-Instance last. Once the requests are out, only a
-            // signer stops signing, so a field that isn't written isn't the reason.
-            let field = match outcome {
+        record_sign(recorder, signers, outcome.as_ref().err());
+        outcome
+    }
+
+    /// The fields of `plan` with `contents` and the signatures in `answers`, or the error of the
+    /// first signer that gave none, as [`Signing::outcome`] says. The recorder gets the step of a new
+    /// Message-Instance.
+    fn signed(
+        &self,
+        (plan, contents): (&Plan, &Contents),
+        answers: &[Answered<'_>],
+        form: FieldForm,
+        recorder: &mut Recorder,
+    ) -> Result<Vec<HeaderFieldOut>, SignatureError> {
+        let signers = self.checked.groups.iter().flatten();
+        let mut taken = Vec::with_capacity(answers.len());
+        for (signer, answered) in signers.zip(answers) {
+            taken.push(signature_of(signer, self.checked.verify, answered));
+        }
+        let outcome = match self.signatures(&taken) {
+            Ok(groups) => Ok(new_fields(&self.checked, (plan, contents), &groups, form)),
+            Err(error) => Err(error),
+        };
+        if plan.adds_instance {
+            // `new_fields` gives the Message-Instance last. Once the requests are out, only a signer
+            // stops signing, so a field that isn't written isn't the reason.
+            let field = match &outcome {
                 Ok(fields) => fields.last(),
                 Err(_) => None,
             };
             let place = (plan.numbers.instance, field.is_some());
             record_new_instance(recorder, place, field);
         }
-        record_sign(recorder, signers, outcome.as_ref().err());
+        outcome
+    }
+
+    /// The sig-sets of each group with the signatures `taken`, one for each signer in the order of
+    /// `s=`, or the first error among them.
+    fn signatures(
+        &self,
+        taken: &[Result<&Signature, SignatureError>],
+    ) -> Result<Vec<Vec<SignatureSet<'_>>>, SignatureError> {
+        let mut taken = taken.iter();
+        let mut groups = Vec::with_capacity(self.checked.groups.len());
+        for group in &self.checked.groups {
+            let mut signatures = Vec::with_capacity(group.len());
+            for signer in group {
+                match taken.next() {
+                    Some(Ok(signature)) => signatures.push(signer.set(signature.bytes.clone())),
+                    Some(Err(error)) => return Err(error.clone()),
+                    None => return Err(UNREACHED),
+                }
+            }
+            groups.push(signatures);
+        }
+        Ok(groups)
     }
 
     /// What the options fix.
@@ -329,18 +354,15 @@ impl SignerTags {
     }
 }
 
-/// The signature in the answer of `answered`, or the error that stops DKIM2 signing: the failure of
-/// the signer, a signature of another size than the key of `signer` gives (VAL-142), or, with
-/// `verify` on, one that doesn't verify (VAL-143). The error names the signer in lookup form, as
-/// its request does.
+/// The signature in `answer`, the answer to `request`, or the error that stops DKIM2 signing: the
+/// failure of the signer, a signature of another size than the key of `signer` gives (VAL-142), or,
+/// with `verify` on, one that doesn't verify (VAL-143). The error names the signer in lookup form,
+/// as its request does.
 fn signature_of<'a>(
     signer: &SignerTags,
     verify: bool,
-    answered: Option<&Answered<'a>>,
+    (request, answer): &Answered<'a>,
 ) -> Result<&'a Signature, SignatureError> {
-    let Some((request, answer)) = answered else {
-        return Err(UNREACHED);
-    };
     let (domain, selector) = (request.domain.clone(), request.selector.clone());
     match answer {
         Ok(signature) if signature.bytes.len() != signer.signature_size => {

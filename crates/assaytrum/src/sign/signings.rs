@@ -153,9 +153,7 @@ impl Signings {
     ) -> Option<SigningOutcome> {
         let dkim2 = self.dkim2.as_ref()?;
         let answers = requests.answers(SigningKind::Dkim2);
-        let outcome = dkim2.outcome(&answers, form);
-        dkim2.record(recorder, &outcome);
-        match outcome {
+        match dkim2.outcome(&answers, form, recorder) {
             Ok(fields) => Some(SigningOutcome::Written(fields)),
             Err(error) => Some(SigningOutcome::Stopped(error)),
         }
@@ -1184,7 +1182,9 @@ mod tests {
         for signing in [read_header(dkim2, raw, &limits), unsigned(three(&stated()))] {
             let dkim2 = signing.signings.dkim2().unwrap();
             let error = SignatureError::HeaderLimit(HeaderLimit::HeaderSectionSize);
-            assert_eq!(dkim2.outcome(&[], FieldForm::default()), Err(error));
+            let mut recorder = Recorder::new(Level::Off, None, 0);
+            let outcome = dkim2.outcome(&[], FieldForm::default(), &mut recorder);
+            assert_eq!(outcome, Err(error));
         }
     }
 
