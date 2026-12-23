@@ -3,8 +3,13 @@
 //! ([ADR 0112](https://github.com/photom/assaytrum/blob/main/docs/adr/0112-each-context-owns-its-trace-codes-and-a-table-of-their-english-texts-and-the-english-renderer-sits-in-the-application-layer.md)).
 
 use crate::canonical::codes::BODY_TEXTS;
+use crate::dkim::codes::DKIM_TEXTS;
+#[cfg(feature = "unstable-dkim2")]
+use crate::dkim2::codes::DKIM2_TEXTS;
+use crate::dmarc::codes::DMARC_TEXTS;
 use crate::dns::codes::DNS_TEXTS;
 use crate::header::steps::HEADER_TEXTS;
+use crate::spf::SPF_TEXTS;
 use crate::trace::codes::Text;
 use crate::trace::recorder::TRACE_TEXTS;
 use crate::{Event, Value, base64};
@@ -109,6 +114,11 @@ impl Event {
 fn texts(code: &str) -> &'static [Text] {
     match code.split('.').next() {
         Some("trace") => TRACE_TEXTS,
+        Some("spf") => SPF_TEXTS,
+        Some("dkim") => DKIM_TEXTS,
+        #[cfg(feature = "unstable-dkim2")]
+        Some("dkim2") => DKIM2_TEXTS,
+        Some("dmarc") => DMARC_TEXTS,
         Some("header") => HEADER_TEXTS,
         Some("body") => BODY_TEXTS,
         Some("dns") => DNS_TEXTS,
@@ -198,9 +208,11 @@ mod tests {
     /// TRC-011 and ADR 0112: the texts of each area against the page.
     #[test]
     fn step_268_the_texts_are_those_of_the_page() {
-        for area in ["trace", "header", "body", "dns"] {
+        for area in ["trace", "spf", "dkim", "dmarc", "dns", "header", "body"] {
             page::check_texts(area, texts(area));
         }
+        #[cfg(feature = "unstable-dkim2")]
+        page::check_texts("dkim2", texts("dkim2"));
     }
 
     /// TRC-011 and ADR 0112: the first text that applies, then each addition that applies.

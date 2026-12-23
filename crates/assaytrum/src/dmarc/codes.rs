@@ -4,7 +4,7 @@
 
 use crate::EventKind;
 use crate::Value;
-use crate::trace::codes::{CodeEntry, ParamType};
+use crate::trace::codes::{CodeEntry, ParamType, Text};
 use crate::trace::recorder::Code;
 use crate::trace::writer::Step;
 
@@ -169,6 +169,44 @@ pub(crate) const DMARC_CODES: &[CodeEntry] = &[
         code: "dmarc.hint.forwarded",
         params: &[("spf", ParamType::Position), ("dkim", ParamType::Position)],
     },
+];
+
+/// The English texts of the `dmarc` codes, in the order of the page.
+#[rustfmt::skip]
+pub(crate) const DMARC_TEXTS: &[Text] = &[
+    Text("dmarc", &[], "DMARC under {mode}."),
+    Text("dmarc.author", &[], "From fields: {from_fields}. Their domains: {domains}. The author domain: {outcome}."),
+    Text("dmarc.mailbox", &[], "From field {field} holds {local_part} at the domain {domain}: {outcome}."),
+    Text("dmarc.mailbox", &[], " The domain breaks {rule}."),
+    Text("dmarc.result", &[], "DMARC for {domain}: {outcome}, {reason}."),
+    Text("dmarc.result", &[], "DMARC: {outcome}, {reason}."),
+    Text("dmarc.discovery", &[("outcome", "found")], "Policy discovery: the record of {found_at} applies."),
+    Text("dmarc.discovery", &[], "Policy discovery: {outcome}."),
+    Text("dmarc.suffix", &[("outcome", "unavailable")], "No public suffix is available for {domain}."),
+    Text("dmarc.suffix", &[], "The organizational domain of {domain} is {organizational}. Labels in its public suffix: {labels}."),
+    Text("dmarc.suffix", &[], " The caller describes why: {description}"),
+    Text("dmarc.query", &[], "DMARC records at {name}: {outcome}."),
+    Text("dmarc.txt_record", &[], "The TXT record {record}: {outcome}."),
+    Text("dmarc.txt_record", &[], " The reason is {reason}."),
+    Text("dmarc.record", &[], "The record {record} applies."),
+    Text("dmarc.tag", &[], "{name}={value}: {outcome}."),
+    Text("dmarc.tag", &[], "{value}: {outcome}."),
+    Text("dmarc.tag", &[], " The tag takes its default, {default}."),
+    Text("dmarc.alignment", &[], "Alignment with aspf={aspf} and adkim={adkim}: {outcome}. Authenticated identifiers: {identifiers}."),
+    Text("dmarc.org_domain", &[("outcome", "found")], "The organizational domain of {domain} is {organizational}."),
+    Text("dmarc.org_domain", &[], "The organizational domain of {domain} is unknown."),
+    Text("dmarc.identifier", &[], "The identifier {domain} from {result}, in {mode} alignment: {outcome}."),
+    Text("dmarc.identifier", &[("rule", "different_last_label")], " It and the author domain end in different labels, so they have different organizational domains."),
+    Text("dmarc.identifier", &[("rule", "outside")], " It isn't the author domain's organizational domain or below it, so its own organizational domain is a different one."),
+    Text("dmarc.identifier", &[("rule", "author_unknown")], " The author domain's organizational domain is unknown."),
+    Text("dmarc.policy", &[("outcome", "undetermined")], "The question whether the author domain exists got no answer, and the result doesn't rest on it: an identifier aligned and passed, or alignment can't tell whether one did."),
+    Text("dmarc.policy", &[("outcome", "temperror")], "The question whether the author domain exists failed, and the result needs its answer, because no identifier aligned and passed."),
+    Text("dmarc.policy", &[("outcome", "limit")], "The question whether the author domain exists reached the limit {limit}, and the result needs its answer, because no identifier aligned and passed."),
+    Text("dmarc.policy", &[("rule", "invalid_tag")], "A policy tag of the record is missing or invalid, so the rule for an invalid policy tag applies: {outcome}."),
+    Text("dmarc.policy", &[], "The policy {policy}, from {tag}={value} by the rule {rule}: {outcome}."),
+    Text("dmarc.policy", &[], " The record asks for test mode with {test_mode}."),
+    Text("dmarc.pct_ignored", &[], "pct={pct} reads as if pct were absent, which means 100: assaytrum supports only pct=0 and pct=100."),
+    Text("dmarc.hint.forwarded", &[], "The message may have been forwarded by a mediator that kept the original MAIL FROM: SPF failed, but an aligned DKIM signature passed."),
 ];
 
 impl Code for DmarcCode {

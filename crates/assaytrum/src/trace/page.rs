@@ -3,9 +3,9 @@
 //! the unit tests: `event` compares the table of each area with it (STEP-059), and the recorder
 //! compares each step (STEP-263).
 
-use super::EventKind;
 use super::codes::{CodeEntry, ParamType, Text};
 use super::writer::Step;
+use super::{EventKind, Value};
 use crate::json;
 use std::sync::OnceLock;
 
@@ -225,6 +225,47 @@ pub(super) fn check(step: &Step<'_>) {
         let read = param_type.read(&json::read(&text, 16).unwrap());
         assert_eq!(read.as_ref(), Some(value), "{code}: {name}");
     }
+    // The parents that some tests put in place of the real ones have no parameters.
+    if step.outcome.is_none() && step.params.is_empty() {
+        return;
+    }
+    for (conditions, text) in texts_of(&entry.english) {
+        if !text.starts_with(' ') && applies(step, &conditions, text) {
+            return;
+        }
+    }
+    panic!(
+        "{code}: no English text for {:?} {:?}",
+        step.outcome, step.params
+    );
+}
+
+/// Whether `text` applies to `step`: the step meets `conditions` and has each name in the text.
+fn applies(step: &Step<'_>, conditions: &[(&str, &str)], text: &str) -> bool {
+    let mut names = Vec::new();
+    let mut held = Vec::new();
+    if let Some(outcome) = step.outcome {
+        names.push("outcome");
+        held.push(("outcome", outcome.to_owned()));
+    }
+    for (name, value) in step.params {
+        names.push(name);
+        if let Value::Keyword(keyword) = value {
+            held.push((name, keyword.clone()));
+        }
+    }
+    for (name, word) in conditions {
+        if !held.contains(&(name, (*word).to_owned())) {
+            return false;
+        }
+    }
+    for part in text.split('{').skip(1) {
+        let (name, _) = part.split_once('}').unwrap();
+        if !names.contains(&name) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Checks that `entries` holds the codes of `area` on the page, in the order of the page, each
