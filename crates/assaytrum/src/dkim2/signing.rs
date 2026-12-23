@@ -24,7 +24,7 @@ use super::recipe::Recipes;
 use super::recipe_writing::{json, settled};
 use super::sign_steps::{
     CUSTODY, FIELDS, FROM, INSTANCE as BELOW, record_new_hashes, record_new_instance,
-    record_new_recipes, record_sign,
+    record_new_recipes, record_new_signature, record_sign,
 };
 use super::signing_input::signature_input;
 use crate::canonical::places::BodyFacts;
@@ -255,8 +255,8 @@ impl Signing {
     /// The header fields to add, as [`new_fields`] gives them in `form`, with the signatures in
     /// `answers`, which pairs each request with its answer in the order of `s=`. The error is the one
     /// that stopped DKIM2 signing before the requests, or that of the first signer in this order
-    /// whose answer [`signature_of`] refuses (SGN-004). The recorder gets `dkim2.sign`, and the step
-    /// of a new Message-Instance when the signers were asked (TRC-002).
+    /// whose answer [`signature_of`] refuses (SGN-004). The recorder gets `dkim2.sign`, and the steps
+    /// of the new fields when the signers were asked (TRC-002).
     pub(crate) fn outcome(
         &self,
         answers: &[Answered<'_>],
@@ -277,8 +277,8 @@ impl Signing {
     }
 
     /// The fields of `plan` with `contents` and the signatures in `answers`, or the error of the
-    /// first signer that gave none, as [`Signing::outcome`] says. The recorder gets the step of a new
-    /// Message-Instance.
+    /// first signer that gave none, as [`Signing::outcome`] says. The recorder gets the steps of
+    /// both fields.
     fn signed(
         &self,
         (plan, contents): (&Plan, &Contents),
@@ -295,16 +295,23 @@ impl Signing {
             Ok(groups) => Ok(new_fields(&self.checked, (plan, contents), &groups, form)),
             Err(error) => Err(error),
         };
+        // `new_fields` gives the DKIM2-Signature first and the Message-Instance last.
+        let (signature, instance) = match &outcome {
+            Ok(fields) => (fields.first(), fields.last()),
+            Err(_) => (None, None),
+        };
         if plan.adds_instance {
-            // `new_fields` gives the Message-Instance last. Once the requests are out, only a signer
-            // stops signing, so a field that isn't written isn't the reason.
-            let field = match &outcome {
-                Ok(fields) => fields.last(),
-                Err(_) => None,
-            };
-            let place = (plan.numbers.instance, field.is_some());
-            record_new_instance(recorder, place, field);
+            // Once the requests are out, only a signer stops signing, so a field that isn't written
+            // isn't the reason.
+            let place = (plan.numbers.instance, instance.is_some());
+            record_new_instance(recorder, place, instance);
         }
+        record_new_signature(
+            recorder,
+            (&self.checked, plan.numbers),
+            (answers, &taken),
+            signature,
+        );
         outcome
     }
 

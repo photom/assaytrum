@@ -9,27 +9,41 @@ use super::digests::Section;
 use super::hashes::Computed;
 use super::header_sets::HeaderSet;
 use super::header_steps::record_header_hash;
+use super::key::Algorithm;
 use super::recipe::{BrokenStep, Recipes};
 use super::recipe_steps::record_recipes;
+use super::signing::fields::Numbers;
+use super::signing::{Answered, Checked, SignerTags};
+use crate::crypto::sha256;
 use crate::trace::recorder::Recorder;
-use crate::{HeaderFieldOut, SignatureError, Value};
+use crate::{
+    Algorithm as StatedAlgorithm, HeaderFieldOut, Signature, SignatureError, SignerFailure, Value,
+};
 
 /// The trace slot of DKIM2 signing.
 const SLOT: u64 = 7;
 
 /// `dkim2.fields` of the message to sign, `dkim2.custody` and `dkim2.from` with the new signature,
-/// `dkim2.instance` of the highest Message-Instance of the message, and `dkim2.sign.instance`
+/// `dkim2.instance` of the highest Message-Instance of the message, `dkim2.sign.instance`, and
+/// `dkim2.sign.signature`
 /// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim2-signing-tree)).
 pub(crate) const FIELDS: [u64; 2] = [SLOT, 1];
 pub(crate) const CUSTODY: [u64; 2] = [SLOT, 2];
 pub(crate) const FROM: [u64; 2] = [SLOT, 3];
 pub(crate) const INSTANCE: [u64; 2] = [SLOT, 4];
 pub(crate) const NEW_INSTANCE: [u64; 2] = [SLOT, 5];
+const NEW_SIGNATURE: [u64; 2] = [SLOT, 6];
 
 /// The cites of `dkim2.sign.instance`.
 const NEW_INSTANCE_CITES: [&str; 2] = [
     "draft-ietf-dkim-dkim2-spec-09 §9",
     "draft-ietf-dkim-dkim2-spec-09 §12.1",
+];
+
+/// The cites of `dkim2.sign.signature`.
+const NEW_SIGNATURE_CITES: [&str; 2] = [
+    "draft-ietf-dkim-dkim2-spec-09 §10",
+    "draft-ietf-dkim-dkim2-spec-09 §12.8",
 ];
 
 /// Records `dkim2.sign` for DKIM2 signing with `signers` signers, which `stopped` stopped if it
@@ -119,8 +133,7 @@ pub(crate) fn record_new_instance(
     let mut params = vec![("number", Value::Number(number.to_string()))];
     let outcome = match field {
         Some(field) => {
-            let bytes = [field.name().as_bytes(), b":", field.value()].concat();
-            params.push(("field", data(&bytes, FROM_CALLER)));
+            params.push(("field", field_data(field)));
             "written"
         }
         None => "stopped",
@@ -130,10 +143,116 @@ pub(crate) fn record_new_instance(
     recorder.record(&new);
 }
 
+/// `field`, a field that signing writes, as a data value.
+fn field_data(field: &HeaderFieldOut) -> Value {
+    let bytes = [field.name().as_bytes(), b":", field.value()].concat();
+    data(&bytes, FROM_CALLER)
+}
+
+/// Records `dkim2.sign.signature` for the new DKIM2-Signature with `numbers`, after a
+/// `dkim2.sign.sig_set` for each signer that `checked` lists. `answers` pairs each request with its
+/// answer in the order of `s=`, and `taken` holds the signature that signing took from each, or the
+/// error. `field` is the field that signing writes, or `None` when a signer stopped it. The first
+/// signer that did is on the decided path (SGN-004).
+pub(crate) fn record_new_signature(
+    recorder: &mut Recorder,
+    (checked, numbers): (&Checked, Numbers),
+    (answers, taken): (&[Answered<'_>], &[Result<&Signature, SignatureError>]),
+    field: Option<&HeaderFieldOut>,
+) {
+    let [(request, _), ..] = answers else {
+        return;
+    };
+    if !recorder.records() {
+        return;
+    }
+    let mut signed = answers.iter().zip(taken);
+    let (mut group, mut set, mut stopped) = (0, 0, None);
+    for signers in &checked.groups {
+        group += 1;
+        for signer in signers {
+            set += 1;
+            let Some(((_, answer), taken)) = signed.next() else {
+                return;
+            };
+            let decided = stopped.is_none() && taken.is_err();
+            if decided {
+                stopped = Some(set);
+            }
+            let source = (group, signer, checked.verify);
+            record_sig_set(recorder, (set, decided), source, (answer, taken.is_ok()));
+        }
+    }
+    let hash = match request.statement.algorithm {
+        // draft-09 §3.4: this signer gets the signing input itself.
+        StatedAlgorithm::Mldsa44 => sha256(&request.data).to_vec(),
+        StatedAlgorithm::RsaSha256 | StatedAlgorithm::Ed25519Sha256 => request.data.clone(),
+    };
+    let mut params = vec![
+        ("number", Value::Number(numbers.sequence.to_string())),
+        ("instance", Value::Number(numbers.instance.to_string())),
+        ("domain", data(checked.tags.domain.as_bytes(), FROM_CALLER)),
+        ("hash", Value::Hash(hash)),
+    ];
+    if let Some(set) = stopped {
+        params.push(("set", Value::Count(set)));
+    }
+    let outcome = match field {
+        Some(field) => {
+            params.push(("field", field_data(field)));
+            "written"
+        }
+        None => "stopped",
+    };
+    let (code, cites) = (&Dkim2Code::SignSignature, &NEW_SIGNATURE_CITES);
+    let new = step(&NEW_SIGNATURE, code, Some(outcome), &params, cites, true);
+    recorder.record(&new);
+}
+
+/// Records the `dkim2.sign.sig_set` number `set` for `signer`, one of `group`, which gave `answer`.
+/// `taken` says whether signing took its signature, and `verify` whether the signature had to
+/// verify for that (SGN-006). The signer's description of a failure stays out (SEC-002).
+fn record_sig_set(
+    recorder: &mut Recorder,
+    (set, decided): (u64, bool),
+    (group, signer, verify): (u64, &SignerTags, bool),
+    (answer, taken): (&Result<Signature, SignerFailure>, bool),
+) {
+    let mut params = vec![
+        ("group", Value::Count(group)),
+        ("selector", data(signer.selector.as_bytes(), FROM_CALLER)),
+        ("algorithm", keyword(signer.algorithm.name())),
+    ];
+    let mut outcome = "failed";
+    if let Ok(signature) = answer {
+        let size = signature.bytes.len();
+        params.push(("size", count(size)));
+        params.push(("expected", count(signer.signature_size)));
+        outcome = match (size == signer.signature_size, taken) {
+            (false, _) => "wrong_size",
+            (true, true) => "signed",
+            (true, false) => "not_verified",
+        };
+        if verify && outcome != "wrong_size" {
+            params.push(("verified", Value::Boolean(taken)));
+        }
+    }
+    let cite = match signer.algorithm {
+        Algorithm::RsaSha256 => "draft-ietf-dkim-dkim2-spec-09 §3.2",
+        Algorithm::Ed25519Sha256 => "draft-ietf-dkim-dkim2-spec-09 §3.3",
+        Algorithm::MlDsa44 => "draft-ietf-dkim-dkim2-spec-09 §3.4",
+    };
+    let position = [NEW_SIGNATURE.as_slice(), &[set]].concat();
+    let (code, cites) = (&Dkim2Code::SignSigSet, [cite]);
+    let sig_set = step(&position, code, Some(outcome), &params, &cites, decided);
+    recorder.record(&sig_set);
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::base64::encode;
-    use crate::crypto::sha256;
+    use crate::base64::{decode, encode};
+    use crate::crypto::rsa::tests::key;
+    use crate::crypto::{ed25519, sha256};
     use crate::dkim2::field_steps::tests::{Events, at, has, has_step, holds};
     use crate::dkim2::fields::set::tests::{instance, null_instance, section, signature};
     use crate::dkim2::from_check::tests::{PAST, two_versions};
@@ -169,12 +288,22 @@ mod tests {
     }
 
     /// The outcome of DKIM2 signing with `signing` under `limits` of the message with the header
-    /// section `raw` and no body, and its steps at `level`. Its signer gives `answer`.
+    /// section `raw` and no body, and its steps at `level`. Each signer gives `answer`.
     fn signed(
         signing: Dkim2Signing,
         raw: &str,
-        (limits, level): (&Limits, Level),
+        mode: (&Limits, Level),
         answer: &Answer,
+    ) -> (SigningOutcome, Events) {
+        signed_by(signing, raw, mode, core::slice::from_ref(answer))
+    }
+
+    /// What [`signed`] gives when the signers take turns through `answers`.
+    fn signed_by(
+        signing: Dkim2Signing,
+        raw: &str,
+        (limits, level): (&Limits, Level),
+        answers: &[Answer],
     ) -> (SigningOutcome, Events) {
         let time = VerificationTime::from_unix_seconds(0).unwrap();
         let mut options = SigningOptions::new(time);
@@ -184,7 +313,8 @@ mod tests {
         let mut signing = Signing::new(options).unwrap();
         let message = [raw, "\r\n"].concat();
         signing.whole_message(message.as_bytes()).unwrap();
-        for request in signing.take_requests() {
+        let requests = signing.take_requests();
+        for (request, answer) in requests.iter().zip(answers.iter().cycle()) {
             signing.answer(request.id, answer.clone()).unwrap();
         }
         let mut buffer = vec![0_u8; 1 << 16];
@@ -227,10 +357,9 @@ mod tests {
         with_fields(&outcome, FROM)
     }
 
-    /// STEP-269, TRC-002, DK2-003, draft-09 §12, §14.2: a first signature, and a later one with
-    /// the steps of the fields that the message has.
-    #[test]
-    fn step_269_dkim2_signing() {
+    /// DKIM2 signing for `void.test` with the Ed25519 signer `sel` in one group, and `two` and
+    /// `three` in another.
+    fn two_groups() -> Dkim2Signing {
         let mut signing = signing("void.test", "<a@void.test>", "<list@lists.test>");
         let mut group = Vec::new();
         for selector in ["two", "three"] {
@@ -238,9 +367,16 @@ mod tests {
             group.push(Dkim2Signer::new(selector.into(), statement));
         }
         signing.groups.push(group);
+        signing
+    }
+
+    /// STEP-269, TRC-002, DK2-003, draft-09 §12, §14.2: a first signature, and a later one with
+    /// the steps of the fields that the message has.
+    #[test]
+    fn step_269_dkim2_signing() {
         let limits = Limits::default();
         let (full, summary) = ((&limits, Level::Full), (&limits, Level::Summary));
-        let (outcome, events) = signed(signing, FROM, full, &answered());
+        let (outcome, events) = signed(two_groups(), FROM, full, &answered());
         has(&events, &[7], ("dkim2.sign", "written"), r#"{"signers":3}"#);
         assert!(at(&events, &[7, 1]).is_none());
         let raw = with_fields(&outcome, FROM);
@@ -583,8 +719,13 @@ mod tests {
 
     /// The parameters of a `dkim2.sign.instance` that wrote `field` with the number `number`.
     fn written(number: &str, field: &str) -> String {
-        let text = field.replace("\r\n", "\\r\\n").replace('\t', "\\t");
-        format!(r#"{{"number":"{number}","field":{{"text":"{text}","from":["caller"]}}}}"#)
+        format!(r#"{{"number":"{number}","field":{}}}"#, by_caller(field))
+    }
+
+    /// The data value `text` from the caller.
+    fn by_caller(text: &str) -> String {
+        let text = text.replace("\r\n", "\\r\\n").replace('\t', "\\t");
+        format!(r#"{{"text":"{text}","from":["caller"]}}"#)
     }
 
     /// `field` without its folds and other white space.
@@ -735,5 +876,142 @@ mod tests {
             r#""text":"not a field\r\n""#,
         ];
         holds(&events, &[7, 5, 1, 3, 1], &caution, &[]);
+    }
+
+    /// The code of the step of one signer.
+    const SIG_SET: &str = "dkim2.sign.sig_set";
+
+    /// The parameters of a [`SIG_SET`] for the Ed25519 signer `selector` of `group`, with `more`
+    /// at the end.
+    fn sig_set(group: u64, selector: &str, more: &str) -> String {
+        let selector = by_caller(selector);
+        format!(r#"{{"group":{group},"selector":{selector},"algorithm":"ed25519-sha256"{more}}}"#)
+    }
+
+    /// DKIM2 signing for `void.test` with the signer `sel`, which has `public_key`.
+    fn one_signer(algorithm: Algorithm, public_key: Vec<u8>) -> Dkim2Signing {
+        let mut signing = signing("void.test", "<a@void.test>", "<list@lists.test>");
+        let statement = SignerStatement::new(algorithm, public_key);
+        signing.groups = vec![vec![Dkim2Signer::new(b"sel".to_vec(), statement)]];
+        signing
+    }
+
+    /// STEP-280, TRC-002, DK2-003, DK2-009, draft-09 §3.2, §3.3, §3.4, §12.8: the new
+    /// DKIM2-Signature with the hash of its signing input, and a step for each signer.
+    #[test]
+    fn step_280_a_new_dkim2_signature() {
+        let limits = Limits::default();
+        let mldsa = one_signer(Algorithm::Mldsa44, vec![0; 1_312]);
+        let rsa = one_signer(Algorithm::RsaSha256, key(&[0xff; 256], &[1, 0, 1]));
+        let (one, two) = (vec![(1, "sel")], vec![(1, "sel"), (2, "two"), (2, "three")]);
+        for (signing, (algorithm, cite), size, signers) in [
+            (two_groups(), ("ed25519-sha256", "§3.3"), 64, two),
+            (mldsa, ("mldsa44", "§3.4"), 2_420, one.clone()),
+            (rsa, ("rsa-sha256", "§3.2"), 256, one),
+        ] {
+            let answer = Ok(Signature::new(vec![0; size]));
+            let summary = (&limits, Level::Summary);
+            let (_, events) = signed(signing.clone(), FROM, summary, &answer);
+            holds(&events, &[7, 6], &[r#""outcome":"written""#], &[]);
+            assert!(at(&events, &[7, 6, 1]).is_none());
+            let (outcome, events) = signed(signing, FROM, (&limits, Level::Full), &answer);
+            let added = with_fields(&outcome, "");
+            let (field, instance) = added.split_once("\r\nMessage-Instance:").unwrap();
+            let value = field.strip_prefix("DKIM2-Signature:").unwrap();
+            let value = unfolded(value).replace(&encoded(&vec![0; size]), "");
+            let instance = unfolded(instance);
+            let input = format!("message-instance:{instance}\r\ndkim2-signature:{value}\r\n");
+            let hash = encoded(&sha256(input.as_bytes()));
+            let (domain, field) = (by_caller("void.test"), by_caller(field));
+            let params = format!(
+                r#"{{"number":"1","instance":"1","domain":{domain},"hash":"{hash}","field":{field}}}"#
+            );
+            let new = ("dkim2.sign.signature", "written");
+            has(&events, &[7, 6], new, &params);
+            let sizes = format!(r#","size":{size},"expected":{size}"#);
+            let mut child = 0;
+            for (group, selector) in signers {
+                child += 1;
+                let params = sig_set(group, selector, &sizes).replace("ed25519-sha256", algorithm);
+                has(&events, &[7, 6, child], (SIG_SET, "signed"), &params);
+                holds(&events, &[7, 6, child], &[cite], &[]);
+            }
+        }
+        let (raw, _, _) = first_of(FROM, (&limits, Level::Full));
+        let (_, events) = signed(later(), &raw, (&limits, Level::Full), &answered());
+        let numbers = r#""number":"2","instance":"1""#;
+        holds(&events, &[7, 6], &[numbers], &[]);
+    }
+
+    /// STEP-281, SGN-004, SEC-002, TRC-004: the first signer that gives no signature stops signing
+    /// and is on the decided path, and each signer has its step.
+    #[test]
+    fn step_281_signers_that_stop_signing() {
+        let limits = Limits::default();
+        let failure = Err(SignerFailure {
+            description: "HSM offline".to_owned(),
+        });
+        let answers = [answered(), failure, Ok(Signature::new(vec![0; 63]))];
+        for level in [Level::Summary, Level::Full] {
+            let (_, events) = signed_by(two_groups(), FROM, (&limits, level), &answers);
+            let error = r#"{"signers":3,"error":"signature.signer_failed"}"#;
+            has(&events, &[7], ("dkim2.sign", "stopped"), error);
+            let stopped = [r#""outcome":"stopped""#, r#""set":2}"#];
+            holds(&events, &[7, 6], &stopped, &["field"]);
+            let failed = sig_set(2, "two", "");
+            has(&events, &[7, 6, 2], (SIG_SET, "failed"), &failed);
+            for (_, event) in &events {
+                assert!(!event.contains("HSM offline"), "{event}");
+            }
+            if level == Level::Summary {
+                assert!(at(&events, &[7, 6, 1]).is_none());
+                assert!(at(&events, &[7, 6, 3]).is_none());
+                continue;
+            }
+            let first = sig_set(1, "sel", r#","size":64,"expected":64"#);
+            has(&events, &[7, 6, 1], (SIG_SET, "signed"), &first);
+            let third = sig_set(2, "three", r#","size":63,"expected":64"#);
+            has(&events, &[7, 6, 3], (SIG_SET, "wrong_size"), &third);
+        }
+    }
+
+    /// STEP-282, SGN-006, draft-09 §3.3: with `verify` on, the step says whether the signature
+    /// verified, unless it has the wrong size. The key signs the hash that the trace has.
+    #[test]
+    fn step_282_verified_signatures() {
+        let limits = Limits::default();
+        let mode = (&limits, Level::Full);
+        let secret = ed25519::SecretKey::from_bytes(&[1; 32]);
+        let public_key = secret.public_key().to_bytes().to_vec();
+        let mut signing = one_signer(Algorithm::Ed25519Sha256, public_key);
+        signing.verify = true;
+        let (_, events) = signed(signing.clone(), FROM, mode, &answered());
+        let (_, hash) = at(&events, &[7, 6])
+            .unwrap()
+            .split_once(r#""hash":""#)
+            .unwrap();
+        let hash = decode(hash.split_once('"').unwrap().0.as_bytes()).unwrap();
+        for (bytes, outcome, more) in [
+            (
+                secret.sign(&hash).to_vec(),
+                "signed",
+                r#","size":64,"expected":64,"verified":true"#,
+            ),
+            (
+                vec![0; 64],
+                "not_verified",
+                r#","size":64,"expected":64,"verified":false"#,
+            ),
+            (vec![0; 63], "wrong_size", r#","size":63,"expected":64"#),
+        ] {
+            let answer = Ok(Signature::new(bytes));
+            let (_, events) = signed(signing.clone(), FROM, mode, &answer);
+            has(
+                &events,
+                &[7, 6, 1],
+                (SIG_SET, outcome),
+                &sig_set(1, "sel", more),
+            );
+        }
     }
 }

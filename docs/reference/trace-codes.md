@@ -103,6 +103,7 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
   - [The DKIM2 signing tree](#the-dkim2-signing-tree)
   - [`dkim2.sign`](#dkim2sign)
   - [`dkim2.sign.instance`](#dkim2signinstance)
+  - [`dkim2.sign.signature` and `dkim2.sign.sig_set`](#dkim2signsignature-and-dkim2signsig_set)
 - [Header section](#header-section)
   - [`header.section`](#headersection)
   - [`header.bare_cr_lf`](#headerbare_cr_lf)
@@ -1531,7 +1532,7 @@ The trace leaves out the signer's description of a failure, which only the `Sign
 
 ## DKIM2 signing
 
-The steps of DKIM2 signing (draft-09 §12), as [DKIM2](design/dkim2.md#signing) describes them. STEP-269 to STEP-279 and the signing scenarios check them. No step holds a byte of a private key (SEC-002).
+The steps of DKIM2 signing (draft-09 §12), as [DKIM2](design/dkim2.md#signing) describes them. STEP-269 to STEP-282 and the signing scenarios check them. No step holds a byte of a private key (SEC-002).
 
 ### The DKIM2 signing tree
 
@@ -1547,6 +1548,8 @@ The checks that signing shares with verification have the codes and the children
 | `dkim2.sign.instance` | 1 | `dkim2.header_hash`, the header hash of the message to sign |
 | `dkim2.sign.instance` | 2 | `dkim2.body_hash`, the body hash of the message to sign, with the `body.*` steps as its children |
 | `dkim2.sign.instance` | 2 + r | `dkim2.recipe` for the r-th recipe that the revision describes, with its steps |
+| `dkim2.sign` | 6 | `dkim2.sign.signature`, the new DKIM2-Signature, once each signer has answered. It doesn't appear when signing stopped before it asked them |
+| `dkim2.sign.signature` | s | `dkim2.sign.sig_set` for the signer of the s-th sig-set of `s=`, in the order of the field |
 
 A check that finds a fault stops signing, and is then on the decided path with the child that found the fault.
 
@@ -1579,6 +1582,22 @@ The step is on the decided path. When a header limit, a folded first line or the
 The step is on the decided path when the field is written. When signing stops, it is on the path only if the new field is the reason: a body recipe copies a line past the end of the message, or the field goes over a limit, which `dkim2.sign` names.
 
 The steps of the body recipe can differ from those in the field. Where a `c` step copies an empty line at the end of the body, or a last line with no CRLF that other lines follow, verifiers could read draft-09 §5.2 in two ways, so the field gives that line in a `d` or `u` step ([ADR 0008](../adr/0008-dkim2-recipe-line-numbers-count-the-raw-body.md), [ADR 0087](../adr/0087-a-dkim2-copy-step-emits-each-line-with-crlf-also-a-last-line-that-has-none.md)). The `dkim2.raw_line` or `dkim2.added_line_ending` under the step names the line. A null body recipe has no `dkim2.recipe`. Only the field shows it.
+
+### `dkim2.sign.signature` and `dkim2.sign.sig_set`
+
+| Field | `dkim2.sign.signature` | `dkim2.sign.sig_set` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | Child 6 of `dkim2.sign`, when signing asked the signers | Child s of `dkim2.sign.signature`, for the signer of the s-th sig-set of `s=` |
+| Parameters | `number`: number, `i=` of the new field; `instance`: number, its `m=`; `domain`: data, from the caller, its `d=`; `hash`: hash, the SHA-256 hash of the signing input (draft-09 §12.8); `set`: count, when the outcome is `stopped`, the child number of the first `dkim2.sign.sig_set` whose outcome isn't `signed`; `field`: data, from the caller, when the outcome is `written`, the DKIM2-Signature field that assaytrum writes, in the form the signing caller asked for (STR-009) | `group`: count, the `sig-any` group that holds the set, counted from 1 in the order of `s=`; `selector`: data, from the caller, the selector as the field holds it; `algorithm`: keyword, `rsa-sha256`, `ed25519-sha256` or `mldsa44`. When the signer answered with a signature: `size`: count, the octets of the signature; `expected`: count, the octets its algorithm and key give; `verified`: boolean, present when `verify` is on in the signing options and the signature has the expected size, as verification runs only then |
+| Outcomes | `written`, `stopped` | `signed`; `failed`, when the signer answered with a failure; `wrong_size`; `not_verified` |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §10`, `draft-ietf-dkim-dkim2-spec-09 §12.8` | `draft-ietf-dkim-dkim2-spec-09 §3.2` for `rsa-sha256`, `draft-ietf-dkim-dkim2-spec-09 §3.3` for `ed25519-sha256` or `draft-ietf-dkim-dkim2-spec-09 §3.4` for `mldsa44` |
+| English | "The new DKIM2-Signature field {number} for Message-Instance {instance} and d={domain}: {outcome}."; " The SHA-256 hash of its signing input is {hash}."; " Child {set} decided."; " The field to add: {field}" | "The signer {selector} with {algorithm}, in group {group}: {outcome}."; " The signature has {size} octets, and {expected} are expected." |
+| Requirement | DK2-003, STR-009 | SGN-002, SGN-004, SGN-006, DK2-009 |
+
+An `rsa-sha256` or `ed25519-sha256` signer signs `hash`, and an `mldsa44` signer signs the input itself (draft-09 §3.2 to §3.4). If a verifier computes another hash, it read other Message-Instance or DKIM2-Signature fields than the signer did.
+
+`dkim2.sign.signature` is on the decided path. When a signer stops signing, its `dkim2.sign.sig_set` is on the path too, the first one if there are more. The field needs each signature, so one signer without a signature stops signing, also when its group holds others (SGN-004).
 
 ## Header section
 
