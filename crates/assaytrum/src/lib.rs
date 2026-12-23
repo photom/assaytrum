@@ -233,9 +233,9 @@ pub use dmarc::{
     NotApplied, PolicyTag, PolicyTagName, PublishedPolicy, TestModeTag,
 };
 pub use dns::{Answer, Question, QuestionId, QuestionType, Record};
-#[cfg(doc)]
-pub use driver::drive_signing;
-pub use driver::{DriveError, NoSuffixSource, Resolver, Signer, SuffixSource, drive_check};
+pub use driver::{
+    DriveError, NoSuffixSource, Resolver, Signer, SuffixSource, drive_check, drive_signing,
+};
 pub use header::{FieldForm, HeaderFieldError, HeaderFieldOut, LeadingSpace, LineBreak};
 pub use keys::{KeyError, MemorySigner, RandomFailure, RandomSource, RsaPrimeWidth};
 pub use limits::{DocumentLimits, HeaderLimit, Limit, Limits, LimitsError};
@@ -271,10 +271,10 @@ mod tests {
     use crate::Dkim2Result;
     use crate::{
         Answer, Canonicalizer, Check, CheckOptions, CheckResults, DkimResult, DkimResults,
-        DmarcResult, DocumentLimits, Envelope, Kind, Limits, MemorySigner, PastedRecords, Position,
-        Question, Signature, Signing, SigningOptions, SigningOutcome, SigningRequest,
-        SigningResults, Snapshot, SnapshotResolver, SpfResult, SuffixAnswer, SuffixQuestion,
-        VerificationTime, drive_check,
+        DkimSigning, DmarcResult, DocumentLimits, Envelope, Kind, Limits, MemorySigner,
+        PastedRecords, Position, Question, Signature, Signing, SigningOptions, SigningOutcome,
+        SigningRequest, SigningResults, Snapshot, SnapshotResolver, SpfResult, SuffixAnswer,
+        SuffixQuestion, VerificationTime, drive_check, drive_signing,
     };
 
     /// Compiles only for a type that threads can both move and share.
@@ -283,8 +283,8 @@ mod tests {
     /// Compiles only for a value that a thread can move to another one.
     fn send<T: Send>(_: &T) {}
 
-    /// The rows of the table in concurrency.md, in its order. `Event` and the future of
-    /// `drive_signing` join when the library compiles them.
+    /// The rows of the table in concurrency.md, in its order. `Event` joins when the library
+    /// compiles it.
     #[test]
     fn run_035_public_types_are_send_and_sync() {
         send_and_sync::<Check>();
@@ -324,5 +324,12 @@ mod tests {
         let records = PastedRecords::parse("", &DocumentLimits::default()).unwrap();
         let resolver = SnapshotResolver::new(records);
         send(&drive_check(&mut check, &resolver, Some(&resolver), 1));
+        let mut signer = MemorySigner::new();
+        let statement = signer.add_ed25519_key(&[7; 32]).unwrap();
+        let mut options = SigningOptions::new(time);
+        let signing = DkimSigning::new("void.test".to_owned(), b"sel".to_vec(), statement);
+        options.dkim.push(signing);
+        let mut signing = Signing::new(options).unwrap();
+        send(&drive_signing(&mut signing, &signer, 1));
     }
 }

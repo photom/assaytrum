@@ -1,4 +1,5 @@
-//! `drive_check` through the public API, with an executor and resolvers of this file.
+//! `drive_check` and `drive_signing` through the public API, with an executor, resolvers and signers
+//! of this file.
 
 #![forbid(clippy::disallowed_methods)]
 #![expect(
@@ -7,10 +8,12 @@
 )]
 
 use assaytrum::{
-    Answer, Check, CheckError, CheckOptions, CheckResults, DkimSource, DmarcMode, DmarcOutcome,
-    DocumentLimits, DriveError, Envelope, Kind, Level, NoSuffixSource, PastedRecords, Question,
-    QuestionId, Record, Request, Resolver, SnapshotResolver, SpfOutcome, SuffixAnswer,
-    SuffixQuestion, SuffixSource, VerificationTime, drive_check, sort_trace,
+    Answer, Check, CheckError, CheckOptions, CheckResults, DkimSigning, DkimSource, DmarcMode,
+    DmarcOutcome, DocumentLimits, DriveError, Envelope, Kind, Level, MemorySigner, NoSuffixSource,
+    PastedRecords, Question, QuestionId, Record, Request, RequestId, Resolver, Signature,
+    SignatureError, Signer, SignerFailure, Signing, SigningOptions, SigningOutcome, SigningRequest,
+    SnapshotResolver, SpfOutcome, SuffixAnswer, SuffixQuestion, SuffixSource, VerificationTime,
+    drive_check, drive_signing, sort_trace,
 };
 use std::net::Ipv4Addr;
 use std::pin::{Pin, pin};
@@ -480,4 +483,180 @@ fn run_037_drive_again_after_a_drop() {
     assert_eq!(again[..open.len()], open);
     assert!(!again.contains(&first[0]));
     assert_eq!(finished(check), run_008_in_order());
+}
+
+/// The options of a DKIM signing with a signature for each of three selectors by the Ed25519 key
+/// of `keys`.
+fn three_signatures(keys: &mut MemorySigner) -> SigningOptions {
+    let statement = keys.add_ed25519_key(&[7; 32]).unwrap();
+    let mut options = SigningOptions::new(VerificationTime::from_unix_seconds(0).unwrap());
+    for selector in ["one", "two", "three"] {
+        let selector = selector.as_bytes().to_vec();
+        let signing = DkimSigning::new("void.test".to_owned(), selector, statement.clone());
+        options.dkim.push(signing);
+    }
+    options
+}
+
+/// The signing of SIGN-107 with its message, and the signer that holds its key.
+fn sign_107() -> (Signing, MemorySigner) {
+    let mut keys = MemorySigner::new();
+    let mut signing = Signing::new(three_signatures(&mut keys)).unwrap();
+    signing.whole_message(MESSAGE).unwrap();
+    (signing, keys)
+}
+
+/// The outcome of the signing of SIGN-107 whose requests the test answers itself.
+fn sign_107_by_hand() -> Option<SigningOutcome> {
+    let (mut signing, keys) = sign_107();
+    for request in signing.take_requests() {
+        let answer = keys.sign_now(&request, None);
+        signing.answer(request.id, answer).unwrap();
+    }
+    let outcome = signing.take_results().unwrap().dkim;
+    let Some(SigningOutcome::Written(fields)) = &outcome else {
+        return None;
+    };
+    assert_eq!(fields.len(), 3);
+    outcome
+}
+
+/// CHK-005: VAL-805.
+#[test]
+fn api_805_futures_out_of_range() {
+    let (mut signing, keys) = sign_107();
+    for count in [0, 1_025] {
+        let error = run(drive_signing(&mut signing, &keys, count)).unwrap_err();
+        assert_eq!(error, DriveError::InFlightCountOutOfRange);
+    }
+    assert_eq!(signing.take_requests().len(), 3);
+    let (mut signing, keys) = sign_107();
+    assert_eq!(run(drive_signing(&mut signing, &keys, 1_024)), Ok(()));
+}
+
+/// A signer that answers the last request it was asked first.
+struct ReversedSigner {
+    keys: MemorySigner,
+    /// The requests without an answer, in the order asked.
+    open: Mutex<Vec<RequestId>>,
+    /// The most requests that were open at once.
+    most: Mutex<usize>,
+}
+
+impl Signer for ReversedSigner {
+    async fn sign(&self, request: SigningRequest) -> Result<Signature, SignerFailure> {
+        {
+            let mut open = self.open.lock().unwrap();
+            open.push(request.id);
+            let mut most = self.most.lock().unwrap();
+            *most = (*most).max(open.len());
+        }
+        loop {
+            Later { polled: false }.await;
+            let mut open = self.open.lock().unwrap();
+            if open.last() == Some(&request.id) {
+                open.pop();
+                return self.keys.sign_now(&request, None);
+            }
+        }
+    }
+}
+
+/// SGN-001, CHK-005 and CHK-003: the driver signs with futures that complete in any order.
+#[test]
+fn sign_107_answers_in_reverse_order() {
+    let by_hand = sign_107_by_hand();
+    assert!(by_hand.is_some());
+    for count in 1..=3 {
+        let mut keys = MemorySigner::new();
+        let mut signing = Signing::new(three_signatures(&mut keys)).unwrap();
+        let signer = ReversedSigner {
+            keys,
+            open: Mutex::new(Vec::new()),
+            most: Mutex::new(0),
+        };
+        signing.header_section(b"From: a@void.test\r\n").unwrap();
+        assert_eq!(run(drive_signing(&mut signing, &signer, count)), Ok(()));
+        assert_eq!(*signer.most.lock().unwrap(), 0);
+        signing.body_chunk(b"Hi.\r\n").unwrap();
+        signing.end_of_message().unwrap();
+        assert_eq!(run(drive_signing(&mut signing, &signer, count)), Ok(()));
+        let most = *signer.most.lock().unwrap();
+        assert_eq!(most, usize::try_from(count).unwrap());
+        assert_eq!(signing.take_results().unwrap().dkim, by_hand);
+    }
+}
+
+/// A signer that keeps the requests it was asked, fails for the first `failures` of them, and
+/// answers none after the first `answers`.
+struct LoggedSigner {
+    keys: MemorySigner,
+    failures: usize,
+    answers: usize,
+    asked: Mutex<Vec<RequestId>>,
+}
+
+impl Signer for LoggedSigner {
+    async fn sign(&self, request: SigningRequest) -> Result<Signature, SignerFailure> {
+        let place = {
+            let mut asked = self.asked.lock().unwrap();
+            asked.push(request.id);
+            asked.len()
+        };
+        if place > self.answers {
+            std::future::pending::<()>().await;
+        }
+        if place <= self.failures {
+            return Err(SignerFailure::new("no key".to_owned()));
+        }
+        self.keys.sign_now(&request, None)
+    }
+}
+
+/// SGN-004 and CHK-005: a signer that fails gives an answer, and the driver goes on.
+#[test]
+fn sign_108_a_signer_that_fails() {
+    let (mut signing, keys) = sign_107();
+    let signer = LoggedSigner {
+        keys,
+        failures: 1,
+        answers: usize::MAX,
+        asked: Mutex::new(Vec::new()),
+    };
+    let open = signing.waiting().requests;
+    assert_eq!(run(drive_signing(&mut signing, &signer, 1)), Ok(()));
+    assert_eq!(signer.asked.into_inner().unwrap(), open);
+    let outcome = signing.take_results().unwrap().dkim.unwrap();
+    let stopped = SignatureError::SignerFailed {
+        domain: "void.test".to_owned(),
+        selector: b"one".to_vec(),
+        description: "no key".to_owned(),
+    };
+    assert_eq!(outcome, SigningOutcome::Stopped(stopped));
+}
+
+/// SGN-001 and CHK-005: a caller that drops the driver's future can drive the signing again, and
+/// each open request gets a future again.
+#[test]
+fn sign_109_drive_again_after_a_drop() {
+    let (mut signing, keys) = sign_107();
+    let mut signer = LoggedSigner {
+        keys,
+        failures: 0,
+        answers: 1,
+        asked: Mutex::new(Vec::new()),
+    };
+    let all = signing.waiting().requests;
+    {
+        let mut driving = pin!(drive_signing(&mut signing, &signer, 16));
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(driving.as_mut().poll(&mut context).is_pending());
+    }
+    let open = signing.waiting().requests;
+    assert_eq!(open, all[1..]);
+    signer.answers = usize::MAX;
+    signer.asked = Mutex::new(Vec::new());
+    assert_eq!(run(drive_signing(&mut signing, &signer, 16)), Ok(()));
+    assert_eq!(signer.asked.into_inner().unwrap(), open);
+    assert_eq!(signing.take_results().unwrap().dkim, sign_107_by_hand());
 }
