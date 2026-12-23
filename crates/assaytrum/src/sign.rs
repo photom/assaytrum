@@ -26,7 +26,7 @@ use signings::Signings;
 use validation::validate;
 
 pub use dkim_signing::{CanonAlgorithm, DkimCanonicalization, DkimSigning};
-#[cfg(all(doc, feature = "unstable-dkim2"))]
+#[cfg(feature = "unstable-dkim2")]
 pub use dkim2_signing::{
     BodyRevision, Dkim2Flags, Dkim2Signer, Dkim2Signing, EarlierLines, FieldRevision, Revision,
 };

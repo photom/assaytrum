@@ -199,3 +199,23 @@ pub struct FieldRevision {
     /// Empty when the earlier header section had none.
     pub earlier_values: Vec<Vec<u8>>,
 }
+
+impl FieldRevision {
+    /// Makes the entry of one field name.
+    ///
+    /// # Parameters
+    ///
+    /// - `name`: the field name, in any case.
+    /// - `earlier_values`: the values of its fields in the earlier header
+    ///   section, from the bottom up, or none.
+    ///
+    /// Building the value checks nothing. [`Signing::new`] checks it.
+    ///
+    /// Requirements: DK2-014.
+    pub fn new(name: String, earlier_values: Vec<Vec<u8>>) -> FieldRevision {
+        FieldRevision {
+            name,
+            earlier_values,
+        }
+    }
+}
