@@ -3,6 +3,7 @@
 //! [ADR 0061](https://github.com/photom/assaytrum/blob/main/docs/adr/0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md)).
 
 use super::{Answer, QuestionType, Record};
+use crate::trace::codes::{CodeEntry, ParamType};
 use crate::trace::recorder::{Code, Recorder};
 use crate::trace::writer::Step;
 use crate::{Data, EventKind, Limit, Parties, Value};
@@ -10,6 +11,59 @@ use crate::{Data, EventKind, Limit, Parties, Value};
 /// The codes of the `dns` area, one for each question type
 /// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#dns)).
 pub(crate) struct DnsCode(QuestionType);
+
+/// The entries of the `dns` codes, in the order of the page.
+pub(crate) const DNS_CODES: &[CodeEntry] = &[
+    CodeEntry {
+        code: "dns.txt",
+        params: &[
+            ("name", ParamType::Data),
+            ("description", ParamType::Data),
+            ("limit", ParamType::Keyword),
+            (
+                "records",
+                ParamType::List(&ParamType::List(&ParamType::Data)),
+            ),
+        ],
+    },
+    CodeEntry {
+        code: "dns.a",
+        params: &[
+            ("name", ParamType::Data),
+            ("description", ParamType::Data),
+            ("limit", ParamType::Keyword),
+            ("records", ParamType::List(&ParamType::Address)),
+        ],
+    },
+    CodeEntry {
+        code: "dns.aaaa",
+        params: &[
+            ("name", ParamType::Data),
+            ("description", ParamType::Data),
+            ("limit", ParamType::Keyword),
+            ("records", ParamType::List(&ParamType::Address)),
+        ],
+    },
+    CodeEntry {
+        code: "dns.mx",
+        params: &[
+            ("name", ParamType::Data),
+            ("description", ParamType::Data),
+            ("limit", ParamType::Keyword),
+            ("preferences", ParamType::List(&ParamType::Count)),
+            ("exchanges", ParamType::List(&ParamType::Data)),
+        ],
+    },
+    CodeEntry {
+        code: "dns.ptr",
+        params: &[
+            ("name", ParamType::Data),
+            ("description", ParamType::Data),
+            ("limit", ParamType::Keyword),
+            ("records", ParamType::List(&ParamType::Data)),
+        ],
+    },
+];
 
 impl Code for DnsCode {
     fn text(&self) -> &'static str {

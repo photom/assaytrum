@@ -2,6 +2,7 @@
 //! ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#spf),
 //! [ADR 0061](https://github.com/photom/assaytrum/blob/main/docs/adr/0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md)).
 
+use crate::trace::codes::{CodeEntry, ParamType};
 use crate::trace::recorder::Code;
 
 /// A code of the `spf` area. The terms, limits and explanations add theirs
@@ -39,6 +40,102 @@ pub(crate) enum SpfCode {
     /// `spf.explanation`: the explanation of a `fail` (RFC 7208 §6.2).
     Explanation,
 }
+
+/// The entries of the `spf` codes, in the order of the page.
+pub(crate) const SPF_CODES: &[CodeEntry] = &[
+    CodeEntry {
+        code: "spf.helo",
+        params: &[
+            ("ip", ParamType::Address),
+            ("sender", ParamType::Data),
+            ("domain", ParamType::Data),
+        ],
+    },
+    CodeEntry {
+        code: "spf.mail_from",
+        params: &[
+            ("ip", ParamType::Address),
+            ("sender", ParamType::Data),
+            ("domain", ParamType::Data),
+        ],
+    },
+    CodeEntry {
+        code: "spf.check_host",
+        params: &[("domain", ParamType::Data)],
+    },
+    CodeEntry {
+        code: "spf.domain_invalid",
+        params: &[
+            ("rule", ParamType::Keyword),
+            ("offset", ParamType::Count),
+            ("label", ParamType::Count),
+            ("code_point", ParamType::Count),
+        ],
+    },
+    CodeEntry {
+        code: "spf.records",
+        params: &[("selected", ParamType::Count)],
+    },
+    CodeEntry {
+        code: "spf.record",
+        params: &[("record", ParamType::Data), ("version", ParamType::Data)],
+    },
+    CodeEntry {
+        code: "spf.parse",
+        params: &[("rule", ParamType::Keyword), ("offset", ParamType::Count)],
+    },
+    CodeEntry {
+        code: "spf.term",
+        params: &[
+            ("text", ParamType::Data),
+            ("name", ParamType::Keyword),
+            ("qualifier", ParamType::Keyword),
+            ("lookups", ParamType::Count),
+            ("void_lookups", ParamType::Count),
+        ],
+    },
+    CodeEntry {
+        code: "spf.target",
+        params: &[
+            ("spec", ParamType::Data),
+            ("name", ParamType::Data),
+            ("rule", ParamType::Keyword),
+        ],
+    },
+    CodeEntry {
+        code: "spf.limit.lookups",
+        params: &[("term", ParamType::Position), ("count", ParamType::Count)],
+    },
+    CodeEntry {
+        code: "spf.limit.void_lookups",
+        params: &[
+            ("term", ParamType::Position),
+            ("count", ParamType::Count),
+            ("limit", ParamType::Count),
+        ],
+    },
+    CodeEntry {
+        code: "spf.limit.mx",
+        params: &[("term", ParamType::Position), ("count", ParamType::Count)],
+    },
+    CodeEntry {
+        code: "spf.limit.check",
+        params: &[("term", ParamType::Position), ("limit", ParamType::Keyword)],
+    },
+    CodeEntry {
+        code: "spf.default",
+        params: &[],
+    },
+    CodeEntry {
+        code: "spf.explanation",
+        params: &[
+            ("text", ParamType::Data),
+            ("explanation", ParamType::Data),
+            ("reason", ParamType::Keyword),
+            ("limit", ParamType::Keyword),
+        ],
+    },
+];
 
 impl Code for SpfCode {
     fn text(&self) -> &'static str {

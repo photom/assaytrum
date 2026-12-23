@@ -10,6 +10,7 @@ pub(crate) mod record;
 #[cfg(doc)]
 use crate::CheckResults;
 use crate::{Data, Domain, Limit, ParseError, Position, QuestionType};
+pub(crate) use codes::SPF_CODES;
 
 /// The result of SPF for one identity (SPF-001, SPF-002).
 ///

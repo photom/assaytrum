@@ -3,8 +3,11 @@
 //! ([ADR 0111](https://github.com/photom/assaytrum/blob/main/docs/adr/0111-each-area-lists-the-parameter-types-of-its-trace-codes-and-event-parse-sits-in-the-application-layer.md)).
 
 use crate::canonical::codes::BODY_CODES;
+use crate::dkim::codes::DKIM_CODES;
+use crate::dns::codes::DNS_CODES;
 use crate::header::steps::HEADER_CODES;
 use crate::json::Json;
+use crate::spf::SPF_CODES;
 use crate::trace::codes::{CodeEntry, ParamType};
 use crate::trace::recorder::TRACE_CODES;
 use crate::trace::{LF, RS, event_members, member, version_and_position};
@@ -175,6 +178,9 @@ fn entry(code: &str) -> Option<&'static CodeEntry> {
 fn table(area: &str) -> &'static [CodeEntry] {
     match area {
         "trace" => TRACE_CODES,
+        "spf" => SPF_CODES,
+        "dkim" => DKIM_CODES,
+        "dns" => DNS_CODES,
         "header" => HEADER_CODES,
         "body" => BODY_CODES,
         _ => &[],
@@ -308,7 +314,7 @@ mod tests {
     /// TRC-011 and ADR 0034: the table of each area against its entries on the page.
     #[test]
     fn step_059_the_tables_hold_what_the_page_lists() {
-        for area in ["trace", "header", "body"] {
+        for area in ["trace", "spf", "dkim", "dns", "header", "body"] {
             page::check_table(area, table(area));
         }
     }
