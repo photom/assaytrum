@@ -4,6 +4,7 @@
 //! and in [`fields`] the fields themselves.
 
 pub(crate) mod fields;
+pub(crate) mod open_line;
 
 use super::bodies::{Bodies, OUTGOING, Reading};
 use super::custody::{Broken, links};
@@ -27,6 +28,7 @@ use crate::{
     SignatureError, SignerFailure, SigningRequest,
 };
 use fields::{InstanceTags, Numbers, OptionTags, SignatureSet, write_instance, write_signature};
+use open_line::OpenLine;
 
 /// The place of the new DKIM2-Signature among those of the outgoing header section, whose top it
 /// takes.
@@ -75,6 +77,9 @@ pub(crate) struct Plan {
 pub(crate) struct Versions {
     /// The bodies of both versions.
     bodies: Reading,
+    /// The last line of the outgoing body, for the recipes (ADR 0087). It keeps `recipe_size` octets,
+    /// and a recipe with that many goes over the limit, so none is written with less of the line.
+    open_line: OpenLine,
     /// The highest Message-Instance of the message, or `None` when it has no DKIM2 field.
     highest: Option<Placed<MessageInstance>>,
 }
@@ -169,8 +174,12 @@ impl Signing {
         };
         self.state = match planned {
             Ok((plan, highest)) => {
-                let bodies = Reading::outgoing(self.checked.recipes.as_ref());
-                State::Planned(plan, Box::new(Versions { bodies, highest }))
+                let versions = Versions {
+                    bodies: Reading::outgoing(self.checked.recipes.as_ref()),
+                    open_line: OpenLine::new(as_size(limits.recipe_size)),
+                    highest,
+                };
+                State::Planned(plan, Box::new(versions))
             }
             Err(error) => State::Stopped(error),
         };
@@ -180,6 +189,7 @@ impl Signing {
     pub(crate) fn body(&mut self, chunk: &[u8]) {
         if let State::Planned(_, versions) = &mut self.state {
             versions.bodies.body(chunk);
+            versions.open_line.read(chunk);
         }
     }
 
@@ -477,10 +487,11 @@ fn asked(
 ) -> Result<(Contents, Vec<Ask>), SignatureError> {
     let (bodies, highest) = (versions.bodies.finish(), versions.highest.as_ref());
     let hashes = hashed(checked.recipes.as_ref(), (&bodies, highest), section)?;
+    let open = versions.open_line.string();
     let contents = match &checked.recipes {
         Some(recipes) => {
             let most = as_size(limits.recipe_size);
-            let settled = settled(recipes, &bodies.notes, most);
+            let settled = settled(recipes, &bodies.notes, open, most);
             contents(hashes, Some(&settled))
         }
         None => contents(hashes, None),
