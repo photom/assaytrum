@@ -3,14 +3,6 @@
 //! ([ADR 0110](https://github.com/photom/assaytrum/blob/main/docs/adr/0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md)),
 //! and in [`fields`] the fields themselves.
 
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "DKIM2 signing writes its fields in a later change"
-    )
-)]
-
 pub(crate) mod fields;
 
 use super::bodies::{OUTGOING, Reading};
@@ -29,7 +21,10 @@ use crate::crypto::{Digest, sha256};
 use crate::header::section::{HeaderLine, HeaderSection, split};
 use crate::limits::as_size;
 use crate::trace::wide;
-use crate::{FieldForm, HeaderLimit, Limit, Limits, SignatureError};
+use crate::{
+    FieldForm, HeaderFieldOut, HeaderLimit, Limit, Limits, Signature, SignatureError,
+    SignerFailure, SigningRequest,
+};
 use fields::{InstanceTags, Numbers, OptionTags, SignatureSet, write_instance, write_signature};
 
 /// The place of the new DKIM2-Signature among those of the outgoing header section, whose top it
@@ -109,6 +104,9 @@ pub(crate) struct Ask {
     /// other two algorithms its SHA-256 hash (§3.2, §3.3).
     pub(crate) data: Vec<u8>,
 }
+
+/// The request of one signer, with the signer's answer.
+pub(crate) type Answered<'a> = (&'a SigningRequest, &'a Result<Signature, SignerFailure>);
 
 /// What the options fix for DKIM2 signing, as `Signing::new` checked it (VAL-230 to VAL-246).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,6 +193,33 @@ impl Signing {
         }
     }
 
+    /// The header fields to add, as [`new_fields`] gives them in `form`, with the signatures in
+    /// `answers`, which pairs each request with its answer in the order of `s=`. The error is the one
+    /// that stopped DKIM2 signing before the requests, or that of the first signer in this order
+    /// whose answer [`signature_of`] refuses (SGN-004).
+    pub(crate) fn outcome(
+        &self,
+        answers: &[Answered<'_>],
+        form: FieldForm,
+    ) -> Result<Vec<HeaderFieldOut>, SignatureError> {
+        let (plan, hashes) = match &self.state {
+            State::Asked(plan, hashes) => (plan, hashes),
+            State::Stopped(error) => return Err(error.clone()),
+            State::Open | State::Planned(..) => return Err(UNREACHED),
+        };
+        let mut answers = answers.iter();
+        let mut groups = Vec::with_capacity(self.checked.groups.len());
+        for group in &self.checked.groups {
+            let mut signatures = Vec::with_capacity(group.len());
+            for signer in group {
+                let signature = signature_of(signer, answers.next())?;
+                signatures.push(signer.set(signature.bytes.clone()));
+            }
+            groups.push(signatures);
+        }
+        Ok(new_fields(&self.checked, (plan, hashes), &groups, form))
+    }
+
     /// What the options fix.
     #[cfg(test)]
     pub(crate) fn checked(&self) -> &Checked {
@@ -205,6 +230,46 @@ impl Signing {
     #[cfg(test)]
     pub(crate) fn state(&self) -> &State {
         &self.state
+    }
+}
+
+impl SignerTags {
+    /// The signature of `s=` with the octets `signature`.
+    fn set(&self, signature: Vec<u8>) -> SignatureSet<'_> {
+        SignatureSet {
+            selector: &self.selector,
+            algorithm: self.algorithm,
+            signature,
+        }
+    }
+}
+
+/// The signature in the answer of `answered`, or the error that stops DKIM2 signing: the failure of
+/// the signer, or a signature of another size than the key of `signer` gives (VAL-142). The error
+/// names the signer in lookup form, as its request does.
+fn signature_of<'a>(
+    signer: &SignerTags,
+    answered: Option<&Answered<'a>>,
+) -> Result<&'a Signature, SignatureError> {
+    let Some((request, answer)) = answered else {
+        return Err(UNREACHED);
+    };
+    let (domain, selector) = (request.domain.clone(), request.selector.clone());
+    match answer {
+        Ok(signature) if signature.bytes.len() != signer.signature_size => {
+            Err(SignatureError::WrongSize {
+                domain,
+                selector,
+                expected: signer.signature_size,
+                actual: signature.bytes.len(),
+            })
+        }
+        Ok(signature) => Ok(signature),
+        Err(failure) => Err(SignatureError::SignerFailed {
+            domain,
+            selector,
+            description: failure.description.clone(),
+        }),
     }
 }
 
@@ -452,18 +517,32 @@ fn outgoing(checked: &Checked, (plan, hashes): (&Plan, &Hashes), input: &[u8]) -
     for group in &checked.groups {
         let mut signatures = Vec::with_capacity(group.len());
         for signer in group {
-            signatures.push(SignatureSet {
-                selector: &signer.selector,
-                algorithm: signer.algorithm,
-                signature: vec![0; signer.signature_size],
-            });
+            signatures.push(signer.set(vec![0; signer.signature_size]));
         }
         groups.push(signatures);
     }
-    let form = FieldForm::default();
     let mut raw = Vec::new();
-    let value = write_signature(plan.numbers, &checked.tags, &groups, form);
-    push_field(SIGNATURE, &value, &mut raw);
+    for field in new_fields(checked, (plan, hashes), &groups, FieldForm::default()) {
+        raw.extend_from_slice(field.name().as_bytes());
+        raw.push(b':');
+        raw.extend_from_slice(field.value());
+        raw.extend_from_slice(b"\r\n");
+    }
+    raw.extend_from_slice(input);
+    raw
+}
+
+/// The fields of `plan` in `form`, in the order they stand above the header section: the
+/// DKIM2-Signature with the signatures `groups`, then the new Message-Instance with `hashes`, if the
+/// plan has one (ADR 0110).
+fn new_fields(
+    checked: &Checked,
+    (plan, hashes): (&Plan, &Hashes),
+    groups: &[Vec<SignatureSet<'_>>],
+    form: FieldForm,
+) -> Vec<HeaderFieldOut> {
+    let value = write_signature(plan.numbers, &checked.tags, groups, form);
+    let mut fields = vec![HeaderFieldOut::new(SIGNATURE.to_owned(), value)];
     if plan.adds_instance {
         let json = match &checked.recipes {
             Some(recipes) => Some(json(recipes)),
@@ -475,18 +554,10 @@ fn outgoing(checked: &Checked, (plan, hashes): (&Plan, &Hashes), input: &[u8]) -
             body_hash: &hashes.body,
             recipes: json.as_deref(),
         };
-        push_field(INSTANCE, &write_instance(&tags, form), &mut raw);
+        let value = write_instance(&tags, form);
+        fields.push(HeaderFieldOut::new(INSTANCE.to_owned(), value));
     }
-    raw.extend_from_slice(input);
-    raw
-}
-
-/// Appends the field `name` with `value` and its CRLF to `raw`.
-fn push_field(name: &str, value: &[u8], raw: &mut Vec<u8>) {
-    raw.extend_from_slice(name.as_bytes());
-    raw.push(b':');
-    raw.extend_from_slice(value);
-    raw.extend_from_slice(b"\r\n");
+    fields
 }
 
 #[cfg(test)]

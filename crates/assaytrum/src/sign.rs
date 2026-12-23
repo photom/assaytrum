@@ -407,6 +407,8 @@ impl Signing {
             let recorder = &mut self.recorder;
             self.results = Results::Ready(SigningResults {
                 dkim: self.signings.dkim_outcome(&self.requests, form, recorder),
+                #[cfg(feature = "unstable-dkim2")]
+                dkim2: self.signings.dkim2_outcome(&self.requests, form),
             });
             self.recorder.finish();
         }
@@ -1356,7 +1358,9 @@ mod tests {
         assert_eq!(
             results,
             SigningResults {
-                dkim: Some(at_once)
+                dkim: Some(at_once),
+                #[cfg(feature = "unstable-dkim2")]
+                dkim2: None,
             }
         );
     }
