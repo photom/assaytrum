@@ -36,8 +36,8 @@ use crate::tags::recipe::{self, RecipeError};
 use crate::tags::{Grammar, TagList, TagListError};
 use crate::trace::recorder::Recorder;
 use crate::trace::wide;
-use crate::{AuthResError, AuthenticationResults, AuthservId, Limit, Limits};
-use crate::{DocumentError, DocumentLimits, Level, PastedRecords, Snapshot};
+use crate::{AuthResError, AuthenticationResults, AuthservId, FieldForm, Limit, Limits};
+use crate::{DocumentError, DocumentLimits, Level, LineBreak, PastedRecords, Snapshot};
 
 pub use addresses::{domain_name, envelope_addresses, header_addresses};
 pub use body::body;
@@ -246,23 +246,28 @@ pub fn ipv6_address(input: &[u8]) -> bool {
     kept
 }
 
-/// Runs the parser of Authentication-Results fields on `input`, as the value of a field and as an
-/// authserv-id (ARH-009). Returns whether each error names a rule and an offset within `input`,
-/// whether the parts of a field that parses are no longer than `input` together, and whether a
-/// field with each authserv-id that `AuthservId::new` accepts parses.
+/// Runs the parser of Authentication-Results fields on `input`, as the value of a field with folds
+/// of CRLF, then of LF, and as an authserv-id (ARH-009). Returns whether each error names a rule and
+/// an offset within `input`, whether the parts of a field that parses are no longer than `input`
+/// together, and whether a field with each authserv-id that `AuthservId::new` accepts parses.
 pub fn authentication_results(input: &[u8]) -> bool {
     let limits = Limits::default();
-    let mut kept = match AuthenticationResults::parse(input, &limits) {
-        Ok(read) => size_of_parts(&read) <= input.len(),
-        Err(AuthResError::Syntax(error)) => {
-            !error.rule.is_empty() && error.offset <= wide(input.len())
-        }
-        Err(_) => false,
-    };
+    let mut kept = true;
+    let mut form = FieldForm::default();
+    for folds in [LineBreak::Crlf, LineBreak::Lf] {
+        form.folds = folds;
+        kept &= match AuthenticationResults::parse(input, form, &limits) {
+            Ok(read) => size_of_parts(&read) <= input.len(),
+            Err(AuthResError::Syntax(error)) => {
+                !error.rule.is_empty() && error.offset <= wide(input.len())
+            }
+            Err(_) => false,
+        };
+    }
     if let Ok(id) = AuthservId::new(input) {
         let mut field = id.as_bytes().to_vec();
         field.extend_from_slice(b"; none");
-        kept &= match AuthenticationResults::parse(&field, &limits) {
+        kept &= match AuthenticationResults::parse(&field, FieldForm::default(), &limits) {
             Ok(read) => read.results.is_empty(),
             // The six octets more can pass the limit.
             Err(AuthResError::Syntax(error)) => error.limit == Some(Limit::HeaderFieldSize),
