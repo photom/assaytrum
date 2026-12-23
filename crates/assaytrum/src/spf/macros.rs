@@ -2,11 +2,6 @@
 //! `explain-string` (§7.1), their expansion (§7.3), and the checks of a target name after it
 //! (§7.3, REC-015).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the SPF evaluation comes later")
-)]
-
 use super::record::{RecordError, Rule};
 use core::net::IpAddr;
 use std::borrow::Cow;

@@ -4,8 +4,6 @@
 //! only in a message with internationalized header fields, as U-labels and in the local part
 //! of `i=` (RFC 8616 §5).
 
-#![cfg_attr(not(test), expect(dead_code, reason = "DKIM comes later"))]
-
 use super::envelope::{Octets, PathError, Rule, domain, local_part};
 use super::parts::{DomainName, LocalPart};
 use std::ops::Range;

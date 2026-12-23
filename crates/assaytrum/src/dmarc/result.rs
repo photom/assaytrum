@@ -9,6 +9,7 @@ use super::discovery::rfc7489::Unavailable;
 use super::discovery::{Discovered, Failure};
 use super::policy::{Aligned, Decision, Existence, Pending, TagName};
 use super::record::{Mode, Record, TestMode, published_values, valid_value};
+use crate::address::same_name;
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
 use crate::{
@@ -269,14 +270,7 @@ fn failed(record_type: QuestionType, name: &str, cause: &Failure) -> (DmarcOutco
 
 /// Whether `domain`, in lookup form without a final dot, is the author domain (ADS-003).
 fn is_author(author: &Domain, domain: &str) -> bool {
-    let Some(lookup) = &author.lookup else {
-        return false;
-    };
-    let lookup = match lookup.strip_suffix('.') {
-        Some(relative) => relative,
-        None => lookup,
-    };
-    lookup.eq_ignore_ascii_case(domain)
+    same_name(author.lookup.as_deref(), Some(domain))
 }
 
 /// The policy tag that applied, with its value as published (DMC-006, REC-032).

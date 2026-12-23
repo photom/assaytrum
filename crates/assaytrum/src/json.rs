@@ -2,14 +2,6 @@
 //! cases share (TRC-007): I-JSON texts (RFC 7493), written in one fixed form.
 //! The reader also reads the JSON of DKIM2 recipes (draft-09 §2, §5).
 
-// The trace recorder, which writes these documents, comes in a later change,
-// and only the tests read the offsets of a JsonError, so parts of this module
-// are unused outside the tests for now.
-#![cfg_attr(
-    all(not(test), not(feature = "unstable-dkim2"), not(feature = "fuzzing")),
-    expect(dead_code, reason = "its callers come in later changes")
-)]
-
 use std::collections::BTreeSet;
 
 /// Appends `text` to `out` as a JSON string in the fixed form: escaped as
@@ -105,6 +97,10 @@ pub(crate) enum Dialect {
     /// RFC 8259, as DKIM2 recipes use it (draft-09 §2), with the unique
     /// names and UTF-8 strings of draft-09 §5, which plain RFC 8259 leaves
     /// open (RFC 8259 §4, §8.2).
+    #[cfg_attr(
+        not(any(test, feature = "fuzzing", feature = "unstable-dkim2")),
+        expect(dead_code, reason = "only DKIM2 reads recipes")
+    )]
     Recipe,
 }
 

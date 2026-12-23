@@ -3,8 +3,8 @@
 //! form a group, and `|` separates two groups.
 
 #![cfg_attr(
-    not(any(test, feature = "fuzzing")),
-    expect(dead_code, reason = "DKIM2 comes later")
+    not(any(test, feature = "fuzzing", feature = "unstable-dkim2")),
+    expect(dead_code, reason = "only DKIM2 reads h= and s= in groups")
 )]
 
 use core::iter::{Chain, Once, once};

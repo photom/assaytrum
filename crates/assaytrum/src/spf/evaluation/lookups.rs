@@ -658,7 +658,7 @@ impl Kind {
 }
 
 /// The domain-spec of a mechanism that asks DNS questions and what makes it
-/// match, or `None` for one that the next changes run.
+/// match, or `None` for `all`, `ip4` and `ip6`, which ask none.
 fn test_of(mechanism: &Mechanism) -> Option<(Option<&Range<usize>>, Test)> {
     match mechanism {
         Mechanism::Exists(spec) => Some((Some(spec), Test::Exists)),
