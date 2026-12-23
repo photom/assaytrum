@@ -6,6 +6,8 @@
 
 mod addresses;
 mod body;
+#[cfg(feature = "unstable-dkim2")]
+mod body_versions;
 mod header;
 mod json_text;
 mod key_records;
@@ -37,6 +39,8 @@ use crate::{DocumentError, DocumentLimits, Level, PastedRecords, Snapshot};
 
 pub use addresses::{domain_name, envelope_addresses, header_addresses};
 pub use body::body;
+#[cfg(feature = "unstable-dkim2")]
+pub use body_versions::body_versions;
 pub use header::header_section;
 pub use json_text::json_text;
 pub use key_records::key_record;

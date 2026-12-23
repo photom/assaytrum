@@ -136,3 +136,10 @@ path = "fuzz_targets/trace.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "body_versions"
+path = "fuzz_targets/body_versions.rs"
+test = false
+doc = false
+bench = false

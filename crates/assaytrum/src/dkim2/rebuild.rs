@@ -458,12 +458,15 @@ mod tests {
         assert_eq!(after.unwrap_err(), PastEnd { step: 1 });
     }
 
-    /// ADR 0037, draft-09 §5.2: a bare CR and a bare LF are octets of their line.
+    /// ADR 0037, ADR 0087, draft-09 §5.2: a bare CR and a bare LF are octets of their line, also a
+    /// CR that ends the body.
     #[test]
     fn can_345_bare_cr_and_lf() {
         for chunk in [1, 4096] {
             let (bytes, _) = rebuild(&[copy(1, 1)], "A\rB\nC\r\nD\r\n", chunk, 1).unwrap();
             assert_eq!(bytes, "A\rB\nC\r\n", "{chunk}");
+            let (bytes, _) = rebuild(&[copy(1, 1)], "A\r", chunk, 1).unwrap();
+            assert_eq!(bytes, "A\r\r\n", "{chunk}");
         }
     }
 
