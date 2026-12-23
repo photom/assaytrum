@@ -134,6 +134,7 @@ mod tests {
     use crate::Limits;
     use crate::dkim2::fields::set::read;
     use crate::header::section::{LineKind, split};
+    use crate::random::Random;
     use crate::tags::{Grammar, Tag, TagList};
 
     /// The header section of the section on the DKIM2 signing input, top to bottom.
@@ -264,24 +265,36 @@ mod tests {
         format!("dkim2-signature:{tags}\r\n")
     }
 
-    /// CAN-250, HCN-007, draft-09 §12.8 and §14.6: a verifier builds the signing input of each
-    /// signature from the fields read, each from its line, by ascending `m=` and `i=`.
+    /// `section` with an FWS of `random`, or nothing, for each SP and before each `;`.
+    fn folded(section: &str, random: &mut Random) -> String {
+        let spaces = ["", " ", "\t ", "\r\n ", " \r\n\t", "\t\r\n  "];
+        let mut folded = String::new();
+        for letter in section.chars() {
+            if matches!(letter, ' ' | ';') {
+                folded.push_str(&random.text(&spaces, 1));
+            }
+            if letter != ' ' {
+                folded.push(letter);
+            }
+        }
+        folded
+    }
+
+    /// HCN-007, draft-09 §12.8 and §14.6: a verifier builds the signing input of each signature
+    /// from the fields read, each from its line, by ascending `m=` and `i=`. No white space in
+    /// the fields changes it.
     #[test]
-    fn can_250_a_verifier_takes_the_fields_of_each_signature() {
+    fn can_250_can_283_a_verifier_takes_the_fields_of_each_signature() {
         let (one, two) = (("1", "1"), ("2", "1"));
         let three = ("3", "2");
         let section = format!(
             "DKIM2-Signature: {}\r\nMessage-Instance: m=2; h=sha256:EEEE:FFFF\r\n\
              DKIM2-Signature: {}\r\nDKIM2-Signature: {}\r\n\
              Message-Instance: m=1; h=sha256:AAAA:BBBB\r\nFrom: a@void.test\r\n",
-            tags(three, "sel3:ed25519-sha256:DDDD"),
+            tags(three, "sel3:ed25519-sha256:DD DD"),
             tags(one, "sel1:ed25519-sha256:BBBB"),
-            tags(two, "sel2:ed25519-sha256:CCCC"),
+            tags(two, "sel2:ed25519-sha256:CC CC"),
         );
-        let raw = section.as_bytes();
-        let section = split(raw);
-        let lines = section.lines();
-        let fields = read(raw, &split(raw), &Limits::default()).unwrap().unwrap();
         let first = "message-instance:m=1;h=sha256:AAAA:BBBB\r\n";
         let second = "message-instance:m=2;h=sha256:EEEE:FFFF\r\n";
         let signed = formed(one, "sel1:ed25519-sha256:BBBB");
@@ -297,9 +310,16 @@ mod tests {
                 format!("{first}{second}{signed}{below}{own}")
             }),
         ];
-        for (at, expected) in cases {
-            let input = signature_input(raw, lines, &fields, at).unwrap();
-            assert_eq!(String::from_utf8(input).unwrap(), expected, "{at}");
+        let mut random = Random::new(0x3c6e_f372_fe94_f82b);
+        for _ in 0..200 {
+            let folded = folded(&section, &mut random);
+            let raw = folded.as_bytes();
+            let section = split(raw);
+            let fields = read(raw, &section, &Limits::default()).unwrap().unwrap();
+            for (at, expected) in &cases {
+                let input = signature_input(raw, section.lines(), &fields, *at).unwrap();
+                assert_eq!(String::from_utf8(input).unwrap(), *expected, "{folded:?}");
+            }
         }
     }
 }
