@@ -111,7 +111,7 @@ pub enum SignatureError {
     FirstLineFolded,
     /// `signature.dkim2_fields_invalid`: a DKIM2 field of the message, or
     /// their numbering, breaks a rule of draft-12 §14.2, so the message can't
-    /// become a Fully Verified DKIM2 Message (draft-09 §13.1).
+    /// become a Correctly Transported DKIM2 Message (draft-12 §13).
     Dkim2FieldsInvalid {
         /// The text that a check gives for the same fields, such as
         /// `PERMERROR: DKIM2-Signature i=2 missing`.

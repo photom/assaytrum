@@ -16,7 +16,8 @@ use crate::{Check, Signing, SigningOptions};
 /// Before the signing caller signs a message that already has DKIM2 fields,
 /// it runs a [`Check`] on the message as it arrived. Draft-12 §12 says that a
 /// signer MUST NOT sign such a message unless it is a Fully Verified DKIM2
-/// Message, or an out-of-band arrangement covers it. Signing stops when the
+/// Message, or an out-of-band arrangement covers it, so a message with the
+/// state LOCALPASS needs such an arrangement. Signing stops when the
 /// earlier fields or the chain of custody break a rule, but it verifies
 /// neither the earlier signatures nor their timestamps (DK2-015).
 ///
@@ -168,7 +169,9 @@ pub enum BodyRevision {
     /// §5.2).
     Earlier(Vec<EarlierLines>),
     /// The earlier body can't be rebuilt, and assaytrum writes a null body
-    /// recipe (DK2-007, draft-12 §5.2).
+    /// recipe (DK2-007, draft-12 §5.2). A check of the message then gives
+    /// LOCALPASS, which isn't a pass, and names `d=` as the signing domain for
+    /// the change (ADR 0120).
     NullRecipe,
 }
 

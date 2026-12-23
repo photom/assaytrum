@@ -126,7 +126,7 @@ impl Chain {
             None => 0,
         };
         for &(number, recipes) in instances {
-            // ADR 0082: no version comes before m=1.
+            // draft-12 §12.1: no version comes before m=1.
             if number < 2 {
                 break;
             }
@@ -140,8 +140,7 @@ impl Chain {
                 }
                 // draft-12 §5.2: no `b` means no change to the body.
                 Some(Recipes { body: None, .. }) | None => same.push((number - 1, source)),
-                // ADR 0082: verification refuses fields with a null body recipe above m=1. Signing
-                // may write one, which leaves the version below without a body (DK2-014).
+                // draft-12 §5.2: a null body recipe leaves each version below without a body.
                 Some(Recipes {
                     body: Some(Body::Null),
                     ..

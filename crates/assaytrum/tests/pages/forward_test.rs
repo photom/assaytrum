@@ -1,9 +1,9 @@
 //! The test of `forward.rs`: what the guide's code signs, and what it refuses.
 
 use assaytrum::{
-    BodyRevision, Check, CheckOptions, Dkim2Reason, Dkim2Signer, Dkim2Signing, Dkim2State,
-    DocumentLimits, Envelope, Kind, MemorySigner, NoSuffixSource, PastedRecords, SignatureError,
-    SnapshotResolver, VerificationTime, drive_check,
+    BodyRevision, Check, CheckOptions, Dkim2Reason, Dkim2Result, Dkim2Signer, Dkim2Signing,
+    Dkim2State, DocumentLimits, Envelope, Kind, MemorySigner, NoSuffixSource, PastedRecords,
+    SignatureError, SnapshotResolver, VerificationTime, drive_check,
 };
 
 use super::forward::{Message, edit, outgoing, sign};
@@ -61,8 +61,14 @@ fn arrived(fields: &[(&str, &str)], body: &str) -> Message {
     message
 }
 
-/// What DKIM2 verification gives `message` with this envelope.
+/// The state and the reason that DKIM2 verification gives `message` with this envelope.
 fn state(message: &Message, mail_from: &str, rcpt_to: &[&str]) -> (Dkim2State, Dkim2Reason) {
+    let result = checked(message, mail_from, rcpt_to);
+    (result.state, result.reason)
+}
+
+/// What DKIM2 verification gives `message` with this envelope.
+fn checked(message: &Message, mail_from: &str, rcpt_to: &[&str]) -> Dkim2Result {
     let time = VerificationTime::from_unix_seconds(1_800_000_000).unwrap();
     let mut check = Check::new(CheckOptions::new(vec![Kind::Dkim2], time)).unwrap();
     let mut envelope = Envelope::default();
@@ -79,11 +85,10 @@ fn state(message: &Message, mail_from: &str, rcpt_to: &[&str]) -> (Dkim2State, D
     let resolver = SnapshotResolver::new(records);
     let driver = drive_check(&mut check, &resolver, None::<&NoSuffixSource>, 1);
     assert_eq!(ready(driver), Some(Ok(())));
-    let result = check.take_results().unwrap().dkim2.unwrap();
-    (result.state, result.reason)
+    check.take_results().unwrap().dkim2.unwrap()
 }
 
-/// DK2-003, DK2-014, draft-09 §10.10, §12.1 to §12.4 and §13.1: the guide shows the code of
+/// DK2-003, DK2-014, draft-12 §10.10, §12.1 to §12.4 and §13.1: the guide shows the code of
 /// `pages/forward.rs`, and a check passes each message that it changes and signs.
 #[test]
 fn run_044_the_guide_to_a_changed_message() {
@@ -205,8 +210,8 @@ fn run_048_the_guide_to_a_changed_from_field_of_another_domain() {
     assert_eq!(error.code(), "signature.from_not_authentic");
 }
 
-/// The guide's note on a body that can't be described: a check gives such a message PERMERROR
-/// (ADR 0082).
+/// The guide's note on a body that can't be described: a check gives such a message LOCALPASS and
+/// names the list (draft-12 §11.2, §14.1, ADR 0120).
 #[test]
 fn run_049_the_guide_to_a_null_body_recipe() {
     let mut message = arrived(&[], "Hello\r\n");
@@ -215,6 +220,11 @@ fn run_049_the_guide_to_a_null_body_recipe() {
     let mut dkim2 = outgoing("lists.test", signer().0, octets(&SUBSCRIBERS));
     dkim2.revision = Some(revision);
     signed(&mut message, dkim2).unwrap();
-    let (state, _) = state(&message, "<news-bounces@lists.test>", &SUBSCRIBERS);
-    assert_eq!(state, Dkim2State::Permerror);
+    let result = checked(&message, "<news-bounces@lists.test>", &SUBSCRIBERS);
+    assert_eq!(result.state, Dkim2State::Localpass);
+    let [recipe] = result.null_recipes.as_slice() else {
+        panic!("{:?}", result.null_recipes);
+    };
+    assert_eq!((recipe.instance, recipe.signature), (2, 2));
+    assert_eq!(recipe.domain.lookup.as_deref(), Some("lists.test"));
 }

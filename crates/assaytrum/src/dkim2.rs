@@ -46,7 +46,7 @@ pub(crate) mod versions;
 
 use crate::{HeaderLimit, Limits};
 
-/// The state of a DKIM2 check that doesn't pass (draft-09 §14.1).
+/// The state of a DKIM2 check that doesn't pass (draft-12 §14.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum State {
     /// FAIL.
@@ -87,13 +87,13 @@ use crate::{Data, Domain, Limit, Position};
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Dkim2Result {
-    /// The output state of draft-09 §14.1 (DK2-013).
+    /// The output state of draft-12 §14.1 (DK2-013).
     pub state: Dkim2State,
     /// The step that decided the state (GEN-004).
     pub reason: Dkim2Reason,
-    /// The human-readable string of draft-09 §14 with its placeholders filled
-    /// in, for a state other than PASS. `None` where the draft has no string
-    /// (DK2-013).
+    /// The human-readable string of draft-12 §14 with its placeholders filled
+    /// in, for a state other than PASS and LOCALPASS. `None` where the draft
+    /// has no string (DK2-013).
     pub draft_text: Option<String>,
     /// The text for a state other than PASS (ADR 0117): the string of
     /// `draft_text` when the draft has one, otherwise a string of
@@ -117,7 +117,7 @@ pub struct Dkim2Result {
     /// message to several recipients can set `text` to `None` first (ADR 0117).
     pub text: Option<String>,
     /// The Message-Instances with a null body recipe, `m=1` included, in
-    /// ascending order of `m=`, when every check passed, and for
+    /// ascending order of `m=`, for [`Dkim2State::Localpass`] and for
     /// [`Dkim2Reason::AwaitingSignature`]. Empty for any other result, because
     /// a signature or a check that didn't pass leaves the domains unproven
     /// (DK2-007, ADR 0120).
@@ -149,14 +149,25 @@ pub struct Dkim2NullRecipe {
     pub domain: Domain,
 }
 
-/// The output state of DKIM2, draft-09 §14.1 (DK2-013). Available with the
+/// The output state of DKIM2, draft-12 §14.1 (DK2-013). Available with the
 /// `unstable-dkim2` feature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Dkim2State {
     /// NONE.
     None,
-    /// PASS.
+    /// PASS: the message is a Fully Verified DKIM2 Message.
     Pass,
+    /// LOCALPASS, which isn't a pass: every check passed, but a system replaced
+    /// the body and says that nobody can rebuild the earlier one (ADR 0120).
+    ///
+    /// Such a system can keep the From field (draft-12 §11.2). So anyone who
+    /// received a signed message can send another body under the same From
+    /// field and get this state, and the author of the From field may never
+    /// have seen the text. Refuse the message unless you trust the
+    /// [`domain`](Dkim2NullRecipe::domain) of every entry in
+    /// [`Dkim2Result::null_recipes`]. Local policy decides this (§13.1), and
+    /// assaytrum reports the domains and accepts nothing.
+    Localpass,
     /// FAIL.
     Fail,
     /// PERMERROR.
@@ -178,6 +189,13 @@ pub enum Dkim2Reason {
     NoFields,
     /// Every check passed, for `Pass` (DK2-013).
     Verified,
+    /// Every check passed, and a Message-Instance has a null body recipe, for
+    /// `Localpass` (draft-12 §13, §14.1, ADR 0120).
+    NullRecipe {
+        /// The trace step of the first entry in
+        /// [`Dkim2Result::null_recipes`].
+        step: Position,
+    },
     /// The DKIM2 header fields aren't valid, for `Permerror` (draft-12
     /// §14.2).
     Fields {

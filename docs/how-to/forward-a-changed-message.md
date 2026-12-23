@@ -2,7 +2,7 @@
 
 Use this guide when your system receives a message, changes it and sends it on, for example as a mailing list that adds a footer. With DKIM2, a receiver can undo your changes and verify the signatures from before them. For that, you describe the changes and sign the message again.
 
-DKIM2 is an IETF draft, [draft-ietf-dkim-dkim2-spec-09](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09). The section numbers on this page are those of the draft. The API needs the feature `unstable-dkim2` and can change in any release.
+DKIM2 is an IETF draft, [draft-ietf-dkim-dkim2-spec-12](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-12). The section numbers on this page are those of the draft. The API needs the feature `unstable-dkim2` and can change in any release.
 
 In the examples, `void.test` sent a message to `news@lists.test`, and the list sends it to its subscribers.
 
@@ -26,6 +26,7 @@ The state of the result tells you how to go on:
 |---|---|
 | `Pass` | Change the message and sign it |
 | `None` | The message has no DKIM2 fields. Change it and sign it in the same way, but with `flags.exploded` false, because yours is the first signature (§12.5) |
+| `Localpass` | This isn't a pass. A system before you replaced the body and says that nobody can rebuild the earlier one, so the author of the From field may never have seen this text. Refuse the message unless you trust the `domain` of every entry in `null_recipes`. Compare its `lookup` form with the domains you trust, without regard to case. Even then, sign it and send it on only if you have an arrangement with the next system (§12, §13.1) |
 | `Fail`, `Permerror` | Don't sign the message (§12). Don't send it to another system either, unless you have an arrangement with that system (§13.1) |
 | `Temperror` | The check couldn't get a DNS record. Answer the sender with a 4xx code (§13.2), or run the check again later |
 
@@ -102,18 +103,18 @@ pub fn edit(message: &mut Message) -> Revision {
 }
 ```
 
-A mail program shows the From address, so with the address of the list a reader doesn't take the footer for the author's words. Replies go to the list too. If they should go to the author, put the earlier From value in a Reply-To field and describe that change as well.
+A mail program shows the From address, so with the address of the list a reader doesn't take the footer for the author's words. DKIM2 requires the new address when you change the body of another domain's message (§11.2). Replies go to the list too. If they should go to the author, put the earlier From value in a Reply-To field and describe that change as well.
 
 The footer suits a body of plain text. In a multipart or base64 body, it has to go into a part of its own, or into the encoded text.
 
-If you can't give the earlier body, use `BodyRevision::NullRecipe`. A check then gives `Permerror` for the message, so agree on it with your receivers first (§13). Another system may refuse the message even then, when one of your receivers forwards it (§20).
+If you can't give the earlier body, use `BodyRevision::NullRecipe`. A check then gives `Localpass` instead of `Pass` and names your domain, and a receiver that doesn't trust you with the whole body refuses the message (§13.1). Agree on it with your receivers first. Another system may refuse the message even then, when one of your receivers forwards it (§20).
 
 ## Choose the domain and the envelope
 
 The signature records the MAIL FROM and RCPT TO of your SMTP transaction. If you send the message in several transactions, sign a copy for each.
 
 - `mail_from`: its domain is the one that the message arrived for, `lists.test`, or a subdomain of it.
-- `domain`: the domain of `mail_from`, or a parent of it. If you changed the From field, as `edit` does, or yours is the first signature, it also has to be the From domain or a parent of it (§12.4). A subdomain of the From domain is allowed too, unless the Domain Policy Record of the From domain has the `strict` flag. Signing doesn't look that record up (§3.8).
+- `domain`: the domain of `mail_from`, or a parent of it. If you changed the From field, as `edit` does, or yours is the first signature, it also has to be the From domain or a parent of it (§12.4). A subdomain of the From domain is allowed too, unless the Domain Policy Record of the From domain has the `strict` flag. Signing doesn't look that record up (§3.9).
 - `rcpt_to`: each RCPT TO of the transaction. Everyone who gets this copy can read the addresses, so sign a copy for each subscriber when the subscribers shouldn't see each other.
 - `flags.exploded`: true when you send the message to more than one address, also in several transactions (§12.5).
 

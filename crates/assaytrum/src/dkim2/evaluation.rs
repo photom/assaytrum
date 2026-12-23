@@ -16,7 +16,7 @@ use super::from_check::{VersionCheck, checked, policy_names, versions};
 use super::from_steps::{failed_step as from_step, record_from};
 use super::hash_steps::{failed_step, record_hashes};
 use super::hashes::combine_instances;
-use super::null_recipes::null_recipes;
+use super::null_recipes::{localpass_text, null_recipes};
 use super::policy_steps::Asked;
 use super::properties::{header_d, header_i, sender};
 use super::questions::{Questions, asked};
@@ -625,8 +625,9 @@ impl Checking {
 
     /// Records the steps of the chain of custody, with the PASS of every later check when
     /// `decided` is `None`, and `dkim2.result` for `decided`, the decision of a later check, or
-    /// else for an `nd=` that awaits the caller's signature, or else for PASS (ADR 0086). The
-    /// steps and strings read `header`.
+    /// else for an `nd=` that awaits the caller's signature (ADR 0086), or else for LOCALPASS when
+    /// the message has a null body recipe (ADR 0120) and PASS when it has none. The steps and
+    /// strings read `header`.
     fn end(
         self,
         header: (&[u8], &HeaderSection),
@@ -670,7 +671,20 @@ impl Checking {
                 text: awaiting_text(raw, &self.fields, at),
                 header_i: named(raw, &self.fields, at),
             },
-            // draft-09 §13, §14.1: a message that passes every check is a Fully Verified DKIM2
+            // draft-12 §13, §14.1: with a null body recipe, a message that passes every check is a
+            // Correctly Transported DKIM2 Message and not a Fully Verified one.
+            (None, Chain::Holds) if !recipes.is_empty() => Decision {
+                state: Dkim2State::Localpass,
+                reason: Dkim2Reason::NullRecipe {
+                    step: Position {
+                        path: vec![SLOT, RESULT, 1],
+                    },
+                },
+                draft_text: None,
+                text: Some(localpass_text(&recipes)),
+                header_i: None,
+            },
+            // draft-12 §13, §14.1: a message that passes every check is a Fully Verified DKIM2
             // Message, which is PASS.
             (None, Chain::Holds) => Decision {
                 state: Dkim2State::Pass,
@@ -827,16 +841,11 @@ fn conclude(
     header_d: Option<Data>,
     null_recipes: Vec<Dkim2NullRecipe>,
 ) -> Evaluation {
-    let state = match decision.state {
-        Dkim2State::None | Dkim2State::Pass => None,
-        Dkim2State::Fail => Some(State::Fail),
-        Dkim2State::Temperror => Some(State::Temporary),
-        Dkim2State::Permerror => Some(State::Permanent),
-    };
     let limit = match &decision.reason {
         Dkim2Reason::Limit(limit) => Some(*limit),
         Dkim2Reason::NoFields
         | Dkim2Reason::Verified
+        | Dkim2Reason::NullRecipe { .. }
         | Dkim2Reason::Fields { .. }
         | Dkim2Reason::Timestamps { .. }
         | Dkim2Reason::ChainOfCustody { .. }
@@ -846,14 +855,26 @@ fn conclude(
         | Dkim2Reason::Hashes { .. }
         | Dkim2Reason::AuthenticFrom { .. } => None,
     };
-    let output = match (decision.state, state) {
-        (_, Some(state)) => Output::NotPass {
-            state,
-            draft_text: decision.draft_text.clone(),
+    let draft_text = decision.draft_text.clone();
+    let output = match decision.state {
+        Dkim2State::None => Output::None,
+        Dkim2State::Pass => Output::Pass,
+        Dkim2State::Localpass => Output::Localpass,
+        Dkim2State::Fail => Output::NotPass {
+            state: State::Fail,
+            draft_text,
             limit,
         },
-        (Dkim2State::Pass, None) => Output::Pass,
-        (_, None) => Output::None,
+        Dkim2State::Permerror => Output::NotPass {
+            state: State::Permanent,
+            draft_text,
+            limit,
+        },
+        Dkim2State::Temperror => Output::NotPass {
+            state: State::Temporary,
+            draft_text,
+            limit,
+        },
     };
     record_result(recorder, &output, &null_recipes);
     Evaluation::Decided(Box::new(Dkim2Result {
