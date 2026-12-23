@@ -452,23 +452,31 @@ mod tests {
         }
     }
 
-    /// SIGN-094, DK2-016 and RFC 5322 §2.2.3: a first line that starts with a space becomes part
-    /// of the new field above it, and stops signing when it breaks that field.
+    /// SIGN-094, SGN-007, ADR 0115 and RFC 5322 §2.2.3: a first line that starts with a space or a
+    /// tab would become part of the new field above it, so both kinds of signing stop. A header
+    /// limit comes first.
     #[test]
-    fn sign_094_a_first_line_that_breaks_the_new_field_stops_signing() {
-        let earlier = [signature("1", "1"), instance("1")];
-        for (fields, text) in [
-            (section(&[]), "PERMERROR: Message-Instance m=1 syntax error"),
-            (
-                section(&earlier),
-                "PERMERROR: DKIM2-Signature i=2 syntax error",
-            ),
+    fn sign_094_a_folded_first_line_stops_signing() {
+        let (all, mut one) = (Limits::default(), Limits::default());
+        one.header_field_count = 1;
+        let folded = SignatureError::FirstLineFolded;
+        let limit = SignatureError::HeaderLimit(HeaderLimit::HeaderFieldCount);
+        for (line, limits, error) in [
+            (" folded", &all, &folded),
+            (" ; x=1", &all, &folded),
+            ("\tfolded", &all, &folded),
+            (" ", &all, &folded),
+            (" folded", &one, &limit),
         ] {
-            let text = text.to_owned();
-            let stopped = Err(SignatureError::Dkim2FieldsInvalid { text });
+            let raw = format!("{line}\r\n{}", section(&[]));
             let signing = signing("void.test", "<a@void.test>");
-            let raw = format!(" folded\r\n{fields}");
-            assert_eq!(ended(signing, &raw, &Limits::default()), stopped);
+            let mut signing = read_header(signing, &raw, limits);
+            signing.end_of_message().unwrap();
+            assert_eq!(signing.take_requests(), []);
+            let results = signing.take_results().unwrap();
+            let stopped = Some(SigningOutcome::Stopped(error.clone()));
+            assert_eq!(results.dkim, stopped, "{raw:?}");
+            assert_eq!(results.dkim2, stopped, "{raw:?}");
         }
     }
 

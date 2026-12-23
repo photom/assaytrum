@@ -55,7 +55,8 @@ pub enum SigningOutcome {
 /// | `signature.not_verified` | [`NotVerified`](Self::NotVerified) | [`Signing::answer`], with `verify` on in the signing options | VAL-143 | SGN-006 | SIGN-016 |
 /// | `signature.header_limit` | [`HeaderLimit`](Self::HeaderLimit) | The end of the header section | | SAF-002 | SIGN-027 |
 /// | `signature.from_count` | [`FromCount`](Self::FromCount) | The end of the header section, for DKIM signing | | DKS-003, ADR 0105 | SIGN-043 |
-/// | `signature.dkim2_fields_invalid` | [`Dkim2FieldsInvalid`](Self::Dkim2FieldsInvalid) | The end of the header section | | DK2-015, DK2-016, ADR 0110 | SIGN-078, SIGN-094, SIGN-095 |
+/// | `signature.first_line_folded` | [`FirstLineFolded`](Self::FirstLineFolded) | The end of the header section | | SGN-007, ADR 0115 | SIGN-094 |
+/// | `signature.dkim2_fields_invalid` | [`Dkim2FieldsInvalid`](Self::Dkim2FieldsInvalid) | The end of the header section | | DK2-015, DK2-016, ADR 0110 | SIGN-078, SIGN-095 |
 /// | `signature.custody_broken` | [`CustodyBroken`](Self::CustodyBroken) | The end of the header section | | DK2-015, ADR 0110 | SIGN-080, SIGN-081 |
 /// | `signature.from_not_authentic` | [`FromNotAuthentic`](Self::FromNotAuthentic) | The end of the header section, for DKIM2 signing | | DK2-015, ADR 0110 | SIGN-082, SIGN-084 |
 /// | `signature.limit` | [`Limit`](Self::Limit) | The end of the header section or of the message, for DKIM2 signing | | DK2-016 | SIGN-087, SIGN-104 |
@@ -103,11 +104,14 @@ pub enum SignatureError {
         /// The From fields in the header section.
         count: usize,
     },
+    /// `signature.first_line_folded`: the first line of the header section
+    /// starts with a space or a tab, so it would become part of the new field
+    /// that the signing caller puts above it (RFC 5322 §2.2.3,
+    /// [ADR 0115](https://github.com/photom/assaytrum/blob/main/docs/adr/0115-signing-stops-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md)).
+    FirstLineFolded,
     /// `signature.dkim2_fields_invalid`: a DKIM2 field of the message, or
     /// their numbering, breaks a rule of draft-09 §14.2, so the message can't
-    /// become a Fully Verified DKIM2 Message (draft-09 §13.1). A first line of
-    /// the header section that starts with a space or a tab becomes part of
-    /// the new field above it, and gives this error when it breaks that field.
+    /// become a Fully Verified DKIM2 Message (draft-09 §13.1).
     Dkim2FieldsInvalid {
         /// The text that a check gives for the same fields, such as
         /// `PERMERROR: DKIM2-Signature i=2 missing`.
@@ -155,6 +159,7 @@ impl SignatureError {
             SignatureError::NotVerified { .. } => "signature.not_verified",
             SignatureError::HeaderLimit(_) => "signature.header_limit",
             SignatureError::FromCount { .. } => "signature.from_count",
+            SignatureError::FirstLineFolded => "signature.first_line_folded",
             SignatureError::Dkim2FieldsInvalid { .. } => "signature.dkim2_fields_invalid",
             SignatureError::CustodyBroken { .. } => "signature.custody_broken",
             SignatureError::FromNotAuthentic { .. } => "signature.from_not_authentic",
@@ -204,6 +209,9 @@ impl core::fmt::Display for SignatureError {
             }
             SignatureError::FromCount { count } => {
                 write!(f, "the header section holds {count} From fields, not one")
+            }
+            SignatureError::FirstLineFolded => {
+                f.write_str("the header section starts with a space or a tab")
             }
             SignatureError::Dkim2FieldsInvalid { text } => {
                 write!(f, "the DKIM2 fields of the message are invalid: {text}")
@@ -294,6 +302,11 @@ mod tests {
                 SignatureError::FromCount { count: 2 },
                 "signature.from_count",
                 "the header section holds 2 From fields, not one",
+            ),
+            (
+                SignatureError::FirstLineFolded,
+                "signature.first_line_folded",
+                "the header section starts with a space or a tab",
             ),
             (
                 SignatureError::ExplodedFirstSignature,

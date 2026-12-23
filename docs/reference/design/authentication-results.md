@@ -188,6 +188,8 @@ A timestamp failure of draft-09 §14.3 names the signature that its draft string
 
 No value holds CR or LF, and a value that a sender controls can't end the field or a comment (THR-023).
 
+The verifying caller puts the field above the header section. If the line below it starts with a space or a tab, that line becomes part of the field (RFC 5322 §2.2.3), and a sender can add a result with it, such as ` ; dmarc=pass`. assaytrum writes the field without the message, so the verifying caller looks at that line first (THR-028).
+
 ## Comments
 
 Each comment is a fixed text. The only values in it are a count and a policy keyword from a fixed set, so no other value from the message, the envelope or DNS enters it. A reader can't rely on comments (RFC 8601 §2.2), so each one repeats a fact that the result's type carries.

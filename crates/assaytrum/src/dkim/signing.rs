@@ -16,7 +16,7 @@ use crate::canonical::pipeline::{BodyPipeline, Form, FormId, Forms, PipelineEnd}
 use crate::canonical::places::BodyFacts;
 use crate::crypto::rsa::{self, KeyData};
 use crate::crypto::{Digest, HashAlgorithm, HashState, ed25519, sha256};
-use crate::header::section::{HeaderLine, HeaderSection};
+use crate::header::section::{HeaderLine, HeaderSection, first_line_folded};
 use crate::tags::canon::Algorithm;
 use crate::trace::recorder::Recorder;
 use crate::{
@@ -44,6 +44,8 @@ pub(crate) struct Signing {
 pub(crate) enum Stop {
     /// The header section reached this header limit (SAF-002).
     HeaderLimit(HeaderLimit),
+    /// The first line of the header section would become part of the new field (SGN-007, ADR 0115).
+    FirstLineFolded,
     /// The header section holds this many From fields, not one (RFC 5322 §3.6, ADR 0105).
     FromCount(usize),
 }
@@ -136,8 +138,8 @@ impl Signing {
 
     /// Ends the header section `input`, split into `section`, which reached the header limit
     /// `limit` if one is given, for the fields of `entries`, in order. Each field gets the names
-    /// of `h=` (DKS-003, ADR 0105), unless DKIM signing stops at the limit (SAF-002) or at a
-    /// From count other than one (RFC 5322 §3.6).
+    /// of `h=` (DKS-003, ADR 0105), unless DKIM signing stops at the limit (SAF-002), at a folded
+    /// first line (SGN-007) or at a From count other than one (RFC 5322 §3.6).
     pub(crate) fn end_header(
         &mut self,
         (input, section): (&[u8], &HeaderSection),
@@ -285,6 +287,7 @@ impl Signing {
             Header::Named(..) if answers.len() == self.tags.len() => None,
             Header::Named(..) | Header::Open => Some(section_size),
             Header::Stopped(Stop::HeaderLimit(limit)) => Some(SignatureError::HeaderLimit(limit)),
+            Header::Stopped(Stop::FirstLineFolded) => Some(SignatureError::FirstLineFolded),
             Header::Stopped(Stop::FromCount(count)) => Some(SignatureError::FromCount { count }),
         };
         if let Some(error) = stop {
@@ -426,8 +429,8 @@ fn verifies(algorithm: SigningAlgorithm, request: &SigningRequest, signature: &[
 }
 
 /// The names of `h=` of each field of `entries`, in order, over the header section `input`
-/// split into `section`, or why DKIM signing stops: the header limit `limit`, or a From count
-/// other than one.
+/// split into `section`, or why DKIM signing stops: the header limit `limit`, a folded first line,
+/// or a From count other than one.
 fn names_of(
     (input, section): (&[u8], &HeaderSection),
     limit: Option<HeaderLimit>,
@@ -435,6 +438,9 @@ fn names_of(
 ) -> Result<Vec<Vec<String>>, Stop> {
     if let Some(limit) = limit {
         return Err(Stop::HeaderLimit(limit));
+    }
+    if first_line_folded(input) {
+        return Err(Stop::FirstLineFolded);
     }
     let mut all = Vec::with_capacity(entries.len());
     for entry in entries {
