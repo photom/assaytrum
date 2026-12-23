@@ -2,6 +2,7 @@
 
 mod parser;
 mod values;
+mod writer;
 
 use self::parser::payload;
 use self::values::{reached, value};

@@ -58,7 +58,11 @@ pub(super) fn pvalue(
 
 /// Reads `[ [ local-part ] "@" ] domain-name` at `at`, and gives it and the offset after the CFWS
 /// that follows it.
-fn address(input: &[u8], at: usize, depth: usize) -> Result<(Vec<u8>, usize), ParseError> {
+pub(super) fn address(
+    input: &[u8],
+    at: usize,
+    depth: usize,
+) -> Result<(Vec<u8>, usize), ParseError> {
     let (mut address, start) = local_part(input, at, depth)?;
     let mut end = start;
     while let Some(b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | 128..) = input.get(end) {

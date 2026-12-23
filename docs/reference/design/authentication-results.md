@@ -158,9 +158,10 @@ A timestamp failure of draft-09 §14.3 names the signature that its draft string
 | Item | Form | Requirements |
 |---|---|---|
 | `reason` | A quoted-string, because every phrase holds spaces | RFC 8601 §2.2, RFC 2045 §5.1 |
-| A domain, or `local-part@domain` | Bare when it matches `domain-name` of RFC 6376 §3.5, or `[local-part] "@" domain-name` with the local part of RFC 5322 §3.4.1 | RFC 8601 §2.2 |
+| A domain, or `local-part@domain` | Bare when it matches `domain-name` of RFC 6376 §3.5, or `[local-part] "@" domain-name` with the local part of RFC 5322 §3.4.1. The local part may hold UTF-8, and the domain U-labels. An email identity has to use this form | RFC 8601 §1.5.2, §2.2, §2.7.1, RFC 6531 §3.3 |
 | `header.a`, `header.s` | Bare when it is a token of RFC 2045 §5.1 | RFC 8601 §2.2 |
-| Any other value, a U-label included | A quoted-string, with `"` and `\` as quoted-pairs, and UTF-8 as RFC 6532 §3.2 allows | RFC 8601 §2.2, §2.5, RFC 6532 §3.2 |
+| Any other value | A quoted-string, with `"` and `\` as quoted-pairs, and UTF-8 as RFC 6532 §3.2 allows. A fold in the value loses its CRLF | RFC 8601 §2.2, RFC 5322 §2.2.3, §3.2.4, RFC 6532 §3.2 |
+| A value that no quoted-string can hold, because it isn't UTF-8 or has a control character besides the tab, or whose line would pass 998 octets | The property is left out. A changed value would name something that the message doesn't | RFC 5322 §2.1.1, §4, RFC 6532 §3.4 |
 | Between two properties | One space. That is valid both under `1*propspec` of RFC 8601 §2.2, whose `pvalue` ends in CFWS, and under Reported erratum 6026 | RFC 8601 §2.2 |
 
 No value holds CR or LF, and a value that a sender controls can't end the field or a comment (THR-023).
@@ -183,5 +184,5 @@ Each comment is a fixed text. The only values in it are a count and a policy key
 | Rule | Requirements |
 |---|---|
 | Each result starts on a new line: the `;` before it ends the line above, and a fold begins its line | RFC 5322 §2.2.3 |
-| A result whose line would pass 78 characters folds before a property, a `reason` or a comment. A value is never folded | RFC 5322 §2.1.1 |
+| A result whose line would pass 78 characters, with the `;` after it, folds before a property, a `reason` or a comment. A value is never folded | RFC 5322 §2.1.1 |
 | The value starts with a space or without one, as `FieldForm` asks. A fold is the line break that `FieldForm` asks for, followed by one tab | STR-009 |
