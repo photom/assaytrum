@@ -6,7 +6,7 @@
 //! a stream, the time, DNS answers and signatures. The same code runs natively
 //! and in WebAssembly.
 //!
-//! Most items aren't implemented yet. Each of them is a declaration that only
+//! Some items aren't implemented yet. Each of them is a declaration that only
 //! rustdoc compiles
 //! ([ADR 0052](https://github.com/photom/assaytrum/blob/main/docs/adr/0052-the-api-reference-is-rustdoc-published-on-github-pages.md)),
 //! and the names are a first draft until the first release (STB-001).
@@ -259,7 +259,7 @@ pub use trace::Event;
 pub use trace::{Data, EventKind, Level, Param, Parties, Place, Position};
 pub use trace::{TraceError, Value, Version, sort_trace};
 
-#[cfg(all(doc, feature = "unstable-dkim2"))]
+#[cfg(feature = "unstable-dkim2")]
 pub use sign::{
     BodyRevision, Dkim2Flags, Dkim2Signer, Dkim2Signing, EarlierLines, FieldRevision, Revision,
 };
