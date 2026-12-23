@@ -7,6 +7,7 @@
 mod addresses;
 mod body;
 mod header;
+mod json_text;
 mod key_records;
 
 use core::ops::Range;
@@ -35,6 +36,7 @@ use crate::{DocumentError, DocumentLimits, Level, PastedRecords, Snapshot};
 pub use addresses::{domain_name, envelope_addresses, header_addresses};
 pub use body::body;
 pub use header::header_section;
+pub use json_text::json_text;
 pub use key_records::key_record;
 
 /// The grammars of a tag list (HDR-006).
