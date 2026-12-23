@@ -9,9 +9,14 @@ use crate::{
     SigningOptions, VerificationTime, sort_trace,
 };
 
-/// A message with DKIM signatures of the selectors `one` and `two`, and the answers of their key
-/// questions.
+/// The message of [`signatures_of`] for a short text.
 pub(super) fn two_signatures() -> (Vec<u8>, [(&'static str, Answer); 2]) {
+    signatures_of("From: a@void.test\r\n\r\nHi\r\n")
+}
+
+/// `message` below DKIM signatures of the selectors `one` and `two`, and the answers of their key
+/// questions.
+pub(super) fn signatures_of(message: &str) -> (Vec<u8>, [(&'static str, Answer); 2]) {
     let mut keys = MemorySigner::with_random(Box::new(Fixed));
     let mut options = SigningOptions::new(VerificationTime::from_unix_seconds(1_000).unwrap());
     let mut records = Vec::new();
@@ -26,7 +31,6 @@ pub(super) fn two_signatures() -> (Vec<u8>, [(&'static str, Answer); 2]) {
             statement,
         ));
     }
-    let message = "From: a@void.test\r\n\r\nHi\r\n";
     let results = sign(&keys, options, message);
     let [one, two] = records.try_into().unwrap();
     let answers = [

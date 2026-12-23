@@ -414,7 +414,7 @@ mod tests {
         check(Relaxed, EXAMPLE, b" C\r\nD E\r\n");
     }
 
-    /// `check` splits at every point, so the tests above cover CAN-084, 087 and 089.
+    /// `check` splits at every point, so the tests above cover CAN-084, CAN-087 and CAN-089.
     #[test]
     fn can_080_to_083_088_chunk_boundaries() {
         check(Relaxed, b"Hello   \r\nWorld\r\n", b"Hello\r\nWorld\r\n");

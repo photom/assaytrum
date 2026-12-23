@@ -5,6 +5,7 @@ mod dkim;
 #[cfg(feature = "unstable-dkim2")]
 mod dkim2;
 mod dmarc;
+mod properties;
 mod spf;
 mod trace;
 
