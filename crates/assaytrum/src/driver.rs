@@ -2,11 +2,11 @@
 
 use crate::limits::as_size;
 use crate::{
-    Answer, Check, CheckError, DmarcMode, Kind, Question, QuestionId, Request, Signature,
-    SignerFailure, SigningRequest, SuffixAnswer, SuffixQuestion,
+    Answer, Check, CheckError, DmarcMode, Kind, Question, QuestionId, Request, RequestId,
+    Signature, SignerFailure, Signing, SigningRequest, SuffixAnswer, SuffixQuestion,
 };
 #[cfg(doc)]
-use crate::{MemorySigner, Signing, SnapshotResolver};
+use crate::{MemorySigner, SnapshotResolver};
 use core::pin::Pin;
 use core::task::{Context, Poll};
 use std::collections::VecDeque;
@@ -217,6 +217,7 @@ impl<F: Future> Future for FirstDone<'_, F> {
 /// | Rule | Requirements |
 /// |---|---|
 /// | `drive_signing` hands each signature to the signing as its future completes | CHK-003 |
+/// | It signs every request without an answer, so a caller that dropped its future can drive the signing again. A request that the caller took with [`Signing::take_requests`] and hasn't answered is one of them | CHK-005 |
 /// | A signer failure is an answer, and `drive_signing` goes on | SGN-004 |
 ///
 /// # Parameters
@@ -242,13 +243,42 @@ impl<F: Future> Future for FirstDone<'_, F> {
 /// (VAL-142, VAL-143).
 ///
 /// Requirements: CHK-005, SGN-001.
-#[cfg(doc)]
 pub async fn drive_signing<G: Signer>(
     signing: &mut Signing,
     signer: &G,
     in_flight_count: u32,
 ) -> Result<(), DriveError> {
-    unimplemented!()
+    if !IN_FLIGHT_COUNT.contains(&in_flight_count) {
+        return Err(DriveError::InFlightCountOutOfRange);
+    }
+    // An answer never adds a request, so these are all.
+    let mut requests = VecDeque::from(signing.take_open_requests());
+    let mut in_flight = Vec::new();
+    loop {
+        while in_flight.len() < as_size(in_flight_count)
+            && let Some(request) = requests.pop_front()
+        {
+            in_flight.push(Box::pin(signature(signer, request)));
+        }
+        let first = FirstDone {
+            futures: &mut in_flight,
+        };
+        let Some((id, answer)) = first.await else {
+            return Ok(());
+        };
+        // The signing gave this request and has no answer to it, so it can't refuse this one
+        // (VAL-140, VAL-141).
+        let _ = signing.answer(id, answer);
+    }
+}
+
+/// Gives the answer of `signer` to `request`, with the request's ID.
+async fn signature<G: Signer>(
+    signer: &G,
+    request: SigningRequest,
+) -> (RequestId, Result<Signature, SignerFailure>) {
+    let id = request.id;
+    (id, signer.sign(request).await)
 }
 
 /// The error of [`drive_check`] and [`drive_signing`] (CHK-005).

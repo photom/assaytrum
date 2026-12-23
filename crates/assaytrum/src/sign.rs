@@ -428,6 +428,12 @@ impl Signing {
         self.requests.take()
     }
 
+    /// Gives every signing request without an answer, waiting or taken, for a driver that starts on
+    /// the signing. The waiting ones move to Taken.
+    pub(crate) fn take_open_requests(&mut self) -> Vec<SigningRequest> {
+        self.requests.take_open()
+    }
+
     /// Takes the signer's answer to a signing request.
     ///
     /// Accepted in every state. An `Err` stops that kind of signing with

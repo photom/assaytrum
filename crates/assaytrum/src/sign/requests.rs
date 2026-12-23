@@ -72,6 +72,19 @@ impl Requests {
         taken
     }
 
+    /// The requests without an answer, waiting or taken, in the order they appeared. They all are
+    /// Taken after it.
+    pub(super) fn take_open(&mut self) -> Vec<SigningRequest> {
+        let mut open = Vec::new();
+        for entry in &self.requests {
+            if entry.answer.get().is_none() {
+                open.push(entry.request.clone());
+            }
+        }
+        self.taken = self.requests.len();
+        open
+    }
+
     /// Keeps `answer` for the request `id`, which [`Requests::take`] has
     /// handed out (VAL-140) and which has no answer yet (VAL-141). An error
     /// changes nothing.
