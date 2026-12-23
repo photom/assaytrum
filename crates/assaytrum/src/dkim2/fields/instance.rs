@@ -284,10 +284,11 @@ impl Invalid {
 #[cfg(test)]
 mod tests {
     use super::{Fault, read};
-    use crate::Limits;
     use crate::dkim2::recipe::tests::{copy, data, encoded};
     use crate::dkim2::recipe::{Body, Recipes, Step};
+    use crate::limits::as_size;
     use crate::tags::number::Number;
+    use crate::{Limit, Limits};
 
     /// The string of draft-09 §14.2 for the Message-Instance `field`, read with `limits`, or
     /// `None` when the field gives none. The field must be invalid.
@@ -580,5 +581,43 @@ mod tests {
         assert_eq!(text_with(&with_recipes(header), &two), complex);
         let field = with_recipes(r#"{"b":[{"c":[1,1]},{"c":[2,2]}]}"#);
         assert!(read(field.as_bytes(), &two).is_ok());
+    }
+
+    /// Reads recipes with `arrays` nested arrays, in `b` and in a member that the schema doesn't
+    /// name, with `limits`. Each parses, fails on its schema, or names the depth limit.
+    fn nested(arrays: usize, limits: &Limits) {
+        let text = "[".repeat(arrays) + &"]".repeat(arrays);
+        let step = with_recipes(&format!(r#"{{"b":{text}}}"#));
+        let step = read(step.as_bytes(), limits);
+        let ignored = with_recipes(&format!(r#"{{"b":[],"x":{text}}}"#));
+        let ignored = read(ignored.as_bytes(), limits);
+        // The object is one level.
+        if arrays < as_size(limits.recipe_depth) {
+            // An array of `b` holds steps, which are objects.
+            assert_eq!(step.is_ok(), arrays == 1, "{arrays}");
+            assert!(ignored.is_ok(), "{arrays}");
+            return;
+        }
+        for past in [step, ignored] {
+            let limit = past.unwrap_err().limit();
+            assert_eq!(limit, Some(Limit::RecipeDepth), "{arrays}");
+        }
+    }
+
+    /// PAR-005, SAF-001, SAF-002, draft-09 §5: arrays nested down to the deepest that
+    /// `recipe_size` allows.
+    #[test]
+    fn prs_005_arrays_nested_to_any_depth() {
+        // 13 octets stand around the arrays of `x`.
+        let deepest = (as_size(Limits::default().recipe_size) - 13) / 2;
+        for recipe_depth in [1, Limits::default().recipe_depth, 64] {
+            let limits = Limits {
+                recipe_depth,
+                ..Limits::default()
+            };
+            for arrays in (1..100).chain([1_000, deepest]) {
+                nested(arrays, &limits);
+            }
+        }
     }
 }

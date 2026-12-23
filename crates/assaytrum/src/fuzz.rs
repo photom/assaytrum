@@ -6,6 +6,7 @@
 
 mod addresses;
 mod header;
+mod key_records;
 
 use core::ops::Range;
 
@@ -32,6 +33,7 @@ use crate::{DocumentError, DocumentLimits, Level, PastedRecords, Snapshot};
 
 pub use addresses::{domain_name, envelope_addresses, header_addresses};
 pub use header::header_section;
+pub use key_records::key_record;
 
 /// The grammars of a tag list (HDR-006).
 const GRAMMARS: [Grammar; 3] = [Grammar::Dkim, Grammar::DkimUtf8, Grammar::Dkim2];
