@@ -12,8 +12,10 @@ use crate::crypto::{ed25519, mldsa};
 use crate::dkim::key_check::RSA_FEWEST_BITS;
 use crate::dkim2::custody::{form, host_name, relaxed_match};
 use crate::dkim2::fields::signature::nonce_fault;
+use crate::dkim2::key;
 use crate::dkim2::keys::key_name;
 use crate::dkim2::signing::fields::{CustodyTags, OptionTags};
+use crate::dkim2::signing::{Checked, SignerTags};
 use crate::idna::lookup::lookup_form;
 use crate::limits::as_size;
 use crate::sign::dkim2_signing::{Dkim2Signer, Dkim2Signing};
@@ -40,7 +42,17 @@ impl Placed<'_> {
     }
 }
 
-/// What the rules learn from the RSA key that a signer states.
+/// What the rules learn from the key that a signer states.
+struct StatedKey {
+    /// The algorithm.
+    algorithm: key::Algorithm,
+    /// The size of each signature that the key gives, in octets.
+    signature_size: usize,
+    /// What the rules on RSA keys read, or `None` for a key of another type.
+    rsa: Option<RsaKey>,
+}
+
+/// What the rules learn from an RSA key.
 struct RsaKey {
     /// The bits of the modulus.
     bits: u64,
@@ -49,21 +61,19 @@ struct RsaKey {
 }
 
 /// Checks the rules of `signing`, of `options`, in the order of the validation table of
-/// [`Signing::new`](crate::Signing::new), and gives the tag values they checked, or the error of
-/// the first rule broken.
+/// [`Signing::new`](crate::Signing::new), and gives what the options fix for DKIM2 signing, or the
+/// error of the first rule broken.
 pub(super) fn validate(
     signing: &Dkim2Signing,
     options: &SigningOptions,
-) -> Result<OptionTags, SigningOptionsError> {
+) -> Result<Checked, SigningOptionsError> {
     let domain = domain_form(&signing.domain, SignaturePlace::Dkim2)?;
     let signers = placed(&signing.groups)?;
-    let names = key_names(&signers, &signing.domain)?;
+    let (selectors, names) = selectors(&signers, &signing.domain)?;
     check_repeats(&signers, names)?;
-    let mut keys = Vec::new();
+    let mut keys = Vec::with_capacity(signers.len());
     for signer in &signers {
-        if let Some(key) = rsa_key(signer)? {
-            keys.push((signer, key));
-        }
+        keys.push((signer, stated_key(signer)?));
     }
     check_rsa_keys(&keys, options.limits.rsa_key_bits)?;
     let custody = custody(signing, &domain, &options.limits)?;
@@ -75,13 +85,24 @@ pub(super) fn validate(
     if let Some(revision) = &signing.revision {
         revision::validate(revision, options.field_form.folds)?;
     }
-    Ok(OptionTags {
+    let mut groups = vec![Vec::new(); signing.groups.len()];
+    for ((signer, key), selector) in keys.into_iter().zip(selectors) {
+        if let Some(group) = groups.get_mut(signer.group) {
+            group.push(SignerTags {
+                selector,
+                algorithm: key.algorithm,
+                signature_size: key.signature_size,
+            });
+        }
+    }
+    let tags = OptionTags {
         timestamp: options.time.unix_seconds(),
         domain,
         custody,
         nonce: signing.nonce.clone(),
         flags: signing.flags,
-    })
+    };
+    Ok(Checked { tags, groups })
 }
 
 /// The lookup form of `domain`, the `d=` or `nd=` at `place`, or the error when it isn't an
@@ -118,24 +139,33 @@ fn placed(groups: &[Vec<Dkim2Signer>]) -> Result<Vec<Placed<'_>>, SigningOptions
     Ok(all)
 }
 
-/// The lookup form of the key name of each of `signers` at `domain`, in ASCII lowercase and in
-/// order, or the error with the place of the first signer whose selector isn't one, in A-labels
-/// or U-labels, or makes a key name with no lookup form (VAL-232, dns-03 §3, ADS-004).
-fn key_names(signers: &[Placed<'_>], domain: &str) -> Result<Vec<String>, SigningOptionsError> {
+/// The lookup form of the selector of each of `signers`, and that of its key name at `domain` in
+/// ASCII lowercase, each in order, or the error with the place of the first signer whose selector
+/// isn't one, in A-labels or U-labels, or makes a key name with no lookup form (VAL-232, dns-03
+/// §3, ADS-004).
+fn selectors(
+    signers: &[Placed<'_>],
+    domain: &str,
+) -> Result<(Vec<String>, Vec<String>), SigningOptionsError> {
+    let mut forms = Vec::with_capacity(signers.len());
     let mut names = Vec::with_capacity(signers.len());
     for signer in signers {
         let given = &signer.options.selector;
-        let name = match selector(given, Octets::Utf8) {
-            Ok(_) => key_name(given, domain.as_bytes()),
-            Err(_) => None,
-        };
-        let Some(name) = name else {
+        let parsed = selector(given, Octets::Utf8);
+        // A selector that parses is UTF-8, and has a lookup form when the key name that holds it
+        // has one.
+        if let (Ok(_), Ok(text)) = (parsed, core::str::from_utf8(given))
+            && let Some(name) = key_name(given, domain.as_bytes())
+            && let Ok(form) = lookup_form(text)
+        {
+            forms.push(form);
+            names.push(name.to_ascii_lowercase());
+        } else {
             let place = signer.place();
             return Err(SigningOptionsError::SelectorInvalid { place });
-        };
-        names.push(name.to_ascii_lowercase());
+        }
     }
-    Ok(names)
+    Ok((forms, names))
 }
 
 /// Checks that no two of `signers` have the same selector, so the same key name in `names`, and
@@ -154,29 +184,41 @@ fn check_repeats(signers: &[Placed<'_>], names: Vec<String>) -> Result<(), Signi
     Ok(())
 }
 
-/// What the rules learn from the RSA key that `signer` states, `None` for a key of another type,
-/// or the error when the key doesn't decode for its algorithm (VAL-234, dns-03 §4, ADR 0026).
-fn rsa_key(signer: &Placed<'_>) -> Result<Option<RsaKey>, SigningOptionsError> {
+/// What the rules learn from the key that `signer` states, or the error when the key doesn't
+/// decode for its algorithm (VAL-234, dns-03 §4, ADR 0026).
+fn stated_key(signer: &Placed<'_>) -> Result<StatedKey, SigningOptionsError> {
     let statement = &signer.options.statement;
     let key = &statement.public_key;
-    let decodes = match statement.algorithm {
+    let mut rsa = None;
+    let decoded = match statement.algorithm {
         Algorithm::RsaSha256 => match KeyData::decode(key) {
             Ok(data) => {
-                return Ok(Some(RsaKey {
+                rsa = Some(RsaKey {
                     bits: data.modulus_bits(),
                     exponent_is_65537: data.exponent_is_65537(),
-                }));
+                });
+                Some((key::Algorithm::RsaSha256, data.modulus_octets()))
             }
-            Err(_) => false,
+            Err(_) => None,
         },
-        Algorithm::Ed25519Sha256 => ed25519::PublicKey::from_bytes(key).is_ok(),
-        Algorithm::Mldsa44 => mldsa::PublicKey::from_bytes(key).is_ok(),
+        Algorithm::Ed25519Sha256 => match ed25519::PublicKey::from_bytes(key) {
+            Ok(_) => Some((key::Algorithm::Ed25519Sha256, ed25519::SIGNATURE_LEN)),
+            Err(_) => None,
+        },
+        Algorithm::Mldsa44 => match mldsa::PublicKey::from_bytes(key) {
+            Ok(_) => Some((key::Algorithm::MlDsa44, mldsa::SIGNATURE_LEN)),
+            Err(_) => None,
+        },
     };
-    if !decodes {
+    let Some((algorithm, signature_size)) = decoded else {
         let place = signer.place();
         return Err(SigningOptionsError::PublicKeyInvalid { place });
-    }
-    Ok(None)
+    };
+    Ok(StatedKey {
+        algorithm,
+        signature_size,
+        rsa,
+    })
 }
 
 /// Checks each RSA key of `keys`, with the signer that states it: first that its modulus has
@@ -184,11 +226,13 @@ fn rsa_key(signer: &Placed<'_>) -> Result<Option<RsaKey>, SigningOptionsError> {
 /// is 65537 (VAL-236, draft-09 §3.2). The error carries the place of the first signer that breaks
 /// the rule.
 fn check_rsa_keys(
-    keys: &[(&Placed<'_>, RsaKey)],
+    keys: &[(&Placed<'_>, StatedKey)],
     rsa_key_bits: u32,
 ) -> Result<(), SigningOptionsError> {
     for (signer, key) in keys {
-        let bits = key.bits;
+        let Some(RsaKey { bits, .. }) = key.rsa else {
+            continue;
+        };
         let place = signer.place();
         if bits < RSA_FEWEST_BITS {
             return Err(SigningOptionsError::RsaKeyTooSmall { place, bits });
@@ -198,7 +242,9 @@ fn check_rsa_keys(
         }
     }
     for (signer, key) in keys {
-        if !key.exponent_is_65537 {
+        if let Some(rsa) = &key.rsa
+            && !rsa.exponent_is_65537
+        {
             return Err(SigningOptionsError::RsaExponentNot65537 {
                 group: signer.group,
                 signer: signer.signer,
@@ -301,7 +347,8 @@ fn recorded(path: &[u8], mailbox: &Mailbox, limit: usize) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use crate::crypto::rsa::tests::key;
+    use crate::crypto::rsa::tests::key as rsa_key;
+    use crate::dkim2::key;
     use crate::dkim2::signing::fields::{CustodyTags, OptionTags};
     use crate::sign::dkim2_signing::{Dkim2Flags, Dkim2Signer, Dkim2Signing};
     use crate::{
@@ -311,7 +358,7 @@ mod tests {
 
     /// The statement of an RSA key whose modulus is `octets` octets 0xff, with `exponent`.
     fn rsa(octets: usize, exponent: &[u8]) -> SignerStatement {
-        let public_key = key(&vec![0xff; octets], exponent);
+        let public_key = rsa_key(&vec![0xff; octets], exponent);
         SignerStatement::new(Algorithm::RsaSha256, public_key)
     }
 
@@ -462,13 +509,35 @@ mod tests {
         let mut options = options(signing);
         options.time = VerificationTime::from_unix_seconds(1_700_000_000).unwrap();
         let signing = Signing::new(options.clone()).unwrap();
-        assert_eq!(*signing.signings.dkim2().unwrap().tags(), tags);
+        assert_eq!(signing.signings.dkim2().unwrap().checked().tags, tags);
         options.dkim2 = Some(next("ü.test"));
         let signing = Signing::new(options).unwrap();
-        let tags = signing.signings.dkim2().unwrap().tags();
+        let tags = &signing.signings.dkim2().unwrap().checked().tags;
         assert_eq!(tags.domain, "void.test");
         assert_eq!(tags.custody, CustodyTags::Next("xn--tda.test".to_owned()));
         assert_eq!((&tags.nonce, tags.flags), (&None, Dkim2Flags::default()));
+    }
+
+    /// SIGN-093, DK2-009 and draft-09 §10.9: DKIM2 signing keeps the signers of each group.
+    #[test]
+    fn sign_093_signing_keeps_the_signers_of_each_group() {
+        let ed25519 = SignerStatement::new(Algorithm::Ed25519Sha256, vec![0; 32]);
+        let mldsa = SignerStatement::new(Algorithm::Mldsa44, vec![0; 1312]);
+        let one = vec![signer("ü", rsa(256, &[1, 0, 1])), signer("two", ed25519)];
+        let signing = created("void.test", vec![one, vec![signer("three", mldsa)]]).unwrap();
+        let mut kept = Vec::new();
+        for group in &signing.signings.dkim2().unwrap().checked().groups {
+            let mut signers = Vec::new();
+            for signer in group {
+                let selector = signer.selector.as_str();
+                signers.push((selector, signer.algorithm, signer.signature_size));
+            }
+            kept.push(signers);
+        }
+        let first = ("xn--tda", key::Algorithm::RsaSha256, 256);
+        let second = ("two", key::Algorithm::Ed25519Sha256, 64);
+        let third = ("three", key::Algorithm::MlDsa44, 2_420);
+        assert_eq!(kept, [vec![first, second], vec![third]]);
     }
 
     /// API-232, VAL-232, DNS-008 and dns-03 §3: a selector matches `selector`, in A-labels or

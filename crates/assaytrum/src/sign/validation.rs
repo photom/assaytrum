@@ -15,8 +15,6 @@ use crate::crypto::rsa::KeyData;
 use crate::dkim::field::{SigningAlgorithm, key_name};
 use crate::dkim::key_check::RSA_FEWEST_BITS;
 use crate::dkim::signing::field::{EntryTags, KeyNames};
-#[cfg(feature = "unstable-dkim2")]
-use crate::dkim2::signing::fields::OptionTags;
 use crate::header::is_field_name;
 use crate::idna::lookup::lookup_form;
 use crate::tags::canon::Algorithm as Canon;
@@ -33,9 +31,9 @@ use std::collections::BTreeSet;
 pub(super) struct Checked {
     /// The tag values of each entry of `dkim`, in order.
     pub(super) dkim: Vec<EntryTags>,
-    /// The tag values of `dkim2` other than those of `s=`, when the signing caller asked for it.
+    /// What `dkim2` fixes, when the signing caller asked for it.
     #[cfg(feature = "unstable-dkim2")]
-    pub(super) dkim2: Option<OptionTags>,
+    pub(super) dkim2: Option<crate::dkim2::signing::Checked>,
 }
 
 /// Checks the rules of `options` in the order of the validation table of
