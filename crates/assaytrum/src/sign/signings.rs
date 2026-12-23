@@ -631,6 +631,14 @@ mod tests {
         })
     }
 
+    /// The revision that asks for a null body recipe and has the fields of `revision`.
+    fn null(revision: Option<Revision>) -> Option<Revision> {
+        Some(Revision {
+            body: Some(BodyRevision::NullRecipe),
+            ..revision.unwrap()
+        })
+    }
+
     /// The lines `first` to `last` of the new body, unchanged.
     fn unchanged(first: u64, last: u64) -> EarlierLines {
         EarlierLines::Unchanged { first, last }
@@ -692,19 +700,39 @@ mod tests {
         assert_eq!(hashed(None, message, &lines), stopped);
     }
 
+    /// SIGN-024, SIGN-097, DK2-014 and draft-09 §12.1: a null recipe covers any change of the body,
+    /// and none of the header section.
+    #[test]
+    fn sign_097_a_null_recipe_describes_only_the_body() {
+        let message = sha256(OLD, TEN);
+        let message = ("New", Some(message.as_str()));
+        let lines = ten(Some("Old text"));
+        let stopped = Err(SignatureError::RevisionMismatch);
+        let body_only = null(Some(Revision::default()));
+        assert_eq!(hashed(body_only, message, &lines), stopped);
+        let both = null(earlier("Subject", " Old"));
+        assert_eq!(hashed(both, message, &lines), second(2, NEW, WITH_TEXT));
+    }
+
     /// SIGN-098, DK2-014 and draft-09 §14.7: a hash of an algorithm that assaytrum doesn't know shows
     /// no change, and a `sha256` one beside it does.
     #[test]
     fn sign_098_hashes_of_an_unknown_algorithm() {
         let lines = ten(Some("Old text"));
         let unknown = "sha3:AAAA:BBBB";
-        let goes_on = hashed(None, ("New", Some(unknown)), &lines);
-        assert_eq!(goes_on, second(1, NEW, WITH_TEXT));
+        let body_only = null(Some(Revision::default()));
+        let message = ("New", Some(unknown));
+        assert_eq!(hashed(None, message, &lines), second(1, NEW, WITH_TEXT));
+        let described = hashed(body_only.clone(), message, &lines);
+        assert_eq!(described, second(2, NEW, WITH_TEXT));
         let groups = format!("{unknown}|{}", sha256(OLD, TEN));
         let reversed = format!("{}|{unknown}", sha256(OLD, TEN));
         for hashes in [groups, reversed] {
-            let stopped = Err(SignatureError::RevisionMismatch);
-            assert_eq!(hashed(None, ("New", Some(&hashes)), &lines), stopped);
+            for revision in [None, body_only.clone()] {
+                let stopped = Err(SignatureError::RevisionMismatch);
+                let message = ("New", Some(hashes.as_str()));
+                assert_eq!(hashed(revision, message, &lines), stopped, "{hashes}");
+            }
         }
     }
 

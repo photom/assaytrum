@@ -19,7 +19,7 @@ use super::digests::{Section, computed, earlier};
 use super::fields::instance::MessageInstance;
 use super::fields::set::{Fields, INSTANCE, Invalid, Placed, SIGNATURE, numbered, pick};
 use super::from_check::{NotBuilt, versions};
-use super::hashes::{Digests, Failed, compare};
+use super::hashes::{Digests, Failed, compare, header_fails};
 use super::header_sets::HeaderSet;
 use super::key::Algorithm;
 use super::recipe::Recipes;
@@ -245,7 +245,7 @@ fn highest(fields: Fields) -> Result<Placed<MessageInstance>, SignatureError> {
 /// `versions`. DKIM2 signing stops when a recipe copies past the end of the message, and unless the
 /// version below, which `recipes` rebuild from the message, has the hashes of the highest
 /// Message-Instance, as [`compare`] combines them. Without recipes, that version is the message
-/// itself (DK2-014, draft-09 §12.1).
+/// itself. A null body recipe leaves only its header hashes to compare (DK2-014, draft-09 §12.1).
 fn hashed(
     recipes: Option<&Recipes>,
     versions: Versions,
@@ -267,19 +267,26 @@ fn hashed(
     let Some(highest) = &versions.highest else {
         return Ok(digests.sha256);
     };
-    // A null body recipe leaves the earlier body unknown. Nothing compares its header hashes yet.
-    let Some(below) = below else {
-        return Ok(digests.sha256);
+    let body = match below {
+        Some(below) => below,
+        None => sent,
     };
-    let Some(rebuilt) = computed(&set, (input, lines), *below) else {
+    let Some(rebuilt) = computed(&set, (input, lines), *body) else {
         return Err(UNREACHED);
     };
     let Some(field) = input.get(highest.value.clone()) else {
         return Err(UNREACHED);
     };
-    match compare(field, &highest.field, &rebuilt) {
-        Err(failed) if failed.fails() => Err(SignatureError::RevisionMismatch),
-        Ok(()) | Err(_) => Ok(digests.sha256),
+    let fails = match below {
+        Some(_) => match compare(field, &highest.field, &rebuilt) {
+            Ok(()) => false,
+            Err(failed) => failed.fails(),
+        },
+        None => header_fails(field, &highest.field, &rebuilt),
+    };
+    match fails {
+        true => Err(SignatureError::RevisionMismatch),
+        false => Ok(digests.sha256),
     }
 }
 

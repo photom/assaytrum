@@ -156,6 +156,26 @@ pub(crate) fn compare(
     }
 }
 
+/// Whether the header hashes in `h=` of `instance`, read from `field`, fail against `computed`, as
+/// [`compare`] combines them. The body hashes take no part, for a version whose body isn't known.
+pub(crate) fn header_fails(field: &[u8], instance: &MessageInstance, computed: &Computed) -> bool {
+    let mut any_fails = false;
+    for sets in &instance.hashes {
+        let (mut fails, mut unknown) = (false, false);
+        for set in sets {
+            match set_hashes(field, set, computed) {
+                SetHashes::Compared { header, .. } => fails |= !header,
+                SetHashes::Unknown => unknown = true,
+            }
+        }
+        if !fails && !unknown {
+            return false;
+        }
+        any_fails |= fails;
+    }
+    any_fails
+}
+
 /// The result of a Message-Instance whose own hashes give `hashes`, and one of whose recipes holds
 /// `broken`, a `c` step that went past the end, if any (ADR 0096). Its own FAIL
 /// or PERMERROR stands, as §14.7 ranks FAIL above PERMERROR within one instance, and the
@@ -338,7 +358,9 @@ fn written<'a>(field: &'a [u8], range: &Range<usize>) -> Option<&'a str> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{Computed, Digests, Failed, InstanceCheck, combine_instances, compare, holder};
+    use super::{
+        Computed, Digests, Failed, InstanceCheck, combine_instances, compare, header_fails, holder,
+    };
     use crate::Limits;
     use crate::base64;
     use crate::crypto::{Digest, HashAlgorithm, HashState};
@@ -477,6 +499,21 @@ pub(crate) mod tests {
         let hashes = format!("{},{}", bad_header("sha256", sha256), good("sha1", sha256));
         let expected = fail("header hash sha256 mismatch");
         assert_eq!(check("1", &hashes, &computed), expected);
+    }
+
+    /// SIGN-098, DK2-014 and draft-09 §14.7: the header hashes of a group, without its body hashes.
+    #[test]
+    fn sign_098_header_hashes_without_body_hashes() {
+        let (sha256, sha512) = (HashAlgorithm::Sha256, HashAlgorithm::Sha512);
+        for (first, second, fails) in [
+            (bad_body("sha256", sha256), good("sha512", sha512), false),
+            (bad_header("sha256", sha256), good("sha512", sha512), true),
+            (good("sha256", sha256), bad_header("sha512", sha512), true),
+        ] {
+            let field = format!(" m=1; h={first},{second}");
+            let instance = read(field.as_bytes(), &Limits::default()).unwrap();
+            assert_eq!(header_fails(field.as_bytes(), &instance, &both()), fails);
+        }
     }
 
     /// DV2-020, DK2-010, draft-09 §14.7: several groups.
