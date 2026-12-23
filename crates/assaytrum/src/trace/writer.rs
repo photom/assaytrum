@@ -4,7 +4,8 @@
 
 use super::recorder::Code;
 use super::{EventKind, LF, MAX_COUNT, Place, Position, RS, Value};
-use crate::{base64, json};
+use crate::base64;
+use crate::json::{self, separate};
 
 /// One step as the deciding code gives it: everything an event holds but the
 /// format version and the message ID, which the recorder adds (TRC-002).
@@ -83,14 +84,6 @@ fn write_path(path: &[u64], out: &mut Vec<u8>) {
         write_count(*number, out);
     }
     out.push(b']');
-}
-
-/// Appends the comma before every item of a list or an object but the
-/// first.
-fn separate(index: usize, out: &mut Vec<u8>) {
-    if index > 0 {
-        out.push(b',');
-    }
 }
 
 /// Appends a count in decimal digits, with no sign or leading zero. A count

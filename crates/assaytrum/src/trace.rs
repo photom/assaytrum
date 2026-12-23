@@ -5,6 +5,7 @@
 use crate::{DocumentLimits, LimitsError, base64, json};
 use std::net::IpAddr;
 
+pub(crate) mod codes;
 pub(crate) mod recorder;
 pub(crate) mod writer;
 
@@ -186,14 +187,34 @@ pub(crate) fn event_position(
     let [RS, text @ .., LF] = record else {
         return Err(TraceError::RecordMalformed { offset });
     };
-    let members = match json::read(text, depth_limit) {
-        Ok(json::Json::Object(members)) => members,
+    let members = event_members(text, offset, depth_limit)?;
+    let (_, position) = version_and_position(&members, offset)?;
+    Ok(position)
+}
+
+/// The members of the event in the JSON text of the record at `offset` (VAL-503 of
+/// [`sort_trace`]).
+pub(crate) fn event_members(
+    text: &[u8],
+    offset: u64,
+    depth_limit: u32,
+) -> Result<Vec<(String, json::Json)>, TraceError> {
+    match json::read(text, depth_limit) {
+        Ok(json::Json::Object(members)) => Ok(members),
         Ok(_) | Err(json::JsonError::Malformed { .. }) => {
-            return Err(TraceError::EventMalformed { offset });
+            Err(TraceError::EventMalformed { offset })
         }
-        Err(json::JsonError::TooDeep { .. }) => return Err(TraceError::TooDeep { offset }),
-    };
-    let Some(json::Json::Array(version)) = member(&members, "v") else {
+        Err(json::JsonError::TooDeep { .. }) => Err(TraceError::TooDeep { offset }),
+    }
+}
+
+/// The version and the position in the members of the event at `offset` (VAL-504 and VAL-505 of
+/// [`sort_trace`]).
+pub(crate) fn version_and_position(
+    members: &[(String, json::Json)],
+    offset: u64,
+) -> Result<(Version, Position), TraceError> {
+    let Some(json::Json::Array(version)) = member(members, "v") else {
         return Err(TraceError::EventMalformed { offset });
     };
     // Trace format, Versions: the major version alone decides whether this
@@ -201,25 +222,30 @@ pub(crate) fn event_position(
     let Some(first) = version.first() else {
         return Err(TraceError::EventMalformed { offset });
     };
-    match count(first) {
-        Some(1) => {}
+    let major = match count(first) {
+        Some(1) => 1,
         Some(major) => return Err(TraceError::VersionUnknown { offset, major }),
         None => return Err(TraceError::EventMalformed { offset }),
-    }
+    };
     let [_, minor] = version.as_slice() else {
         return Err(TraceError::EventMalformed { offset });
     };
-    if count(minor).is_none() {
-        return Err(TraceError::EventMalformed { offset });
+    match (count(minor), member(members, "pos")) {
+        (Some(minor), Some(path)) => match position(path) {
+            Some(position) => Ok((Version { major, minor }, position)),
+            None => Err(TraceError::EventMalformed { offset }),
+        },
+        _ => Err(TraceError::EventMalformed { offset }),
     }
-    let Some(path) = counts(member(&members, "pos")) else {
-        return Err(TraceError::EventMalformed { offset });
-    };
-    // Trace format, Positions: child numbers start at 1.
+}
+
+/// The position that a JSON list of counts gives, each at least 1 (Trace format, Positions).
+pub(crate) fn position(value: &json::Json) -> Option<Position> {
+    let path = counts(Some(value))?;
     if path.contains(&0) {
-        return Err(TraceError::EventMalformed { offset });
+        return None;
     }
-    Ok(Position { path })
+    Some(Position { path })
 }
 
 /// The value of the member `name` of an object.
