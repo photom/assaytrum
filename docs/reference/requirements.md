@@ -79,9 +79,9 @@ In scope:
 
 - SPF verification, RFC 7208
 - DKIM verification and signing, RFC 6376 with RFC 8301, RFC 8463 and RFC 8616
-- DKIM2 verification and signing, from `draft-ietf-dkim-dkim2-spec-09` and its key record draft `draft-ietf-dkim-dkim2-dns-03`, as an experimental feature
+- DKIM2 verification and signing, from `draft-ietf-dkim-dkim2-spec-12` and its key record draft `draft-ietf-dkim-dkim2-dns-04`, as an experimental feature
 - DMARC evaluation under RFC 9989 (DMARCbis, May 2026) and under RFC 7489, which RFC 9989 obsoletes
-- Generating and parsing Authentication-Results header fields, RFC 8601, with the `dkim2` method of `draft-gondwana-dkim2-authres-02`
+- Generating and parsing Authentication-Results header fields, RFC 8601, with the `dkim2` method of `draft-gondwana-dkim2-authres-03`
 - The trace and reasoning for every check and signing
 - WebAssembly bindings and a browser demo published on GitHub Pages
 
@@ -181,11 +181,11 @@ Signing hands the data to sign to a signer and takes the signature back, as DNS 
 
 | ID | Requirement |
 |---|---|
-| DK2-001 | DKIM2 support sits behind the Cargo feature `unstable-dkim2` until the specification becomes an RFC ([ADR 0006](../adr/0006-dkim2-targets-draft-09-behind-an-unstable-feature.md)). |
-| DK2-002 | The library targets three drafts together, the latest revisions on 13 November 2026 ([ADR 0006](../adr/0006-dkim2-targets-draft-09-behind-an-unstable-feature.md)): `draft-ietf-dkim-dkim2-spec-09` (1 November 2026) for DKIM2 itself, `draft-ietf-dkim-dkim2-dns-03` (2 November 2026) for key records and the Domain Policy Record, and `draft-gondwana-dkim2-authres-02` (2 November 2026) for Authentication-Results. Moving any of them to a new revision is a deliberate change with its own tests. |
+| DK2-001 | DKIM2 support sits behind the Cargo feature `unstable-dkim2` until the specification becomes an RFC ([ADR 0119](../adr/0119-dkim2-targets-spec-12-dns-04-and-authres-03-behind-an-unstable-feature.md)). |
+| DK2-002 | The library targets three drafts together, the latest revisions on 23 December 2026 ([ADR 0119](../adr/0119-dkim2-targets-spec-12-dns-04-and-authres-03-behind-an-unstable-feature.md)): `draft-ietf-dkim-dkim2-spec-12` (20 December 2026) for DKIM2 itself, `draft-ietf-dkim-dkim2-dns-04` (16 December 2026) for key records and the Domain Policy Record, and `draft-gondwana-dkim2-authres-03` (18 December 2026) for Authentication-Results. Moving any of them to a new revision is a deliberate change with its own tests, and the maintainer decides on it. |
 | DK2-003 | The library verifies and signs DKIM2, with the header hashes of HCN-005 to HCN-007. |
 | DK2-004 | The trace covers every DKIM2 signature on the message and every change to the message that the draft records. |
-| DK2-005 | While the feature is experimental, the DKIM2 API and behavior may change in any release ([ADR 0006](../adr/0006-dkim2-targets-draft-09-behind-an-unstable-feature.md)). |
+| DK2-005 | While the feature is experimental, the DKIM2 API and behavior may change in any release ([ADR 0119](../adr/0119-dkim2-targets-spec-12-dns-04-and-authres-03-behind-an-unstable-feature.md)). |
 | DK2-006 | Verification rebuilds every earlier version of the body that the recipes describe, for all signatures in the chain, in the same single pass over the body. Draft-09 §5.1 and §5.2 require the `c` (copy) steps of a recipe to be in ascending order and not to overlap, so each earlier version can take its lines as they stream past, and the core keeps only a position in each recipe. It needs no storage and no random access. |
 | DK2-007 | A recipe that matches the JSON schema but breaks the ordering rules (draft-09 §5.1 and §5.2 warn this can happen) is hostile input. Verification of the signatures that depend on it fails with a reason, and the trace names the step that broke the rule. A null body recipe, which declares that the earlier body can't be rebuilt, also appears in the result and the trace, and gives PERMERROR in a Message-Instance numbered 2 or above, where an instance below it needs the earlier body ([ADR 0082](../adr/0082-a-null-body-recipe-gives-permerror-only-above-the-first-message-instance.md)). |
 | DK2-008 | Body recipe line numbers count the raw body, before §6.1 drops empty lines at the end. Recipes that assaytrum writes never copy those empty lines with `c` steps, and the trace records the assumption whenever a recipe copies one ([ADR 0008](../adr/0008-dkim2-recipe-line-numbers-count-the-raw-body.md)). A `c` step emits each line it copies followed by CRLF, also a last line that has none, and the trace notes such a copy; recipes that assaytrum writes give that line in a `d` step when lines follow it ([ADR 0087](../adr/0087-a-dkim2-copy-step-emits-each-line-with-crlf-also-a-last-line-that-has-none.md)). |

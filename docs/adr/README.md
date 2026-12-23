@@ -9,7 +9,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0003](0003-rust-code-is-written-in-a-procedural-style.md) | Rust code is written in a procedural style | Superseded by ADR 0064 |
 | [0004](0004-no-input-makes-assaytrum-panic.md) | No input makes assaytrum panic | Accepted |
 | [0005](0005-the-demo-lives-in-the-library-workspace.md) | The demo lives in the library's workspace | Accepted |
-| [0006](0006-dkim2-targets-draft-09-behind-an-unstable-feature.md) | DKIM2 targets draft-09 behind an unstable feature | Accepted |
+| [0006](0006-dkim2-targets-draft-09-behind-an-unstable-feature.md) | DKIM2 targets draft-09 behind an unstable feature | Superseded by ADR 0119 |
 | [0007](0007-dmarc-supports-rfc-7489-and-dmarcbis-with-dmarcbis-the-default.md) | DMARC supports RFC 7489 and DMARCbis, with DMARCbis the default | Superseded by ADR 0019 |
 | [0008](0008-dkim2-recipe-line-numbers-count-the-raw-body.md) | DKIM2 recipe line numbers count the raw body | Accepted |
 | [0009](0009-a-dkim-l-tag-larger-than-the-body-gets-no-special-rule.md) | A DKIM `l=` larger than the body gets no special rule | Accepted |
@@ -122,6 +122,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0116](0116-an-authentication-results-field-carries-an-authserv-id-that-is-equal-without-regard-to-ascii-case-and-a-labels.md) | An Authentication-Results field carries an authserv-id that is equal without regard to ASCII case and A-labels | Accepted |
 | [0117](0117-a-dkim2-result-other-than-pass-carries-a-text-and-its-authentication-results-comment-shows-it-in-ascii-up-to-400-characters.md) | A DKIM2 result other than PASS carries a text, and its Authentication-Results comment shows it in ASCII, up to 400 characters | Accepted |
 | [0118](0118-dkim2-signing-records-the-checks-it-shares-with-verification-under-the-trace-codes-of-verification.md) | DKIM2 signing records the checks it shares with verification under the trace codes of verification | Accepted |
+| [0119](0119-dkim2-targets-spec-12-dns-04-and-authres-03-behind-an-unstable-feature.md) | DKIM2 targets spec-12, dns-04 and authres-03 behind an unstable feature | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.
