@@ -83,6 +83,7 @@ pub(super) mod tests {
             reason,
             draft_text: Some("draft text".to_owned()),
             text: Some("text".to_owned()),
+            null_recipes: Vec::new(),
             header_d: None,
             header_i: None,
             position: Position { path: vec![4] },

@@ -24,6 +24,7 @@ pub(crate) mod header_steps;
 pub(crate) mod key;
 pub(crate) mod key_steps;
 pub(crate) mod keys;
+pub(crate) mod null_recipes;
 pub(crate) mod policy;
 pub(crate) mod policy_steps;
 pub(crate) mod properties;
@@ -76,7 +77,7 @@ pub(crate) fn section_text(limit: HeaderLimit, limits: &Limits) -> String {
 
 #[cfg(doc)]
 use crate::{AuthenticationResults, CheckResults};
-use crate::{Data, Limit, Position};
+use crate::{Data, Domain, Limit, Position};
 
 /// The result of DKIM2 verification (DK2-013). Available with the
 /// `unstable-dkim2` feature.
@@ -115,12 +116,37 @@ pub struct Dkim2Result {
     /// The text can name a recipient, so a caller that delivers one copy of the
     /// message to several recipients can set `text` to `None` first (ADR 0117).
     pub text: Option<String>,
+    /// The Message-Instances with a null body recipe, `m=1` included, in
+    /// ascending order of `m=`, when every check passed, and for
+    /// [`Dkim2Reason::AwaitingSignature`]. Empty for any other result, because
+    /// a signature or a check that didn't pass leaves the domains unproven
+    /// (DK2-007, ADR 0120).
+    pub null_recipes: Vec<Dkim2NullRecipe>,
     /// The `header.d` property of authres-03 §3.2 (AR-004).
     pub header_d: Option<Data>,
     /// The `header.i` property of authres-03 §3.2 (AR-004).
     pub header_i: Option<Data>,
     /// The result's place in the trace (DMC-005).
     pub position: Position,
+}
+
+/// A Message-Instance with a null body recipe: a system changed the body, or
+/// replaced it, and says that nobody can rebuild the earlier one (draft-12
+/// §5.2, §11.2). Available with the `unstable-dkim2` feature.
+///
+/// [`Dkim2Result::null_recipes`] holds it. assaytrum builds it, and the
+/// verifying caller reads its fields.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Dkim2NullRecipe {
+    /// The `m=` of the Message-Instance.
+    pub instance: u64,
+    /// The `i=` of the signature for the change: the lowest `i=` whose `m=` is
+    /// at least `instance`.
+    pub signature: u64,
+    /// The signing domain for the change: the `d=` of that signature. No other
+    /// domain vouches for the body that the change left.
+    pub domain: Domain,
 }
 
 /// The output state of DKIM2, draft-09 §14.1 (DK2-013). Available with the

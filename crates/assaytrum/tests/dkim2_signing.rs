@@ -10,9 +10,9 @@
 )]
 
 use assaytrum::{
-    Algorithm, Answer, BodyRevision, Check, CheckOptions, Dkim2Signer, Dkim2Signing, Dkim2State,
-    EarlierLines, Envelope, FieldRevision, Kind, MemorySigner, Record, Request, Revision, Signing,
-    SigningOptions, SigningOutcome, VerificationTime,
+    Algorithm, Answer, BodyRevision, Check, CheckOptions, Dkim2Reason, Dkim2Result, Dkim2Signer,
+    Dkim2Signing, Dkim2State, EarlierLines, Envelope, FieldRevision, Kind, MemorySigner, Record,
+    Request, Revision, Signing, SigningOptions, SigningOutcome, VerificationTime,
 };
 
 /// The key records by name, each in strings of at most 255 octets (RFC 1035 §3.3).
@@ -82,9 +82,25 @@ fn signed(signing: Dkim2Signing, signer: &MemorySigner, message: &[u8]) -> Vec<u
 
 /// The state that DKIM2 verification gives `message`, sent with the envelope `mail_from` and
 /// `rcpt_to`, when `records` hold the keys.
-fn state(message: &[u8], (mail_from, rcpt_to): (&str, &str), records: &Records) -> Dkim2State {
+fn state(message: &[u8], envelope: (&str, &str), records: &Records) -> Dkim2State {
+    checked(message, envelope, records, &[]).state
+}
+
+/// The result that DKIM2 verification gives `message`, sent with the envelope `mail_from` and
+/// `rcpt_to`, to a verifying caller that signs as `signs_as`, when `records` hold the keys. The
+/// trace has to give the same state.
+fn checked(
+    message: &[u8],
+    (mail_from, rcpt_to): (&str, &str),
+    records: &Records,
+    signs_as: &[&str],
+) -> Dkim2Result {
     let time = VerificationTime::from_unix_seconds(1_000).unwrap();
-    let mut check = Check::new(CheckOptions::new(vec![Kind::Dkim2], time)).unwrap();
+    let mut options = CheckOptions::new(vec![Kind::Dkim2], time);
+    for domain in signs_as {
+        options.dkim2_next_domains.push((*domain).to_owned());
+    }
+    let mut check = Check::new(options).unwrap();
     let mut envelope = Envelope::default();
     envelope.mail_from = Some(mail_from.as_bytes().to_vec());
     envelope.rcpt_to = vec![rcpt_to.as_bytes().to_vec()];
@@ -102,7 +118,14 @@ fn state(message: &[u8], (mail_from, rcpt_to): (&str, &str), records: &Records) 
         }
         check.answer(question.id, answer).unwrap();
     }
-    check.take_results().unwrap().dkim2.unwrap().state
+    let result = check.take_results().unwrap().dkim2.unwrap();
+    let mut trace = vec![0; 1 << 16];
+    let read = check.read_trace(&mut trace).unwrap();
+    let trace = String::from_utf8_lossy(&trace[..read.written]);
+    let outcome = format!("{:?}", result.state).to_lowercase();
+    let step = format!(r#""code":"dkim2.result","outcome":"{outcome}""#);
+    assert!(trace.contains(&step), "{trace}");
+    result
 }
 
 /// DKIM2 signing for `domain` with `groups` and the envelope `mail_from` and `rcpt_to`.
@@ -151,4 +174,38 @@ fn sign_106_a_check_verifies_what_two_signers_signed() {
     assert_eq!(state(&sent, hop, &records), Dkim2State::Pass);
     let changed = [sent.as_slice(), b"\r\nmore"].concat();
     assert_eq!(state(&changed, hop, &records), Dkim2State::Fail);
+}
+
+/// The `m=`, the `i=` and the `d=` of each null body recipe that `result` names.
+fn named(result: &Dkim2Result) -> Vec<(u64, u64, &str)> {
+    let mut named = Vec::new();
+    for recipe in &result.null_recipes {
+        let domain = recipe.domain.lookup.as_deref().unwrap();
+        named.push((recipe.instance, recipe.signature, domain));
+    }
+    named
+}
+
+/// DV2-074, DK2-007, DK2-013, ADR 0120, ADR 0086, draft-12 §11.2, §13: a message that awaits the
+/// verifying caller's signature names each signing domain that replaced the body, `m=1` included.
+#[test]
+fn dv2_074_a_null_body_recipe_in_the_first_message_instance() {
+    let mut keys = MemorySigner::new();
+    let signer = Dkim2Signer::new(b"sel".to_vec(), keys.add_ed25519_key(&[1; 32]).unwrap());
+    let records = vec![record(&signer, "void.test", "ed25519")];
+    let hop = ("<a@void.test>", "<b@next.test>");
+    let mut author = Dkim2Signing::new("void.test".to_owned(), vec![vec![signer]]);
+    author.next_domain = Some("next.test".to_owned());
+    let mut replaced = Revision::default();
+    replaced.body = Some(BodyRevision::NullRecipe);
+    author.revision = Some(replaced);
+    let sent = signed(author, &keys, b"From: a@void.test\r\n\r\nHello\r\n");
+    let result = checked(&sent, hop, &records, &["next.test"]);
+    let Dkim2Reason::AwaitingSignature { .. } = result.reason else {
+        panic!("{result:?}");
+    };
+    assert_eq!(named(&result), [(1, 1, "void.test")]);
+    let changed = [sent.as_slice(), b"more\r\n"].concat();
+    let result = checked(&changed, hop, &records, &["next.test"]);
+    assert_eq!((result.state, named(&result)), (Dkim2State::Fail, vec![]));
 }

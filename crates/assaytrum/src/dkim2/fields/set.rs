@@ -51,6 +51,20 @@ pub(crate) struct Fields {
     pub(crate) instance_order: Vec<usize>,
 }
 
+impl Fields {
+    /// The place in `signatures` of the signature of the system that added the Message-Instance
+    /// numbered `instance`: the lowest `i=` whose `m=` is `instance` or more (draft-12 §11,
+    /// §11.2).
+    pub(crate) fn covering(&self, instance: Number) -> Option<usize> {
+        for &at in &self.signature_order {
+            if self.signatures.get(at)?.field.instance.value >= instance {
+                return Some(at);
+            }
+        }
+        None
+    }
+}
+
 /// The first check that the DKIM2 fields of a message failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Invalid {

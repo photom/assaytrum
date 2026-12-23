@@ -16,6 +16,7 @@ use super::from_check::{VersionCheck, checked, policy_names, versions};
 use super::from_steps::{failed_step as from_step, record_from};
 use super::hash_steps::{failed_step, record_hashes};
 use super::hashes::combine_instances;
+use super::null_recipes::null_recipes;
 use super::policy_steps::Asked;
 use super::properties::{header_d, header_i, sender};
 use super::questions::{Questions, asked};
@@ -25,7 +26,7 @@ use super::signatures::combine_signatures;
 use super::timestamp_steps::{failed_stamp, record_timestamps};
 use super::timestamps;
 use super::verification::{Verified, verify};
-use super::{Dkim2Reason, Dkim2Result, Dkim2State, State, section_text};
+use super::{Dkim2NullRecipe, Dkim2Reason, Dkim2Result, Dkim2State, State, section_text};
 use crate::address::Domain;
 use crate::dkim2::codes::SLOT;
 use crate::dns::codes::Lookup;
@@ -633,6 +634,14 @@ impl Checking {
         decided: Option<Decision>,
     ) -> Evaluation {
         let (raw, _) = header;
+        // Every signature verified when no check decided, so only then a `d=` is proven.
+        let recipes = match decided {
+            Some(_) => Some(Vec::new()),
+            None => null_recipes(&self.fields),
+        };
+        let Some(recipes) = recipes else {
+            return Evaluation::Checking(Box::new(self));
+        };
         // The signatures decided after the body ended: the hashes were compared, and their steps
         // stay off the decided path.
         if let (Stage::Asking, Body::Ended(bodies)) = (&self.stage, &self.body) {
@@ -671,7 +680,7 @@ impl Checking {
                 header_i: None,
             },
         };
-        decide(recorder, decision, self.header_d)
+        conclude(recorder, decision, self.header_d, recipes)
     }
 }
 
@@ -804,8 +813,20 @@ fn named(raw: &[u8], fields: &Fields, at: usize) -> Option<Data> {
 }
 
 /// Records `dkim2.result` for `decision`, with `header_d`, and gives the evaluation that it
-/// decides. The step has `limit` exactly when the reason is `Limit` (ADR 0098).
+/// decides, which names no null body recipe.
 fn decide(recorder: &mut Recorder, decision: Decision, header_d: Option<Data>) -> Evaluation {
+    conclude(recorder, decision, header_d, Vec::new())
+}
+
+/// Records `dkim2.result` for `decision`, with `header_d`, and gives the evaluation that it
+/// decides, which names `null_recipes` (ADR 0120). The step has `limit` exactly when the reason is
+/// `Limit` (ADR 0098).
+fn conclude(
+    recorder: &mut Recorder,
+    decision: Decision,
+    header_d: Option<Data>,
+    null_recipes: Vec<Dkim2NullRecipe>,
+) -> Evaluation {
     let state = match decision.state {
         Dkim2State::None | Dkim2State::Pass => None,
         Dkim2State::Fail => Some(State::Fail),
@@ -834,12 +855,13 @@ fn decide(recorder: &mut Recorder, decision: Decision, header_d: Option<Data>) -
         (Dkim2State::Pass, None) => Output::Pass,
         (_, None) => Output::None,
     };
-    record_result(recorder, &output);
+    record_result(recorder, &output, &null_recipes);
     Evaluation::Decided(Box::new(Dkim2Result {
         state: decision.state,
         reason: decision.reason,
         draft_text: decision.draft_text,
         text: decision.text,
+        null_recipes,
         header_d,
         header_i: decision.header_i,
         position: Position {
