@@ -9,7 +9,7 @@ use super::custody::digits;
 use super::fields::set::Fields;
 use super::policy_steps::{Asked, failed_step as policy_step, record_policy};
 use super::signature_steps::state_outcome;
-use crate::address::header::{AddressError, Rule};
+use crate::address::header::AddressError;
 use crate::tags::groups::OneOrMore;
 use crate::trace::recorder::Recorder;
 use crate::trace::wide;
@@ -249,30 +249,13 @@ fn push_problem(params: &mut Params, reason: &NotAuthentic) -> &'static [&'stati
 /// broke it.
 fn push_unparsable(params: &mut Params, error: AddressError) {
     let (name, broken, offset) = match error {
-        AddressError::Syntax(rule, offset) => ("rule", rule_keyword(rule), offset),
+        AddressError::Syntax(rule, offset) => ("rule", rule.name(), offset),
         AddressError::CommentDepth(offset) => ("limit", Limit::CommentDepth.name(), offset),
         AddressError::MailboxCount(offset) => ("limit", Limit::MailboxCount.name(), offset),
         AddressError::TooLong(offset) => ("limit", Limit::AddressSize.name(), offset),
     };
     params.push((name, keyword(broken)));
     params.push(("offset", count(offset)));
-}
-
-/// The name of `rule` in the ABNF of RFC 5322, or of RFC 6532 for UTF-8.
-fn rule_keyword(rule: Rule) -> &'static str {
-    match rule {
-        Rule::Utf8 => "UTF8-non-ascii",
-        Rule::Comment => "comment",
-        Rule::QuotedString => "quoted-string",
-        Rule::LocalPart => "local-part",
-        Rule::AddrSpec => "addr-spec",
-        Rule::Domain => "domain",
-        Rule::DomainLiteral => "domain-literal",
-        Rule::AddressList => "address-list",
-        Rule::Group => "group",
-        Rule::Mailbox => "mailbox",
-        Rule::AngleAddr => "angle-addr",
-    }
 }
 
 #[cfg(test)]
