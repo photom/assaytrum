@@ -854,7 +854,7 @@ pub(crate) mod tests {
     use crate::dkim2::fields::set::tests::{header, instance, limited, section, signature};
     use crate::dkim2::from_check::tests::{NEWS, PAST, two_versions};
     use crate::dkim2::hashes::tests::hash;
-    use crate::dkim2::header_hash::hash_input;
+    use crate::dkim2::header_sets::tests::current_input;
     use crate::dkim2::timestamps::tests::header as timestamped;
     use crate::dkim2::verification::tests::{ONE, TWO, answers, field, message, record, signed};
     use crate::dns::codes::Lookup;
@@ -1554,10 +1554,7 @@ pub(crate) mod tests {
     /// The header section of [`hashed`] with the DKIM2-Signature field `signature`.
     fn whole(signature: &str, over_input: bool) -> String {
         let head = "From: a@void.test\r\n";
-        let unsigned = format!("{head}{signature}");
-        let bytes = unsigned.as_bytes();
-        let mut input = Vec::new();
-        hash_input(bytes, split(bytes).lines(), &mut input).unwrap();
+        let input = current_input(&format!("{head}{signature}"));
         let mut hashes = b"Message-Instance: m=1; h=sha256:".to_vec();
         base64::encode(hash(HashAlgorithm::Sha256, &input).as_bytes(), &mut hashes);
         hashes.push(b':');

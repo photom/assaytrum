@@ -248,9 +248,8 @@ fn copy<'f, 'a>(fields: &'f [Field<'a>], start: u64, end: u64) -> Option<&'f [Fi
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{Field, HeaderSet};
-    use crate::dkim2::header_hash::hash_input;
+pub(crate) mod tests {
+    use super::HeaderSet;
     use crate::dkim2::recipe::Step;
     use crate::dkim2::recipe::tests::{copy, data};
     use crate::dkim2::recipe::{BrokenStep, Recipe};
@@ -268,6 +267,11 @@ mod tests {
         let mut output = Vec::new();
         assert!(set.hash_input(header.as_bytes(), lines, &mut output));
         String::from_utf8(output).unwrap()
+    }
+
+    /// The header hash input of the current version of the header section `header`.
+    pub(crate) fn current_input(header: &str) -> Vec<u8> {
+        earlier(header, &[]).into_bytes()
     }
 
     /// The hash input of the version that `recipes` rebuild from the header section `header`.
@@ -344,32 +348,7 @@ mod tests {
         data(&[value])
     }
 
-    /// HCN-005, draft-09 §6.2: the current version's set takes what the header hash takes.
-    #[test]
-    fn can_365_the_current_version() {
-        let header = concat!(
-            "DKIM2-Signature: i=1; m=1; d=void.test; s=sel:ed25519-sha256:CCCC\r\n",
-            "Message-Instance: m=1; h=sha256:AAAA:BBBB\r\n",
-            "Received: from mx.void.test\r\n",
-            "Subject: Hi\r\nFrom: a@void.test\r\nTo: b@void.test\r\n",
-        );
-        let section = split(header.as_bytes());
-        let lines = section.lines();
-        let mut expected = Vec::new();
-        let selection = hash_input(header.as_bytes(), lines, &mut expected).unwrap();
-        let current = HeaderSet::current(header.as_bytes(), lines).unwrap();
-        assert_eq!(input(&current, header).as_bytes(), expected);
-        let mut taken = Vec::new();
-        for index in selection.taken {
-            taken.push(Field::Line(index));
-        }
-        assert_eq!(
-            (current.taken(), current.left_out()),
-            (taken, &selection.left_out[..])
-        );
-    }
-
-    /// draft-09 §6.2: a field outside the input cuts the output back.
+    /// HCN-005, draft-09 §6.2 and ADR 0004: a field outside the input cuts the output back.
     #[test]
     fn can_366_a_failure_appends_nothing() {
         let header = "A: 1\r\nB: 22222\r\n";

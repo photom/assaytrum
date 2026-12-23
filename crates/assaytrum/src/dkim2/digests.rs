@@ -125,7 +125,7 @@ mod tests {
     use crate::dkim2::fields::set::Fields;
     use crate::dkim2::hashes::tests::hash;
     use crate::dkim2::hashes::{Computed, Digests, InstanceHashes, Version};
-    use crate::dkim2::header_hash::hash_input;
+    use crate::dkim2::header_sets::tests::current_input;
     use crate::dkim2::recipe::{BrokenStep, Recipe};
     use crate::dkim2::versions::tests::section;
     use crate::header::section::split;
@@ -170,9 +170,7 @@ mod tests {
     /// body `body`.
     fn computed(head: &str, body: &str) -> Computed {
         let (raw, _) = section(head, &[None]);
-        let bytes = raw.as_bytes();
-        let mut input = Vec::new();
-        hash_input(bytes, split(bytes).lines(), &mut input).unwrap();
+        let input = current_input(&raw);
         let body = body.as_bytes();
         Computed {
             sha256: digests(HashAlgorithm::Sha256, &input, body),

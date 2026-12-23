@@ -3,11 +3,6 @@
 //! its `s=` tag emptied, each field with its name lowercased, its folds removed and all its WSP
 //! deleted (HCN-007).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "verification and signing come later")
-)]
-
 use super::fields::set::Fields;
 use crate::canonical::header::{HeaderMode, write_field};
 use crate::header::section::{HeaderLine, LineKind, split};
@@ -15,33 +10,25 @@ use crate::tags::Tag;
 use crate::tags::groups;
 use crate::tags::number::Number;
 
-/// The DKIM2-Signature field whose signing input is built. Its raw bytes run from the field
-/// name to the CRLF that ends it, if one does; the form adds a missing CRLF (HCN-008).
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum OwnField<'a> {
-    /// A field of the header section that a verifier checks, whose signature values the input
-    /// empties (§14.6), with its `s=` tag as ranges into the value of this same field, from the
-    /// tag-list parser (HDR-006). A field whose `s=` doesn't decode is invalid (§14.2) and has
-    /// no input.
-    Checked { raw: &'a [u8], s_tag: &'a Tag },
-    /// The field that a signer is creating, whose signature values are still null (§12.8). A
-    /// null value is no base64string (§10.9), so the input takes the field as it stands.
-    Created(&'a [u8]),
-}
-
 /// Appends the signing input to `output` and gives `true`. `instances` are the lines of the
 /// Message-Instance fields with `m=` up to that of the own field, in ascending `m=` order, and
 /// `signatures` the lines of the DKIM2-Signature fields with `i=` below that of the own field,
 /// in ascending `i=` order (§14.6). The caller picks these lines, so the step checks only that
-/// each is a header field. `lines` come from splitting `input`. Gives `false` and appends
-/// nothing when a line or the own field isn't a header field, when a line lies outside
-/// `input`, or when the `s=` tag of a checked field doesn't fit it or doesn't decode.
-pub(crate) fn signing_input(
+/// each is a header field. `lines` come from splitting `input`.
+///
+/// `own` is the raw own field, from its name to the CRLF that ends it, if one does, with its
+/// `s=` tag as ranges into the value of this same field, from the tag-list parser (HDR-006).
+/// The form adds a missing CRLF (HCN-008).
+///
+/// Gives `false` and appends nothing when a line or the own field isn't a header field, when a
+/// line lies outside `input`, or when the `s=` tag doesn't fit the own field or doesn't decode,
+/// which makes the field invalid (§14.2).
+fn signing_input(
     input: &[u8],
     lines: &[HeaderLine],
     instances: &[usize],
     signatures: &[usize],
-    own: &OwnField<'_>,
+    (raw, s_tag): (&[u8], &Tag),
     output: &mut Vec<u8>,
 ) -> bool {
     // A failure cuts `output` back to this length, so it appends nothing.
@@ -56,12 +43,9 @@ pub(crate) fn signing_input(
             return false;
         }
     }
-    let written = match *own {
-        OwnField::Checked { raw, s_tag } => match emptied_field(raw, s_tag) {
-            Some(emptied) => write_own(&emptied, output),
-            None => false,
-        },
-        OwnField::Created(raw) => write_own(raw, output),
+    let written = match emptied_field(raw, s_tag) {
+        Some(emptied) => write_own(&emptied, output),
+        None => false,
     };
     if !written {
         output.truncate(start);
@@ -94,10 +78,9 @@ pub(crate) fn signature_input(
         signatures.push(fields.signatures.get(*place)?.line);
     }
     let field = raw.get(lines.get(own.line)?.raw.clone())?;
-    let s_tag = &own.field.s_tag;
-    let own = OwnField::Checked { raw: field, s_tag };
+    let own = (field, &own.field.s_tag);
     let mut input = Vec::new();
-    signing_input(raw, lines, &instances, &signatures, &own, &mut input).then_some(input)
+    signing_input(raw, lines, &instances, &signatures, own, &mut input).then_some(input)
 }
 
 /// The count that `number`, an `i=` or `m=` of valid fields, gives: valid fields number each kind
@@ -117,7 +100,7 @@ fn write_own(raw: &[u8], output: &mut Vec<u8>) -> bool {
     }
 }
 
-/// The raw bytes of the checked field `raw` with each message-sig of its `s=` tag deleted. The
+/// The raw bytes of the field `raw` with each message-sig of its `s=` tag deleted. The
 /// selectors, the algorithm names and the `:`, `,` and `|` between them stay (§12.8, §14.6).
 /// The WSP around a deleted value goes with the other WSP when the field is put in form.
 fn emptied_field(raw: &[u8], s_tag: &Tag) -> Option<Vec<u8>> {
@@ -147,7 +130,7 @@ fn emptied_field(raw: &[u8], s_tag: &Tag) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{OwnField, signature_input, signing_input};
+    use super::{signature_input, signing_input};
     use crate::Limits;
     use crate::dkim2::fields::set::read;
     use crate::header::section::{LineKind, split};
@@ -181,7 +164,7 @@ mod tests {
 
     /// Builds the signing input of `own` after the `picked` lines of [`SECTION`], the
     /// Message-Instance lines and then the DKIM2-Signature lines, into `output`.
-    fn build(picked: [&[usize]; 2], own: &OwnField<'_>, output: &mut Vec<u8>) -> bool {
+    fn build(picked: [&[usize]; 2], own: (&[u8], &Tag), output: &mut Vec<u8>) -> bool {
         let input = SECTION.as_bytes();
         let section = split(input);
         let lines = section.lines();
@@ -189,16 +172,12 @@ mod tests {
         signing_input(input, lines, instances, signatures, own, output)
     }
 
-    /// The signing input of the checked field `own` after the given lines of [`SECTION`], as
+    /// The signing input of the field `own` after the given lines of [`SECTION`], as
     /// text.
     fn text(instances: &[usize], signatures: &[usize], own: &[u8]) -> String {
-        let tag = s_tag(own);
-        let own = OwnField::Checked {
-            raw: own,
-            s_tag: &tag,
-        };
         let mut output = Vec::new();
-        assert!(build([instances, signatures], &own, &mut output));
+        let own = (own, &s_tag(own));
+        assert!(build([instances, signatures], own, &mut output));
         String::from_utf8(output).unwrap()
     }
 
@@ -243,44 +222,23 @@ mod tests {
         assert!(input.ends_with(end), "{input}");
     }
 
-    /// Draft-09 §12.8 and §10.9, with HCN-008.
-    #[test]
-    fn can_246_a_created_field_goes_in_as_it_stands() {
-        let created = "DKIM2-Signature: i=3; m=2; d=void.test;\r\n s=sel3:ed25519-sha256:";
-        let own = OwnField::Created(created.as_bytes());
-        let mut output = Vec::new();
-        assert!(build([&[3, 1], &[2, 0]], &own, &mut output));
-        let expected = concat!(
-            "message-instance:m=1;h=sha256:AAAA:BBBB\r\n",
-            "message-instance:m=2;h=sha256:EEEE:FFFF\r\n",
-            "dkim2-signature:i=1;m=1;d=void.test;s=sel1:ed25519-sha256:CCCC\r\n",
-            "dkim2-signature:i=2;m=2;d=void.test;s=sel2:ed25519-sha256:DDDD\r\n",
-            "dkim2-signature:i=3;m=2;d=void.test;s=sel3:ed25519-sha256:\r\n",
-        );
-        assert_eq!(String::from_utf8(output).unwrap(), expected);
-    }
-
     /// Draft-09 §12.8 and ADR 0004. A line past the end gives `false`, and the output keeps
     /// what it held.
     #[test]
     fn can_247_a_line_past_the_end_gives_nothing() {
         let raw = line(SECTION, 2);
-        let tag = s_tag(raw);
-        let own = OwnField::Checked { raw, s_tag: &tag };
         let mut output = b"kept".to_vec();
-        assert!(!build([&[3, 9], &[]], &own, &mut output));
+        assert!(!build([&[3, 9], &[]], (raw, &s_tag(raw)), &mut output));
         assert_eq!(output, b"kept");
     }
 
-    /// Draft-09 §10.9 and §14.2, and ADR 0004. A checked field whose `s=` doesn't decode gives
+    /// Draft-09 §10.9 and §14.2, and ADR 0004. A field whose `s=` doesn't decode gives
     /// `false`, and the output keeps what it held.
     #[test]
     fn can_248_an_s_value_that_does_not_decode_gives_nothing() {
         let raw = b"DKIM2-Signature: i=1; m=1; d=void.test; s=sel1:ed25519-sha256:C!CC\r\n";
-        let tag = s_tag(raw);
-        let own = OwnField::Checked { raw, s_tag: &tag };
         let mut output = b"kept".to_vec();
-        assert!(!build([&[3], &[]], &own, &mut output));
+        assert!(!build([&[3], &[]], (raw, &s_tag(raw)), &mut output));
         assert_eq!(output, b"kept");
     }
 
