@@ -35,6 +35,7 @@ pub(crate) mod recipe_writing;
 pub(crate) mod result_steps;
 pub(crate) mod signature_steps;
 pub(crate) mod signatures;
+pub(crate) mod signing;
 pub(crate) mod signing_input;
 pub(crate) mod timestamp_steps;
 pub(crate) mod timestamps;
