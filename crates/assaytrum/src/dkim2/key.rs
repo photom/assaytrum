@@ -4,7 +4,7 @@
 
 use crate::base64::{self, Base64Error};
 use crate::crypto::rsa::KeyData;
-use crate::crypto::{ed25519, mldsa};
+use crate::crypto::{ed25519, mldsa, nistp384};
 use crate::tags::groups::fws;
 use crate::tags::{Grammar, Rule, TagList, TagListError};
 
@@ -33,6 +33,8 @@ pub(crate) enum KeyType {
     Rsa,
     /// `ed25519`.
     Ed25519,
+    /// `nistp384`.
+    NistP384,
     /// `mldsa44`.
     MlDsa44,
     /// Another type, which fits no signature algorithm.
@@ -148,6 +150,7 @@ fn read_key_type(value: &[u8], start: usize) -> Result<KeyType, Problem> {
     Ok(match value {
         b"rsa" => KeyType::Rsa,
         b"ed25519" => KeyType::Ed25519,
+        b"nistp384" => KeyType::NistP384,
         b"mldsa44" => KeyType::MlDsa44,
         _ => KeyType::Other,
     })
@@ -216,23 +219,26 @@ pub(super) fn version(record: &[u8]) -> Option<&[u8]> {
     record.get(start..end)
 }
 
-/// A signature algorithm that DKIM2 verifies (draft-09 §3).
+/// A signature algorithm that DKIM2 verifies (draft-12 §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Algorithm {
     /// `rsa-sha256`.
     RsaSha256,
     /// `ed25519-sha256`.
     Ed25519Sha256,
+    /// `nistp384-sha384`.
+    NistP384Sha384,
     /// `mldsa44`.
     MlDsa44,
 }
 
 impl Algorithm {
-    /// The sig-name of `s=` (draft-09 §10.9).
+    /// The sig-name of `s=` (draft-12 §10.9).
     pub(crate) fn name(self) -> &'static str {
         match self {
             Algorithm::RsaSha256 => "rsa-sha256",
             Algorithm::Ed25519Sha256 => "ed25519-sha256",
+            Algorithm::NistP384Sha384 => "nistp384-sha384",
             Algorithm::MlDsa44 => "mldsa44",
         }
     }
@@ -251,6 +257,8 @@ pub(crate) enum Key {
     },
     /// An Ed25519 key.
     Ed25519(ed25519::PublicKey),
+    /// A P-384 key.
+    NistP384(nistp384::PublicKey),
     /// An ML-DSA-44 key, boxed: its expanded form is far larger than the other keys.
     MlDsa44(Box<mldsa::PublicKey>),
 }
@@ -278,15 +286,22 @@ pub(crate) fn check(record: KeyRecord, algorithm: Algorithm) -> Result<Key, KeyF
                 Err(_) => Err(KeyFault::Malformed),
             }
         }
+        (KeyType::NistP384, Algorithm::NistP384Sha384) => {
+            match nistp384::PublicKey::from_bytes(&record.data) {
+                Ok(key) => Ok(Key::NistP384(key)),
+                Err(_) => Err(KeyFault::Malformed),
+            }
+        }
         (KeyType::MlDsa44, Algorithm::MlDsa44) => {
             match mldsa::PublicKey::from_bytes(&record.data) {
                 Ok(key) => Ok(Key::MlDsa44(Box::new(key))),
                 Err(_) => Err(KeyFault::Malformed),
             }
         }
-        (KeyType::Rsa | KeyType::Ed25519 | KeyType::MlDsa44 | KeyType::Other, _) => {
-            Err(KeyFault::Type)
-        }
+        (
+            KeyType::Rsa | KeyType::Ed25519 | KeyType::NistP384 | KeyType::MlDsa44 | KeyType::Other,
+            _,
+        ) => Err(KeyFault::Type),
     }
 }
 
@@ -330,6 +345,7 @@ mod tests {
     use super::{Algorithm, Key, KeyRead, KeyRecord, KeyRule, KeyType, Problem, check, read};
     use crate::base64;
     use crate::crypto::mldsa::SecretKey;
+    use crate::crypto::nistp384;
     use crate::crypto::rsa::tests::{RFC_8463, SPKI_HEAD, key as rsa_key};
 
     /// The string for `records`, which must give a problem.
@@ -407,14 +423,14 @@ mod tests {
                 data: ZEROS.to_vec()
             }
         );
-        assert_eq!(
-            key(&["v=DKIM1; k=mldsa44; p=AAAA"]).key_type,
-            KeyType::MlDsa44
-        );
-        assert_eq!(
-            key(&["v=DKIM1; k=future-type; p=AAAA"]).key_type,
-            KeyType::Other
-        );
+        for (name, key_type) in [
+            ("nistp384", KeyType::NistP384),
+            ("mldsa44", KeyType::MlDsa44),
+            ("future-type", KeyType::Other),
+        ] {
+            let record = format!("v=DKIM1; k={name}; p=AAAA");
+            assert_eq!(key(&[&record]).key_type, key_type);
+        }
         let ignored = key(&["v=DKIM1; k=ed25519; h=:; n==; s=@; t=*; p=AAAA"]);
         assert_eq!(ignored.key_type, KeyType::Ed25519);
     }
@@ -448,6 +464,9 @@ mod tests {
             panic!("{key:?}");
         };
         assert_eq!(public.to_bytes().to_vec(), ed25519);
+        let p384 = nistp384::tests::public_key();
+        let key = check(record(KeyType::NistP384, p384), Algorithm::NistP384Sha384);
+        assert!(matches!(key, Ok(Key::NistP384(_))), "{key:?}");
         let mldsa = SecretKey::from_seed(&[7; 32])
             .public_key()
             .to_bytes()
@@ -483,6 +502,12 @@ mod tests {
                 no_point,
                 Algorithm::Ed25519Sha256,
             ),
+            (
+                "no point",
+                KeyType::NistP384,
+                vec![4; 97],
+                Algorithm::NistP384Sha384,
+            ),
             ("short", KeyType::MlDsa44, vec![1; 1311], Algorithm::MlDsa44),
             ("no DER", KeyType::Rsa, vec![0; 3], Algorithm::RsaSha256),
             ("other OID", KeyType::Rsa, other_oid, Algorithm::RsaSha256),
@@ -504,8 +529,10 @@ mod tests {
     #[test]
     fn key_067_algorithm_mismatches() {
         let ed25519 = base64::decode(ED25519.as_bytes()).unwrap();
+        let p384 = nistp384::tests::public_key();
         let cases = [
             (KeyType::Ed25519, ed25519, Algorithm::MlDsa44),
+            (KeyType::NistP384, p384, Algorithm::Ed25519Sha256),
             (KeyType::Other, vec![1; 32], Algorithm::RsaSha256),
             (
                 KeyType::Rsa,

@@ -29,7 +29,7 @@ use super::sign_steps::{
 use super::signing_input::signature_input;
 use crate::canonical::places::BodyFacts;
 use crate::crypto::rsa::{self, KeyData};
-use crate::crypto::{Digest, ed25519, mldsa, sha256};
+use crate::crypto::{Digest, ed25519, mldsa, sha256, sha384};
 use crate::header::section::{HeaderLine, HeaderSection, first_line_folded, split};
 use crate::limits::as_size;
 use crate::trace::recorder::Recorder;
@@ -663,6 +663,7 @@ fn asks(
             selector: signer.selector.clone(),
             data: match signer.algorithm {
                 Algorithm::RsaSha256 | Algorithm::Ed25519Sha256 => hash.to_vec(),
+                Algorithm::NistP384Sha384 => sha384(&signed).to_vec(),
                 Algorithm::MlDsa44 => signed.clone(),
             },
         });

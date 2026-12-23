@@ -933,7 +933,7 @@ Every DKIM2-Signature field gets its `dkim2.signature`, whichever one decides. T
 |---|---|
 | Kind | `fact` |
 | Position | Child s of `dkim2.signature`, for the s-th sig-set of `s=`, in the order of the field |
-| Parameters | `group`: count, the `sig-any` group that holds the set, counted from 1 in the order of `s=`; `selector`: data, from the sender; `algorithm`: data, from the sender, the sig-name as written. When the set's own check gives `permerror`: `problem`: keyword, `unknown_algorithm` for a sig-name that names no algorithm of draft-09 §3, `too_short` for an RSA modulus of fewer than 1,024 bits, or `key_type` or `malformed`, as [DKIM2 key problems](#dkim2-key-problems) names them, for a key that was found but can't check the signature; or `limit`: keyword, `rsa_key_bits`, for an RSA modulus over that limit (SAF-002); `bits`: count, the bits of the RSA modulus, with `too_short` and with `limit`. Then `draft_text`: data, from the sender, the string of draft-09 §14.6 or §14.5 for the set's own result, when the outcome is `fail` or the step has `problem` |
+| Parameters | `group`: count, the `sig-any` group that holds the set, counted from 1 in the order of `s=`; `selector`: data, from the sender; `algorithm`: data, from the sender, the sig-name as written. When the set's own check gives `permerror`: `problem`: keyword, `unknown_algorithm` for a sig-name that names no algorithm of draft-12 §3, `too_short` for an RSA modulus of fewer than 1,024 bits, or `key_type` or `malformed`, as [DKIM2 key problems](#dkim2-key-problems) names them, for a key that was found but can't check the signature; or `limit`: keyword, `rsa_key_bits`, for an RSA modulus over that limit (SAF-002); `bits`: count, the bits of the RSA modulus, with `too_short` and with `limit`. Then `draft_text`: data, from the sender, the string of draft-12 §14.6 or §14.5 for the set's own result, when the outcome is `fail` or the step has `problem` |
 | Outcomes | `passed`, `fail`, `temperror`, `permerror`: the intermediate result of draft-12 §14.6 |
 | Cites | `draft-ietf-dkim-dkim2-spec-12 §14.6`, and `draft-ietf-dkim-dkim2-spec-12 §3.2` for `too_short` |
 | English | "The sig-set {selector} with {algorithm}, in group {group}: {outcome}."; " The problem is {problem}."; " The RSA key of {bits} bits goes over {limit}." |
@@ -946,7 +946,7 @@ A key that couldn't be had gives `temperror` or `permerror` with no `problem`: t
 | Field | Value |
 |---|---|
 | Kind | `fact` |
-| Position | Child 1 of `dkim2.sig_set`, when the set's sig-name names an algorithm of draft-09 §3 |
+| Position | Child 1 of `dkim2.sig_set`, when the set's sig-name names an algorithm of draft-12 §3 |
 | Parameters | When the outcome isn't `found`: `problem`: keyword, as [DKIM2 key problems](#dkim2-key-problems) names it, when the key name or the records give no key; `limit`: keyword, `dns_question_count`, when the check refused the key question, which then has no `dns.txt` step (SAF-002); `draft_text`: data, from the sender, the string of draft-12 §14.5, which a refused question doesn't have |
 | Outcomes | `found`; `temperror`, when the key question failed or its answer went over `answer_size`, as its `dns.txt` shows; `permerror` |
 | Cites | `draft-ietf-dkim-dkim2-spec-12 §14.5`, `draft-ietf-dkim-dkim2-dns-04 §3` |

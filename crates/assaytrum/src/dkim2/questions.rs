@@ -56,7 +56,7 @@ impl<'a> Answers<'a> {
 
 /// The key questions of the signatures of `fields`, read from the header section `raw`, by
 /// ascending `i=` and in `s=` order within a signature. A sig-set whose sig-name names no
-/// algorithm of draft-09 §3 needs no key, and a key name with no lookup form asks nothing (ADR
+/// algorithm of draft-12 §3 needs no key, and a key name with no lookup form asks nothing (ADR
 /// 0089).
 pub(crate) fn asked(raw: &[u8], fields: &Fields) -> Questions {
     let mut questions = Questions {

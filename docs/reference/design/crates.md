@@ -62,20 +62,21 @@ The caller extends the core through these traits without changing it. The core c
 
 | Feature | Default | Turns on | Requirements |
 |---|---|---|---|
-| `unstable-dkim2` | Off | DKIM2 verification and signing, ML-DSA-44 and SHA-512, the DKIM2 kinds of check, the DKIM2 mode of the canonicalizer, and the `dkim2` method of Authentication-Results | DK2-001, DK2-005 |
+| `unstable-dkim2` | Off | DKIM2 verification and signing, P-384, ML-DSA-44, SHA-384 and SHA-512, the DKIM2 kinds of check, the DKIM2 mode of the canonicalizer, and the `dkim2` method of Authentication-Results | DK2-001, DK2-005 |
 | `fuzzing` | Off | The hidden entry points that the fuzz targets in `fuzz/` call. No caller uses it, and it stays out of the documentation and the semantic versioning promise ([ADR 0069](../../adr/0069-fuzz-targets-run-with-cargo-fuzz-and-reach-the-internal-parsers-through-a-hidden-fuzzing-feature.md)) | SAF-003, TST-005 |
 
 assaytrum has no other feature. It needs `std`, which `wasm32-unknown-unknown` provides.
 
 ## Outside crates
 
-[ADR 0049](../../adr/0049-assaytrum-depends-on-cryptography-crates-zeroize-and-thiserror-and-writes-everything-else-itself.md) lists the crates that `assaytrum` depends on and why. Their licenses must be compatible with assaytrum's, and CI checks them (STB-002).
+[ADR 0121](../../adr/0121-assaytrum-depends-on-cryptography-crates-with-p384-for-dkim2-zeroize-and-thiserror-and-writes-everything-else-itself.md) lists the crates that `assaytrum` depends on and why. Their licenses must be compatible with assaytrum's, and CI checks them (STB-002).
 
 | Crate | Needed for |
 |---|---|
-| `sha2` | SHA-256, and SHA-512 with `unstable-dkim2` |
+| `sha2` | SHA-256, and SHA-384 and SHA-512 with `unstable-dkim2` |
 | `rsa`, 0.10.0 or later | RSA verification and signing |
 | `ed25519-dalek` | Ed25519 verification and signing |
+| `p384` | ECDSA verification on P-384, with `unstable-dkim2` only |
 | `ml-dsa` | ML-DSA-44 verification and signing, with `unstable-dkim2` only |
 | `zeroize` | Zeroing the memory of private keys, and the stack after a call that worked with one (SEC-001) |
 | `thiserror` | The public error types |

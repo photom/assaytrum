@@ -241,6 +241,7 @@ fn record_sig_set(
     let cite = match signer.algorithm {
         Algorithm::RsaSha256 => "draft-ietf-dkim-dkim2-spec-12 §3.2",
         Algorithm::Ed25519Sha256 => "draft-ietf-dkim-dkim2-spec-12 §3.3",
+        Algorithm::NistP384Sha384 => "draft-ietf-dkim-dkim2-spec-12 §3.4",
         Algorithm::MlDsa44 => "draft-ietf-dkim-dkim2-spec-12 §3.5",
     };
     let position = [NEW_SIGNATURE.as_slice(), &[set]].concat();
