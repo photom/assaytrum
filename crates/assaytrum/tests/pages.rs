@@ -10,6 +10,12 @@
 #[expect(dead_code, reason = "the test calls what `main` calls")]
 #[path = "../examples/check.rs"]
 mod check;
+#[cfg(feature = "unstable-dkim2")]
+#[path = "pages/forward.rs"]
+mod forward;
+#[cfg(feature = "unstable-dkim2")]
+#[path = "pages/forward_test.rs"]
+mod forward_test;
 #[path = "pages/replay.rs"]
 mod replay;
 #[path = "pages/resolver.rs"]
