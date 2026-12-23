@@ -765,7 +765,7 @@ fn parse_cites(rule: Rule) -> &'static [&'static str] {
 }
 
 /// The outcome keyword of an SPF result (RFC 7208 §2.6).
-fn outcome_keyword(outcome: SpfOutcome) -> &'static str {
+pub(crate) fn outcome_keyword(outcome: SpfOutcome) -> &'static str {
     match outcome {
         SpfOutcome::None => "none",
         SpfOutcome::Neutral => "neutral",
