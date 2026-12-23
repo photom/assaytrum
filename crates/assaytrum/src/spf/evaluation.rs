@@ -1,11 +1,6 @@
 //! The evaluation of one SPF identity: `check_host()` from the identity to the
-//! parsed SPF record (RFC 7208 §4), with its trace steps. The terms come in
-//! the next changes.
-
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the check comes in a later change")
-)]
+//! parsed SPF record (RFC 7208 §4), with its trace steps, and the states in
+//! which it waits. `terms` runs the terms of the record.
 
 use super::codes::SpfCode;
 use super::record::{self, Record, RecordError, Rule, Selection};
@@ -178,19 +173,6 @@ enum State {
     /// It waits for the TXT answer at this name, the lookup form of
     /// `<domain>` (RFC 7208 §4.4).
     Lookup(String),
-    /// The record parsed, and its terms run (RFC 7208 §4.6.2). The
-    /// evaluation waits here at a term that asks a DNS question, which the
-    /// next changes run.
-    Terms(
-        #[cfg_attr(
-            test,
-            expect(
-                dead_code,
-                reason = "the DNS mechanisms resume the walk in the next change"
-            )
-        )]
-        Terms,
-    ),
     /// A term waits for the answer to its question.
     Waiting(Terms, Pending),
     /// An `mx` or `ptr` term waits for the addresses of its names.
@@ -284,7 +266,7 @@ impl Evaluation {
             State::Exchanges(_, exchanges) => exchanges.questions(),
             State::Validating(validation) => validation.questions(),
             State::Explaining(explaining) => vec![(QuestionType::Txt, explaining.name.as_str())],
-            State::Terms(_) | State::Shown(_) | State::Running | State::Done(_) => Vec::new(),
+            State::Shown(_) | State::Running | State::Done(_) => Vec::new(),
         }
     }
 
@@ -319,7 +301,6 @@ impl Evaluation {
         match &self.state {
             State::Done(result) => Some(result),
             State::Lookup(_)
-            | State::Terms(_)
             | State::Waiting(..)
             | State::Exchanges(..)
             | State::Validating(_)
@@ -350,7 +331,7 @@ impl Evaluation {
             State::Explaining(explaining) => {
                 record_type == QuestionType::Txt && explaining.name.eq_ignore_ascii_case(name)
             }
-            State::Terms(_) | State::Shown(_) | State::Running | State::Done(_) => false,
+            State::Shown(_) | State::Running | State::Done(_) => false,
         };
         if !waits {
             return;
@@ -1990,6 +1971,9 @@ mod tests {
                 .unwrap()
                 .contains("spf.limit.lookups")
         );
+        let redirect = event(&events, &[2, 1, 15]).unwrap();
+        let whole = r#""outcome":"permerror","params":{"text":{"text":"redirect=_spf.void.test""#;
+        assert!(redirect.contains(whole), "{redirect}");
         let record = "v=spf1 a:x1.void.test a:x2.void.test redirect=x3.void.test";
         let none = [
             ("x1.void.test", Answer::NameNotFound),

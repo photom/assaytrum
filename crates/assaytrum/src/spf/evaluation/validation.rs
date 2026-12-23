@@ -15,7 +15,7 @@ use super::exchanges::{
 };
 use super::explanation::{EXPLANATION_TARGET, REFUSED, TEXT_P_LOOKUP, record_explanation};
 use super::lookups::{FIRST_P_LOOKUP, FROM_DNS, FROM_SENDER, record_check_limit, reverse_name};
-use super::terms::{TERM_TARGET, Terms, range, record_term};
+use super::terms::{Redirect, TERM_TARGET, Terms, range, record_term};
 use super::{Evaluation, Shown, State};
 use crate::dns::codes::{Lookup, record_lookup};
 use crate::dns::{Answer, QuestionType};
@@ -39,8 +39,8 @@ pub(super) enum Resume {
     /// The target of the directive at this index, in this walk, of the term
     /// at this position.
     Directive(Terms, usize, Vec<u64>),
-    /// The target of the record's `redirect`, in this walk, at this position.
-    Redirect(Terms, Vec<u64>),
+    /// The target of the record's `redirect`.
+    Redirect(Redirect),
     /// The `exp=` target of a `fail` with this reason, at this child of the
     /// frame (RFC 7208 §6.2).
     Explanation(SpfReason, Vec<u8>, u64),
@@ -224,13 +224,13 @@ impl Evaluation {
                 }
                 term
             }
-            Resume::Redirect(terms, position) => {
-                let term = Position { path: position };
+            Resume::Redirect(redirect) => {
+                let term = Position {
+                    path: redirect.position,
+                };
                 record_check_limit(recorder, (&term.path, TERM_TARGET), Some(&term));
-                if let Some((_, span, _)) = terms.redirect_term() {
-                    let text = range(&terms.text, &span);
-                    self.record_redirect(&term.path, text, "permerror", recorder);
-                }
+                let text = range(&redirect.text, &redirect.span);
+                self.record_redirect(&term.path, text, "permerror", recorder);
                 term
             }
         };
@@ -274,7 +274,7 @@ impl Evaluation {
     /// one, and goes on.
     fn resume(&mut self, resume: Resume, validated: Option<&str>, recorder: &mut Recorder) {
         match resume {
-            Resume::Redirect(terms, _) => self.expand_redirect(terms, validated, recorder),
+            Resume::Redirect(redirect) => self.expand_redirect(redirect, validated, recorder),
             Resume::Explanation(reason, spec, child) => {
                 self.explain_target(reason, child, &spec, validated, recorder);
             }
@@ -299,7 +299,7 @@ impl Evaluation {
             Resume::Explanation(_, _, child) => {
                 (self.frame.at(&[*child, EXPLANATION_TARGET]), FIRST_P_LOOKUP)
             }
-            Resume::Directive(_, _, position) | Resume::Redirect(_, position) => (
+            Resume::Directive(_, _, position) | Resume::Redirect(Redirect { position, .. }) => (
                 [position.as_slice(), &[TERM_TARGET]].concat(),
                 FIRST_P_LOOKUP,
             ),

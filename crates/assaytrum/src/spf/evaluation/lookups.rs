@@ -5,13 +5,13 @@
 //! frames `frames` runs. A target that holds `%{p}` waits for the lookups
 //! that `validation` runs before it expands.
 
-use super::frames::{Inner, Waits, term_child};
+use super::frames::{Inner, Waits};
 use super::terms::{
-    TERM_LIMIT, TERM_LOOKUP, TERM_TARGET, Terms, VOID_LIMIT, in_ip4, in_ip6, outcome_of, range,
-    record_term,
+    Redirect, TERM_LIMIT, TERM_LOOKUP, TERM_TARGET, Terms, VOID_LIMIT, in_ip4, in_ip6, outcome_of,
+    range, record_term,
 };
 use super::validation::Resume;
-use super::{Evaluation, State, step};
+use super::{Evaluation, step};
 use crate::dns::codes::{Lookup, record_lookup};
 use crate::dns::{Answer, QuestionType, Record};
 use crate::spf::codes::SpfCode;
@@ -259,49 +259,41 @@ impl Evaluation {
         (name, asked)
     }
 
-    /// Starts the `redirect` of a record whose mechanisms didn't match and
-    /// that holds no `all` (RFC 7208 §6.1): counts it toward the limit of 10
+    /// Starts `redirect` (RFC 7208 §6.1): counts it toward the limit of 10
     /// (§4.6.4), expands its target, and starts the inner `check_host()`. A
     /// target that holds `%{p}` waits for its lookups first.
-    pub(super) fn start_redirect(&mut self, terms: Terms, recorder: &mut Recorder) {
-        let Some((index, span, value)) = terms.redirect_term() else {
-            self.state = State::Terms(terms);
-            return;
-        };
-        let position = self.frame.at(&[term_child(index)]);
+    pub(super) fn start_redirect(&mut self, redirect: Redirect, recorder: &mut Recorder) {
         self.counters.lookups += 1;
         if self.counters.lookups > LOOKUP_LIMIT {
-            let text = range(&terms.text, &span);
-            self.record_limit(&position, recorder);
-            self.record_redirect(&position, text, "permerror", recorder);
-            let term = Position { path: position };
+            let text = range(&redirect.text, &redirect.span);
+            self.record_limit(&redirect.position, recorder);
+            self.record_redirect(&redirect.position, text, "permerror", recorder);
+            let term = Position {
+                path: redirect.position,
+            };
             return self.end(
                 SpfOutcome::Permerror,
                 SpfReason::LookupLimit { term },
                 recorder,
             );
         }
-        if macro_letters(range(&terms.text, &value)).contains(&b'p') {
-            return self.start_validation(Resume::Redirect(terms, position));
+        if macro_letters(range(&redirect.text, &redirect.value)).contains(&b'p') {
+            return self.start_validation(Resume::Redirect(redirect));
         }
-        self.expand_redirect(terms, None, recorder);
+        self.expand_redirect(redirect, None, recorder);
     }
 
-    /// Expands the target of the record's `redirect`, with `validated` for
+    /// Expands the target of `redirect`, with `validated` for
     /// `%{p}`, and starts the inner `check_host()` (RFC 7208 §6.1).
     pub(super) fn expand_redirect(
         &mut self,
-        terms: Terms,
+        redirect: Redirect,
         validated: Option<&str>,
         recorder: &mut Recorder,
     ) {
-        let Some((index, span, value)) = terms.redirect_term() else {
-            self.state = State::Terms(terms);
-            return;
-        };
-        let position = self.frame.at(&[term_child(index)]);
-        let text = range(&terms.text, &span);
-        let spec = range(&terms.text, &value);
+        let position = redirect.position;
+        let text = range(&redirect.text, &redirect.span);
+        let spec = range(&redirect.text, &redirect.value);
         let letters = macro_letters(spec);
         let child = (position.as_slice(), &[TERM_TARGET][..]);
         let target = self.target(spec, false, &letters, child, validated, recorder);
