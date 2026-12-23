@@ -126,7 +126,7 @@ impl Signings {
 #[cfg(test)]
 #[cfg(feature = "unstable-dkim2")]
 mod tests {
-    use crate::dkim::signing::Header as DkimHeader;
+    use crate::dkim::signing::Header;
     use crate::dkim2::custody::tests::{envelope, header};
     use crate::dkim2::fields::set::tests::{instance, limited, null_instance, section, signature};
     use crate::dkim2::fields::set::{INSTANCE, SIGNATURE, read};
@@ -136,13 +136,16 @@ mod tests {
     use crate::dkim2::signing::fields::{
         InstanceTags, Numbers, SignatureSet, write_instance, write_signature,
     };
-    use crate::dkim2::signing::{Header, Plan};
+    use crate::dkim2::signing::{Plan, State};
     use crate::header::section::split;
     use crate::sign::dkim2_signing::{Dkim2Signer, Dkim2Signing, FieldRevision, Revision};
     use crate::{
         Algorithm, DkimSigning, FieldForm, HeaderLimit, Limit, Limits, SignatureError,
         SignerStatement, Signing, SigningOptions, VerificationTime,
     };
+
+    /// The fields that DKIM2 signing writes, or the error that stops it.
+    type Planned = Result<Plan, SignatureError>;
 
     /// DKIM2 signing for `domain` with the MAIL FROM `mail_from`.
     fn signing(domain: &str, mail_from: &str) -> Dkim2Signing {
@@ -179,26 +182,35 @@ mod tests {
 
     /// What the header section `raw` gives DKIM2 signing with `signing` under `limits`. DKIM
     /// signing beside it goes on.
-    fn ended(signing: Dkim2Signing, raw: &str, limits: &Limits) -> Header {
+    fn ended(signing: Dkim2Signing, raw: &str, limits: &Limits) -> Planned {
         let signing = read_header(signing, raw, limits);
         let dkim = signing.signings.dkim().unwrap().header();
-        assert!(matches!(dkim, DkimHeader::Named(..)));
-        signing.signings.dkim2().unwrap().header().clone()
+        assert!(matches!(dkim, Header::Named(..)));
+        planned(&signing)
+    }
+
+    /// The plan that DKIM2 signing has in `signing`, or the error that stopped it.
+    fn planned(signing: &Signing) -> Planned {
+        match signing.signings.dkim2().unwrap().state() {
+            State::Planned(plan) => Ok(plan.clone()),
+            State::Stopped(error) => Err(error.clone()),
+            State::Open => panic!("the header section hasn't ended"),
+        }
     }
 
     /// The plan of a signature `i=<sequence>; m=<instance>`, with a new Message-Instance when
     /// `adds_instance` says so.
-    fn plan(sequence: u64, instance: u64, adds_instance: bool) -> Header {
-        Header::Planned(Plan {
+    fn plan(sequence: u64, instance: u64, adds_instance: bool) -> Planned {
+        Ok(Plan {
             numbers: Numbers { sequence, instance },
             adds_instance,
         })
     }
 
     /// A chain of custody that breaks with `text`.
-    fn broken(text: &str) -> Header {
+    fn broken(text: &str) -> Planned {
         let text = text.to_owned();
-        Header::Stopped(SignatureError::CustodyBroken { text })
+        Err(SignatureError::CustodyBroken { text })
     }
 
     /// SIGN-026, SGN-004 and draft-09 §12.5: the `exploded` flag never stands on `i=1`.
@@ -207,7 +219,7 @@ mod tests {
         let mut signing = signing("void.test", "<a@void.test>");
         signing.flags.exploded = true;
         let (limits, none) = (Limits::default(), section(&[]));
-        let stopped = Header::Stopped(SignatureError::ExplodedFirstSignature);
+        let stopped = Err(SignatureError::ExplodedFirstSignature);
         assert_eq!(ended(signing.clone(), &none, &limits), stopped);
         let raw = section(&[signature("1", "1"), instance("1")]);
         assert_eq!(ended(signing, &raw, &limits), plan(2, 1, false));
@@ -224,8 +236,7 @@ mod tests {
         let raw = section(&[signature("1", "1"), instance("1")]);
         let signing = read_header(signing("void.test", "<a@void.test>"), &raw, &limits);
         let error = SignatureError::HeaderLimit(HeaderLimit::HeaderFieldCount);
-        let header = signing.signings.dkim2().unwrap().header();
-        assert_eq!(header, &Header::Stopped(error));
+        assert_eq!(planned(&signing), Err(error));
     }
 
     /// SIGN-078, DK2-015 and draft-09 §12, §14.2: invalid DKIM2 fields stop DKIM2 signing, with
@@ -264,7 +275,7 @@ mod tests {
             let invalid = read(bytes, &lines, &limits).unwrap_err();
             assert_eq!(invalid.text(bytes, &limits).as_deref(), Some(expected));
             let text = expected.to_owned();
-            let stopped = Header::Stopped(SignatureError::Dkim2FieldsInvalid { text });
+            let stopped = Err(SignatureError::Dkim2FieldsInvalid { text });
             let signing = signing("void.test", "<a@void.test>");
             assert_eq!(ended(signing, &raw, &limits), stopped);
         }
@@ -355,7 +366,7 @@ mod tests {
             (Limit::MessageInstanceCount, 2),
             (Limit::Dkim2SignatureCount, 2),
         ] {
-            let stopped = Header::Stopped(SignatureError::Limit(limit));
+            let stopped = Err(SignatureError::Limit(limit));
             for (value, expected) in [(fits, plan(2, 2, true)), (fits - 1, stopped)] {
                 let limits = limited(limit, value);
                 assert_eq!(ended(revised.clone(), &raw, &limits), expected, "{limit:?}");
@@ -384,7 +395,7 @@ mod tests {
         let value = write_signature(numbers, tags, &[vec![set]], FieldForm::default());
         let fits = octets(SIGNATURE, &value);
         let limit = Limit::HeaderFieldSize;
-        let stopped = Header::Stopped(SignatureError::Limit(limit));
+        let stopped = Err(SignatureError::Limit(limit));
         for (value, expected) in [(fits, plan(2, 1, false)), (fits - 1, stopped)] {
             let limits = limited(limit, value);
             assert_eq!(ended(signing.clone(), &raw, &limits), expected);
@@ -404,7 +415,7 @@ mod tests {
             ),
         ] {
             let text = text.to_owned();
-            let stopped = Header::Stopped(SignatureError::Dkim2FieldsInvalid { text });
+            let stopped = Err(SignatureError::Dkim2FieldsInvalid { text });
             let signing = signing("void.test", "<a@void.test>");
             let raw = format!(" folded\r\n{fields}");
             assert_eq!(ended(signing, &raw, &Limits::default()), stopped);
@@ -429,9 +440,8 @@ mod tests {
             let signing = signing("void.test", "<a@void.test>");
             let signing = read_header(signing, raw, &Limits::default());
             let text = format!("FAIL: DKIM2-Signature i=1 {text}");
-            let stopped = Header::Stopped(SignatureError::FromNotAuthentic { text });
-            let header = signing.signings.dkim2().unwrap().header();
-            assert_eq!(header, &stopped, "{raw}");
+            let stopped = Err(SignatureError::FromNotAuthentic { text });
+            assert_eq!(planned(&signing), stopped, "{raw}");
         }
     }
 
@@ -479,7 +489,7 @@ mod tests {
         let first = envelope("<a@void.test>", &["<list@lists.test>"]);
         let raw = header(&[("1", "void.test", first)]);
         let text = "FAIL: DKIM2-Signature i=2 matching From is not authentic".to_owned();
-        let stopped = Header::Stopped(SignatureError::FromNotAuthentic { text });
+        let stopped = Err(SignatureError::FromNotAuthentic { text });
         for (from, expected) in [
             ("list@lists.test", plan(2, 2, true)),
             ("a@other.test", stopped),
@@ -513,7 +523,7 @@ mod tests {
         let raw = two_versions("void.test", PAST, ("void.test", "mail.void.test"));
         let text = r#"PERMERROR: Message-Instance m=2 recipe {"c":[2,2]} is invalid"#;
         let text = text.to_owned();
-        let stopped = Header::Stopped(SignatureError::Dkim2FieldsInvalid { text });
+        let stopped = Err(SignatureError::Dkim2FieldsInvalid { text });
         let signing = signing("void.test", "<b@void.test>");
         assert_eq!(ended(signing, &raw, &Limits::default()), stopped);
     }

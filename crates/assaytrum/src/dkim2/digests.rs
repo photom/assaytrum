@@ -4,7 +4,6 @@
 //! as it arrived (DK2-006).
 
 use super::bodies::{Bodies, BodyHashes};
-use super::fields::instance::MessageInstance;
 use super::fields::set::Fields;
 use super::hashes::{Computed, Digests, InstanceHashes, Version};
 use super::header_sets::HeaderSet;
@@ -15,7 +14,7 @@ use crate::header::section::HeaderLine;
 use crate::trace::wide;
 
 /// The header section as received and its lines.
-type Section<'a> = (&'a [u8], &'a [HeaderLine]);
+pub(crate) type Section<'a> = (&'a [u8], &'a [HeaderLine]);
 
 /// The hashes of each Message-Instance of `fields`, read from the header section `raw`, split
 /// into `lines`, whose body of each version `bodies` holds, from the highest `m=` down. `None`
@@ -36,7 +35,8 @@ pub(crate) fn instance_hashes<'f>(
         let version = match (set.take(), body) {
             (Some(current), Some(body)) => {
                 let computed = computed(&current, (raw, lines), body)?;
-                let (below, broken) = earlier(current.clone(), (number, instance), bodies.rejected);
+                let recipes = instance.recipes.as_ref();
+                let (below, broken) = earlier(current.clone(), (number, recipes), bodies.rejected);
                 set = below;
                 Version::Built {
                     computed: Box::new(computed),
@@ -56,20 +56,20 @@ pub(crate) fn instance_hashes<'f>(
     Some(hashes)
 }
 
-/// The header set of the version below Message-Instance `instance`, numbered `number`, which its
-/// header recipes rebuild from `set`, or the `c` step past the end that stops it: the first in
+/// The header set of the version below the Message-Instance numbered `number` with `recipes`, whose
+/// header recipes rebuild it from `set`, or the `c` step past the end that stops it: the first in
 /// the order of the trace, the header recipes in the order of `h`, then the body recipe, which
 /// `rejected` names when the body stopped there.
-fn earlier<'f>(
+pub(crate) fn earlier<'f>(
     set: HeaderSet<'f>,
-    (number, instance): (usize, &'f MessageInstance),
+    (number, recipes): (usize, Option<&'f Recipes>),
     rejected: Option<Rejected>,
 ) -> (Option<HeaderSet<'f>>, Option<BrokenStep>) {
     // §9.2: no version comes before m=1.
     if number < 2 {
         return (None, None);
     }
-    let header = match &instance.recipes {
+    let header = match recipes {
         Some(Recipes {
             header: Some(recipes),
             ..
@@ -89,7 +89,11 @@ fn earlier<'f>(
 
 /// The digests of the version whose header set is `set`, from the header section `raw`, split
 /// into `lines`, and whose body hashes are `body`. `None` when a field lies outside `raw`.
-fn computed(set: &HeaderSet<'_>, (raw, lines): Section<'_>, body: BodyHashes) -> Option<Computed> {
+pub(crate) fn computed(
+    set: &HeaderSet<'_>,
+    (raw, lines): Section<'_>,
+    body: BodyHashes,
+) -> Option<Computed> {
     let mut input = Vec::new();
     if !set.hash_input(raw, lines, &mut input) {
         return None;

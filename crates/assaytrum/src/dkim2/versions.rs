@@ -6,13 +6,11 @@
 
 use std::sync::Arc;
 
-use super::fields::instance::MessageInstance;
 use super::fields::set::Fields;
 use super::rebuild::{End, Note, PastEnd, Stage};
 use super::recipe::{Body, Recipes, Step};
 use crate::canonical::body::{BodyCanonicalizer, BodyMode, BodyTail};
 use crate::tags::number::Number;
-use crate::trace::wide;
 
 /// Octets that a level holds, and that one call hands out at most.
 const ROOM: usize = 4096;
@@ -114,17 +112,25 @@ pub(crate) struct ChainPass<'c, 'b> {
 impl Chain {
     /// The chain of the earlier versions that the Message-Instance fields of `fields` describe.
     pub(crate) fn new(fields: &Fields) -> Self {
+        Chain::over(&descending(fields))
+    }
+
+    /// The chain of `instances`, the `m=` and the recipes of Message-Instance fields from the
+    /// highest down.
+    pub(crate) fn over(instances: &[(u64, Option<&Recipes>)]) -> Self {
         let mut levels = Vec::new();
         let mut same = Vec::new();
-        let instances = descending(fields);
         // The version that the next level reads: the current body at first.
-        let mut source = wide(instances.len());
-        for (number, instance) in instances {
+        let mut source = match instances.first() {
+            Some((highest, _)) => *highest,
+            None => 0,
+        };
+        for &(number, recipes) in instances {
             // ADR 0082: no version comes before m=1.
             if number < 2 {
                 break;
             }
-            match &instance.recipes {
+            match recipes {
                 Some(Recipes {
                     body: Some(Body::Steps(steps)),
                     ..
@@ -134,7 +140,8 @@ impl Chain {
                 }
                 // draft-09 §5.2: no `b` means no change to the body.
                 Some(Recipes { body: None, .. }) | None => same.push((number - 1, source)),
-                // ADR 0082: the fields hold no null body recipe above m=1.
+                // ADR 0082: verification refuses fields with a null body recipe above m=1. Signing
+                // may write one, which leaves the version below without a body (DK2-014).
                 Some(Recipes {
                     body: Some(Body::Null),
                     ..
@@ -394,14 +401,14 @@ impl Level {
 
 /// The Message-Instance fields of `fields` from the highest `m=` down, each with its number, in
 /// the order that the numbering of draft-09 §14.2 recorded.
-fn descending(fields: &Fields) -> Vec<(u64, &MessageInstance)> {
+fn descending(fields: &Fields) -> Vec<(u64, Option<&Recipes>)> {
     let mut order = Vec::with_capacity(fields.instance_order.len());
     for at in fields.instance_order.iter().rev() {
         let Some(placed) = fields.instances.get(*at) else {
             continue;
         };
         if let Number::Finite(number) = placed.field.number.value {
-            order.push((number, &placed.field));
+            order.push((number, placed.field.recipes.as_ref()));
         }
     }
     order
