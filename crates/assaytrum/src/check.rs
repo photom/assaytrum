@@ -515,6 +515,12 @@ impl Check {
         self.requests.take()
     }
 
+    /// Gives every request without an answer, waiting or taken, for a driver that starts on the
+    /// check. The waiting ones move to Taken.
+    pub(crate) fn take_open_requests(&mut self) -> Vec<Request> {
+        self.requests.take_open()
+    }
+
     /// Takes the answer to a DNS question.
     ///
     /// Accepted in every state.

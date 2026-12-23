@@ -88,6 +88,7 @@ impl SuffixSource for NoSuffixSource {
 /// | Rule | Requirements |
 /// |---|---|
 /// | `drive_check` hands each answer to the check as its future completes | CHK-003 |
+/// | It resolves every question without an answer, so a caller that dropped its future can drive the check again. A question that the caller took with [`Check::take_requests`] and hasn't answered is one of them | CHK-005 |
 /// | `drive_check` reads no clock. The resolver applies its own time limits | DNS-009 |
 ///
 /// # Parameters
@@ -127,7 +128,7 @@ pub async fn drive_check<R: Resolver, S: SuffixSource>(
     if asks_suffixes && suffix_source.is_none() {
         return Err(DriveError::SuffixSourceMissing);
     }
-    let mut requests = VecDeque::from(check.take_requests());
+    let mut requests = VecDeque::from(check.take_open_requests());
     let mut in_flight = Vec::new();
     loop {
         while in_flight.len() < as_size(in_flight_count)
