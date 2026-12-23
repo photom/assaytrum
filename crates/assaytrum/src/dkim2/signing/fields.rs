@@ -68,7 +68,7 @@ pub(crate) struct SignatureSet<'a> {
     /// The algorithm.
     pub(crate) algorithm: Algorithm,
     /// The signature, empty in the field that the signing input takes (draft-09 §12.8).
-    pub(crate) signature: &'a [u8],
+    pub(crate) signature: Vec<u8>,
 }
 
 /// The value of the Message-Instance field that `tags` give, in `form`, without the line break
@@ -168,7 +168,7 @@ fn write_groups(groups: &[Vec<SignatureSet<'_>>], lines: &mut Lines) {
             write_whole(&start, lines);
             start.clear();
             let mut value = Vec::new();
-            encode(set.signature, &mut value);
+            encode(&set.signature, &mut value);
             if index + 1 < group.len() {
                 value.push(b',');
             } else if place + 1 < groups.len() {
@@ -258,7 +258,7 @@ mod tests {
         SignatureSet {
             selector,
             algorithm,
-            signature,
+            signature: signature.to_vec(),
         }
     }
 

@@ -240,13 +240,6 @@ pub(crate) enum Algorithm {
 
 impl Algorithm {
     /// The sig-name of `s=` (draft-09 §10.9).
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "DKIM2 signing writes its fields in a later change"
-        )
-    )]
     pub(crate) fn name(self) -> &'static str {
         match self {
             Algorithm::RsaSha256 => "rsa-sha256",
