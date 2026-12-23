@@ -27,6 +27,10 @@
 //! signing caller's signer answers, and when the signing finishes, the signing
 //! caller takes the [`SigningResults`], which hold the header fields to add.
 //!
+//! The tutorial
+//! [Sign a message and check it](https://github.com/photom/assaytrum/blob/main/docs/tutorials/sign-and-check-a-message.md)
+//! has a small program for each of them.
+//!
 //! [Lifecycle](https://github.com/photom/assaytrum/blob/main/docs/reference/design/lifecycle.md#a-check-from-start-to-end)
 //! draws the calls of a check in order, and
 //! [those of a signing](https://github.com/photom/assaytrum/blob/main/docs/reference/design/lifecycle.md#signing).
