@@ -3,44 +3,65 @@
 mod parser;
 mod values;
 
+use self::parser::payload;
+use self::values::{reached, value};
+use crate::idna::lookup::unicode_form;
+use crate::limits::as_size;
+use crate::parse::write_parse_error;
 #[cfg(doc)]
-use crate::{CheckResults, FieldForm, HeaderFieldOut, Limits, LimitsError, ParseError};
+use crate::{CheckResults, FieldForm, HeaderFieldOut};
+use crate::{Limit, Limits, LimitsError, ParseError};
 
 /// The verifying caller's authserv-id (AR-001).
 ///
 /// [`AuthservId::new`] checks it, and the field is private.
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AuthservId {
+    /// The authserv-id as written, with the quotes of a quoted-string.
     id: Vec<u8>,
 }
 
-#[cfg(doc)]
 impl AuthservId {
     /// Makes the verifying caller's authserv-id.
     ///
     /// # Parameters
     ///
     /// - `id`: an authserv-id: a `value` of RFC 2045 §5.1, a token or a
-    ///   quoted-string, with the UTF-8 of RFC 6532.
+    ///   quoted-string with its quotes. Only a quoted-string holds UTF-8 (RFC
+    ///   6532), such as a U-label.
     ///
     /// # Validation
     ///
     /// | ID | Input | Rule | Error code | Requirement | Scenario |
     /// |---|---|---|---|---|---|
-    /// | VAL-701 | `id` | Matches `value` of RFC 2045 §5.1, a token or a quoted-string, with the UTF-8 of RFC 6532 | [`authres.authserv_id_invalid`](AuthResError::AuthservIdInvalid) | AR-001, HDR-009, RFC 8601 §2.2 | API-701 |
+    /// | VAL-701 | `id` | Matches `value` of RFC 2045 §5.1, a token or a quoted-string, with the UTF-8 that RFC 6532 adds to a quoted-string. It holds no fold, and no control character except a tab (RFC 5322 §4) | [`authres.authserv_id_invalid`](AuthResError::AuthservIdInvalid) | AR-001, HDR-009, RFC 8601 §2.2 | API-701 |
     /// | VAL-702 | `id` | Each A-label in it converts to a U-label | [`authres.authserv_id_invalid`](AuthResError::AuthservIdInvalid) | AR-005, RFC 8601 §5 | API-702 |
     ///
     /// Requirements: AR-001.
     pub fn new(id: &[u8]) -> Result<AuthservId, AuthResError> {
-        unimplemented!()
+        let invalid = AuthResError::AuthservIdInvalid;
+        for octet in id {
+            if octet.is_ascii_control() && *octet != b'\t' {
+                return Err(invalid);
+            }
+        }
+        let Ok(Some((unquoted, end))) = value(id, 0) else {
+            return Err(invalid);
+        };
+        let Ok(name) = core::str::from_utf8(&unquoted) else {
+            return Err(invalid);
+        };
+        if end != id.len() || unicode_form(name).is_none() {
+            return Err(invalid);
+        }
+        Ok(AuthservId { id: id.to_vec() })
     }
 
     /// The authserv-id as [`AuthservId::new`] took it.
     ///
     /// Requirements: AR-001.
     pub fn as_bytes(&self) -> &[u8] {
-        unimplemented!()
+        &self.id
     }
 }
 
@@ -75,7 +96,6 @@ pub struct AuthenticationResults {
     pub results: Vec<MethodResult>,
 }
 
-#[cfg(doc)]
 impl AuthenticationResults {
     /// Writes an Authentication-Results field from the results of a check.
     ///
@@ -94,6 +114,7 @@ impl AuthenticationResults {
     /// - `form`: the form of the value.
     ///
     /// Requirements: AR-001, AR-002, AR-004, AR-006, TIM-005, STR-009.
+    #[cfg(doc)]
     pub fn generate(results: &CheckResults, id: &AuthservId, form: FieldForm) -> HeaderFieldOut {
         unimplemented!()
     }
@@ -103,8 +124,8 @@ impl AuthenticationResults {
     /// # Parameters
     ///
     /// - `value`: the value of one Authentication-Results field: the octets
-    ///   after the colon, with any folds, without the line ending that ends
-    ///   the field.
+    ///   after the colon, without the line ending that ends the field. Each
+    ///   fold in it is a CRLF with white space after it.
     /// - `limits`: the limits that apply: `header_field_size` and
     ///   `comment_depth`.
     ///
@@ -119,7 +140,18 @@ impl AuthenticationResults {
     ///
     /// Requirements: AR-003, HDR-009.
     pub fn parse(value: &[u8], limits: &Limits) -> Result<AuthenticationResults, AuthResError> {
-        unimplemented!()
+        if let Err(error) = limits.validate() {
+            return Err(AuthResError::LimitsInvalid(error));
+        }
+        let size = as_size(limits.header_field_size);
+        if value.len() > size {
+            let error = reached("authres-payload", size, Limit::HeaderFieldSize);
+            return Err(AuthResError::Syntax(error));
+        }
+        match payload(value, as_size(limits.comment_depth)) {
+            Ok(results) => Ok(results),
+            Err(error) => Err(AuthResError::Syntax(error)),
+        }
     }
 
     /// Tells whether one Authentication-Results field carries the verifying
@@ -132,8 +164,8 @@ impl AuthenticationResults {
     /// # Parameters
     ///
     /// - `value`: the value of one Authentication-Results field: the octets
-    ///   after the colon, with any folds, without the line ending that ends
-    ///   the field.
+    ///   after the colon, without the line ending that ends the field. Each
+    ///   fold in it is a CRLF with white space after it.
     /// - `id`: the verifying caller's authserv-id.
     /// - `limits`: the limits that apply: `header_field_size` and
     ///   `comment_depth`.
@@ -145,6 +177,7 @@ impl AuthenticationResults {
     /// | VAL-720 | `limits`, `value` | The rules of VAL-709 to VAL-712, up to the authserv-id | [`authres.limits_invalid`](AuthResError::LimitsInvalid) or [`authres.syntax`](AuthResError::Syntax) | AR-005 | API-720 |
     ///
     /// Requirements: AR-005.
+    #[cfg(doc)]
     pub fn carries_authserv_id(
         value: &[u8],
         id: &AuthservId,
@@ -193,7 +226,6 @@ pub struct Property {
 /// | `authres.limits_invalid` | [`LimitsInvalid`](Self::LimitsInvalid) | [`AuthenticationResults::parse`], [`AuthenticationResults::carries_authserv_id`] | VAL-709, VAL-720 | PAR-004 |
 /// | `authres.authserv_id_invalid` | [`AuthservIdInvalid`](Self::AuthservIdInvalid) | [`AuthservId::new`] | VAL-701, VAL-702 | AR-001, AR-005 |
 /// | `authres.syntax` | [`Syntax`](Self::Syntax) | [`AuthenticationResults::parse`], [`AuthenticationResults::carries_authserv_id`] | VAL-710 to VAL-712, VAL-720 | HDR-009, PAR-001 |
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AuthResError {
@@ -206,20 +238,150 @@ pub enum AuthResError {
     Syntax(ParseError),
 }
 
-#[cfg(doc)]
 impl AuthResError {
     /// The error's code, such as `authres.syntax` (STB-001).
     pub fn code(&self) -> &'static str {
-        unimplemented!()
+        match self {
+            AuthResError::LimitsInvalid(_) => "authres.limits_invalid",
+            AuthResError::AuthservIdInvalid => "authres.authserv_id_invalid",
+            AuthResError::Syntax(_) => "authres.syntax",
+        }
     }
 }
 
-#[cfg(doc)]
 impl core::fmt::Display for AuthResError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        unimplemented!()
+        let code = self.code();
+        match self {
+            AuthResError::LimitsInvalid(error) => write!(f, "{code}: {error}"),
+            AuthResError::AuthservIdInvalid => {
+                write!(f, "{code}: no token or quoted-string, or a bad A-label")
+            }
+            AuthResError::Syntax(error) => {
+                write!(f, "{code}: ")?;
+                write_parse_error(f, error)
+            }
+        }
     }
 }
 
-#[cfg(doc)]
-impl std::error::Error for AuthResError {}
+impl std::error::Error for AuthResError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            AuthResError::LimitsInvalid(error) => Some(error),
+            AuthResError::AuthservIdInvalid | AuthResError::Syntax(_) => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AuthResError, AuthenticationResults, AuthservId};
+    use crate::{Limit, Limits, LimitsError, ParseError};
+
+    /// The error of `value` with `limits`, whose text starts with its code.
+    fn error(value: &[u8], limits: &Limits) -> AuthResError {
+        let error = AuthenticationResults::parse(value, limits).unwrap_err();
+        let text = error.to_string();
+        assert!(text.starts_with(&format!("{}: ", error.code())), "{text}");
+        error
+    }
+
+    /// An `authres.syntax` of `rule` at `offset`, where the input reached `limit`.
+    fn reached(rule: &str, offset: u64, limit: Limit) -> AuthResError {
+        AuthResError::Syntax(ParseError {
+            rule: rule.to_owned(),
+            offset,
+            input: "Authentication-Results field".to_owned(),
+            limit: Some(limit),
+        })
+    }
+
+    /// AR-001, RFC 8601 §2.2 with RFC 2045 §5.1 and RFC 6532 §3.2, and RFC 5322 §4.
+    #[test]
+    fn api_701_an_authserv_id_is_a_value() {
+        for id in [
+            "mx.void.test",
+            "\"mx void.test\"",
+            "\"例え.test\"",
+            "\"a\\\"\tb\"",
+        ] {
+            let made = AuthservId::new(id.as_bytes()).unwrap();
+            assert_eq!(made.as_bytes(), id.as_bytes());
+        }
+        let invalid: [&[u8]; 9] = [
+            b"",
+            b"mx void.test",
+            b" mx.void.test",
+            b"mx.void.test;",
+            b"\"mx.void.test",
+            b"\"mx\r\n void.test\"",
+            b"\"mx\\\n\"",
+            b"\"mx\xFF\"",
+            "例え.test".as_bytes(),
+        ];
+        for id in invalid {
+            let error = AuthservId::new(id).unwrap_err();
+            assert_eq!(error, AuthResError::AuthservIdInvalid, "{id:?}");
+            assert_eq!(error.code(), "authres.authserv_id_invalid");
+            let text = error.to_string();
+            assert!(text.starts_with("authres.authserv_id_invalid: "), "{text}");
+        }
+    }
+
+    /// AR-005, RFC 8601 §5 and RFC 5891 §5.3: each A-label converts to a U-label.
+    #[test]
+    fn api_702_a_bad_a_label() {
+        assert!(AuthservId::new(b"mx.xn--r8jz45g.test").is_ok());
+        for id in ["xn--.test", "mx.XN--ls8h.test", "\"xn--.test\""] {
+            let error = AuthservId::new(id.as_bytes()).unwrap_err();
+            assert_eq!(error, AuthResError::AuthservIdInvalid, "{id}");
+        }
+    }
+
+    /// PAR-004: `parse` checks the limits first.
+    #[test]
+    fn api_709_limits_out_of_range() {
+        let limits = Limits {
+            comment_depth: 0,
+            ..Limits::default()
+        };
+        let limit = Limit::CommentDepth;
+        let error = error(b"mx.void.test; none", &limits);
+        let expected = AuthResError::LimitsInvalid(LimitsError::OutOfRange { limit });
+        assert_eq!(error, expected);
+        assert_eq!(error.code(), "authres.limits_invalid");
+        let source = std::error::Error::source(&error).unwrap();
+        assert!(source.to_string().contains("comment_depth"), "{source}");
+    }
+
+    /// SAF-002: a value of `header_field_size` octets parses, and one octet more doesn't.
+    #[test]
+    fn api_710_a_value_over_header_field_size() {
+        let limits = Limits {
+            header_field_size: 64,
+            ..Limits::default()
+        };
+        let mut value = b"void.test; none".to_vec();
+        value.resize(64, b' ');
+        assert!(AuthenticationResults::parse(&value, &limits).is_ok());
+        value.resize(100, b' ');
+        let expected = reached("authres-payload", 64, Limit::HeaderFieldSize);
+        let error = error(&value, &limits);
+        assert_eq!(error, expected);
+        assert_eq!(error.code(), "authres.syntax");
+        assert!(error.to_string().contains("header_field_size"), "{error}");
+    }
+
+    /// HDR-011, RFC 5322 §3.2.2: comments nest to `comment_depth` and no deeper.
+    #[test]
+    fn api_712_comments_over_comment_depth() {
+        let limits = Limits {
+            comment_depth: 2,
+            ..Limits::default()
+        };
+        assert!(AuthenticationResults::parse(b"void.test (a (b)); none", &limits).is_ok());
+        let error = error(b"void.test (a (b (c))); none", &limits);
+        assert_eq!(error, reached("comment", 16, Limit::CommentDepth));
+    }
+}

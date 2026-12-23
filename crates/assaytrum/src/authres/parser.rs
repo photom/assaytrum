@@ -1,11 +1,6 @@
 //! The parser of Authentication-Results header fields (RFC 8601 §2.2, HDR-009). It reads the
 //! ABNF as written and repairs nothing (ADR 0010).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the public function comes later")
-)]
-
 use super::values::{after_sign, broken, digits, keyword, property_start, pvalue, skip, value};
 use super::{AuthenticationResults, MethodResult, Property};
 use crate::ParseError;
