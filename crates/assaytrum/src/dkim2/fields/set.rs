@@ -7,7 +7,6 @@ use core::ops::Range;
 use super::instance::{self, MessageInstance};
 use super::signature::{self, Signature};
 use super::size;
-use crate::dkim2::recipe::{Body, Recipes};
 use crate::header::section::{HeaderSection, LineKind};
 use crate::tags::number::Number;
 use crate::trace::wide;
@@ -98,9 +97,6 @@ pub(crate) enum Invalid {
     SignatureDuplicated(u64),
     /// No DKIM2-Signature field has an `m=` as high as this Message-Instance's.
     NotSigned(u64),
-    /// This Message-Instance, numbered 2 or above, has a null body recipe, so the body hash of
-    /// an instance below it can't be checked (draft-09 §13, ADR 0082).
-    NullRecipe(u64),
 }
 
 /// A limit on the count of DKIM2 fields of a kind (SAF-002). Each variant is the [`Limit`] of
@@ -187,15 +183,10 @@ pub(crate) fn read(
     if picked.is_empty() {
         return Ok(None);
     }
-    let fields = numbered(picked, limits)?;
-    match lowest_null(&fields.instances) {
-        Some(number) => Err(Invalid::NullRecipe(number)),
-        None => Ok(Some(fields)),
-    }
+    Ok(Some(numbered(picked, limits)?))
 }
 
-/// Reads the DKIM2 fields `picked`, one or more, with the limits of `limits`, under each check of
-/// [`read`] but the last, on null body recipes, which DKIM2 signing leaves out (ADR 0110).
+/// Reads the DKIM2 fields `picked`, one or more, with the limits of `limits`.
 pub(crate) fn numbered(picked: Picked<'_>, limits: &Limits) -> Result<Fields, Invalid> {
     let (instance_values, signature_values) = (picked.instances, picked.signatures);
     // SAF-002: the counts are checked before any field is read.
@@ -290,29 +281,6 @@ fn numbering(
     })
 }
 
-/// The lowest `m=` of 2 or above whose Message-Instance has a null body recipe (ADR 0082).
-fn lowest_null(instances: &[Placed<MessageInstance>]) -> Option<u64> {
-    let mut lowest = None;
-    for instance in instances {
-        let Some(Recipes {
-            body: Some(Body::Null),
-            ..
-        }) = &instance.field.recipes
-        else {
-            continue;
-        };
-        let Number::Finite(number) = instance.field.number.value else {
-            continue;
-        };
-        match lowest {
-            Some(known) if known <= number => {}
-            _ if number >= 2 => lowest = Some(number),
-            _ => {}
-        }
-    }
-    lowest
-}
-
 /// A number that breaks a numbering of 1 to the count of fields.
 enum Break {
     /// No field has the number.
@@ -377,8 +345,7 @@ impl Invalid {
             | Invalid::InstanceDuplicated(_)
             | Invalid::SignatureMissing(_)
             | Invalid::SignatureDuplicated(_)
-            | Invalid::NotSigned(_)
-            | Invalid::NullRecipe(_) => None,
+            | Invalid::NotSigned(_) => None,
         }
     }
 
@@ -403,7 +370,6 @@ impl Invalid {
                 format!("DKIM2-Signature i={number} is duplicated")
             }
             Invalid::NotSigned(number) => format!("Message-Instance m={number} is not signed"),
-            Invalid::NullRecipe(number) => format!("Message-Instance m={number} has a null recipe"),
         };
         Some(format!("PERMERROR: {text}"))
     }
@@ -428,8 +394,7 @@ impl Invalid {
             | Invalid::InstanceDuplicated(_)
             | Invalid::SignatureMissing(_)
             | Invalid::SignatureDuplicated(_)
-            | Invalid::NotSigned(_)
-            | Invalid::NullRecipe(_) => self.draft_text(raw),
+            | Invalid::NotSigned(_) => self.draft_text(raw),
         }
     }
 }
@@ -689,20 +654,10 @@ pub(crate) mod tests {
         assert_eq!(fields.signature_order, [2, 0, 1]);
     }
 
-    /// DK2-007, DK2-013, ADR 0082, draft-09 §13, §14.2: a null body recipe stops the check of
-    /// an instance below it, so it counts from `m=2`, and the lowest is named.
+    /// DV2-009, DK2-007, ADR 0120, draft-12 §13: no rule of the fields forbids a null body recipe.
     #[test]
     fn dv2_009_null_body_recipes() {
-        let second = [null_instance("2"), instance("1"), signature("1", "2")];
-        assert_eq!(text(&second), "Message-Instance m=2 has a null recipe");
-        valid(&[null_instance("1"), signature("1", "1")]);
-        let both = [
-            null_instance("3"),
-            null_instance("2"),
-            instance("1"),
-            signature("1", "3"),
-        ];
-        assert_eq!(text(&both), "Message-Instance m=2 has a null recipe");
+        valid(&[null_instance("2"), null_instance("1"), signature("1", "2")]);
     }
 
     /// SAF-002, DK2-013, ADR 0117, draft-12 §14.2: a count limit gives the value the caller set,

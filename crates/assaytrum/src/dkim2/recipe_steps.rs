@@ -81,7 +81,7 @@ impl Ran {
 /// PERMERROR (ADR 0096). `notes` are the notes that the chain gave for the body recipe once the
 /// body ended (ADR 0008, ADR 0087), or `None` when the body of the instance's version isn't known,
 /// so the recipe had nothing to read. The instance's version was built, and its `m=` is 2 or more
-/// (ADR 0082).
+/// (draft-12 §12.1).
 pub(crate) fn record_recipes(
     recorder: &mut Recorder,
     (instance, decided): (&[u64], bool),

@@ -112,8 +112,8 @@ pub(crate) fn record_hashes(
             // The chain gave no note for the body recipe of this instance.
             None => &[],
         };
-        // ADR 0082: no instance describes the version before m=1, so its recipes rebuild none that
-        // the check compares.
+        // draft-12 §12.1: no instance describes the version before m=1, so its recipes rebuild
+        // none that the check compares.
         let source = Source {
             section: (raw, lines),
             body,
@@ -833,8 +833,8 @@ mod tests {
         assert_eq!(path((&unknown, &matching), both_built(), true), decided);
     }
 
-    /// DK2-004, DK2-008, ADR 0082, ADR 0087: each instance above `m=1` has its recipes after its
-    /// hash-sets, with the chain's notes under their steps (STEP-235).
+    /// DK2-004, DK2-008, ADR 0087, draft-12 §12.1: each instance above `m=1` has its recipes after
+    /// its hash-sets, with the chain's notes under their steps (STEP-235).
     #[test]
     fn step_235_the_recipes_of_each_instance() {
         let matching = good("sha256", HashAlgorithm::Sha256);

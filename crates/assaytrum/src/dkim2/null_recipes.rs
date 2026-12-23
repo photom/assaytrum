@@ -44,6 +44,20 @@ pub(crate) fn null_recipes(fields: &Fields) -> Option<Vec<Dkim2NullRecipe>> {
     Some(found)
 }
 
+/// The text of LOCALPASS, which names each of `recipes`. The draft has no string for the state
+/// (ADR 0117, ADR 0120).
+pub(crate) fn localpass_text(recipes: &[Dkim2NullRecipe]) -> String {
+    let mut parts = Vec::with_capacity(recipes.len());
+    for recipe in recipes {
+        let domain = String::from_utf8_lossy(&recipe.domain.written.bytes);
+        let instance = recipe.instance;
+        parts.push(format!(
+            "Message-Instance m={instance} has a null recipe from d={domain}"
+        ));
+    }
+    format!("LOCALPASS: {}", parts.join(", "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::null_recipes;

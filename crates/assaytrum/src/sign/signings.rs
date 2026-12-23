@@ -344,7 +344,7 @@ mod tests {
         }
     }
 
-    /// SIGN-079, DK2-015 and draft-09 §5.2, §13: a null body recipe stops no signing.
+    /// SIGN-079, DK2-015 and draft-12 §5.2, §13: a null body recipe stops no signing.
     #[test]
     fn sign_079_signing_goes_on_above_a_null_body_recipe() {
         let signatures = [signature("2", "2"), signature("1", "1")];

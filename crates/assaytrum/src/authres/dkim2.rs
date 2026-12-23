@@ -9,6 +9,7 @@ pub(super) fn dkim2(result: &Dkim2Result) -> ResultItems {
     let value = match result.state {
         Dkim2State::None => "none",
         Dkim2State::Pass => "pass",
+        Dkim2State::Localpass => "localpass",
         Dkim2State::Fail => "fail",
         Dkim2State::Permerror => "permerror",
         Dkim2State::Temperror => "temperror",
@@ -16,7 +17,10 @@ pub(super) fn dkim2(result: &Dkim2Result) -> ResultItems {
     let mut items = ResultItems::new("dkim2", value);
     let text = match result.state {
         Dkim2State::None | Dkim2State::Pass => &None,
-        Dkim2State::Fail | Dkim2State::Permerror | Dkim2State::Temperror => &result.text,
+        Dkim2State::Localpass
+        | Dkim2State::Fail
+        | Dkim2State::Permerror
+        | Dkim2State::Temperror => &result.text,
     };
     if let Some(text) = text {
         items.escaped_comment(text);
@@ -38,6 +42,7 @@ fn dkim2_reason(reason: &Dkim2Reason, state: Dkim2State) -> &'static str {
     match reason {
         Dkim2Reason::NoFields => "no DKIM2 header fields found",
         Dkim2Reason::Verified => "signatures and chain of custody verified",
+        Dkim2Reason::NullRecipe { .. } => "null recipe hides an earlier body",
         Dkim2Reason::Fields { .. } => "DKIM2 header fields not valid",
         Dkim2Reason::Timestamps { .. } => "timestamp out of range",
         Dkim2Reason::ChainOfCustody { .. } => "chain of custody broken",
@@ -90,7 +95,7 @@ pub(super) mod tests {
         }
     }
 
-    /// authres-02 §3.1, §3.3, draft-09 §14 and AR-002: the result value of each state, its comment,
+    /// authres-03 §3.1, §3.3, draft-12 §14 and AR-002: the result value of each state, its comment,
     /// and the phrase of each reason in the states that it gives.
     #[test]
     fn arh_052_each_dkim2_reason() {
@@ -101,12 +106,15 @@ pub(super) mod tests {
         let signatures = Dkim2Reason::Signatures { step: step.clone() };
         let hashes = Dkim2Reason::Hashes { step: step.clone() };
         let from = Dkim2Reason::AuthenticFrom { step: step.clone() };
+        let null = Dkim2Reason::NullRecipe { step: step.clone() };
+        let hidden = "null recipe hides an earlier body";
         let fields = Dkim2Reason::Fields { step: step.clone() };
         let timestamps = Dkim2Reason::Timestamps { step: step.clone() };
         let custody = Dkim2Reason::ChainOfCustody { step: step.clone() };
         let awaiting = Dkim2Reason::AwaitingSignature { step };
         let limit = Dkim2Reason::Limit(Limit::RecipeSize);
         let verified = "signatures and chain of custody verified";
+        let invalid = "DKIM2 header fields not valid";
         for (state, reason, value, phrase) in [
             (
                 Dkim2State::None,
@@ -115,12 +123,8 @@ pub(super) mod tests {
                 "no DKIM2 header fields found",
             ),
             (Dkim2State::Pass, Dkim2Reason::Verified, "pass", verified),
-            (
-                permerror,
-                fields,
-                "permerror",
-                "DKIM2 header fields not valid",
-            ),
+            (Dkim2State::Localpass, null, "localpass", hidden),
+            (permerror, fields, "permerror", invalid),
             (fail, timestamps, "fail", "timestamp out of range"),
             (fail, custody, "fail", "chain of custody broken"),
             (fail, awaiting, "fail", "message awaits the next signature"),
@@ -184,6 +188,24 @@ pub(super) mod tests {
         assert_eq!(line(dkim2(&result)), format!("{start} header.i=02"));
         result.header_d = Some(data("例え.test"));
         let expected = format!("{start} header.d=例え.test header.i=02");
+        assert_eq!(line(dkim2(&result)), expected);
+    }
+
+    /// AR-004, ADR 0120, authres-03 §3.1, §3.2.1: LOCALPASS has a value of its own, with the domain
+    /// that vouches for the body in the comment.
+    #[test]
+    fn arh_063_a_dkim2_localpass() {
+        let reason = Dkim2Reason::NullRecipe {
+            step: Position {
+                path: vec![4, 7, 1],
+            },
+        };
+        let mut result = result(Dkim2State::Localpass, reason);
+        let text = "LOCALPASS: Message-Instance m=2 has a null recipe from d=one.test";
+        result.text = Some(text.to_owned());
+        result.header_d = Some(data("void.test"));
+        let reason = "reason=\"null recipe hides an earlier body\"";
+        let expected = format!("dkim2=localpass ({text}) {reason} header.d=void.test");
         assert_eq!(line(dkim2(&result)), expected);
     }
 

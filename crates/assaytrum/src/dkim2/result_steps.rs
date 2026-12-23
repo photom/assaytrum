@@ -60,6 +60,8 @@ pub(crate) enum Output {
     None,
     /// PASS: a Fully Verified DKIM2 Message.
     Pass,
+    /// LOCALPASS: a Correctly Transported DKIM2 Message with a null body recipe.
+    Localpass,
     /// FAIL, TEMPERROR or PERMERROR.
     NotPass {
         /// The state.
@@ -77,20 +79,25 @@ const CITE: &str = "draft-ietf-dkim-dkim2-spec-12 §14.1";
 /// The cites of `none`, whose string draft-12 §14.2 gives.
 const NONE_CITES: [&str; 2] = [CITE, "draft-ietf-dkim-dkim2-spec-12 §14.2"];
 
+/// The cites of `localpass`.
+const LOCALPASS_CITES: [&str; 2] = [CITE, WHOLE];
+
+/// The cite of a message with a null body recipe.
+const WHOLE: &str = "draft-ietf-dkim-dkim2-spec-12 §13";
+
 /// The cites of `dkim2.null_recipe`.
-const RECIPE_CITES: [&str; 2] = [
-    "draft-ietf-dkim-dkim2-spec-12 §11.2",
-    "draft-ietf-dkim-dkim2-spec-12 §13",
-];
+const RECIPE_CITES: [&str; 2] = ["draft-ietf-dkim-dkim2-spec-12 §11.2", WHOLE];
 
 /// Records `dkim2.result` for `output`, on the decided path, and a `dkim2.null_recipe` below it
-/// for each of `recipes`, the null body recipes that the result names. The step leaves out the
-/// text of ADR 0117, since the steps below already say which check failed. NONE gets no string:
-/// its string is fixed, and no party controls it (TRC-013).
+/// for each of `recipes`, the null body recipes that the result names, which are on the decided
+/// path for LOCALPASS. The step leaves out the text of ADR 0117, since the steps below already
+/// say which check failed. NONE gets no string: its string is fixed, and no party controls it
+/// (TRC-013).
 pub(crate) fn record_result(recorder: &mut Recorder, output: &Output, recipes: &[Dkim2NullRecipe]) {
     if !recorder.records() {
         return;
     }
+    let decided = *output == Output::Localpass;
     for (place, recipe) in recipes.iter().enumerate() {
         let position = [SLOT, RESULT, wide(place) + 1];
         let params = [
@@ -99,12 +106,20 @@ pub(crate) fn record_result(recorder: &mut Recorder, output: &Output, recipes: &
             ("domain", Value::Data(recipe.domain.written.clone())),
         ];
         let code = &Dkim2Code::NullRecipe;
-        recorder.record(&step(&position, code, None, &params, &RECIPE_CITES, false));
+        recorder.record(&step(
+            &position,
+            code,
+            None,
+            &params,
+            &RECIPE_CITES,
+            decided,
+        ));
     }
     let mut params = Vec::new();
     let (outcome, cites): (&str, &[&str]) = match output {
         Output::None => ("none", &NONE_CITES),
         Output::Pass => ("pass", &[CITE]),
+        Output::Localpass => ("localpass", &LOCALPASS_CITES),
         Output::NotPass {
             state,
             draft_text,
@@ -201,8 +216,8 @@ mod tests {
         format!(r#"{{"number":"{instance}","signature":"{signature}","domain":{domain}}}"#)
     }
 
-    /// DK2-007, DK2-013, TRC-004, ADR 0120, draft-12 §11.2, §13: a FAIL that awaits the caller's
-    /// signature names each null body recipe off the decided path (STEP-285).
+    /// DK2-007, DK2-013, TRC-004, ADR 0120, draft-12 §11.2, §13, §14.1: LOCALPASS puts each null
+    /// body recipe on the decided path, and an output that another check gives doesn't (STEP-285).
     #[test]
     fn step_285_the_null_body_recipes() {
         let recipes = [
@@ -210,21 +225,27 @@ mod tests {
             null_recipe(3, 2, "ONE.test"),
         ];
         let spec = "draft-ietf-dkim-dkim2-spec-12";
+        let whole = format!(r#""cite":["{spec} §14.1","{spec} §13"]"#);
         let change = format!(r#""cite":["{spec} §11.2","{spec} §13"]"#);
         let hides = ("dkim2.null_recipe", None);
+        for level in [Level::Summary, Level::Full] {
+            let events = named(level, &Output::Localpass, &recipes);
+            has(&events, &[4, 7], result("localpass"), "{}");
+            holds(&events, &[4, 7], &[&whole], &[]);
+            has_step(&events, &[4, 7, 1], hides, &hidden(1, 1, "void.test"));
+            has_step(&events, &[4, 7, 2], hides, &hidden(3, 2, "ONE.test"));
+            holds(&events, &[4, 7, 1], &[&change], &[]);
+        }
         let awaiting = Output::NotPass {
             state: State::Fail,
             draft_text: None,
             limit: None,
         };
-        let events = named(Level::Full, &awaiting, &recipes);
-        has(&events, &[4, 7], result("fail"), "{}");
-        has_step(&events, &[4, 7, 1], hides, &hidden(1, 1, "void.test"));
-        has_step(&events, &[4, 7, 2], hides, &hidden(3, 2, "ONE.test"));
-        holds(&events, &[4, 7, 1], &[&change], &[]);
-        let events = named(Level::Summary, &awaiting, &recipes);
+        let events = named(Level::Summary, &awaiting, &recipes[..1]);
         has(&events, &[4, 7], result("fail"), "{}");
         assert_eq!(at(&events, &[4, 7, 1]), None);
+        let events = named(Level::Full, &awaiting, &recipes[..1]);
+        has_step(&events, &[4, 7, 1], hides, &hidden(1, 1, "void.test"));
     }
 
     /// The code `dkim2.result` with `outcome`.

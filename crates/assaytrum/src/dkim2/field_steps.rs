@@ -117,9 +117,6 @@ pub(crate) fn record_fields(
                 params.push(("rule", keyword(rule)));
                 params.push(("number", Value::Number(number.to_string())));
                 cite.extend(NUMBERING_CITES);
-                if rule == "null_recipe" {
-                    cite.push("draft-ietf-dkim-dkim2-spec-09 §13");
-                }
             }
             if let Some(text) = together(invalid).and(invalid.draft_text(raw)) {
                 params.push(("draft_text", sender_data(text.as_bytes())));
@@ -150,8 +147,7 @@ pub(crate) fn decided_step(raw: &[u8], section: &HeaderSection, invalid: &Invali
         | Invalid::InstanceDuplicated(_)
         | Invalid::SignatureMissing(_)
         | Invalid::SignatureDuplicated(_)
-        | Invalid::NotSigned(_)
-        | Invalid::NullRecipe(_) => return vec![SLOT, FIELDS],
+        | Invalid::NotSigned(_) => return vec![SLOT, FIELDS],
     };
     let mut child = 0;
     for line in section.lines() {
@@ -182,7 +178,6 @@ fn together(invalid: &Invalid) -> Option<(&'static str, u64)> {
         Invalid::SignatureMissing(number) => Some(("signature_missing", *number)),
         Invalid::SignatureDuplicated(number) => Some(("signature_duplicated", *number)),
         Invalid::NotSigned(number) => Some(("not_signed", *number)),
-        Invalid::NullRecipe(number) => Some(("null_recipe", *number)),
         Invalid::Limit(_) | Invalid::Instance { .. } | Invalid::Signature { .. } => None,
     }
 }

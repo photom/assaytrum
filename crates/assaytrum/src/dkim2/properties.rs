@@ -65,9 +65,9 @@ pub(crate) fn header_i(
             invalid,
             ..
         } => value(raw.get(range.clone())?, invalid.number.clone())?,
-        Invalid::InstanceMissing(instance)
-        | Invalid::InstanceDuplicated(instance)
-        | Invalid::NullRecipe(instance) => Number::Finite(*instance),
+        Invalid::InstanceMissing(instance) | Invalid::InstanceDuplicated(instance) => {
+            Number::Finite(*instance)
+        }
         Invalid::Limit(_) | Invalid::SignatureMissing(_) | Invalid::NotSigned(_) => return None,
     };
     // ADR 0099: two `m=` values too large to hold compare equal, so such a value names none.
@@ -147,7 +147,7 @@ pub(crate) fn sender(bytes: &[u8]) -> Data {
 mod tests {
     use super::{header_d, header_i};
     use crate::dkim2::fields::set::read;
-    use crate::dkim2::fields::set::tests::{header, instance, null_instance, section, signature};
+    use crate::dkim2::fields::set::tests::{header, instance, section, signature};
     use crate::header::section::split;
     use crate::{Data, Limits};
 
@@ -200,7 +200,7 @@ mod tests {
         assert_eq!(d_of(&past, &one), None);
     }
 
-    /// DV2-057, AR-004, ADR 0099, ADR 0080, authres-02 §3.2.2: the `i=` of the one signature
+    /// DV2-057, AR-004, ADR 0099, ADR 0080, authres-03 §3.2.2: the `i=` of the one signature
     /// that a failure names.
     #[test]
     fn dv2_057_header_i() {
@@ -223,7 +223,6 @@ mod tests {
         let instances = [
             vec![hashless, instance("1")],
             vec![instance("2"), instance("2"), instance("1")],
-            vec![null_instance("2"), instance("1")],
         ];
         for mut fields in instances {
             fields.extend_from_slice(&signed);

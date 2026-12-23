@@ -186,26 +186,84 @@ fn named(result: &Dkim2Result) -> Vec<(u64, u64, &str)> {
     named
 }
 
-/// DV2-074, DK2-007, DK2-013, ADR 0120, ADR 0086, draft-12 §11.2, §13: a message that awaits the
-/// verifying caller's signature names each signing domain that replaced the body, `m=1` included.
+/// DV2-074, THR-029, DK2-007, DK2-013, AR-004, ADR 0120, ADR 0086, draft-12 §11.2, §13, §14.1: a
+/// message with a null body recipe is LOCALPASS, never PASS, and the result names each signing
+/// domain that replaced the body.
+#[test]
+fn dv2_074_a_null_body_recipe_gives_localpass() {
+    let mut keys = MemorySigner::new();
+    let first = Dkim2Signer::new(b"sel".to_vec(), keys.add_ed25519_key(&[1; 32]).unwrap());
+    let one = Dkim2Signer::new(b"sel".to_vec(), keys.add_ed25519_key(&[2; 32]).unwrap());
+    let next = Dkim2Signer::new(b"sel".to_vec(), keys.add_ed25519_key(&[3; 32]).unwrap());
+    let records = vec![
+        record(&first, "void.test", "ed25519"),
+        record(&one, "one.test", "ed25519"),
+        record(&next, "next.test", "ed25519"),
+    ];
+    let mut replaced = Revision::default();
+    replaced.body = Some(BodyRevision::NullRecipe);
+
+    let hop = ("<a@void.test>", "<b@one.test>");
+    let message = b"From: a@void.test\r\n\r\nHello\r\n";
+    let author = signing("void.test", vec![vec![first]], hop);
+    let sent = signed(author, &keys, message);
+    let hop = ("<b@one.test>", "<c@next.test>");
+    let mut other = signing("one.test", vec![vec![one]], hop);
+    other.revision = Some(replaced.clone());
+    let text = String::from_utf8(sent).unwrap();
+    let sent = signed(other, &keys, text.replace("Hello", "Pay me").as_bytes());
+    let result = checked(&sent, hop, &records, &[]);
+    assert_eq!(result.state, Dkim2State::Localpass);
+    let Dkim2Reason::NullRecipe { step } = &result.reason else {
+        panic!("{result:?}");
+    };
+    assert_eq!(step.path, [4, 7, 1]);
+    assert_eq!((&result.draft_text, &result.header_i), (&None, &None));
+    assert_eq!(result.header_d.as_ref().unwrap().bytes, b"void.test");
+    assert_eq!(named(&result), [(2, 2, "one.test")]);
+    let line = "LOCALPASS: Message-Instance m=2 has a null recipe from d=one.test";
+    assert_eq!(result.text.as_deref(), Some(line));
+    let changed = [sent.as_slice(), b"more\r\n"].concat();
+    let result = checked(&changed, hop, &records, &[]);
+    assert_eq!((result.state, named(&result)), (Dkim2State::Fail, vec![]));
+
+    let hop = ("<c@next.test>", "<d@last.test>");
+    let mut third = signing("next.test", vec![vec![next]], hop);
+    third.revision = Some(replaced);
+    let text = String::from_utf8(sent).unwrap();
+    let sent = signed(third, &keys, text.replace("Pay me", "Bye").as_bytes());
+    let result = checked(&sent, hop, &records, &[]);
+    assert_eq!(result.state, Dkim2State::Localpass);
+    assert_eq!(named(&result), [(2, 2, "one.test"), (3, 3, "next.test")]);
+    let further = "Message-Instance m=3 has a null recipe from d=next.test";
+    assert_eq!(result.text, Some(format!("{line}, {further}")));
+}
+
+/// DV2-074, ADR 0120, ADR 0086, draft-12 §13: the null body recipe of `m=1` counts too, also in a
+/// message that awaits the verifying caller's signature.
 #[test]
 fn dv2_074_a_null_body_recipe_in_the_first_message_instance() {
     let mut keys = MemorySigner::new();
     let signer = Dkim2Signer::new(b"sel".to_vec(), keys.add_ed25519_key(&[1; 32]).unwrap());
     let records = vec![record(&signer, "void.test", "ed25519")];
     let hop = ("<a@void.test>", "<b@next.test>");
-    let mut author = Dkim2Signing::new("void.test".to_owned(), vec![vec![signer]]);
-    author.next_domain = Some("next.test".to_owned());
+    let mut author = signing("void.test", vec![vec![signer]], hop);
     let mut replaced = Revision::default();
     replaced.body = Some(BodyRevision::NullRecipe);
     author.revision = Some(replaced);
-    let sent = signed(author, &keys, b"From: a@void.test\r\n\r\nHello\r\n");
+    let message = b"From: a@void.test\r\n\r\nHello\r\n";
+    let sent = signed(author.clone(), &keys, message);
+    let result = checked(&sent, hop, &records, &[]);
+    assert_eq!(result.state, Dkim2State::Localpass);
+    assert_eq!(named(&result), [(1, 1, "void.test")]);
+
+    (author.mail_from, author.rcpt_to) = (None, Vec::new());
+    author.next_domain = Some("next.test".to_owned());
+    let sent = signed(author, &keys, message);
     let result = checked(&sent, hop, &records, &["next.test"]);
     let Dkim2Reason::AwaitingSignature { .. } = result.reason else {
         panic!("{result:?}");
     };
+    assert_eq!(result.state, Dkim2State::Fail);
     assert_eq!(named(&result), [(1, 1, "void.test")]);
-    let changed = [sent.as_slice(), b"more\r\n"].concat();
-    let result = checked(&changed, hop, &records, &["next.test"]);
-    assert_eq!((result.state, named(&result)), (Dkim2State::Fail, vec![]));
 }
