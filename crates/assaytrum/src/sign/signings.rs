@@ -825,6 +825,13 @@ mod tests {
         Ok(value.split_whitespace().collect())
     }
 
+    /// `r=` with `recipe`.
+    fn in_base64(recipe: &str) -> String {
+        let mut text = Vec::from(b"r=");
+        encode(recipe.as_bytes(), &mut text);
+        String::from_utf8(text).unwrap()
+    }
+
     /// Checks that DKIM2 signing writes `recipe` for the message that ends with `body`, which
     /// `revision` describes, up to the limits that this recipe reaches, and stops past them.
     #[track_caller]
@@ -837,9 +844,7 @@ mod tests {
         };
         let instance = octets(INSTANCE, &write_instance(&tags, FieldForm::default()));
         let recipe_octets = u32::try_from(recipe.len()).unwrap();
-        let mut text = Vec::from(b"r=");
-        encode(recipe.as_bytes(), &mut text);
-        let written = String::from_utf8(text).unwrap();
+        let written = in_base64(recipe);
         for (limit, value, fits) in [
             (Limit::RecipeSize, recipe_octets, true),
             (Limit::RecipeSize, recipe_octets - 1, false),
@@ -865,6 +870,30 @@ mod tests {
         let lines = r#""","#.repeat(200);
         let recipe = format!(r#"{{"b":[{{"c":[1,1]}},{{"d":[{lines}"X"]}}]}}"#);
         counts(&empties, &body, &recipe);
+    }
+
+    /// SIGN-041, SIGN-104, DK2-014, DK2-016 and STR-001: a last line with no CRLF counts against
+    /// the limits of the recipe that gives it.
+    #[test]
+    fn sign_104_a_last_line_counts_against_the_limits() {
+        let x = EarlierLines::Replaced(vec![b"X".to_vec()]);
+        let last = runs(vec![unchanged(1, 2), x]);
+        let line = "b".repeat(600);
+        let recipe = format!(r#"{{"b":[{{"c":[1,1]}},{{"d":["{line}","X"]}}]}}"#);
+        counts(&last, &format!("A\r\n{line}"), &recipe);
+    }
+
+    /// SIGN-105, DK2-014 and draft-09 §5.2: a last line with a bare LF stays in its `c` step, even
+    /// when the LF stands after the octets that signing keeps of the line.
+    #[test]
+    fn sign_105_a_long_last_line_with_a_bare_lf() {
+        let x = EarlierLines::Replaced(vec![b"X".to_vec()]);
+        let last = runs(vec![unchanged(1, 2), x]);
+        let body = format!("A\r\n{}\nC", "b".repeat(600));
+        let recipe = r#"{"b":[{"c":[1,2]},{"d":["X"]}]}"#;
+        let limits = limited(Limit::RecipeSize, u32::try_from(recipe.len()).unwrap());
+        let written = described_by(last, &body, &limits).unwrap();
+        assert!(written.ends_with(&in_base64(recipe)), "{written}");
     }
 
     /// `mf=` and `rt=` that [`signing`] gives for `<a@void.test>` and `<c@next.test>`.

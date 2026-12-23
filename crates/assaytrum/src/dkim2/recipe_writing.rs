@@ -106,18 +106,24 @@ fn push_line(line: Vec<u8>, steps: &mut Vec<Step>) {
 }
 
 /// `recipes` as the new Message-Instance writes them, once the body of the outgoing message has
-/// ended. `notes` are those that the rebuild gave for the steps, and name the empty lines at the end
-/// of the body that a `c` step copies. A `d` step gives these lines instead (ADR 0008), at most
-/// `most` of them, a count that no recipe within `recipe_size` reaches, so the memory doesn't grow
-/// with the body (STR-001).
-pub(crate) fn settled(recipes: &Recipes, notes: &[(u64, Note)], most: usize) -> Recipes {
+/// ended with the last line `open`, if a string of a recipe can hold it. `notes` are those that the
+/// rebuild gave for the steps, and [`given`] says which copied lines a `d` or `u` step gives
+/// instead. Of the empty lines at the end of the body, it gives `most`, a count that no recipe
+/// within `recipe_size` reaches, so the memory doesn't grow with the body (STR-001).
+pub(crate) fn settled(
+    recipes: &Recipes,
+    notes: &[(u64, Note)],
+    open: Option<&[u8]>,
+    most: usize,
+) -> Recipes {
     let Some(Body::Steps(steps)) = &recipes.body else {
         return recipes.clone();
     };
     let mut settled = Vec::with_capacity(steps.len());
     let mut room = 0..most;
     for (at, step) in steps.iter().enumerate() {
-        match (step, first_empty(notes, at)) {
+        let follows = at + 1 < steps.len();
+        match (step, given(notes, at, (open, follows))) {
             (
                 Step::Copy {
                     start,
@@ -127,7 +133,7 @@ pub(crate) fn settled(recipes: &Recipes, notes: &[(u64, Note)], most: usize) -> 
                             ..
                         },
                 },
-                Some(line),
+                Some((line, content)),
             ) => {
                 if start.value < Number::Finite(line) {
                     settled.push(Step::Copy {
@@ -136,7 +142,7 @@ pub(crate) fn settled(recipes: &Recipes, notes: &[(u64, Note)], most: usize) -> 
                     });
                 }
                 for _ in (line..=*last).zip(room.by_ref()) {
-                    push_line(Vec::new(), &mut settled);
+                    push_line(content.to_vec(), &mut settled);
                 }
             }
             (Step::Copy { .. }, _) => settled.push(step.clone()),
@@ -153,13 +159,22 @@ pub(crate) fn settled(recipes: &Recipes, notes: &[(u64, Note)], most: usize) -> 
     }
 }
 
-/// The first empty line at the end of the body that the `c` step at `at` copies, if `notes` name one.
-fn first_empty(notes: &[(u64, Note)], at: usize) -> Option<u64> {
+/// The first line that the `c` step at `at` copies and a `d` or `u` step has to give, with the
+/// content that it and each line below it have, or `None` when the `c` step stays as it is. The
+/// `notes` of the rebuild name two such lines: an empty one at the end of the body (ADR 0008), and
+/// `open`, a last line with no CRLF that a string can hold, if another step `follows` (ADR 0087).
+fn given<'a>(
+    notes: &[(u64, Note)],
+    at: usize,
+    (open, follows): (Option<&'a [u8]>, bool),
+) -> Option<(u64, &'a [u8])> {
     for (_, note) in notes {
-        if let Note::RawLine { step, line } = *note
-            && step == at
-        {
-            return Some(line);
+        match *note {
+            Note::RawLine { step, line } if step == at => return Some((line, b"")),
+            Note::AddedLineEnding { step, line } if step == at && follows => {
+                return Some((line, open?));
+            }
+            Note::RawLine { .. } | Note::AddedLineEnding { .. } => {}
         }
     }
     None
@@ -239,6 +254,7 @@ mod tests {
     use super::{described, json, settled};
     use crate::dkim2::bodies::{Bodies, Reading};
     use crate::dkim2::recipe::{Recipes, read};
+    use crate::dkim2::signing::open_line::OpenLine;
     use crate::json::{Dialect, Json, read_as};
     use crate::sign::dkim2_signing::{BodyRevision, EarlierLines, FieldRevision, Revision};
     use crate::{FieldForm, LeadingSpace, Limits, LineBreak};
@@ -339,13 +355,15 @@ mod tests {
     }
 
     /// The bodies of `body`, the outgoing one, and of the version that `recipes` rebuild from it,
-    /// read `chunk` octets at a time.
-    fn rebuilt(recipes: &Recipes, body: &[u8], chunk: usize) -> Bodies {
+    /// with the last line of `body`, both read `chunk` octets at a time.
+    fn rebuilt(recipes: &Recipes, body: &[u8], chunk: usize) -> (Bodies, OpenLine) {
         let mut reading = Reading::outgoing(Some(recipes));
+        let mut open = OpenLine::new(16);
         for piece in body.chunks(chunk) {
             reading.body(piece);
+            open.read(piece);
         }
-        reading.finish()
+        (reading.finish(), open)
     }
 
     /// Checks that the revision with `runs` and an earlier Subject value gives the body recipe
@@ -360,11 +378,11 @@ mod tests {
         let expected = format!(r#"{{"h":{{"subject":[{{"d":[" Old"]}}]}},"b":[{expected}]}}"#);
         let copied = described(&revision, FieldForm::default()).unwrap();
         for chunk in [1, 2, 3, 4096] {
-            let bodies = rebuilt(&copied, body, chunk);
-            let written = settled(&copied, &bodies.notes, 16);
+            let (bodies, open) = rebuilt(&copied, body, chunk);
+            let written = settled(&copied, &bodies.notes, open.string(), 16);
             let text = String::from_utf8(json(&written)).unwrap();
             assert_eq!(text, expected, "{chunk}");
-            let again = rebuilt(&written, body, chunk);
+            let (again, _) = rebuilt(&written, body, chunk);
             assert_eq!(again.versions, bodies.versions);
         }
     }
@@ -381,6 +399,28 @@ mod tests {
             replaced.push(line.to_vec());
         }
         EarlierLines::Replaced(replaced)
+    }
+
+    /// SIGN-041, SIGN-105, DK2-014, ADR 0087 and draft-09 §5.2: a last line with no CRLF goes into
+    /// a `d` or `u` step when lines follow it and the step can hold it.
+    #[test]
+    fn sign_041_a_last_line_with_no_crlf() {
+        let (both, x) = (unchanged(1, 2), replaced(&[b"X"]));
+        let followed = [both.clone(), x.clone()];
+        settles(&followed, b"A\r\nB", r#"{"c":[1,1]},{"d":["B","X"]}"#);
+        settles(&[both], b"A\r\nB", r#"{"c":[1,2]}"#);
+        settles(&followed, b"A\r\nB\r\n", r#"{"c":[1,2]},{"d":["X"]}"#);
+        let expected = r#"{"c":[1,1]},{"u":["/w=="]},{"d":["X"]}"#;
+        settles(&followed, b"A\r\n\xff", expected);
+        let around = [unchanged(1, 1), x.clone(), unchanged(3, 3), x];
+        settles(
+            &around,
+            b"A\r\nB\r\nC",
+            r#"{"c":[1,1]},{"d":["X","C","X"]}"#,
+        );
+        for body in [b"A\r\nB\nC".as_slice(), b"A\r\nB\r"] {
+            settles(&followed, body, r#"{"c":[1,2]},{"d":["X"]}"#);
+        }
     }
 
     /// SIGN-103, DK2-008, DK2-014, ADR 0008 and draft-09 §5.2, §6.1: the empty lines at the end of
