@@ -6,6 +6,8 @@ use crate::{DocumentLimits, LimitsError, base64, json};
 use std::net::IpAddr;
 
 pub(crate) mod codes;
+#[cfg(test)]
+pub(crate) mod page;
 pub(crate) mod recorder;
 pub(crate) mod writer;
 

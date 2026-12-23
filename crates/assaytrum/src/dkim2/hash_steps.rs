@@ -423,7 +423,7 @@ mod tests {
         record_hash_sets(&mut recorder, (&INSTANCE, deciding), place, &both());
         if level == Level::Summary {
             for (end, decided) in [(1, false), (2, true), (3, deciding)] {
-                let above = step(&INSTANCE[..end], &Dkim2Code::Key, None, &[], &[], decided);
+                let above = step(&INSTANCE[..end], &Dkim2Code::Tag, None, &[], &[], decided);
                 recorder.record(&above);
             }
         }
@@ -642,7 +642,7 @@ mod tests {
         let body = (&instances[..], &facts(), notes);
         record_hashes(&mut recorder, deciding, section, body);
         if level == Level::Summary {
-            recorder.record(&step(&[4], &Dkim2Code::Key, None, &[], &[], false));
+            recorder.record(&step(&[4], &Dkim2Code::Tag, None, &[], &[], false));
         }
         events(&mut recorder)
     }

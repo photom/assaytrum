@@ -145,7 +145,7 @@ Each code has an entry with these fields:
 - The human-readable strings of draft-09 §14 go in a parameter named `draft_text`, in the words the draft gives them (DK2-013, TRC-011).
 - A code is never reused or renamed. Adding a code, an outcome or a parameter is a minor version change, and removing or changing one is a major one ([Trace format](trace-format.md#versions)).
 - A code enters this page with the scenarios that need it, before the code that records it is written.
-- A test checks this page against the list of codes in the crate.
+- The unit tests read this page. They compare it with the tables of codes in the crate and with each step that a test records, so an entry gives each parameter as its name, a colon and its type.
 
 ## Slots under the root
 
@@ -538,7 +538,7 @@ A `t=` or `x=` of more than 12 digits counts as infinite (HDR-013), and the para
 |---|---|
 | Kind | `fact` |
 | Position | Child 1 + j of `dkim.key`, for the j-th record in ascending order of its octets |
-| Parameters | `record`: data, from DNS, the record with its strings joined (DNS-006); `flags`: list of keywords, the `t=` flags assaytrum knows, `y` and `s`, in that order; `form`: keyword, `rsa_public_key`, `subject_public_key_info` or `ed25519`, when the key data decodes; `bits`: count, the bits of an RSA modulus; `reason`: keyword, for `dropped`: `version` or `service`, for `permfail`: the check that failed, as `DkimKeyCheck` names it, such as `revoked`, and for `failed`: `body_hash` or `signature`; `limit`: keyword, `rsa_key_bits` when the reason is `key_size` for a modulus over that limit, and `rsa_exponent_bits` when the reason is `exponent_size`; `rule` and `offset`: when the record is malformed, the rule it broke, as [Key record rules](#key-record-rules) names it, and the byte offset in the record (PAR-001); `identity` and `domain`: data, from the sender, when the reason is `domain_mismatch`, the domain of `i=` and the `d=` domain, as written |
+| Parameters | `record`: data, from DNS, the record with its strings joined (DNS-006); `flags`: list of keywords, the `t=` flags assaytrum knows, `y` and `s`, in that order; `form`: keyword, `rsa_public_key`, `subject_public_key_info` or `ed25519`, when the key data decodes; `bits`: count, the bits of an RSA modulus; `reason`: keyword, for `dropped`: `version` or `service`, for `permfail`: the check that failed, as `DkimKeyCheck` names it, such as `revoked`, and for `failed`: `body_hash` or `signature`; `limit`: keyword, `rsa_key_bits` when the reason is `key_size` for a modulus over that limit, and `rsa_exponent_bits` when the reason is `exponent_size`; `rule`: keyword, when the record is malformed, the rule it broke, as [Key record rules](#key-record-rules) names it; `offset`: count, with the rule, the byte offset in the record (PAR-001); `identity` and `domain`: data, from the sender, when the reason is `domain_mismatch`, the domain of `i=` and the `d=` domain, as written |
 | Outcomes | `verified`, `failed`, `permfail`, `dropped` |
 | Cites | `RFC 6376 §3.6.1`, `RFC 6376 §6.1.2`, and `RFC 8301 §3.2` for `key_size`, `RFC 6376 §8.13` for `exponent_size` |
 | English | "The key record {record}: {outcome}." |
@@ -949,7 +949,7 @@ Each keyword names the row of [DKIM2 key records](design/dkim2.md#dkim2-key-reco
 |---|---|
 | Kind | `fact` |
 | Position | Child 1 + j of `dkim2.key`, for the j-th TXT record in ascending order of its octets |
-| Parameters | `record`: data, from DNS, the record with its strings joined (DNS-006); `problem`: keyword, when the outcome is `permerror`, as [DKIM2 key problems](#dkim2-key-problems) names it: `syntax`, `revoked`, `key_type`, `exponent` or `malformed`; `rule` and `offset`: for `syntax`, the rule that the record broke and the byte offset in the record (PAR-001). The rule is a keyword of [DKIM2 field rules](#dkim2-field-rules) for the tag list or a tag named twice, or `key-v-tag`, `key-k-tag` or `key-p-tag` of dns-03 §4 |
+| Parameters | `record`: data, from DNS, the record with its strings joined (DNS-006); `problem`: keyword, when the outcome is `permerror`, as [DKIM2 key problems](#dkim2-key-problems) names it: `syntax`, `revoked`, `key_type`, `exponent` or `malformed`; `rule`: keyword, for `syntax`, the rule that the record broke: a keyword of [DKIM2 field rules](#dkim2-field-rules) for the tag list or a tag named twice, or `key-v-tag`, `key-k-tag` or `key-p-tag` of dns-03 §4; `offset`: count, with the rule, the byte offset in the record (PAR-001) |
 | Outcomes | `dropped`, when its first tag is `v=` with another value than `DKIM1`; `multiple`, one of more than one record left, none of which is read; `passed`, the one record left, whose key fits the signature's algorithm; `permerror`, the one record left, with a problem |
 | Cites | `draft-ietf-dkim-dkim2-dns-03 §3`, `draft-ietf-dkim-dkim2-dns-03 §4`, `draft-ietf-dkim-dkim2-spec-09 §14.5` |
 | English | "The key record {record}: {outcome}." |
@@ -1111,7 +1111,7 @@ The address list of the From field reads from the start of its value, and the fi
 |---|---|---|
 | Kind | `fact` | `fact` |
 | Position | Child 1 of `dkim2.from_version`, when `match` is `subdomain` | Child 1 + j of `dkim2.policy`, for the j-th TXT record in ascending order of its octets |
-| Parameters | `policy`: keyword, as [DKIM2 policy cases](#dkim2-policy-cases) names it, except when the question failed or the check refused it; `limit`: keyword, `dns_question_count`, when the check refused the policy question, which then has no `dns.txt` step (SAF-002) | `record`: data, from DNS, the record with its strings joined (DNS-006); `rule` and `offset`: when the outcome is `permerror`, the rule that the record broke and the byte offset in the record (PAR-001). The rule is a keyword of [DKIM2 field rules](#dkim2-field-rules) for the tag list or a tag named twice, or `dpr-f-tag` of dns-03 §5.2 |
+| Parameters | `policy`: keyword, as [DKIM2 policy cases](#dkim2-policy-cases) names it, except when the question failed or the check refused it; `limit`: keyword, `dns_question_count`, when the check refused the policy question, which then has no `dns.txt` step (SAF-002) | `record`: data, from DNS, the record with its strings joined (DNS-006); `rule`: keyword, when the outcome is `permerror`, the rule that the record broke: a keyword of [DKIM2 field rules](#dkim2-field-rules) for the tag list or a tag named twice, or `dpr-f-tag` of dns-03 §5.2; `offset`: count, with the rule, the byte offset in the record (PAR-001) |
 | Outcomes | `authorized`; `fail`, for `strict`; `temperror`, when the policy question failed or its answer went over `answer_size`, as its `dns.txt` shows; `permerror` | `dropped`, when its first tag isn't `v=` with the value `DKIM1` ([ADR 0083](../adr/0083-a-dkim2-domain-policy-record-applies-only-when-its-first-tag-is-v-dkim1.md)); `multiple`, one of more than one record that applies, none of which is read; `passed`, the one record that applies, read; `permerror`, the one record that applies, with a rule that it broke |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §11.1`, `draft-ietf-dkim-dkim2-dns-03 §5` | `draft-ietf-dkim-dkim2-dns-03 §5`, `draft-ietf-dkim-dkim2-dns-03 §5.1`, `draft-ietf-dkim-dkim2-dns-03 §5.2` |
 | English | "The Domain Policy Record of the From domain: {outcome}.", with " The case is {policy}." when the step has `policy`, or " The policy question reached the limit {limit}." when it has `limit` | "The policy record {record}: {outcome}.", with " It breaks {rule} at byte {offset}." when the step has `rule` |
@@ -1682,7 +1682,7 @@ Each lookup code has these parameters first, then its records:
 |---|---|
 | Kind | `fact` |
 | Position | A child of the step that read the answer |
-| Parameters | `name`, `description`, `limit`; `records`: list of lists of data, from DNS, each record's strings in order and not joined (DNS-006) |
+| Parameters | `name`: data; `description`: data, from DNS; `limit`: keyword; `records`: list of lists of data, from DNS, each record's strings in order and not joined (DNS-006) |
 | Outcomes | `records`, `nxdomain`, `nodata`, `tempfail` |
 | Cites | none |
 | English | "TXT {name}: {outcome}." |
@@ -1694,7 +1694,7 @@ Each lookup code has these parameters first, then its records:
 |---|---|
 | Kind | `fact` |
 | Position | A child of the step that read the answer |
-| Parameters | `name`, `description`, `limit`; `records`: list of addresses |
+| Parameters | `name`: data; `description`: data, from DNS; `limit`: keyword; `records`: list of addresses |
 | Outcomes | `records`, `nxdomain`, `nodata`, `tempfail` |
 | Cites | none |
 | English | "A {name}: {outcome}." and "AAAA {name}: {outcome}." |
@@ -1706,7 +1706,7 @@ Each lookup code has these parameters first, then its records:
 |---|---|
 | Kind | `fact` |
 | Position | A child of the step that read the answer |
-| Parameters | `name`, `description`, `limit`; `preferences`: list of counts; `exchanges`: list of data, from DNS. The n-th preference and the n-th exchange form the n-th record, in the order of the answer |
+| Parameters | `name`: data; `description`: data, from DNS; `limit`: keyword; `preferences`: list of counts; `exchanges`: list of data, from DNS. The n-th preference and the n-th exchange form the n-th record, in the order of the answer |
 | Outcomes | `records`, `nxdomain`, `nodata`, `tempfail` |
 | Cites | none |
 | English | "MX {name}: {outcome}." |
@@ -1718,7 +1718,7 @@ Each lookup code has these parameters first, then its records:
 |---|---|
 | Kind | `fact` |
 | Position | A child of the step that read the answer |
-| Parameters | `name`, `description`, `limit`; `records`: list of data, from DNS, the names in the order of the answer |
+| Parameters | `name`: data; `description`: data, from DNS; `limit`: keyword; `records`: list of data, from DNS, the names in the order of the answer |
 | Outcomes | `records`, `nxdomain`, `nodata`, `tempfail` |
 | Cites | none |
 | English | "PTR {name}: {outcome}." |

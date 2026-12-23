@@ -124,6 +124,8 @@ impl Recorder {
         if !self.records() {
             return;
         }
+        #[cfg(test)]
+        super::page::check(step);
         if self.level == Level::Summary {
             self.hold(step);
             return;

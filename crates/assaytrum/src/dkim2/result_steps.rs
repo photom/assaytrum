@@ -119,7 +119,7 @@ mod tests {
     fn steps(output: &Output) -> Events {
         let mut recorder = Recorder::new(Level::Summary, None, 1 << 20);
         record_result(&mut recorder, output);
-        recorder.record(&step(&[4], &Dkim2Code::Key, None, &[], &[], false));
+        recorder.record(&step(&[4], &Dkim2Code::Tag, None, &[], &[], false));
         events(&mut recorder)
     }
 

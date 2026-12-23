@@ -329,7 +329,7 @@ mod tests {
         let (source, result) = ((bytes, &fields), (&checks, &combined));
         record_from(&mut recorder, deciding, source, result, policies);
         if level == Level::Summary {
-            recorder.record(&step(&[4], &Dkim2Code::Key, None, &[], &[], false));
+            recorder.record(&step(&[4], &Dkim2Code::Tag, None, &[], &[], false));
         }
         events(&mut recorder)
     }

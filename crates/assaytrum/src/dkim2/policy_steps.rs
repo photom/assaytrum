@@ -242,7 +242,7 @@ mod tests {
         record_policy(&mut recorder, (&VERSION, deciding), asked);
         if level == Level::Summary {
             for (end, decided) in [(1, false), (2, true), (3, deciding)] {
-                let above = step(&VERSION[..end], &Dkim2Code::Key, None, &[], &[], decided);
+                let above = step(&VERSION[..end], &Dkim2Code::Tag, None, &[], &[], decided);
                 recorder.record(&above);
             }
         }
