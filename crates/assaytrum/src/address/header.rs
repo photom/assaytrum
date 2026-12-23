@@ -3,8 +3,6 @@
 //! space (§3.2.2), quoted strings (§3.2.4), domain literals, the obsolete forms of §4.4, and the
 //! UTF-8 of RFC 6532 §3.2 (ADS-010).
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the From field comes later"))]
-
 use super::parts::{DomainName, Host, Literal, LocalPart};
 use std::ops::Range;
 
@@ -252,18 +250,6 @@ fn route(input: &[u8], at: usize, depth: usize) -> Result<usize, AddressError> {
     }
 }
 
-/// Reads all of `input` as an addr-spec with the CFWS around it. `depth` is `comment_depth`.
-pub(crate) fn addr_spec(input: &[u8], depth: usize) -> Result<AddrSpec, AddressError> {
-    if let Err(error) = std::str::from_utf8(input) {
-        return Err(AddressError::Syntax(Rule::Utf8, error.valid_up_to()));
-    }
-    let (spec, end) = addr_spec_at(input, 0, depth)?;
-    if end != input.len() {
-        return Err(AddressError::Syntax(Rule::AddrSpec, end));
-    }
-    Ok(spec)
-}
-
 /// Reads an addr-spec at `at`, and gives it and the offset after the CFWS that follows it.
 fn addr_spec_at(input: &[u8], at: usize, depth: usize) -> Result<(AddrSpec, usize), AddressError> {
     let (local_part, after) = local_part(input, at, depth)?;
@@ -468,7 +454,9 @@ fn text(octet: u8, excluded: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{AddrSpec, AddressError, AddressList, ListLimits, Rule, addr_spec, address_list};
+    use super::{
+        AddrSpec, AddressError, AddressList, ListLimits, Rule, addr_spec_at, address_list,
+    };
     use crate::address::parts::{DomainName, Host, Literal, LocalPart};
     use std::ops::Range;
 
@@ -500,6 +488,18 @@ mod tests {
             specs.push(format!("{local}@{host}"));
         }
         specs
+    }
+
+    /// Reads all of `input` as an addr-spec with the CFWS around it. `depth` is `comment_depth`.
+    fn addr_spec(input: &[u8], depth: usize) -> Result<AddrSpec, AddressError> {
+        if let Err(error) = std::str::from_utf8(input) {
+            return Err(AddressError::Syntax(Rule::Utf8, error.valid_up_to()));
+        }
+        let (spec, end) = addr_spec_at(input, 0, depth)?;
+        if end != input.len() {
+            return Err(AddressError::Syntax(Rule::AddrSpec, end));
+        }
+        Ok(spec)
     }
 
     /// The addr-spec that `input` holds.

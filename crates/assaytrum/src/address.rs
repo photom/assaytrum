@@ -51,19 +51,16 @@ impl Domain {
             )),
         }
     }
+}
 
-    /// Whether the two domains have the same lookup form, without regard to ASCII case and to a
-    /// final dot (ADS-003, RFC 4343, RFC 1034 §3.1). A domain with no lookup form equals no
-    /// domain, not even itself.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the checks come later"))]
-    pub(crate) fn same_name(&self, other: &Domain) -> bool {
-        match (&self.lookup, &other.lookup) {
-            (Some(name), Some(other)) => {
-                without_root(name).eq_ignore_ascii_case(without_root(other))
-            }
-            _ => false,
-        }
-    }
+/// Whether the lookup forms `first` and `second` name one domain, without regard to ASCII case
+/// and to a final dot (ADS-003, RFC 4343, RFC 1034 §3.1). `None`, for a domain with no lookup
+/// form, equals nothing, not even itself.
+pub(crate) fn same_name(first: Option<&str>, second: Option<&str>) -> bool {
+    let (Some(first), Some(second)) = (first, second) else {
+        return false;
+    };
+    without_root(first).eq_ignore_ascii_case(without_root(second))
 }
 
 /// `name` without the final dot that writes the root, if it has one (RFC 1034 §3.1).
@@ -76,7 +73,7 @@ pub(crate) fn without_root(name: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::Domain;
+    use super::{Domain, same_name};
     use crate::Parties;
     use crate::address::header::{ListLimits, address_list};
     use crate::address::parts::Host;
@@ -131,20 +128,24 @@ mod tests {
         assert_eq!(broken, Some(NoLookupForm::Label { label: 1, rule }));
     }
 
+    /// Whether `first` and `second` name one domain.
+    fn same(first: &Domain, second: &Domain) -> bool {
+        same_name(first.lookup.as_deref(), second.lookup.as_deref())
+    }
+
     /// ADS-003, RFC 4343 and RFC 1034 §3.1: domains compare in their lookup form without regard
     /// to case and to a final dot, and one without a lookup form equals nothing (DOM-009,
     /// DOM-055).
     #[test]
     fn dom_009_055_comparison() {
-        assert!(domain("a@Void.TEST").0.same_name(&domain("a@void.test").0));
-        assert!(
-            domain("a@例え.test")
-                .0
-                .same_name(&domain("a@XN--R8JZ45G.test").0)
-        );
+        let lower = domain("a@void.test").0;
+        assert!(same(&domain("a@Void.TEST").0, &lower));
+        let encoded = domain("a@XN--R8JZ45G.test").0;
+        assert!(same(&domain("a@例え.test").0, &encoded));
+        assert!(!same(&lower, &encoded));
         let upper = domain("a@Bücher.test").0;
-        assert!(!upper.same_name(&upper));
+        assert!(!same(&upper, &upper));
         let rooted = Domain::new(b"Void.TEST.", "Void.TEST.", SENDER).unwrap();
-        assert!(rooted.same_name(&domain("a@void.test").0));
+        assert!(same(&rooted, &lower));
     }
 }

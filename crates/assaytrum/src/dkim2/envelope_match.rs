@@ -6,7 +6,7 @@
 use super::fields::signature::Recorded;
 use crate::address::envelope::{ForwardPath, Mailbox, ReversePath};
 use crate::address::parts::Host;
-use crate::address::without_root;
+use crate::address::same_name;
 
 /// What comparing a path of the envelope with a path that a signature recorded found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,11 +84,8 @@ fn mailbox(left_octets: &[u8], left: &Mailbox, right_octets: &[u8], right: &Mail
 fn same_host(left_octets: &[u8], left: &Host, right_octets: &[u8], right: &Host) -> bool {
     match (left, right) {
         (Host::Domain(left), Host::Domain(right)) => {
-            let (Some(left), Some(right)) = (left.lookup(), right.lookup()) else {
-                // ADS-003: a domain with no lookup form matches no domain.
-                return false;
-            };
-            without_root(&left).eq_ignore_ascii_case(without_root(&right))
+            // ADS-003: a domain with no lookup form matches no domain.
+            same_name(left.lookup().as_deref(), right.lookup().as_deref())
         }
         // ADR 0084: brackets included.
         (Host::Literal(left, _), Host::Literal(right, _)) => {

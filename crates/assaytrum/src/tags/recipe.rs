@@ -3,8 +3,8 @@
 //! (SAF-002). The DKIM2 check reads its keys and steps.
 
 #![cfg_attr(
-    not(any(test, feature = "fuzzing")),
-    expect(dead_code, reason = "DKIM2 comes later")
+    not(any(test, feature = "fuzzing", feature = "unstable-dkim2")),
+    expect(dead_code, reason = "only DKIM2 reads r=")
 )]
 
 use crate::Limits;

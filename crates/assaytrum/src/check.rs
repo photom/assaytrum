@@ -17,7 +17,7 @@ use evaluations::Evaluations;
 use inputs::Inputs;
 use requests::Requests;
 use std::net::IpAddr;
-// The doc comments link to items of other modules, and the items that come later use them.
+// The doc comments link to these items.
 #[cfg(doc)]
 use crate::{Signing, SigningWaiting};
 

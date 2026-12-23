@@ -1,12 +1,7 @@
 //! The field checks of a DKIM-Signature field whose values decoded (RFC 6376 §6.1.1): the
 //! required tags, the version, the algorithm, the canonicalization, the domain check, From in
 //! `h=`, the order of `t=` and `x=`, and the DNS-name check, in that order. The first that fails
-//! decides. The time checks against the verification time come later.
-
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the DKIM evaluation comes later")
-)]
+//! decides. `time` checks the field against the verification time.
 
 use core::ops::Range;
 

@@ -2,11 +2,6 @@
 //! question and the answer as the resolver gave it (TRC-008,
 //! [ADR 0061](https://github.com/photom/assaytrum/blob/main/docs/adr/0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md)).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the SPF evaluation comes in a later change")
-)]
-
 use super::{Answer, QuestionType, Record};
 use crate::trace::recorder::{Code, Recorder};
 use crate::trace::writer::Step;

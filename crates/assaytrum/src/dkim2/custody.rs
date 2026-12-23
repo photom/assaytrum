@@ -8,7 +8,7 @@ use super::fields::set::Fields;
 use super::fields::signature::{Custody, Recorded, Signature};
 use crate::address::envelope::{ForwardPath, PathError, ReversePath, forward_path, reverse_path};
 use crate::address::parts::{DomainName, Host};
-use crate::address::{Domain, without_root};
+use crate::address::{Domain, same_name};
 
 /// A rule of the chain of custody that the fields broke (draft-09 §14.4). Each `at` and `below`
 /// is a place in [`Fields::signatures`].
@@ -214,7 +214,7 @@ fn envelope(
         Custody::Next(next) => {
             let next = next.lookup();
             for domain in signs_as {
-                if same_form(next.as_deref(), domain.lookup.as_deref()) {
+                if same_name(next.as_deref(), domain.lookup.as_deref()) {
                     return Ok(Chain::Awaiting { at });
                 }
             }
@@ -339,7 +339,11 @@ fn link(below: usize, lower: &Signature, at: usize, upper: &Signature) -> Result
     let recipients = match &lower.custody {
         // §7.1 item 1, §12.3: the d= above an nd= is required to be the same as the nd= value,
         // and the relaxed matches don't apply.
-        Custody::Next(next) if same_name(next, &upper.domain) => return Ok(Link::Next),
+        Custody::Next(next)
+            if same_name(next.lookup().as_deref(), upper.domain.lookup().as_deref()) =>
+        {
+            return Ok(Link::Next);
+        }
         Custody::Next(_) => return Err(Broken::Next { at, below }),
         Custody::Envelope { recipients, .. } => recipients,
     };
@@ -411,21 +415,6 @@ fn address_name(path: &ForwardPath) -> Option<&DomainName> {
         ForwardPath::Mailbox(mailbox) => host_name(&mailbox.host),
         ForwardPath::Postmaster => None,
     }
-}
-
-/// Whether two domains have the same lookup form, without regard to ASCII case (ADS-003,
-/// ADS-008). A domain with no lookup form equals no domain.
-fn same_name(first: &DomainName, second: &DomainName) -> bool {
-    same_form(first.lookup().as_deref(), second.lookup().as_deref())
-}
-
-/// Whether the lookup forms `first` and `second` name one domain, without regard to ASCII case
-/// and to a final dot. `None`, for a domain with no lookup form, equals nothing.
-fn same_form(first: Option<&str>, second: Option<&str>) -> bool {
-    let (Some(first), Some(second)) = (first, second) else {
-        return false;
-    };
-    without_root(first).eq_ignore_ascii_case(without_root(second))
 }
 
 impl Broken {

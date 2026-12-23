@@ -443,8 +443,8 @@ mod tests {
         for (name, value) in fields {
             rebuilt.add(name.as_bytes(), value, form, usize::MAX);
         }
-        let input = String::from_utf8(rebuilt.raw().to_vec()).unwrap();
         let assumed = rebuilt.assumed();
+        let input = String::from_utf8(rebuilt.into_raw()).unwrap();
         events(&input, Given::HeaderField { form, assumed }, None)
     }
 

@@ -1,8 +1,6 @@
 //! The parts that both address parsers return: a local part, and a domain name, an address
 //! literal or a domain literal (ADS-001).
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the checks come later"))]
-
 #[cfg(feature = "unstable-dkim2")]
 use crate::idna::lookup::lookup_form;
 use std::net::{Ipv4Addr, Ipv6Addr};

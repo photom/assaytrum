@@ -2,13 +2,6 @@
 //! draft-09 §8, HDR-006). It keeps each tag as byte ranges into the input
 //! (PAR-002), and the value decoders read the values.
 
-// Some parsers here read only DKIM2 tags, so a build without DKIM2, the
-// tests and the fuzz entry points leaves them unused.
-#![cfg_attr(
-    not(any(test, feature = "fuzzing", feature = "unstable-dkim2")),
-    expect(dead_code, reason = "only DKIM2 reads some of these tags")
-)]
-
 pub(crate) mod canon;
 pub(crate) mod fields;
 pub(crate) mod flags;
@@ -35,6 +28,10 @@ pub(crate) enum Grammar {
     DkimUtf8,
     /// draft-09 §8, with ASCII values: Message-Instance and DKIM2-Signature
     /// fields, DKIM2 key records and Domain Policy Records (dns-03 §2.4).
+    #[cfg_attr(
+        not(any(test, feature = "fuzzing", feature = "unstable-dkim2")),
+        expect(dead_code, reason = "only DKIM2 reads these lists")
+    )]
     Dkim2,
 }
 

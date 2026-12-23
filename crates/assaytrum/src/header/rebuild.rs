@@ -2,11 +2,6 @@
 //! time (HDR-005, STR-008,
 //! [Header section](https://github.com/photom/assaytrum/blob/main/docs/reference/design/header-section.md#fields-from-a-milter)).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the check takes fields from a milter next")
-)]
-
 use crate::{FieldForm, LeadingSpace, LineBreak};
 
 /// The raw header section that the fields so far build, and how many of them
@@ -57,11 +52,6 @@ impl Rebuilt {
         }
     }
 
-    /// The raw header section.
-    pub(crate) fn raw(&self) -> &[u8] {
-        &self.raw
-    }
-
     /// The raw header section, for the check to keep.
     pub(crate) fn into_raw(self) -> Vec<u8> {
         self.raw
@@ -108,7 +98,7 @@ mod tests {
             leading_space: LeadingSpace::Removed,
         };
         let field = rebuilt("Subject", b"This\n is a test", form);
-        assert_eq!(field.raw(), b"Subject: This\r\n is a test\r\n");
+        assert_eq!(field.raw, b"Subject: This\r\n is a test\r\n");
         assert_eq!(field.assumed(), 1);
     }
 
@@ -117,7 +107,7 @@ mod tests {
     #[test]
     fn fld_061_an_unmodified_value() {
         let field = rebuilt("From", b"x@void.test", FieldForm::default());
-        assert_eq!(field.raw(), b"From:x@void.test\r\n");
+        assert_eq!(field.raw, b"From:x@void.test\r\n");
         assert_eq!(field.assumed(), 0);
     }
 
@@ -125,13 +115,13 @@ mod tests {
     #[test]
     fn fld_062_a_bare_cr_stays() {
         let field = rebuilt("Subject", b"A\rB", FieldForm::default());
-        assert_eq!(field.raw(), b"Subject:A\rB\r\n");
+        assert_eq!(field.raw, b"Subject:A\rB\r\n");
         // An LF with no WSP after it is no fold in the LF form either.
         let form = FieldForm {
             folds: LineBreak::Lf,
             leading_space: LeadingSpace::Kept,
         };
-        assert_eq!(rebuilt("A", b"1\n2", form).raw(), b"A:1\n2\r\n");
+        assert_eq!(rebuilt("A", b"1\n2", form).raw, b"A:1\n2\r\n");
     }
 
     /// SAF-002: the rebuild keeps one octet past `header_section_size`, so
@@ -142,12 +132,12 @@ mod tests {
         let form = FieldForm::default();
         rebuilt.add(b"A", b" 1", form, 7);
         rebuilt.add(b"B", b" 2", form, 7);
-        assert_eq!(rebuilt.raw(), b"A: 1\r\nB:");
+        assert_eq!(rebuilt.raw, b"A: 1\r\nB:");
         let limits = crate::Limits {
             header_section_size: 7,
             ..crate::Limits::default()
         };
-        let (_, stopped) = split_within(rebuilt.raw(), &limits);
+        let (_, stopped) = split_within(&rebuilt.raw, &limits);
         assert_eq!(stopped, Some(HeaderLimit::HeaderSectionSize));
         // A field whose SP the cut drops counts no assumption.
         let removed = FieldForm {
@@ -156,6 +146,6 @@ mod tests {
         };
         let mut cut = Rebuilt::new();
         cut.add(b"Subject", b"Hi", removed, 3);
-        assert_eq!((cut.raw(), cut.assumed()), (&b"Subj"[..], 0));
+        assert_eq!((cut.raw.as_slice(), cut.assumed()), (&b"Subj"[..], 0));
     }
 }

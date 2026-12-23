@@ -1,10 +1,5 @@
 //! Decimal tag values, read with overflow checks (HDR-013).
 
-#![cfg_attr(
-    not(any(test, feature = "fuzzing", feature = "unstable-dkim2")),
-    expect(dead_code, reason = "only DKIM2 reads some of these numbers")
-)]
-
 /// The most digits of a DKIM `t=` or `x=` that assaytrum reads as a value
 /// (RFC 6376 §3.5).
 const TIME_DIGITS: usize = 12;
@@ -24,6 +19,10 @@ pub(crate) enum Digits {
     DkimVersion,
     /// DKIM2 `t=`, `m=` and `i=`: `1*DIGIT` (draft-09 §9.1, §10.1, §10.2,
     /// §10.4).
+    #[cfg_attr(
+        not(any(test, feature = "fuzzing", feature = "unstable-dkim2")),
+        expect(dead_code, reason = "only DKIM2 reads these numbers")
+    )]
     Dkim2,
 }
 

@@ -7,9 +7,9 @@
 use super::codes::{DmarcCode, step};
 use super::discovery::FROM_SENDER;
 use super::discovery::organizational::sender_data;
-use crate::address::Domain;
 use crate::address::header::{ListLimits, address_list};
 use crate::address::parts::Host;
+use crate::address::{Domain, without_root};
 use crate::idna::lookup::{NoLookupForm, lookup_form};
 use crate::idna::unicode::UNICODE_VERSION;
 use crate::trace::recorder::Recorder;
@@ -344,13 +344,9 @@ impl Seen {
 
 /// The name that `lookup`, a lookup form, gives the set of distinct domains: in lowercase and
 /// without the final dot, since domains compare in lookup form without regard to ASCII case and
-/// to a final dot (ADS-003), as `Domain::same_name` does.
+/// to a final dot (ADS-003), as `same_name` does.
 fn name_key(lookup: &str) -> String {
-    let name = match lookup.strip_suffix('.') {
-        Some(relative) => relative,
-        None => lookup,
-    };
-    name.to_ascii_lowercase()
+    without_root(lookup).to_ascii_lowercase()
 }
 
 /// The mailboxes of the From field `value`, the `field`-th, or `None` when it doesn't parse.
