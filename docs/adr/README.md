@@ -64,7 +64,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0058](0058-test-names-are-under-test.md) | Test names are under `.test` | Accepted |
 | [0059](0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md) | The modules of the assaytrum crate are bounded contexts in five layers | Accepted |
 | [0060](0060-a-check-fixes-its-evaluations-when-created-and-each-input-once-it-arrives.md) | A check fixes its evaluations when created, and each input once it arrives | Superseded by ADR 0063 |
-| [0061](0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md) | Each context owns its trace codes, and the English renderer sits in the application layer | Accepted |
+| [0061](0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md) | Each context owns its trace codes, and the English renderer sits in the application layer | Superseded by ADR 0112 |
 | [0062](0062-verification-and-signing-have-separate-entry-types.md) | Verification and signing have separate entry types | Accepted |
 | [0063](0063-checks-and-signings-fix-their-evaluations-when-created-and-each-input-once-it-arrives.md) | Checks and signings fix their evaluations when created, and each input once it arrives | Superseded by ADR 0101 |
 | [0064](0064-rust-code-is-procedural-and-lints-types-and-size-limits-keep-it-efficient-and-reviewable.md) | Rust code is procedural, and lints, types and size limits keep it efficient and reviewable | Accepted |
@@ -115,6 +115,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0109](0109-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-or-ml-dsa-44-key.md) | assaytrum zeroes the stack after a cryptography crate has worked with an Ed25519 or ML-DSA-44 key | Accepted |
 | [0110](0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md) | DKIM2 signing stops when the earlier fields, the chain of custody or the From field break a rule, hashes with SHA-256, and writes its tags in a fixed order | Accepted |
 | [0111](0111-each-area-lists-the-parameter-types-of-its-trace-codes-and-event-parse-sits-in-the-application-layer.md) | Each area lists the parameter types of its trace codes, and `Event::parse` sits in the application layer | Accepted |
+| [0112](0112-each-context-owns-its-trace-codes-and-a-table-of-their-english-texts-and-the-english-renderer-sits-in-the-application-layer.md) | Each context owns its trace codes and a table of their English texts, and the English renderer sits in the application layer | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

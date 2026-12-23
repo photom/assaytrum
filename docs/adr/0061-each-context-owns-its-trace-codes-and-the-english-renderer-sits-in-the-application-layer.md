@@ -1,6 +1,6 @@
 # ADR 0061: Each context owns its trace codes, and the English renderer sits in the application layer
 
-- Status: Accepted
+- Status: Superseded by ADR 0112
 - Date: 2026-11-22
 - Affects: the `trace` module, a new application module `render`, the modules that record trace steps, and [Modules](../reference/design/modules.md)
 

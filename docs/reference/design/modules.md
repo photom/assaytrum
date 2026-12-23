@@ -114,7 +114,7 @@ flowchart TB
 | `authres` | Application | Authentication-Results | Yes | `AuthservId`, the generator, the parser, `AuthenticationResults` and `AuthResError` | AR-001 to AR-006, HDR-009 |
 | `canonicalizer` | Application | Message | Yes | `Canonicalizer`, `CanonicalizerMode`, `Rebuild`, `Progress`, `Finish` and `CanonicalizerError`, which join `canonical` with the recipe reading of `dkim2` | STR-012 |
 | `event` | Application | Trace | Yes | `Event::parse`, which reads the parameter types of every code owner ([ADR 0111](../../adr/0111-each-area-lists-the-parameter-types-of-its-trace-codes-and-event-parse-sits-in-the-application-layer.md)) | TRC-007, TRC-011 |
-| `render` | Application | Trace | Yes | `Event::render_english`, which reads the English templates of every code owner ([ADR 0061](../../adr/0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md)) | TRC-011 |
+| `render` | Application | Trace | Yes | `Event::render_english`, which reads the tables of English texts of every code owner ([ADR 0112](../../adr/0112-each-context-owns-its-trace-codes-and-a-table-of-their-english-texts-and-the-english-renderer-sits-in-the-application-layer.md)) | TRC-011 |
 | `driver` | Adapters | Exchange | Yes | `Resolver`, `SuffixSource`, `Signer`, `NoSuffixSource`, `drive_check`, `drive_signing` and `DriveError` | CHK-005, DNS-003 |
 | `io` | Adapters | Check, Signing | Yes | `read_message`, `read_message_to_sign`, `write_trace` and `write_signing_trace` for a standard blocking reader and writer, and `StreamError` | STR-004 |
 | `snapshot` | Adapters | Exchange | Yes | `Snapshot`, `SnapshotResolver`, `PastedRecords`, `DocumentError`, extraction from a trace, demo cases | DNS-004, DNS-010, DEM-004 |
@@ -246,7 +246,7 @@ Every call also takes the recorder and the position of the evaluation's slot ([T
 
 ## Trace codes
 
-Each code belongs to the module that owns its area, which declares it in a crate-private enum in its `codes` submodule, with its English template ([ADR 0061](../../adr/0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md)).
+Each code belongs to the module that owns its area, which declares it in a crate-private enum in its `codes` submodule, and gives its English texts ([ADR 0112](../../adr/0112-each-context-owns-its-trace-codes-and-a-table-of-their-english-texts-and-the-english-renderer-sits-in-the-application-layer.md)).
 
 | Area | Owner |
 |---|---|
@@ -265,7 +265,7 @@ Each code belongs to the module that owns its area, which declares it in a crate
 | A context's code enum is visible only inside its module tree | A context records only its own codes |
 | Each owner gives the crate a table with the parameters of each of its codes and their types, and `event` picks the table from the first part of the code | `Event::parse` gives typed values, and the JSON alone doesn't tell a keyword from a hash or an address |
 | The unit tests compare each owner's table with [Trace codes](../trace-codes.md), and the recorder compares each step that a unit test records with its entry there | The tables, the steps and the page can't differ without a failing test |
-| Each owner gives the crate a function that returns the English template of one of its codes, and `render` picks the owner from the first part of the code | `render_english` renders any event, including one read back from trace bytes |
+| Each owner gives the crate a table with the English texts of each of its codes and the conditions of each text, and `render` picks the table from the first part of the code | `render_english` renders any event, including one read back from trace bytes |
 | A context names its slot under the root in a constant: `SLOT`, or `HELO_SLOT` and `MAIL_FROM_SLOT` for the two slots of SPF. Each child number of a step, and the base `b` of each computed child "b + i", is a constant named after the child step, with a doc comment that cites its row in [Trace codes](../trace-codes.md), defined once next to the code of the parent step, or, for steps that one area writes under several parents such as the `body.*` steps, next to the code that writes them, and used everywhere that writes or reads the child. A child with no fixed number, such as a child of `spf.term`, is a constant for the place the step takes on one path, and its doc comment names the path. Tests write positions as plain numbers and never use these constants | Positions belong to the trace format, which changes only with its version ([Trace format](../trace-format.md#versions)), so each place is written once in the code. Tests that write the numbers themselves catch a constant that drifts from the format |
 
 ## Dependency rules
@@ -278,7 +278,7 @@ Each code belongs to the module that owns its area, which declares it in a crate
 | Only `check` turns SPF and DKIM results into DMARC's authenticated identifiers | DMARC knows its own model, not SPF's or DKIM's | DMC-005 |
 | Only `check` sees question IDs, and only `sign` sees signing request IDs. Protocols ask by question type and lookup name | The request tables are the anti-corruption layer between the exchange and the protocols | INV-001, INV-002, [ADR 0101](../../adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md) |
 | No method of `Evaluations` or `Signings` gives `&mut Option<T>`, and an input value that assaytrum builds has only `&self` methods | Which evaluations and signings exist, and each input once set, never change | INV-016, INV-017, [ADR 0101](../../adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md) |
-| A context records only its own codes | The codes of a specification change with it | [ADR 0061](../../adr/0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md) |
+| A context records only its own codes | The codes of a specification change with it | [ADR 0112](../../adr/0112-each-context-owns-its-trace-codes-and-a-table-of-their-english-texts-and-the-english-renderer-sits-in-the-application-layer.md) |
 | Only `trace` writes trace bytes. Other modules record steps through the recorder | The deciding code records, and one writer keeps the fixed form | TRC-001, TRC-007 |
 | No module outside `keys` holds a private key | The core never holds a key that an outside signer keeps | SGN-001, SEC-002 |
 | No module opens a socket or a file, reads a clock or draws a random number | The caller supplies everything from outside | IO-001 |

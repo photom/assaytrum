@@ -1,6 +1,6 @@
-//! The English renderer of trace events. It reads the English templates that
+//! The English renderer of trace events. It reads the English texts that
 //! each context gives for its own codes, so it sits in the application layer
-//! ([ADR 0061](https://github.com/photom/assaytrum/blob/main/docs/adr/0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md)).
+//! ([ADR 0112](https://github.com/photom/assaytrum/blob/main/docs/adr/0112-each-context-owns-its-trace-codes-and-a-table-of-their-english-texts-and-the-english-renderer-sits-in-the-application-layer.md)).
 
 use crate::Event;
 

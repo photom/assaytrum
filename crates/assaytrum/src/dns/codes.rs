@@ -1,6 +1,6 @@
 //! The codes of the `dns` area, and the step that records one lookup: the
 //! question and the answer as the resolver gave it (TRC-008,
-//! [ADR 0061](https://github.com/photom/assaytrum/blob/main/docs/adr/0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md)).
+//! [ADR 0112](https://github.com/photom/assaytrum/blob/main/docs/adr/0112-each-context-owns-its-trace-codes-and-a-table-of-their-english-texts-and-the-english-renderer-sits-in-the-application-layer.md)).
 
 use super::{Answer, QuestionType, Record};
 use crate::trace::codes::{CodeEntry, ParamType};

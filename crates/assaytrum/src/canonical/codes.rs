@@ -1,6 +1,6 @@
 //! The codes of the `body` area, and the steps that describe a body under a body hash step
 //! (TRC-010, [ADR 0041](https://github.com/photom/assaytrum/blob/main/docs/adr/0041-the-trace-records-places-in-the-body-and-a-separate-api-streams-the-canonical-body.md),
-//! [ADR 0061](https://github.com/photom/assaytrum/blob/main/docs/adr/0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md)).
+//! [ADR 0112](https://github.com/photom/assaytrum/blob/main/docs/adr/0112-each-context-owns-its-trace-codes-and-a-table-of-their-english-texts-and-the-english-renderer-sits-in-the-application-layer.md)).
 //! They hold places, counts and flags, never body content.
 
 use super::places::{BodyFacts, Places};
