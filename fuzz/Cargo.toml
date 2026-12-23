@@ -143,3 +143,10 @@ path = "fuzz_targets/body_versions.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "header_versions"
+path = "fuzz_targets/header_versions.rs"
+test = false
+doc = false
+bench = false

@@ -4,14 +4,14 @@ use crate::base64;
 use crate::json::{separate, write_string};
 use crate::{Canonicalizer, CanonicalizerError, CanonicalizerMode, Limits, Rebuild};
 
-/// The steps that change one version of a body into the version before it.
-type Steps<'a> = Vec<Step<'a>>;
+/// The steps that change the body, or the fields of one name, into those of the version before.
+pub(super) type Steps<'a> = Vec<Step<'a>>;
 
-/// One step of a body recipe (draft-09 §5.2).
-enum Step<'a> {
-    /// `c`: copy the lines from the first number to the last.
+/// One step of a recipe (draft-09 §5.1, §5.2).
+pub(super) enum Step<'a> {
+    /// `c`: copy the lines or fields from the first number to the last.
     Copy(usize, usize),
-    /// `d`, or `u` when the flag is set: add these lines.
+    /// `d`, or `u` when the flag is set: add these lines or values.
     Lines(bool, Vec<&'a str>),
 }
 
@@ -19,11 +19,11 @@ enum Step<'a> {
 const LINES: [&str; 4] = ["", "a", " b\t", "é\""];
 
 /// The octets that choose what a run does.
-struct Choices<'a>(&'a [u8]);
+pub(super) struct Choices<'a>(pub(super) &'a [u8]);
 
 impl Choices<'_> {
     /// The next choice below `end`, or 0 when no octet is left.
-    fn below(&mut self, end: u8) -> usize {
+    pub(super) fn below(&mut self, end: u8) -> usize {
         match self.0 {
             [first, rest @ ..] => {
                 self.0 = rest;
@@ -33,9 +33,9 @@ impl Choices<'_> {
         }
     }
 
-    /// The body recipe of a Message-Instance, or `None` for one without: up to three steps, whose
-    /// `c` steps are in ascending order and copy more lines from a body `repeated` times.
-    fn steps(&mut self, repeated: usize) -> Option<Steps<'static>> {
+    /// A recipe of a Message-Instance, or `None` for one without: up to three steps, whose `c`
+    /// steps are in ascending order and copy more lines from a body `repeated` times.
+    pub(super) fn steps(&mut self, repeated: usize) -> Option<Steps<'static>> {
         let count = match self.below(5) {
             4 => return None,
             count => count,
@@ -129,23 +129,30 @@ fn write_lines(encoded: bool, lines: &[&str], json: &mut Vec<u8>) {
     json.extend_from_slice(b"]}");
 }
 
+/// Appends a recipe of `steps` to `json`.
+pub(super) fn write_steps(steps: &Steps, json: &mut Vec<u8>) {
+    json.push(b'[');
+    for (at, step) in steps.iter().enumerate() {
+        separate(at, json);
+        match step {
+            Step::Copy(start, end) => {
+                json.extend_from_slice(format!("{{\"c\":[{start},{end}]}}").as_bytes());
+            }
+            Step::Lines(encoded, lines) => write_lines(*encoded, lines, json),
+        }
+    }
+    json.push(b']');
+}
+
 /// The value of the Message-Instance `number`, whose body recipe has `steps`.
 fn instance(number: usize, steps: Option<&Steps>) -> Vec<u8> {
     let mut value = format!("m={number}; h=sha256:AAAA:AAAA").into_bytes();
     let Some(steps) = steps else {
         return value;
     };
-    let mut json = b"{\"b\":[".to_vec();
-    for (at, step) in steps.iter().enumerate() {
-        separate(at, &mut json);
-        match step {
-            Step::Copy(start, end) => {
-                json.extend_from_slice(format!("{{\"c\":[{start},{end}]}}").as_bytes());
-            }
-            Step::Lines(encoded, lines) => write_lines(*encoded, lines, &mut json),
-        }
-    }
-    json.extend_from_slice(b"]}");
+    let mut json = b"{\"b\":".to_vec();
+    write_steps(steps, &mut json);
+    json.push(b'}');
     value.extend_from_slice(b"; r=");
     base64::encode(&json, &mut value);
     value
