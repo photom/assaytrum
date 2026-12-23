@@ -16,9 +16,10 @@ use crate::{FieldForm, HeaderFieldOut};
 /// The name of the field.
 const NAME: &str = "Authentication-Results";
 
-/// The most octets of a property. With the tab before it and the `;` after it, its line holds
-/// 998 octets, the most that a line may hold (RFC 5322 §2.1.1, RFC 6532 §3.4).
-const PROPERTY_OCTETS: usize = 996;
+/// The most octets of a property's value, before quoting: those of the longest address, with 64
+/// for its local part and 255 for its domain (RFC 5321 §4.5.3.1). Its line stays within the 998
+/// octets of RFC 5322 §2.1.1 even when each octet needs a backslash (ADR 0114).
+const VALUE_OCTETS: usize = 320;
 
 /// One result as the items that a line can end between: the method with its result, the comments,
 /// the reason and the properties.
@@ -67,11 +68,11 @@ impl ResultItems {
     }
 
     /// Adds the property `name` with `text`, as it stands when it is `bare`, and as a
-    /// quoted-string otherwise. Leaves out a property that can't stand in the field: one that isn't
-    /// UTF-8 (RFC 6532 §3.2), or one with a control character, which an address may hold in its
-    /// local part (RFC 5322 §4.1).
+    /// quoted-string otherwise. Leaves out a property over `VALUE_OCTETS`, and one that can't stand
+    /// in the field: one that isn't UTF-8 (RFC 6532 §3.2), or one with a control character, which
+    /// an address may hold in its local part (RFC 5322 §4.1).
     fn property(&mut self, name: &str, text: &[u8], bare: bool) {
-        if core::str::from_utf8(text).is_err() {
+        if text.len() > VALUE_OCTETS || core::str::from_utf8(text).is_err() {
             return;
         }
         let mut item = format!("{name}=").into_bytes();
@@ -80,9 +81,7 @@ impl ResultItems {
         } else if !push_quoted(text, &mut item) {
             return;
         }
-        if item.len() <= PROPERTY_OCTETS {
-            self.items.push(item);
-        }
+        self.items.push(item);
     }
 }
 
@@ -265,9 +264,13 @@ mod tests {
             assert_eq!(written(text, true, b""), None, "{text:?}");
             assert_eq!(written(text, false, b""), None, "{text:?}");
         }
-        let longest = [b'a'; 992];
-        assert!(written(&longest, false, &longest).is_some());
-        assert_eq!(written(&[b'a'; 993], false, b""), None);
+        // The line of the longest value holds a tab, the name, the value with its quotes and
+        // backslashes, and a semicolon.
+        let longest = [b'"'; 320];
+        let item = written(&longest, false, &longest).unwrap();
+        let line = ["\t", item.as_str(), ";"].concat();
+        assert!(line.len() <= 998);
+        assert_eq!(written(&[b'a'; 321], false, b""), None);
     }
 
     /// The value of a field in the form of a milter with `comment` after an authserv-id of 40

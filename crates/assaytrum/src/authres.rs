@@ -1,5 +1,6 @@
 //! Authentication-Results header fields (RFC 8601).
 
+mod dkim;
 mod dmarc;
 mod parser;
 mod spf;
@@ -86,7 +87,8 @@ impl AuthservId {
 ///
 /// | Rule | Requirements |
 /// |---|---|
-/// | [`generate`](Self::generate) writes one result for each SPF identity, each DKIM signature, DKIM2 and each DMARC author domain, and maps each typed reason to one result value | AR-006, [ADR 0056](https://github.com/photom/assaytrum/blob/main/docs/adr/0056-authentication-results-map-each-typed-reason-to-one-result-value.md) |
+/// | [`generate`](Self::generate) writes one result for each SPF identity, each DKIM signature up to `dkim_signature_count`, DKIM2 and each DMARC author domain, and maps each typed reason to one result value | AR-006, [ADR 0056](https://github.com/photom/assaytrum/blob/main/docs/adr/0056-authentication-results-map-each-typed-reason-to-one-result-value.md) |
+/// | [`generate`](Self::generate) writes one result for all the DKIM signatures after `dkim_signature_count`, and leaves out a property with a value over 320 octets, so a sender can't make the field too large | AR-006, [ADR 0114](https://github.com/photom/assaytrum/blob/main/docs/adr/0114-a-generated-authentication-results-field-has-one-result-for-the-dkim-signatures-past-the-limit-and-no-value-over-320-octets.md) |
 /// | [`generate`](Self::generate) builds each `reason` and comment from the typed reasons, so it works at every trace level | AR-002 |
 /// | [`generate`](Self::generate) writes `dkim2=none` for a message without DKIM2 fields, when the results hold DKIM2 | AR-004 |
 /// | [`generate`](Self::generate) adds a comment that says time checks were off, when they were | TIM-005 |
