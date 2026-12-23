@@ -1,5 +1,5 @@
-//! The hashes that DKIM and DKIM2 compute: SHA-256 for both (RFC 6376 §3.3, draft-09 §3.1),
-//! and SHA-512 for DKIM2 (draft-09 §3.1, DK2-009). The protocol contexts feed a hash state the
+//! The hashes that DKIM and DKIM2 compute: SHA-256 for both (RFC 6376 §3.3, draft-12 §3.1),
+//! and SHA-512 for DKIM2 (draft-12 §3.1, DK2-009). The protocol contexts feed a hash state the
 //! bytes they hash in order, in as many calls as they like, and take the digest at the end.
 
 pub(crate) mod ed25519;
@@ -15,9 +15,9 @@ use sha2::{Digest as _, Sha256};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HashAlgorithm {
     /// SHA-256 (FIPS 180-4), the hash of `rsa-sha256` and `ed25519-sha256` (RFC 6376 §3.3,
-    /// RFC 8463 §3) and DKIM2's `sha256` (draft-09 §3.1).
+    /// RFC 8463 §3) and DKIM2's `sha256` (draft-12 §3.1).
     Sha256,
-    /// SHA-512 (FIPS 180-4), DKIM2's `sha512` (draft-09 §3.1).
+    /// SHA-512 (FIPS 180-4), DKIM2's `sha512` (draft-12 §3.1).
     #[cfg(feature = "unstable-dkim2")]
     Sha512,
 }
@@ -83,7 +83,7 @@ impl Digest {
 }
 
 /// The SHA-256 digest of `bytes` (FIPS 180-4), which `rsa-sha256` and `ed25519-sha256` sign in
-/// DKIM and in DKIM2 (RFC 6376 §3.7, RFC 8463 §3, draft-09 §3.2, §3.3).
+/// DKIM and in DKIM2 (RFC 6376 §3.7, RFC 8463 §3, draft-12 §3.2, §3.3).
 pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
@@ -171,7 +171,7 @@ pub(crate) mod tests {
 
     /// The SHA-256 hashes of the canonical bodies of DKIM (RFC 6376 §3.4.3, §3.4.4, §3.7), of
     /// the first octets that `l=` leaves (§3.5), of a body cut short after signing, and of
-    /// DKIM2's body (draft-09 §3.1, §6.1), which is the `simple` body. Of CAN-120 to CAN-122
+    /// DKIM2's body (draft-12 §3.1, §6.1), which is the `simple` body. Of CAN-120 to CAN-122
     /// this checks the hashes only: the count of unsigned octets, the comparison with `bh=`
     /// and the trace come with DKIM verification.
     #[test]
@@ -181,7 +181,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// The DKIM2 body hash with `sha512` (draft-09 §3.1, §6.1).
+    /// The DKIM2 body hash with `sha512` (draft-12 §3.1, §6.1).
     #[cfg(feature = "unstable-dkim2")]
     #[test]
     fn can_042_the_dkim2_body_hash_with_sha_512() {

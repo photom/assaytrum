@@ -79,7 +79,7 @@ pub(crate) enum State {
 /// The fields that DKIM2 signing writes for a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Plan {
-    /// The numbers of the DKIM2-Signature: `i=` is one more than the highest (draft-09 §10.1).
+    /// The numbers of the DKIM2-Signature: `i=` is one more than the highest (draft-12 §10.1).
     pub(crate) numbers: Numbers,
     /// Whether the message gets a Message-Instance, with the `m=` of `numbers` (§12.1).
     pub(crate) adds_instance: bool,
@@ -101,9 +101,9 @@ pub(crate) struct Versions {
 /// The hashes of a new Message-Instance, both `sha256` (ADR 0110).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Hashes {
-    /// The header hash (draft-09 §6.2).
+    /// The header hash (draft-12 §6.2).
     pub(crate) header: [u8; 32],
-    /// The body hash (draft-09 §6.1).
+    /// The body hash (draft-12 §6.1).
     pub(crate) body: [u8; 32],
 }
 
@@ -129,7 +129,7 @@ pub(crate) struct Ask {
     pub(crate) domain: String,
     /// The signer's selector, in lookup form: with `domain`, it names the key record (DNS-008).
     pub(crate) selector: String,
-    /// What the signer signs: for `mldsa44` the signing input of draft-09 §12.8 (§3.4), and for the
+    /// What the signer signs: for `mldsa44` the signing input of draft-12 §12.8 (§3.5), and for the
     /// other two algorithms its SHA-256 hash (§3.2, §3.3).
     pub(crate) data: Vec<u8>,
 }
@@ -151,10 +151,10 @@ pub(crate) struct Checked {
     pub(crate) verify: bool,
 }
 
-/// What one signer gives `s=` besides its signature (draft-09 §10.9).
+/// What one signer gives `s=` besides its signature (draft-12 §10.9).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SignerTags {
-    /// The selector, in lookup form (draft-09 §18).
+    /// The selector, in lookup form (draft-12 §18).
     pub(crate) selector: String,
     /// The algorithm.
     pub(crate) algorithm: Algorithm,
@@ -393,8 +393,8 @@ fn signature_of<'a>(
 }
 
 /// Whether `signature` verifies with the public key that `request` states, over the request's data:
-/// the SHA-256 hash of the signing input for `rsa-sha256` and `ed25519-sha256` (draft-09 §3.2,
-/// §3.3), and the input itself for `mldsa44` (§3.4). `Signing::new` decoded the key (VAL-234), so a
+/// the SHA-256 hash of the signing input for `rsa-sha256` and `ed25519-sha256` (draft-12 §3.2,
+/// §3.3), and the input itself for `mldsa44` (§3.5). `Signing::new` decoded the key (VAL-234), so a
 /// key that doesn't decode here, which no input gives, verifies nothing.
 fn verifies(request: &SigningRequest, signature: &[u8]) -> bool {
     let (key, data) = (&request.statement.public_key, request.data.as_slice());
@@ -450,7 +450,7 @@ fn plan(
             }
         }
     };
-    // draft-09 §12.5: the flag never stands on the first signature.
+    // draft-12 §12.5: the flag never stands on the first signature.
     if signatures == 0 && checked.tags.flags.exploded {
         return Err(SignatureError::ExplodedFirstSignature);
     }
@@ -511,7 +511,7 @@ fn contents(hashes: Hashes, recipes: Option<&Recipes>) -> Contents {
     Contents { hashes, recipes }
 }
 
-/// The Message-Instance with the highest `m=` of `fields`, which hold at least one (draft-09
+/// The Message-Instance with the highest `m=` of `fields`, which hold at least one (draft-12
 /// §14.2).
 fn highest(fields: Fields) -> Result<Placed<MessageInstance>, SignatureError> {
     let Some(at) = fields.instance_order.last() else {
@@ -527,7 +527,7 @@ fn highest(fields: Fields) -> Result<Placed<MessageInstance>, SignatureError> {
 /// DKIM2 signing stops when a recipe copies past the end of the message, and unless the version
 /// below, which `recipes` rebuild from the message, has the hashes of `highest`, the highest
 /// Message-Instance, as [`compare_below`] says. Without recipes, that version is the message
-/// itself. A null body recipe leaves only its header hashes to compare (DK2-014, draft-09 §12.1).
+/// itself. A null body recipe leaves only its header hashes to compare (DK2-014, draft-12 §12.1).
 /// `adds` says whether signing adds a Message-Instance, whose steps the recorder gets then.
 fn hashed(
     (adds, recipes): (bool, Option<&Recipes>),
@@ -586,7 +586,7 @@ fn hashed(
 /// Message-Instance of the header section `input` that describes it, as [`compare`] combines them,
 /// and records the comparison with `facts`, those of the body when `version` is the message to sign.
 /// DKIM2 signing stops when the hashes give FAIL. With PERMERROR, no hash that assaytrum can compare
-/// differs, and signing goes on (draft-09 §14.7).
+/// differs, and signing goes on (draft-12 §14.7).
 fn compare_below(
     highest: &Placed<MessageInstance>,
     version: &Version<'_>,
@@ -642,7 +642,7 @@ fn asked(
 
 /// What each signer signs, in the order of `s=`, for the fields of `plan` with `contents` above the
 /// header section `input`. The signing input is the one that a verifier with `limits` builds from
-/// the outgoing header section, which empties the signatures (HCN-007, draft-09 §12.8, §14.6).
+/// the outgoing header section, which empties the signatures (HCN-007, draft-12 §12.8, §14.6).
 fn asks(
     checked: &Checked,
     (plan, contents): (&Plan, &Contents),
@@ -671,7 +671,7 @@ fn asks(
 }
 
 /// Checks that the new signature makes the From fields Authentic where it has to: on `i=1`, and on
-/// a version whose From fields the revision changes (draft-09 §12.4, ADR 0092). `fields` are the
+/// a version whose From fields the revision changes (draft-12 §12.4, ADR 0092). `fields` are the
 /// DKIM2 fields of the outgoing header section `raw`, split into `lines`, with the new ones of
 /// `plan`. A `d=` that is a subdomain of the From domain passes, because the Domain Policy Record
 /// decides then (ADR 0110). The recorder gets the step of the check when the new signature covers a
@@ -715,7 +715,7 @@ fn from_authentic(
 }
 
 /// The error for the versions of `fields` that `not_built` leaves out: a header recipe in the
-/// header section `raw` copies a field past the end, so no verifier rebuilds them (draft-09 §14.2,
+/// header section `raw` copies a field past the end, so no verifier rebuilds them (draft-12 §14.2,
 /// ADR 0096).
 fn recipe_invalid(not_built: &NotBuilt, raw: &[u8], fields: &Fields) -> SignatureError {
     let NotBuilt::Recipe { at, step } = *not_built else {
@@ -854,7 +854,7 @@ mod tests {
         assert_eq!(given, Err(UNREACHED));
     }
 
-    /// SIGN-020, DK2-014 and draft-09 §9.1: the highest `m=` counts, wherever its field stands.
+    /// SIGN-020, DK2-014 and draft-12 §9.1: the highest `m=` counts, wherever its field stands.
     #[test]
     fn the_highest_message_instance_in_either_order() {
         for order in [["2", "1"], ["1", "2"]] {

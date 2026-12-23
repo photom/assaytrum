@@ -115,7 +115,7 @@ fn run_044_the_guide_to_a_changed_message() {
     }
 }
 
-/// The guide's step for a list that sends from another domain (draft-09 §12.3).
+/// The guide's step for a list that sends from another domain (draft-12 §12.3).
 #[test]
 fn run_045_the_guide_to_a_changed_message_with_another_domain() {
     let mut message = arrived(&[("Subject", " Hi")], "Hello\r\n");
@@ -171,7 +171,7 @@ fn run_046_the_guide_to_a_changed_message_that_stops() {
 }
 
 /// The guide's way to sign a message without DKIM2 fields: the first signature has no `exploded`
-/// flag, and its Message-Instance describes the list's changes (draft-09 §12.1, §12.5).
+/// flag, and its Message-Instance describes the list's changes (draft-12 §12.1, §12.5).
 #[test]
 fn run_047_the_guide_to_a_changed_message_without_dkim2_fields() {
     let mut message = arrived(&[("Subject", " Hi")], "Hello\r\n");
@@ -189,7 +189,7 @@ fn run_047_the_guide_to_a_changed_message_without_dkim2_fields() {
 }
 
 /// The guide's rule for the address in the From field: it belongs to the signing domain
-/// (draft-09 §11, §12.4).
+/// (draft-12 §11, §12.4).
 #[test]
 fn run_048_the_guide_to_a_changed_from_field_of_another_domain() {
     let mut message = arrived(&[], "Hello\r\n");

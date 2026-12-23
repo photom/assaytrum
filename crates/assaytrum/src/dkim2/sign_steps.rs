@@ -36,14 +36,14 @@ const NEW_SIGNATURE: [u64; 2] = [SLOT, 6];
 
 /// The cites of `dkim2.sign.instance`.
 const NEW_INSTANCE_CITES: [&str; 2] = [
-    "draft-ietf-dkim-dkim2-spec-09 §9",
-    "draft-ietf-dkim-dkim2-spec-09 §12.1",
+    "draft-ietf-dkim-dkim2-spec-12 §9",
+    "draft-ietf-dkim-dkim2-spec-12 §12.1",
 ];
 
 /// The cites of `dkim2.sign.signature`.
 const NEW_SIGNATURE_CITES: [&str; 2] = [
-    "draft-ietf-dkim-dkim2-spec-09 §10",
-    "draft-ietf-dkim-dkim2-spec-09 §12.8",
+    "draft-ietf-dkim-dkim2-spec-12 §10",
+    "draft-ietf-dkim-dkim2-spec-12 §12.8",
 ];
 
 /// Records `dkim2.sign` for DKIM2 signing with `signers` signers, which `stopped` stopped if it
@@ -78,7 +78,7 @@ pub(crate) fn record_sign(
             "stopped"
         }
     };
-    let (code, cites) = (&Dkim2Code::Sign, ["draft-ietf-dkim-dkim2-spec-09 §12"]);
+    let (code, cites) = (&Dkim2Code::Sign, ["draft-ietf-dkim-dkim2-spec-12 §12"]);
     let sign = step(&[SLOT], code, Some(outcome), &params, &cites, true);
     recorder.record(&sign);
 }
@@ -184,7 +184,7 @@ pub(crate) fn record_new_signature(
         }
     }
     let hash = match request.statement.algorithm {
-        // draft-09 §3.4: this signer gets the signing input itself.
+        // draft-12 §3.5: this signer gets the signing input itself.
         StatedAlgorithm::Mldsa44 => sha256(&request.data).to_vec(),
         StatedAlgorithm::RsaSha256 | StatedAlgorithm::Ed25519Sha256 => request.data.clone(),
     };
@@ -238,9 +238,9 @@ fn record_sig_set(
         }
     }
     let cite = match signer.algorithm {
-        Algorithm::RsaSha256 => "draft-ietf-dkim-dkim2-spec-09 §3.2",
-        Algorithm::Ed25519Sha256 => "draft-ietf-dkim-dkim2-spec-09 §3.3",
-        Algorithm::MlDsa44 => "draft-ietf-dkim-dkim2-spec-09 §3.4",
+        Algorithm::RsaSha256 => "draft-ietf-dkim-dkim2-spec-12 §3.2",
+        Algorithm::Ed25519Sha256 => "draft-ietf-dkim-dkim2-spec-12 §3.3",
+        Algorithm::MlDsa44 => "draft-ietf-dkim-dkim2-spec-12 §3.5",
     };
     let position = [NEW_SIGNATURE.as_slice(), &[set]].concat();
     let (code, cites) = (&Dkim2Code::SignSigSet, [cite]);
@@ -370,7 +370,7 @@ mod tests {
         signing
     }
 
-    /// STEP-269, TRC-002, DK2-003, draft-09 §12, §14.2: a first signature, and a later one with
+    /// STEP-269, TRC-002, DK2-003, draft-12 §12, §14.2: a first signature, and a later one with
     /// the steps of the fields that the message has.
     #[test]
     fn step_269_dkim2_signing() {
@@ -393,7 +393,7 @@ mod tests {
         assert!(at(&events, &[7, 1]).is_none());
     }
 
-    /// STEP-270, DK2-015, draft-09 §14.2: fields that break a rule stop signing, and an earlier
+    /// STEP-270, DK2-015, draft-12 §14.2: fields that break a rule stop signing, and an earlier
     /// null body recipe breaks none.
     #[test]
     fn step_270_the_fields_of_the_message() {
@@ -462,7 +462,7 @@ mod tests {
         }
     }
 
-    /// STEP-272, TRC-002, DK2-015, draft-09 §7.1, §14.4: the chain of custody of a first and of a
+    /// STEP-272, TRC-002, DK2-015, draft-12 §7.1, §14.4: the chain of custody of a first and of a
     /// later signature, and one that the new signature breaks.
     #[test]
     fn step_272_the_chain_of_custody() {
@@ -547,7 +547,7 @@ mod tests {
         has(&events, &[7, 3, 2], (version, "unchanged"), "{}");
     }
 
-    /// STEP-274, TRC-004, DK2-015, draft-09 §5.1, §14.2, §14.8, ADR 0096: a From domain that `d=`
+    /// STEP-274, TRC-004, DK2-015, draft-12 §5.1, §14.2, §14.8, ADR 0096: a From domain that `d=`
     /// doesn't match, and a header recipe past the end.
     #[test]
     fn step_274_a_from_check_that_stops_signing() {
@@ -648,7 +648,7 @@ mod tests {
         assert!(at(&events, &[7, 4, 4]).is_none());
     }
 
-    /// STEP-276, TRC-004, DK2-014, draft-09 §12.1, §14.7, ADR 0088, ADR 0096: hashes that differ,
+    /// STEP-276, TRC-004, DK2-014, draft-12 §12.1, §14.7, ADR 0088, ADR 0096: hashes that differ,
     /// a version that the revision can't rebuild, and a hash that assaytrum doesn't know.
     #[test]
     fn step_276_a_message_instance_that_does_not_match() {
@@ -747,7 +747,7 @@ mod tests {
         after.split_once('"').unwrap().0
     }
 
-    /// STEP-277, TRC-002, TRC-010, DK2-003, draft-09 §12.1: the first Message-Instance with its
+    /// STEP-277, TRC-002, TRC-010, DK2-003, draft-12 §12.1: the first Message-Instance with its
     /// hashes, and signings that add none.
     #[test]
     fn step_277_a_new_message_instance() {
@@ -861,7 +861,7 @@ mod tests {
         }
     }
 
-    /// CAN-261, HCN-006, ADR 0029, draft-09 §2.7, §6.2: the new Message-Instance hashes no line
+    /// CAN-261, HCN-006, ADR 0029, draft-12 §2.7, §6.2: the new Message-Instance hashes no line
     /// that isn't a field, and the trace has a caution for it.
     #[test]
     fn can_261_signing_leaves_out_a_line_that_is_no_field() {
@@ -896,7 +896,7 @@ mod tests {
         signing
     }
 
-    /// STEP-280, TRC-002, DK2-003, DK2-009, draft-09 §3.2, §3.3, §3.4, §12.8: the new
+    /// STEP-280, TRC-002, DK2-003, DK2-009, draft-12 §3.2, §3.3, §3.5, §12.8: the new
     /// DKIM2-Signature with the hash of its signing input, and a step for each signer.
     #[test]
     fn step_280_a_new_dkim2_signature() {
@@ -906,7 +906,7 @@ mod tests {
         let (one, two) = (vec![(1, "sel")], vec![(1, "sel"), (2, "two"), (2, "three")]);
         for (signing, (algorithm, cite), size, signers) in [
             (two_groups(), ("ed25519-sha256", "§3.3"), 64, two),
-            (mldsa, ("mldsa44", "§3.4"), 2_420, one.clone()),
+            (mldsa, ("mldsa44", "§3.5"), 2_420, one.clone()),
             (rsa, ("rsa-sha256", "§3.2"), 256, one),
         ] {
             let answer = Ok(Signature::new(vec![0; size]));
@@ -975,7 +975,7 @@ mod tests {
         }
     }
 
-    /// STEP-282, SGN-006, draft-09 §3.3: with `verify` on, the step says whether the signature
+    /// STEP-282, SGN-006, draft-12 §3.3: with `verify` on, the step says whether the signature
     /// verified, unless it has the wrong size. The key signs the hash that the trace has.
     #[test]
     fn step_282_verified_signatures() {

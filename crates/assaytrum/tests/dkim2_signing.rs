@@ -40,7 +40,7 @@ fn base64(octets: &[u8]) -> String {
     text
 }
 
-/// The key record of `signer` for `domain`, with the `k=` value `name` (dns-03 §4).
+/// The key record of `signer` for `domain`, with the `k=` value `name` (dns-04 §4).
 fn record(signer: &Dkim2Signer, domain: &str, name: &str) -> (String, Vec<Vec<u8>>) {
     let selector = String::from_utf8(signer.selector.clone()).unwrap();
     let key = base64(&signer.statement.public_key);

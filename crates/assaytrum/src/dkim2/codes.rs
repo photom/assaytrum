@@ -14,19 +14,19 @@ pub(crate) const SLOT: u64 = 4;
 
 /// A code of the `dkim2` area.
 pub(crate) enum Dkim2Code {
-    /// `dkim2.verify`: DKIM2 verification of the message (draft-09 §14).
+    /// `dkim2.verify`: DKIM2 verification of the message (draft-12 §14).
     Verify,
-    /// `dkim2.fields`: the checks of draft-09 §14.2.
+    /// `dkim2.fields`: the checks of draft-12 §14.2.
     Fields,
     /// `dkim2.field`: one Message-Instance or DKIM2-Signature field.
     Field,
     /// `dkim2.tag`: one tag of a field.
     Tag,
-    /// `dkim2.timestamps`: the checks of draft-09 §14.3.
+    /// `dkim2.timestamps`: the checks of draft-12 §14.3.
     Timestamps,
     /// `dkim2.timestamp`: the `t=` of one DKIM2-Signature field.
     Timestamp,
-    /// `dkim2.custody`: the chain of custody of draft-09 §14.4.
+    /// `dkim2.custody`: the chain of custody of draft-12 §14.4.
     Custody,
     /// `dkim2.envelope`: the envelope against the highest signature.
     Envelope,
@@ -34,7 +34,7 @@ pub(crate) enum Dkim2Code {
     DomainMatch,
     /// `dkim2.link`: one signature against the one below it.
     Link,
-    /// `dkim2.signatures`: the signatures of draft-09 §14.6.
+    /// `dkim2.signatures`: the signatures of draft-12 §14.6.
     Signatures,
     /// `dkim2.signature`: one DKIM2-Signature field.
     Signature,
@@ -78,11 +78,11 @@ pub(crate) enum Dkim2Code {
     Result,
     /// `dkim2.caution.not_a_field`: a line of the header section that isn't a header field.
     NotAField,
-    /// `dkim2.sign`: DKIM2 signing of the message (draft-09 §12).
+    /// `dkim2.sign`: DKIM2 signing of the message (draft-12 §12).
     Sign,
-    /// `dkim2.sign.instance`: the new Message-Instance field (draft-09 §12.1).
+    /// `dkim2.sign.instance`: the new Message-Instance field (draft-12 §12.1).
     SignInstance,
-    /// `dkim2.sign.signature`: the new DKIM2-Signature field (draft-09 §12.8).
+    /// `dkim2.sign.signature`: the new DKIM2-Signature field (draft-12 §12.8).
     SignSignature,
     /// `dkim2.sign.sig_set`: what one signer gave for its sig-set (SGN-004).
     SignSigSet,

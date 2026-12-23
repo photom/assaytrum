@@ -1,5 +1,5 @@
 //! The DKIM tag values that hold domain names and addresses: `d=`, `s=` and the decoded `i=`
-//! (RFC 6376 §3.5, ADS-008, ADS-013), and the DKIM2 `d=` (draft-09 §10.8). They follow the
+//! (RFC 6376 §3.5, ADS-008, ADS-013), and the DKIM2 `d=` (draft-12 §10.8). They follow the
 //! grammar of RFC 5321 §4.1.2 that the envelope parser reads. Octets beyond ASCII are allowed
 //! only in a message with internationalized header fields, as U-labels and in the local part
 //! of `i=` (RFC 8616 §5).
@@ -24,9 +24,9 @@ pub(crate) fn signing_domain(input: &[u8], octets: Octets) -> Result<DomainName,
     name_to_end(input, 0, octets, 2)
 }
 
-/// Reads `input`, a DKIM2 `d=` or `nd=` value, as the RFC 5321 Domain that draft-09 §2.13
-/// imports: one or more labels. A field holds it in ASCII (draft-09 §8), and a signing caller may
-/// give U-labels, which signing writes as A-labels (draft-09 §18).
+/// Reads `input`, a DKIM2 `d=` or `nd=` value, as the RFC 5321 Domain that draft-12 §2.13
+/// imports: one or more labels. A field holds it in ASCII (draft-12 §8), and a signing caller may
+/// give U-labels, which signing writes as A-labels (draft-12 §18).
 #[cfg(feature = "unstable-dkim2")]
 pub(crate) fn dkim2_domain(input: &[u8], octets: Octets) -> Result<DomainName, PathError> {
     name_to_end(input, 0, octets, 1)

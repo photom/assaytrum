@@ -80,16 +80,16 @@ pub enum SignaturePlace {
     /// with the `unstable-dkim2` feature.
     #[cfg(feature = "unstable-dkim2")]
     Dkim2,
-    /// The next domain of the DKIM2 signature, its `nd=` (draft-09 §10.7).
+    /// The next domain of the DKIM2 signature, its `nd=` (draft-12 §10.7).
     /// Available with the `unstable-dkim2` feature.
     #[cfg(feature = "unstable-dkim2")]
     Dkim2NextDomain,
-    /// The outgoing MAIL FROM of the DKIM2 signature, its `mf=` (draft-09
+    /// The outgoing MAIL FROM of the DKIM2 signature, its `mf=` (draft-12
     /// §10.5). Available with the `unstable-dkim2` feature.
     #[cfg(feature = "unstable-dkim2")]
     Dkim2MailFrom,
     /// An outgoing RCPT TO of the DKIM2 signature, a path of its `rt=`
-    /// (draft-09 §10.6). Available with the `unstable-dkim2` feature.
+    /// (draft-12 §10.6). Available with the `unstable-dkim2` feature.
     #[cfg(feature = "unstable-dkim2")]
     Dkim2RcptTo {
         /// The path's place among the outgoing RCPT TO paths, from 0.
@@ -298,7 +298,7 @@ pub enum SigningOptionsError {
     Dkim2EnvelopeInvalid,
     /// `signing_options.path_invalid`: an outgoing path that isn't a
     /// Reverse-path or a Forward-path (ADS-020, ADS-021), that is longer than
-    /// `address_size`, or whose domain has no lookup form (draft-09 §18).
+    /// `address_size`, or whose domain has no lookup form (draft-12 §18).
     /// Available with the `unstable-dkim2` feature.
     #[cfg(feature = "unstable-dkim2")]
     PathInvalid {
@@ -307,7 +307,7 @@ pub enum SigningOptionsError {
     },
     /// `signing_options.mail_from_mismatch`: an outgoing MAIL FROM whose
     /// domain is neither `d=` nor a subdomain of it, or is an address literal
-    /// (DK2-003, draft-09 §7.2, §10.8). Available with the `unstable-dkim2`
+    /// (DK2-003, draft-12 §7.2, §10.8). Available with the `unstable-dkim2`
     /// feature.
     #[cfg(feature = "unstable-dkim2")]
     MailFromMismatch,
@@ -322,7 +322,7 @@ pub enum SigningOptionsError {
     #[cfg(feature = "unstable-dkim2")]
     NonceInvalid,
     /// `signing_options.revision_invalid`: a revision that no recipe can hold
-    /// (DK2-014, draft-09 §5.1, §5.2). Its unchanged lines overlap or don't
+    /// (DK2-014, draft-12 §5.1, §5.2). Its unchanged lines overlap or don't
     /// ascend, a run of earlier lines is empty, a line or a value holds a line
     /// break, or it names a field twice or one that DKIM2 doesn't sign.
     /// Available with the `unstable-dkim2` feature.
@@ -460,7 +460,7 @@ impl core::fmt::Display for SigningOptionsError {
             }
             #[cfg(feature = "unstable-dkim2")]
             SigningOptionsError::RevisionInvalid { place } => {
-                write!(f, "{code}: {place} breaks a rule of draft-09 §5.1 or §5.2")
+                write!(f, "{code}: {place} breaks a rule of draft-12 §5.1 or §5.2")
             }
             SigningOptionsError::PublicKeyInvalid { place } => {
                 let text = "states a public key that doesn't decode for its algorithm";

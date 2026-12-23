@@ -1,4 +1,4 @@
-//! The trace steps of the key of one sig-set (draft-09 §14.5, dns-03 §3, §4): `dkim2.key` at
+//! The trace steps of the key of one sig-set (draft-12 §14.5, dns-04 §3, §4): `dkim2.key` at
 //! child 1 of `dkim2.sig_set`, the `dns.txt` question under it, and a `dkim2.key_record` for
 //! each TXT record of the answer (TRC-002, REC-053).
 
@@ -19,18 +19,18 @@ const FIRST: u64 = 1;
 
 /// The cites of `dkim2.key`.
 const KEY_CITES: [&str; 2] = [
-    "draft-ietf-dkim-dkim2-spec-09 §14.5",
-    "draft-ietf-dkim-dkim2-dns-03 §3",
+    "draft-ietf-dkim-dkim2-spec-12 §14.5",
+    "draft-ietf-dkim-dkim2-dns-04 §3",
 ];
 
 /// The cites of `dkim2.key_record`, and the one it adds for `exponent`: the exponent that the
 /// signing algorithm uses (ADR 0043).
 const RECORD_CITES: [&str; 3] = [
-    "draft-ietf-dkim-dkim2-dns-03 §3",
-    "draft-ietf-dkim-dkim2-dns-03 §4",
-    "draft-ietf-dkim-dkim2-spec-09 §14.5",
+    "draft-ietf-dkim-dkim2-dns-04 §3",
+    "draft-ietf-dkim-dkim2-dns-04 §4",
+    "draft-ietf-dkim-dkim2-spec-12 §14.5",
 ];
-const EXPONENT_CITE: &str = "draft-ietf-dkim-dkim2-spec-09 §3.2";
+const EXPONENT_CITE: &str = "draft-ietf-dkim-dkim2-spec-12 §3.2";
 
 /// The parameters of a step, in the order its entry lists them.
 type Params = Vec<(&'static str, Value)>;
@@ -236,7 +236,7 @@ pub(crate) fn fault_keyword(fault: KeyFault) -> &'static str {
     }
 }
 
-/// The keyword of `rule`: the tag-list rule of draft-09 §8, or the rule of dns-03 §4.
+/// The keyword of `rule`: the tag-list rule of draft-12 §8, or the rule of dns-04 §4.
 fn rule_keyword(rule: KeyRule) -> &'static str {
     match rule {
         KeyRule::List(rule) => rule.keyword(),
@@ -334,14 +334,14 @@ mod tests {
         steps(set, &Lookup::Answer(&records(texts)), (Level::Full, true))
     }
 
-    /// The parameters of a key with `problem`, and the string of draft-09 §14.5 in `state`, for
+    /// The parameters of a key with `problem`, and the string of draft-12 §14.5 in `state`, for
     /// the selector `sel`, that ends with `end`.
     fn problem(problem: &str, (state, end): (&str, &str)) -> String {
         let text = format!("{state}: DKIM2-Signature i=1 public key sel {end}");
         format!(r#"{{"problem":"{problem}","draft_text":{{"text":"{text}","from":["sender"]}}}}"#)
     }
 
-    /// REC-053, DK2-011, ADR 0043, dns-03 §3, §4, draft-09 §14.5: a key found, and each problem
+    /// REC-053, DK2-011, ADR 0043, dns-04 §3, §4, draft-12 §14.5: a key found, and each problem
     /// of the records that leaves the set with no key (STEP-206).
     #[test]
     fn step_206_the_key_of_the_records() {
@@ -378,7 +378,7 @@ mod tests {
         );
     }
 
-    /// REC-053, SAF-002, draft-09 §14.5, ADR 0089: no records, a question that failed or that
+    /// REC-053, SAF-002, draft-12 §14.5, ADR 0089: no records, a question that failed or that
     /// the check refused, and a key name with no lookup form (STEP-207).
     #[test]
     fn step_207_no_records() {
@@ -415,7 +415,7 @@ mod tests {
         format!(r#"{{"record":{{"text":"{text}","from":["dns"]}}{more}}}"#)
     }
 
-    /// REC-053, DNS-006, dns-03 §3, §4.1: the records of the answer in ascending order of their
+    /// REC-053, DNS-006, dns-04 §3, §4.1: the records of the answer in ascending order of their
     /// octets, one that passed and one dropped (STEP-209).
     #[test]
     fn step_209_the_records_in_order() {
@@ -428,7 +428,7 @@ mod tests {
         has(&events, &SECOND_RECORD, (KEY_RECORD, "dropped"), &params);
     }
 
-    /// REC-053, PAR-001, dns-03 §3, §4.2, §4.3, draft-09 §14.5: records left with a problem,
+    /// REC-053, PAR-001, dns-04 §3, §4.2, §4.3, draft-12 §14.5: records left with a problem,
     /// and a record dropped (STEP-210).
     #[test]
     fn step_210_the_records_with_problems() {
@@ -465,7 +465,7 @@ mod tests {
         positions
     }
 
-    /// TRC-004, draft-09 §14.5: at the summary level, a key that gives no key is on the decided
+    /// TRC-004, draft-12 §14.5: at the summary level, a key that gives no key is on the decided
     /// path below a set on it, with the steps that explain why: its `dns.txt` when the answer
     /// has no records, else its records. Nothing is below a set off it (STEP-208).
     #[test]

@@ -169,7 +169,7 @@ mod tests {
     use super::header_section;
     use crate::random::Random;
 
-    /// SAF-001, SAF-003, HCN-001, HCN-002, HCN-005, HCN-007, RFC 6376 §3.4.1, §3.4.2, draft-09
+    /// SAF-001, SAF-003, HCN-001, HCN-002, HCN-005, HCN-007, RFC 6376 §3.4.1, §3.4.2, draft-12
     /// §6.2, §12.8: header sections of random fields, then of random parts of fields.
     #[test]
     fn fld_081_can_280_to_284_any_header_section() {

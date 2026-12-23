@@ -7,7 +7,7 @@ use crate::{Canonicalizer, CanonicalizerError, CanonicalizerMode, Limits, Rebuil
 /// The steps that change the body, or the fields of one name, into those of the version before.
 pub(super) type Steps<'a> = Vec<Step<'a>>;
 
-/// One step of a recipe (draft-09 §5.1, §5.2).
+/// One step of a recipe (draft-12 §5.1, §5.2).
 pub(super) enum Step<'a> {
     /// `c`: copy the lines or fields from the first number to the last.
     Copy(usize, usize),
@@ -78,7 +78,7 @@ fn lines(body: &[u8]) -> Vec<&[u8]> {
 }
 
 /// The version before `body`, which `steps` describe, or the number of the step that copies a
-/// line past the end of `body`. A CRLF ends each line (draft-09 §5.2, ADR 0087).
+/// line past the end of `body`. A CRLF ends each line (draft-12 §5.2, ADR 0087).
 fn earlier(body: &[u8], steps: &Steps) -> Result<Vec<u8>, u64> {
     let lines = lines(body);
     let mut out = Vec::new();
@@ -104,7 +104,7 @@ fn earlier(body: &[u8], steps: &Steps) -> Result<Vec<u8>, u64> {
     Ok(out)
 }
 
-/// The input of the body hash of `body` (draft-09 §6.1).
+/// The input of the body hash of `body` (draft-12 §6.1).
 fn hashed(body: &[u8]) -> Vec<u8> {
     let mut content = body;
     while let Some(shorter) = content.strip_suffix(b"\r\n") {
@@ -259,7 +259,7 @@ mod tests {
     use super::run;
     use crate::random::Random;
 
-    /// STR-012, STR-005, DK2-006, DK2-007, draft-09 §5.2 and §6.1.
+    /// STR-012, STR-005, DK2-006, DK2-007, draft-12 §5.2 and §6.1.
     #[test]
     fn can_352_any_body_and_any_recipes() {
         let parts = ["a", "b", " ", "\r", "\n", "\r\n", "\r\n", "\r\n"];

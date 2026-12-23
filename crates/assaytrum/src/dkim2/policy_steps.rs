@@ -1,4 +1,4 @@
-//! The trace steps of the Domain Policy Record of a From domain (draft-09 §11.1, dns-03 §5):
+//! The trace steps of the Domain Policy Record of a From domain (draft-12 §11.1, dns-04 §5):
 //! `dkim2.policy` at child 1 of `dkim2.from_version`, the `dns.txt` question under it, and a
 //! `dkim2.policy_record` for each TXT record of the answer (REC-054).
 
@@ -16,15 +16,15 @@ const FIRST: u64 = 1;
 
 /// The cites of `dkim2.policy`.
 const POLICY_CITES: [&str; 2] = [
-    "draft-ietf-dkim-dkim2-spec-09 §11.1",
-    "draft-ietf-dkim-dkim2-dns-03 §5",
+    "draft-ietf-dkim-dkim2-spec-12 §11.1",
+    "draft-ietf-dkim-dkim2-dns-04 §5",
 ];
 
 /// The cites of `dkim2.policy_record`.
 const RECORD_CITES: [&str; 3] = [
-    "draft-ietf-dkim-dkim2-dns-03 §5",
-    "draft-ietf-dkim-dkim2-dns-03 §5.1",
-    "draft-ietf-dkim-dkim2-dns-03 §5.2",
+    "draft-ietf-dkim-dkim2-dns-04 §5",
+    "draft-ietf-dkim-dkim2-dns-04 §5.1",
+    "draft-ietf-dkim-dkim2-dns-04 §5.2",
 ];
 
 /// The parameters of a step, in the order its entry lists them.
@@ -192,7 +192,7 @@ fn record_record(
     recorder.record(&step);
 }
 
-/// The keyword of `rule`: the tag-list rule of draft-09 §8, or the rule of dns-03 §5.2.
+/// The keyword of `rule`: the tag-list rule of draft-12 §8, or the rule of dns-04 §5.2.
 fn rule_keyword(rule: PolicyRule) -> &'static str {
     match rule {
         PolicyRule::List(rule) => rule.keyword(),
@@ -265,7 +265,7 @@ mod tests {
         format!(r#"{{"record":{{"text":"{text}","from":["dns"]}}}}"#)
     }
 
-    /// DK2-012, REC-054, ADR 0083, ADR 0094, dns-03 §5, draft-09 §11.1: each case that
+    /// DK2-012, REC-054, ADR 0083, ADR 0094, dns-04 §5, draft-12 §11.1: each case that
     /// authorizes the subdomains (STEP-242).
     #[test]
     fn step_242_authorized() {
@@ -278,7 +278,7 @@ mod tests {
         );
         assert!(at(&events, &LOOKUP).is_none());
         let cites =
-            r#""cite":["draft-ietf-dkim-dkim2-spec-09 §11.1","draft-ietf-dkim-dkim2-dns-03 §5"]"#;
+            r#""cite":["draft-ietf-dkim-dkim2-spec-12 §11.1","draft-ietf-dkim-dkim2-dns-04 §5"]"#;
         holds(&events, &POLICY, &[cites], &[r#""decided""#]);
         let answers = [
             (Answer::NameNotFound, "nxdomain"),
@@ -305,11 +305,11 @@ mod tests {
             (RECORD, "passed"),
             &record("v=DKIM1"),
         );
-        let cites = r#""cite":["draft-ietf-dkim-dkim2-dns-03 §5","draft-ietf-dkim-dkim2-dns-03 §5.1","draft-ietf-dkim-dkim2-dns-03 §5.2"]"#;
+        let cites = r#""cite":["draft-ietf-dkim-dkim2-dns-04 §5","draft-ietf-dkim-dkim2-dns-04 §5.1","draft-ietf-dkim-dkim2-dns-04 §5.2"]"#;
         holds(&events, &FIRST_RECORD, &[cites], &[]);
     }
 
-    /// REC-054, SAF-002, ADR 0027, dns-03 §5.2: each case that doesn't authorize the
+    /// REC-054, SAF-002, ADR 0027, dns-04 §5.2: each case that doesn't authorize the
     /// subdomains (STEP-243).
     #[test]
     fn step_243_not_authorized() {
@@ -346,7 +346,7 @@ mod tests {
         holds(&events, &LOOKUP, &["tempfail"], &[]);
     }
 
-    /// DNS-006, REC-054, dns-03 §5: the records in ascending order of their octets
+    /// DNS-006, REC-054, dns-04 §5: the records in ascending order of their octets
     /// (STEP-244).
     #[test]
     fn step_244_records_in_order() {

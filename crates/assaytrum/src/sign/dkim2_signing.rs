@@ -14,7 +14,7 @@ use crate::{Check, Signing, SigningOptions};
 /// checks it (VAL-230 to VAL-246).
 ///
 /// Before the signing caller signs a message that already has DKIM2 fields,
-/// it runs a [`Check`] on the message as it arrived. Draft-09 §12 says that a
+/// it runs a [`Check`] on the message as it arrived. Draft-12 §12 says that a
 /// signer MUST NOT sign such a message unless it is a Fully Verified DKIM2
 /// Message, or an out-of-band arrangement covers it. Signing stops when the
 /// earlier fields or the chain of custody break a rule, but it verifies
@@ -26,41 +26,41 @@ use crate::{Check, Signing, SigningOptions};
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Dkim2Signing {
-    /// `d=` (draft-09 §10.8).
+    /// `d=` (draft-12 §10.8).
     ///
     /// The first signature of a message, and that of a Reviser who changes
-    /// the From field, has to make the From field Authentic (draft-09 §12.4).
+    /// the From field, has to make the From field Authentic (draft-12 §12.4).
     /// When this domain is a subdomain of the From domain, the signing caller
     /// makes sure that the Domain Policy Record of the From domain has no
-    /// `strict` flag (draft-09 §3.8), because signing asks no DNS question.
+    /// `strict` flag (draft-12 §3.9), because signing asks no DNS question.
     pub domain: String,
     /// `s=`: a group passes when all its signers pass, and the field passes
-    /// when any group does (draft-09 §10.9, DK2-009).
+    /// when any group does (draft-12 §10.9, DK2-009).
     pub groups: Vec<Vec<Dkim2Signer>>,
     /// `mf=`: the reverse-path of the outgoing SMTP transaction, with its
     /// angle brackets. Its domain is [`Dkim2Signing::domain`] or a subdomain
-    /// of it, unless the path is `<>`. Default `None` (draft-09 §10.5, §10.8).
+    /// of it, unless the path is `<>`. Default `None` (draft-12 §10.5, §10.8).
     ///
     /// assaytrum leaves a source route, such as `@a.test:` in
     /// `<@a.test:b@void.test>`, out of the field, as RFC 5321 §4.1.2 has
     /// systems ignore it. The signing caller leaves it out of MAIL FROM too,
-    /// or a verifier that doesn't ignore it finds no match (draft-09 §14.4).
+    /// or a verifier that doesn't ignore it finds no match (draft-12 §14.4).
     pub mail_from: Option<Vec<u8>>,
     /// `rt=`: the forward-paths of the outgoing SMTP transaction, each with
-    /// its angle brackets. Default empty (draft-09 §10.6). A source route
+    /// its angle brackets. Default empty (draft-12 §10.6). A source route
     /// stays out, as in [`Dkim2Signing::mail_from`].
     pub rcpt_to: Vec<Vec<u8>>,
-    /// `nd=`, which replaces `mf=` and `rt=`. Default `None` (draft-09 §10.7).
+    /// `nd=`, which replaces `mf=` and `rt=`. Default `None` (draft-12 §10.7).
     ///
     /// A signature with `nd=` keeps the chain of custody when the outgoing
     /// MAIL FROM doesn't match the RCPT TO of the message as it arrived. It
     /// needs a private key for the domain of that RCPT TO, or for a parent of
-    /// it (draft-09 §12.3). A second signing, for the domain that `nd=` names,
+    /// it (draft-12 §12.3). A second signing, for the domain that `nd=` names,
     /// then adds the signature with `mf=` and `rt=`.
     pub next_domain: Option<String>,
-    /// `n=`. Default `None` (draft-09 §10.3).
+    /// `n=`. Default `None` (draft-12 §10.3).
     pub nonce: Option<String>,
-    /// `f=`. Default every flag `false` (draft-09 §10.10).
+    /// `f=`. Default every flag `false` (draft-12 §10.10).
     pub flags: Dkim2Flags,
     /// The changes a Reviser made. Default `None`, so the message is unchanged
     /// (DK2-014).
@@ -104,7 +104,7 @@ impl Dkim2Signing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Dkim2Signer {
-    /// The signer's selector (dns-03 §3).
+    /// The signer's selector (dns-04 §3).
     pub selector: Vec<u8>,
     /// The signer's algorithm and public key (SGN-003).
     pub statement: SignerStatement,
@@ -127,7 +127,7 @@ impl Dkim2Signer {
     }
 }
 
-/// The flags of `f=` (draft-09 §10.10). Available with the `unstable-dkim2`
+/// The flags of `f=` (draft-12 §10.10). Available with the `unstable-dkim2`
 /// feature.
 ///
 /// The default has every flag `false`.
@@ -146,7 +146,7 @@ pub struct Dkim2Flags {
 /// `unstable-dkim2` feature.
 ///
 /// assaytrum writes the Message-Instance and its recipes from this description
-/// (draft-09 §5, §12.1). It never compares two versions of the body, which
+/// (draft-12 §5, §12.1). It never compares two versions of the body, which
 /// would need both in memory (STR-001). The default holds no body change and
 /// no field change.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -164,11 +164,11 @@ pub struct Revision {
 /// feature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BodyRevision {
-    /// The earlier body, from its first line to its last (DK2-014, draft-09
+    /// The earlier body, from its first line to its last (DK2-014, draft-12
     /// §5.2).
     Earlier(Vec<EarlierLines>),
     /// The earlier body can't be rebuilt, and assaytrum writes a null body
-    /// recipe (DK2-007, draft-09 §5.2).
+    /// recipe (DK2-007, draft-12 §5.2).
     NullRecipe,
 }
 
@@ -185,16 +185,16 @@ pub enum EarlierLines {
         last: u64,
     },
     /// Lines of the earlier body that the new body doesn't hold, one or more,
-    /// each without its CRLF, and with no CR or LF inside (draft-09 §5.2).
+    /// each without its CRLF, and with no CR or LF inside (draft-12 §5.2).
     Replaced(Vec<Vec<u8>>),
 }
 
-/// The earlier values of the fields with one name (draft-09 §5.1). Available
+/// The earlier values of the fields with one name (draft-12 §5.1). Available
 /// with the `unstable-dkim2` feature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FieldRevision {
-    /// The field name, of a field that DKIM2 signs (draft-09 §4, §5.1).
+    /// The field name, of a field that DKIM2 signs (draft-12 §4, §5.1).
     pub name: String,
     /// The values of the fields with this name in the earlier header section,
     /// each without its final CRLF, from the bottom of the header section up.

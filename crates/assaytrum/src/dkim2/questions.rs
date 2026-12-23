@@ -1,6 +1,6 @@
-//! The DNS questions of a DKIM2 evaluation: the key name of each selector (draft-09 §14.5,
-//! dns-03 §3), by ascending `i=` and in `s=` order within a signature, then the policy names of
-//! the From check by ascending version (dns-03 §5), each name once (DNS-007). The evaluation
+//! The DNS questions of a DKIM2 evaluation: the key name of each selector (draft-12 §14.5,
+//! dns-04 §3), by ascending `i=` and in `s=` order within a signature, then the policy names of
+//! the From check by ascending version (dns-04 §5), each name once (DNS-007). The evaluation
 //! keeps no answer: the check keeps them, and hands them over once every question has one.
 
 use std::collections::BTreeMap;

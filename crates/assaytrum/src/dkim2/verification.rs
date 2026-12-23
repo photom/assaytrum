@@ -1,4 +1,4 @@
-//! The signature verification calculation of draft-09 §14.6: each DKIM2-Signature, by ascending
+//! The signature verification calculation of draft-12 §14.6: each DKIM2-Signature, by ascending
 //! `i=`, checked over its signing input with the keys that the answers to the key questions give
 //! (§14.5).
 
@@ -253,7 +253,7 @@ pub(crate) mod tests {
         Some((asked, key.key.is_ok()))
     }
 
-    /// DV2-062, DK2-009, DK2-010, DNS-007, HCN-007, ADR 0089, draft-09 §14.5 and §14.6: the
+    /// DV2-062, DK2-009, DK2-010, DNS-007, HCN-007, ADR 0089, draft-12 §14.5 and §14.6: the
     /// signatures, checked with the keys of the answers that the check hands over.
     #[test]
     fn dv2_062_the_signatures_with_the_answers() {

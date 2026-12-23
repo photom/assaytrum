@@ -238,8 +238,8 @@ impl Check {
     /// | VAL-101 | The call | The check is in Created | [`check.out_of_order`](CheckError::OutOfOrder) | CHK-004 | API-101 |
     /// | VAL-102 | `client_ip` | `Some` when the kinds hold `SpfHelo` or `SpfMailFrom` | [`check.envelope_incomplete`](CheckError::EnvelopeIncomplete) | GEN-002, RFC 7208 §4.1 | API-102 |
     /// | VAL-103 | `helo` | `Some` when the kinds hold `SpfHelo` or `SpfMailFrom`, which takes it when `mail_from` is `<>` and for `%{h}` | [`check.envelope_incomplete`](CheckError::EnvelopeIncomplete) | ADS-023, RFC 7208 §2.4, RFC 7208 §7.3 | API-103 |
-    /// | VAL-104 | `mail_from` | `Some` when the kinds hold `SpfMailFrom` or `Dkim2` | [`check.envelope_incomplete`](CheckError::EnvelopeIncomplete) | GEN-002, RFC 7208 §2.4, draft-09 §14.4 | API-104 |
-    /// | VAL-105 | `rcpt_to` | At least one path when the kinds hold `Dkim2` | [`check.envelope_incomplete`](CheckError::EnvelopeIncomplete) | GEN-002, draft-09 §14.4 | API-105 |
+    /// | VAL-104 | `mail_from` | `Some` when the kinds hold `SpfMailFrom` or `Dkim2` | [`check.envelope_incomplete`](CheckError::EnvelopeIncomplete) | GEN-002, RFC 7208 §2.4, draft-12 §14.4 | API-104 |
+    /// | VAL-105 | `rcpt_to` | At least one path when the kinds hold `Dkim2` | [`check.envelope_incomplete`](CheckError::EnvelopeIncomplete) | GEN-002, draft-12 §14.4 | API-105 |
     /// | VAL-106 | `rcpt_to` | At most `rcpt_to_count` paths ([Limits](https://github.com/photom/assaytrum/blob/main/docs/reference/design/limits.md#limits-of-a-check-or-a-signing)) | [`check.rcpt_to_limit`](CheckError::RcptToLimit) | SAF-004 | API-106 |
     ///
     /// The syntax of `helo`, `mail_from` and each `rcpt_to` path isn't checked
@@ -1045,7 +1045,7 @@ fn handed_over<'a>(
 }
 
 /// Whether `kinds` hold DKIM2, whose chain of custody reads MAIL FROM and
-/// RCPT TO (draft-09 §14.4).
+/// RCPT TO (draft-12 §14.4).
 #[cfg(feature = "unstable-dkim2")]
 fn runs_dkim2(kinds: &[Kind]) -> bool {
     kinds.contains(&Kind::Dkim2)
@@ -1447,7 +1447,7 @@ mod tests {
         assert_eq!(error, CheckError::EnvelopeIncomplete { field });
     }
 
-    /// GEN-002, draft-09 §14.4: the DKIM2 part of API-104. The chain of
+    /// GEN-002, draft-12 §14.4: the DKIM2 part of API-104. The chain of
     /// custody compares MAIL FROM.
     #[cfg(feature = "unstable-dkim2")]
     #[test]
@@ -1462,7 +1462,7 @@ mod tests {
         assert_eq!(check.state, State::Created);
     }
 
-    /// GEN-002, draft-09 §14.4: DKIM2 needs one RCPT TO path at least, which
+    /// GEN-002, draft-12 §14.4: DKIM2 needs one RCPT TO path at least, which
     /// the chain of custody compares (VAL-105).
     #[cfg(feature = "unstable-dkim2")]
     #[test]

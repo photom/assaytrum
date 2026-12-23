@@ -66,12 +66,12 @@ impl Canonicalizer {
     /// | ID | Input | Rule | Error code | Requirement | Scenario |
     /// |---|---|---|---|---|---|
     /// | VAL-600 | `limits` | Each limit within its range, and `header_field_size` at most `header_section_size`, as [`Limits::validate`](crate::Limits::validate) checks them | [`canonicalizer.limits_invalid`](CanonicalizerError::LimitsInvalid), which carries the [`LimitsError`](crate::LimitsError) | PAR-004 | API-600 |
-    /// | VAL-601 | `length` | `Some` only with `Simple` or `Relaxed` | [`canonicalizer.length_not_allowed`](CanonicalizerError::LengthNotAllowed) | STR-012, draft-09 §6.1 | API-601 |
+    /// | VAL-601 | `length` | `Some` only with `Simple` or `Relaxed` | [`canonicalizer.length_not_allowed`](CanonicalizerError::LengthNotAllowed) | STR-012, draft-12 §6.1 | API-601 |
     /// | VAL-602 | `rebuild` | `Some` only with `Dkim2` | [`canonicalizer.rebuild_not_allowed`](CanonicalizerError::RebuildNotAllowed) | STR-012 | API-602 |
-    /// | VAL-603 | `rebuild` | Each Message-Instance value parses, at most `message_instance_count` of them, and each has an `m=` of its own of at least 1 | [`canonicalizer.instance_invalid`](CanonicalizerError::InstanceInvalid), with the parse error | DK2-006, SAF-002, draft-09 §9.1 | API-603, API-607, API-608, API-612 |
+    /// | VAL-603 | `rebuild` | Each Message-Instance value parses, at most `message_instance_count` of them, and each has an `m=` of its own of at least 1 | [`canonicalizer.instance_invalid`](CanonicalizerError::InstanceInvalid), with the parse error | DK2-006, SAF-002, draft-12 §9.1 | API-603, API-607, API-608, API-612 |
     /// | VAL-604 | `rebuild` | `version` is below the highest instance, and every instance from the highest down to `version` is given | [`canonicalizer.instance_missing`](CanonicalizerError::InstanceMissing), which names the instance | DK2-006 | API-604 |
     /// | VAL-605 | `rebuild` | No recipe on the way is a null body recipe | [`canonicalizer.null_recipe`](CanonicalizerError::NullRecipe) | DK2-007 | API-605 |
-    /// | VAL-606 | `rebuild` | Each recipe keeps its `c` steps in ascending order without overlap, and stays within `recipe_step_count`, `recipe_size` and `recipe_depth` | [`canonicalizer.recipe_invalid`](CanonicalizerError::RecipeInvalid), with the Message-Instance and the step or the limit | DK2-007, SAF-002, draft-09 §5.2 | API-606, API-609 |
+    /// | VAL-606 | `rebuild` | Each recipe keeps its `c` steps in ascending order without overlap, and stays within `recipe_step_count`, `recipe_size` and `recipe_depth` | [`canonicalizer.recipe_invalid`](CanonicalizerError::RecipeInvalid), with the Message-Instance and the step or the limit | DK2-007, SAF-002, draft-12 §5.2 | API-606, API-609 |
     ///
     /// Requirements: STR-012.
     #[cfg_attr(
@@ -105,7 +105,7 @@ impl Canonicalizer {
         })
     }
 
-    /// A canonicalizer for the DKIM2 body hash input, which has the `simple` form (draft-09 §6.1).
+    /// A canonicalizer for the DKIM2 body hash input, which has the `simple` form (draft-12 §6.1).
     #[cfg(feature = "unstable-dkim2")]
     fn dkim2(
         length: Option<u64>,
@@ -227,7 +227,7 @@ pub enum CanonicalizerMode {
     Simple,
     /// The body of RFC 6376 §3.4.4, cut at `length` if given (STR-012).
     Relaxed,
-    /// The DKIM2 body hash input of draft-09 §6.1, of the current body or of
+    /// The DKIM2 body hash input of draft-12 §6.1, of the current body or of
     /// the version that `rebuild` names (STR-012, DK2-006). Available with the
     /// `unstable-dkim2` feature.
     #[cfg(feature = "unstable-dkim2")]
@@ -328,7 +328,7 @@ pub enum CanonicalizerError {
     /// version asked for.
     NullRecipe,
     /// `canonicalizer.recipe_invalid`: a body recipe with a step that breaks
-    /// draft-09 §5.2 or names a line past the end of the body, or a recipe that
+    /// draft-12 §5.2 or names a line past the end of the body, or a recipe that
     /// reaches a limit.
     RecipeInvalid {
         /// The `m=` of the Message-Instance that holds the recipe. `None` when

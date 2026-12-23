@@ -277,7 +277,7 @@ mod tests {
     use super::run;
     use crate::random::Random;
 
-    /// DK2-006, DK2-007, HCN-005, ADR 0096, draft-09 §5.1, §6.2 and §9.2.
+    /// DK2-006, DK2-007, HCN-005, ADR 0096, draft-12 §5.1, §6.2 and §9.2.
     #[test]
     fn can_367_any_header_section_and_any_recipes() {
         let names = ["From:", "FROM: ", "Subject:\t", "subject:", "To: ", "tO:"];

@@ -15,7 +15,7 @@ use crate::trace::wide;
 use crate::{Limit, Limits};
 
 /// A version whose From fields the From check reads, with the signature it's checked against
-/// (draft-09 §11).
+/// (draft-12 §11).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Relevant {
     /// The version, from 1: version `k` is the message that Message-Instance `m=k` describes.
@@ -25,7 +25,7 @@ pub(crate) struct Relevant {
 }
 
 /// The versions whose From fields the From check reads, in ascending order, each with the
-/// signature that it's checked against (draft-09 §11, §14.8, ADR 0092). `from` holds the From
+/// signature that it's checked against (draft-12 §11, §14.8, ADR 0092). `from` holds the From
 /// fields of each version, version `k` at place `k-1`: each field in the form of §6.2, from the
 /// bottom up.
 ///
@@ -36,7 +36,7 @@ pub(crate) struct Relevant {
 /// Gives `None` when `from` doesn't hold one version for each Message-Instance field, when the
 /// `m=` of `i=1` names none of them, or when a changed version finds no signature. The fields
 /// check keeps each `m=` from 1 to the count of Message-Instance fields and puts the highest at
-/// the count (draft-09 §10.2, §12.1), so for fields that passed it, only a `from` of another
+/// the count (draft-12 §10.2, §12.1), so for fields that passed it, only a `from` of another
 /// length gives `None`.
 pub(crate) fn relevant(fields: &Fields, from: &[Vec<Vec<u8>>]) -> Option<OneOrMore<Relevant>> {
     if from.len() != fields.instances.len() {
@@ -57,7 +57,7 @@ pub(crate) fn relevant(fields: &Fields, from: &[Vec<Vec<u8>>]) -> Option<OneOrMo
         },
         rest: Vec::new(),
     };
-    // draft-09 §11: a version whose From fields differ from those before had them changed by
+    // draft-12 §11: a version whose From fields differ from those before had them changed by
     // the system that added its Message-Instance. Version `k` stands at place `k-1`, and
     // `version` is 2 or more here.
     for version in first_version + 1..=from.len() {
@@ -91,7 +91,7 @@ fn lowest(signed: &[(usize, Number)], version: usize) -> Option<usize> {
     None
 }
 
-/// A match of the From domain with `d=` (draft-09 §7.1 item 3).
+/// A match of the From domain with `d=` (draft-12 §7.1 item 3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Matched {
     /// The From domain, as Parameter1, matches `d=` once its `removed` leftmost labels are gone,
@@ -103,7 +103,7 @@ pub(crate) enum Matched {
         domain: String,
     },
     /// Only `d=`, as Parameter1, matches the From domain, once its `removed` leftmost labels are
-    /// gone: `d=` is a subdomain of `domain`, whose Domain Policy Record decides (§3.8, §11.1).
+    /// gone: `d=` is a subdomain of `domain`, whose Domain Policy Record decides (§3.9, §11.1).
     Subdomain {
         /// The labels removed from `d=`.
         removed: usize,
@@ -113,7 +113,7 @@ pub(crate) enum Matched {
     },
 }
 
-/// Why the From fields of a version aren't Authentic (draft-09 §11, §14.8, ADR 0092), in the
+/// Why the From fields of a version aren't Authentic (draft-12 §11, §14.8, ADR 0092), in the
 /// order in which the faults decide.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum NotAuthentic {
@@ -151,7 +151,7 @@ pub(crate) enum NotAuthentic {
 
 /// Checks `values`, the From fields of one version as written, against `signing`, the `d=` of
 /// the signature that the version is checked against, reading the address list under `limits`
-/// (draft-09 §7.1 item 3, §11, §14.8, ADR 0092).
+/// (draft-12 §7.1 item 3, §11, §14.8, ADR 0092).
 pub(crate) fn check(
     values: &[&[u8]],
     signing: &DomainName,
@@ -204,7 +204,7 @@ pub(crate) fn check(
 }
 
 impl NotAuthentic {
-    /// The string of draft-09 §14.8 for the signature at `at` of `fields`, with the `i=` digits
+    /// The string of draft-12 §14.8 for the signature at `at` of `fields`, with the `i=` digits
     /// as the header section `raw` writes them (ADR 0080), or `None` when `raw` doesn't hold
     /// them.
     pub(crate) fn draft_text(&self, raw: &[u8], fields: &Fields, at: usize) -> Option<String> {
@@ -225,14 +225,14 @@ impl NotAuthentic {
     }
 }
 
-/// Why the From fields of one version aren't Authentic against its signature (draft-09 §11,
+/// Why the From fields of one version aren't Authentic against its signature (draft-12 §11,
 /// §14.8).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Unauthentic {
     /// The From fields don't match `d=`: FAIL.
     Fields(NotAuthentic),
     /// Only `d=` matches the From domain, and the answer for the Domain Policy Record of
-    /// `domain` doesn't authorize it (§3.8, §11.1).
+    /// `domain` doesn't authorize it (§3.9, §11.1).
     Policy {
         /// The labels removed from `d=`, as [`Matched::Subdomain`] gives them.
         removed: usize,
@@ -262,7 +262,7 @@ pub(crate) struct FromFailed {
     pub(crate) why: Unauthentic,
 }
 
-/// Combines `checks`, the From checks of the versions, as `sig-all` in draft-09 §14.6 step 6
+/// Combines `checks`, the From checks of the versions, as `sig-all` in draft-12 §14.6 step 6
 /// (ADR 0092): FAIL when a check fails, TEMPERROR when every check that isn't Authentic is
 /// TEMPERROR, and PERMERROR otherwise. The check of the lowest version whose state is the
 /// combined one decides, in whatever order `checks` holds them, also when the draft has no
@@ -302,7 +302,7 @@ impl Unauthentic {
         }
     }
 
-    /// The state that the failure gives the version's check (draft-09 §14.8). `Strict` is the
+    /// The state that the failure gives the version's check (draft-12 §14.8). `Strict` is the
     /// one policy failure that is FAIL.
     pub(crate) fn state(&self) -> State {
         match self {
@@ -316,7 +316,7 @@ impl Unauthentic {
         }
     }
 
-    /// The string of draft-09 §14.8 for the version checked against the signature at `at` of
+    /// The string of draft-12 §14.8 for the version checked against the signature at `at` of
     /// `fields`, with its `i=` digits as the header section `raw` writes them (ADR 0080). `None`
     /// where the draft has no string, or when `raw` doesn't hold the digits.
     pub(crate) fn draft_text(&self, raw: &[u8], fields: &Fields, at: usize) -> Option<String> {
@@ -352,7 +352,7 @@ impl FromFailed {
         self.why.state()
     }
 
-    /// The string of draft-09 §14.8 for the check that decides, with the `i=` digits of its
+    /// The string of draft-12 §14.8 for the check that decides, with the `i=` digits of its
     /// signature as the header section `raw` writes them (ADR 0080). `None` where the draft has
     /// no string, or when `raw` doesn't hold the digits.
     pub(crate) fn draft_text(&self, raw: &[u8], fields: &Fields) -> Option<String> {
@@ -474,7 +474,7 @@ mod tests {
     /// The signatures `i=1` with `m=1` and `i=2` with `m=2`.
     const TWO: &[(u64, u64)] = &[(1, 1), (2, 2)];
 
-    /// DV2-031, DK2-012, draft-09 §11, §14.8: the version `i=1` signed, and a later change.
+    /// DV2-031, DK2-012, draft-12 §11, §14.8: the version `i=1` signed, and a later change.
     #[test]
     fn dv2_031_a_change_of_the_from_field() {
         let unchanged = picked(&[" a@news.void.test"], TWO, &[None]);
@@ -484,7 +484,7 @@ mod tests {
         assert_eq!(changed, [(1, 1), (2, 2)]);
     }
 
-    /// DV2-032, draft-09 §5.1, §6.2, §11: a recipe that rebuilds the same field changes nothing.
+    /// DV2-032, draft-12 §5.1, §6.2, §11: a recipe that rebuilds the same field changes nothing.
     #[test]
     fn dv2_032_a_recipe_without_a_change() {
         let folded = &["\r\n a@news.void.test "];
@@ -493,7 +493,7 @@ mod tests {
         assert_eq!(picked(folded, TWO, &[Some(copy(1, 1))]), [(1, 1)]);
     }
 
-    /// DV2-033, draft-09 §6.2, §11: a change of the display name alone.
+    /// DV2-033, draft-12 §6.2, §11: a change of the display name alone.
     #[test]
     fn dv2_033_the_display_name_alone() {
         let renamed = &[" Alice via List <a@news.void.test>"];
@@ -501,7 +501,7 @@ mod tests {
         assert_eq!(picked(renamed, TWO, &[Some(before)]), [(1, 1), (2, 2)]);
     }
 
-    /// DV2-034, draft-09 §5.1, §6.2: a field that one version lacks, and fields in another order.
+    /// DV2-034, draft-12 §5.1, §6.2: a field that one version lacks, and fields in another order.
     #[test]
     fn dv2_034_presence_and_order() {
         let added = picked(&[" a@news.void.test"], TWO, &[Some(Vec::new())]);
@@ -511,7 +511,7 @@ mod tests {
         assert_eq!(picked(both, TWO, &[Some(swapped)]), [(1, 1), (2, 2)]);
     }
 
-    /// DV2-035, draft-09 §11, §12.1: the lowest `i=` whose `m=` is the version or more.
+    /// DV2-035, draft-12 §11, §12.1: the lowest `i=` whose `m=` is the version or more.
     #[test]
     fn dv2_035_the_signature_of_each_version() {
         let three = &[(1, 1), (2, 1), (3, 3)];
@@ -565,13 +565,13 @@ mod tests {
         (raw, fields)
     }
 
-    /// The string of draft-09 §14.8 that `failed` gives for the signature `i=1`.
+    /// The string of draft-12 §14.8 that `failed` gives for the signature `i=1`.
     fn text(failed: &NotAuthentic) -> String {
         let (raw, fields) = signed();
         failed.draft_text(raw.as_bytes(), &fields, 0).unwrap()
     }
 
-    /// DV2-036, draft-09 §7.1, §7.2, §11, §11.1, ADS-003: the relaxed match in both directions.
+    /// DV2-036, draft-12 §7.1, §7.2, §11, §11.1, ADS-003: the relaxed match in both directions.
     #[test]
     fn dv2_036_the_match_with_d() {
         let from = &[" a@news.void.test"];
@@ -617,7 +617,7 @@ mod tests {
         assert_eq!(check(&before, &signing, &limits()), Ok(exact));
     }
 
-    /// DV2-037, draft-09 §11, §14.1, §14.8, ADR 0092: From fields that give no domain.
+    /// DV2-037, draft-12 §11, §14.1, §14.8, ADR 0092: From fields that give no domain.
     #[test]
     fn dv2_037_no_domain() {
         let long = format!("{}.void.test", "x".repeat(64));
@@ -669,7 +669,7 @@ mod tests {
         assert_eq!(text(&over), expected);
     }
 
-    /// DK2-012, ADS-002, ADS-003, draft-09 §11, §14.8: a From field that doesn't parse, and a
+    /// DK2-012, ADS-002, ADS-003, draft-12 §11, §14.8: a From field that doesn't parse, and a
     /// domain whose U-label has an uppercase letter, which the match can't drop.
     #[test]
     fn addr_101_from_fields_with_no_domain_to_match() {
@@ -680,7 +680,7 @@ mod tests {
         }
     }
 
-    /// DV2-038, draft-09 §11, §14.8, RFC 6854 §2.1, ADR 0092: more than one address.
+    /// DV2-038, draft-12 §11, §14.8, RFC 6854 §2.1, ADR 0092: more than one address.
     #[test]
     fn dv2_038_more_than_one_address() {
         let same = &[" a@news.void.test", " a@news.void.test"];
@@ -725,7 +725,7 @@ mod tests {
         assert_eq!(empty, exact);
     }
 
-    /// DV2-039, draft-09 §7.2, §11, §14.8, ADR 0092: a domain literal, after the count.
+    /// DV2-039, draft-12 §7.2, §11, §14.8, ADR 0092: a domain literal, after the count.
     #[test]
     fn dv2_039_a_domain_literal() {
         let literal = "FAIL: DKIM2-Signature i=1 From uses a domain literal";
@@ -782,7 +782,7 @@ mod tests {
         policy_of(" a@void.test", "mail.void.test", lookup)
     }
 
-    /// KEY-070 to KEY-078, REC-054, ADR 0027, dns-03 §5, §5.2, draft-09 §14.8: the Domain
+    /// KEY-070 to KEY-078, REC-054, ADR 0027, dns-04 §5, §5.2, draft-12 §14.8: the Domain
     /// Policy Record of `void.test`, for `d=mail.void.test`.
     #[test]
     fn key_070_to_078_domain_policy_records() {
@@ -820,7 +820,7 @@ mod tests {
         }
     }
 
-    /// KEY-079, REC-054, dns-03 §5: the record of the From domain, not of its parent.
+    /// KEY-079, REC-054, dns-04 §5: the record of the From domain, not of its parent.
     #[test]
     fn key_079_only_the_from_domain() {
         let (from, signing) = (" a@sub.void.test", "mail.sub.void.test");
@@ -831,7 +831,7 @@ mod tests {
         assert_eq!(policy_of(from, signing, &none), Ok(Authorized::Absent));
     }
 
-    /// DNS-008, dns-03 §5: the question of a From check that needs the Domain Policy Record.
+    /// DNS-008, dns-04 §5: the question of a From check that needs the Domain Policy Record.
     #[test]
     fn res_011_the_policy_question() {
         let question = policy_question(&subdomain(" a@void.test", "mail.void.test"));
@@ -839,7 +839,7 @@ mod tests {
         assert_eq!(question, PolicyQuestion::Ask(name));
     }
 
-    /// KEY-092, DNS-008, ADS-002, REC-054, draft-09 §14.8: the From domain in lookup form, its
+    /// KEY-092, DNS-008, ADS-002, REC-054, draft-12 §14.8: the From domain in lookup form, its
     /// ASCII letters as the field wrote them.
     #[test]
     fn key_092_the_policy_name_and_value() {
@@ -861,7 +861,7 @@ mod tests {
         }
     }
 
-    /// KEY-093, ADS-004, DNS-008, ADR 0094, dns-03 §5: a policy name with no lookup form, which
+    /// KEY-093, ADS-004, DNS-008, ADR 0094, dns-04 §5: a policy name with no lookup form, which
     /// asks no question and finds no policy.
     #[test]
     fn key_093_a_policy_name_with_no_lookup_form() {
@@ -878,7 +878,7 @@ mod tests {
         assert_eq!(policy_question(shorter), ask);
     }
 
-    /// KEY-094, SAF-002, GEN-005, REC-054, dns-03 §5, draft-09 §14.8: a refused question, an
+    /// KEY-094, SAF-002, GEN-005, REC-054, dns-04 §5, draft-12 §14.8: a refused question, an
     /// answer over a limit, and a name that doesn't exist.
     #[test]
     fn key_094_questions_without_records() {
@@ -972,7 +972,7 @@ mod tests {
         })
     }
 
-    /// DV2-040, DK2-012, draft-09 §11, §14.6, §14.8, ADR 0092: a check that fails decides.
+    /// DV2-040, DK2-012, draft-12 §11, §14.6, §14.8, ADR 0092: a check that fails decides.
     #[test]
     fn dv2_040_a_check_that_fails() {
         assert_eq!(combined(Ok(()), Ok(())), Ok(()));
@@ -1006,7 +1006,7 @@ mod tests {
         );
     }
 
-    /// DV2-041, DK2-012, ADR 0027, SAF-002, draft-09 §14.6, §14.8, ADR 0092: TEMPERROR only when
+    /// DV2-041, DK2-012, ADR 0027, SAF-002, draft-12 §14.6, §14.8, ADR 0092: TEMPERROR only when
     /// every check that isn't Authentic is TEMPERROR, and the first PERMERROR otherwise.
     #[test]
     fn dv2_041_temperror_and_permerror() {
@@ -1047,7 +1047,7 @@ mod tests {
         (draft, failure.text(raw, &fields, (0, &domain), limits))
     }
 
-    /// KEY-095, REC-054, SAF-002, ADR 0027, ADR 0117, draft-09 §14.8: a malformed record and a
+    /// KEY-095, REC-054, SAF-002, ADR 0027, ADR 0117, draft-12 §14.8: a malformed record and a
     /// refused question get a text of their own, a failure with a draft text takes it as its
     /// text, and the combined From checks take the text of the check that decides.
     #[test]

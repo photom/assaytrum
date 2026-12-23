@@ -1,8 +1,8 @@
-//! The chain of earlier versions of a body (draft-09 §5.2, §9.2): the body recipe of
+//! The chain of earlier versions of a body (draft-12 §5.2, §9.2): the body recipe of
 //! Message-Instance `m=k` rebuilds version `k-1` from version `k`, so a level for each version
 //! that a body recipe changes reads the octets of the level above, and the first level reads
 //! the current body. Each level hands out the `simple` canonical octets of its version, which
-//! the body hashes take (draft-09 §6.1), all in one pass over the body (DK2-006).
+//! the body hashes take (draft-12 §6.1), all in one pass over the body (DK2-006).
 
 use std::sync::Arc;
 
@@ -138,7 +138,7 @@ impl Chain {
                     levels.push(Level::new(number, steps));
                     source = number - 1;
                 }
-                // draft-09 §5.2: no `b` means no change to the body.
+                // draft-12 §5.2: no `b` means no change to the body.
                 Some(Recipes { body: None, .. }) | None => same.push((number - 1, source)),
                 // ADR 0082: verification refuses fields with a null body recipe above m=1. Signing
                 // may write one, which leaves the version below without a body (DK2-014).
@@ -410,7 +410,7 @@ impl Level {
 }
 
 /// The Message-Instance fields of `fields` from the highest `m=` down, each with its number, in
-/// the order that the numbering of draft-09 §14.2 recorded.
+/// the order that the numbering of draft-12 §14.2 recorded.
 fn descending(fields: &Fields) -> Vec<(u64, Option<&Recipes>)> {
     let mut order = Vec::with_capacity(fields.instance_order.len());
     for at in fields.instance_order.iter().rev() {
@@ -520,7 +520,7 @@ pub(crate) mod tests {
         vec![(2, String::from("A\r\nX\r\n")), (1, String::from("X\r\n"))]
     }
 
-    /// DK2-006, draft-09 §5.2, §6.1, §9.2: each version from the one above.
+    /// DK2-006, draft-12 §5.2, §6.1, §9.2: each version from the one above.
     #[test]
     fn can_347_versions_in_one_pass() {
         let fields = fields(&CAN_347);
@@ -529,7 +529,7 @@ pub(crate) mod tests {
         assert_eq!((same, notes), (vec![], vec![]));
     }
 
-    /// DK2-006, draft-09 §5.2: a version that no body recipe changes.
+    /// DK2-006, draft-12 §5.2: a version that no body recipe changes.
     #[test]
     fn can_348_an_unchanged_version() {
         let header = Some(r#"{"h":{"subject":[{"d":["Hi"]}]}}"#);
@@ -541,7 +541,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// DK2-006, draft-09 §5.2: one octet per chunk.
+    /// DK2-006, draft-12 §5.2: one octet per chunk.
     #[test]
     fn can_349_one_octet_per_chunk() {
         let fields = fields(&CAN_347);
@@ -549,7 +549,7 @@ pub(crate) mod tests {
         assert_eq!(texts, can_347_versions());
     }
 
-    /// DK2-007, draft-09 §14.2: a c step past the end of its version.
+    /// DK2-007, draft-12 §14.2: a c step past the end of its version.
     #[test]
     fn can_350_a_copy_past_the_end() {
         let fields = fields(&[None, Some(r#"{"b":[{"c":[1,1]},{"c":[5,5]}]}"#)]);

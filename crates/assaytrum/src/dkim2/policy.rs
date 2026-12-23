@@ -1,4 +1,4 @@
-//! DKIM2 Domain Policy Records (dns-03 §5, REC-054): the name that the question asks for, the TXT
+//! DKIM2 Domain Policy Records (dns-04 §5, REC-054): the name that the question asks for, the TXT
 //! records at `_domainkey` under a From domain, the one record that applies, whether its `f=`
 //! holds `strict`, and the string of §14.8 when the answer doesn't authorize subdomains.
 
@@ -13,7 +13,7 @@ use crate::tags::groups::fws;
 use crate::tags::{Grammar, Rule, TagList, TagListError};
 use crate::{Limit, Limits};
 
-/// The question that the policy step of the From check asks for a From domain (dns-03 §5).
+/// The question that the policy step of the From check asks for a From domain (dns-04 §5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PolicyQuestion {
     /// Ask for the TXT records at this name, `_domainkey.<domain>` in lookup form (DNS-008).
@@ -24,7 +24,7 @@ pub(crate) enum PolicyQuestion {
 }
 
 /// Why the answer to a policy question doesn't let the subdomains of the From domain make a From
-/// field that uses it Authentic (draft-09 §3.8, §11.1, §14.8). `<value>` in each string is the
+/// field that uses it Authentic (draft-12 §3.9, §11.1, §14.8). `<value>` in each string is the
 /// From domain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PolicyFailure {
@@ -49,13 +49,13 @@ pub(crate) enum PolicyFailure {
 }
 
 /// Why the answer to a policy question lets the subdomains of the From domain make a From field
-/// that uses it Authentic (dns-03 §5).
+/// that uses it Authentic (dns-04 §5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Authorized {
     /// The domain has no Domain Policy Record: the name doesn't exist, it has no TXT records, or
     /// none of them applies.
     Absent,
-    /// The one record that applies doesn't hold `strict` among its flags (dns-03 §5.2).
+    /// The one record that applies doesn't hold `strict` among its flags (dns-04 §5.2).
     NotStrict,
 }
 
@@ -63,12 +63,12 @@ pub(crate) enum Authorized {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PolicyRead {
     /// No record is left once those whose first tag isn't `v=DKIM1` are dropped, so the domain
-    /// has no policy and its subdomains are authorized (dns-03 §5).
+    /// has no policy and its subdomains are authorized (dns-04 §5).
     Absent,
     /// The one record that applies.
     Policy(Policy),
     /// More than one record is left: PERMERROR `multiple records for <value> policy`
-    /// (draft-09 §14.8).
+    /// (draft-12 §14.8).
     Multiple,
     /// The record breaks a rule, at this offset of the record: PERMERROR with no draft text
     /// (ADR 0027).
@@ -79,11 +79,11 @@ pub(crate) enum PolicyRead {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Policy {
     /// Whether `f=` holds `strict`, so the domain's subdomains aren't authorized
-    /// (dns-03 §5.2).
+    /// (dns-04 §5.2).
     pub(crate) strict: bool,
 }
 
-/// A rule of a Domain Policy Record (draft-09 §8, dns-03 §5).
+/// A rule of a Domain Policy Record (draft-12 §8, dns-04 §5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PolicyRule {
     /// A rule of the tag list.
@@ -95,7 +95,7 @@ pub(crate) enum PolicyRule {
 }
 
 /// The question for the Domain Policy Record of `domain`, a From domain in lookup form: the
-/// policy name `_domainkey.<domain>` in lookup form, or why it has none within ADS-004 (dns-03 §5,
+/// policy name `_domainkey.<domain>` in lookup form, or why it has none within ADS-004 (dns-04 §5,
 /// DNS-008, ADR 0094).
 pub(crate) fn policy_question(domain: &str) -> PolicyQuestion {
     match lookup_form(&format!("_domainkey.{domain}")) {
@@ -105,7 +105,7 @@ pub(crate) fn policy_question(domain: &str) -> PolicyQuestion {
 }
 
 /// Why `lookup`, the answer to a policy question, lets the subdomains of its domain make a From
-/// field that uses the domain Authentic, or why it doesn't (draft-09 §3.8, §11.1, dns-03 §5).
+/// field that uses the domain Authentic, or why it doesn't (draft-12 §3.9, §11.1, dns-04 §5).
 pub(crate) fn authorized(lookup: &Lookup<'_>) -> Result<Authorized, PolicyFailure> {
     let records = match lookup {
         // The check passes a question that it refused as a lookup that reached this limit.
@@ -114,7 +114,7 @@ pub(crate) fn authorized(lookup: &Lookup<'_>) -> Result<Authorized, PolicyFailur
         Lookup::Answer(Answer::TemporaryFailure(description)) => {
             return Err(PolicyFailure::Failed(description.clone()));
         }
-        // dns-03 §5: with no Domain Policy Record, subdomains are authorized.
+        // dns-04 §5: with no Domain Policy Record, subdomains are authorized.
         Lookup::Answer(Answer::NameNotFound | Answer::NoRecords) => return Ok(Authorized::Absent),
         Lookup::Answer(Answer::Records(records)) => records,
     };
@@ -146,13 +146,13 @@ impl PolicyFailure {
         }
     }
 
-    /// Whether the failure is TEMPERROR (draft-09 §14.8, GEN-005). Of the others, `Strict` is
+    /// Whether the failure is TEMPERROR (draft-12 §14.8, GEN-005). Of the others, `Strict` is
     /// FAIL and the rest are PERMERROR.
     pub(crate) fn temporary(&self) -> bool {
         matches!(self, PolicyFailure::Failed(_) | PolicyFailure::Limited(_))
     }
 
-    /// The string of draft-09 §14.8 for the signature at `at` of `fields`, with the `i=` digits
+    /// The string of draft-12 §14.8 for the signature at `at` of `fields`, with the `i=` digits
     /// as the header section `raw` writes them (ADR 0080) and `domain`, the From domain, as
     /// `<value>`. `None` for a refused question and a malformed record, for which the draft has
     /// no string, or when `raw` doesn't hold the digits.
@@ -201,7 +201,7 @@ impl PolicyFailure {
 }
 
 /// Whether `record`, a TXT record at `_domainkey.<domain>` with its strings joined, applies:
-/// dns-03 §5 ignores records "that do not begin with v=DKIM1", whatever the rest of them holds,
+/// dns-04 §5 ignores records "that do not begin with v=DKIM1", whatever the rest of them holds,
 /// and a record begins with its first tag (ADR 0083).
 pub(crate) fn applies(record: &[u8]) -> bool {
     matches!(version(record), Some(b"DKIM1"))
@@ -243,7 +243,7 @@ fn read_record(record: &[u8]) -> Result<Policy, (PolicyRule, usize)> {
         else {
             continue;
         };
-        // draft-09 §8: DKIM2 ignores a tag it doesn't know, and tag names match as written.
+        // draft-12 §8: DKIM2 ignores a tag it doesn't know, and tag names match as written.
         if name == b"f" {
             strict = read_flags(value, tag.value.start)?;
         }
@@ -253,7 +253,7 @@ fn read_record(record: &[u8]) -> Result<Policy, (PolicyRule, usize)> {
 
 /// Whether the `f=` value `value`, which starts at `start` in the record, holds `strict`. The
 /// value is empty, or hyphenated-words joined by `[FWS] ":" [FWS]`, and a flag the reader
-/// doesn't know is ignored (dns-03 §5.2).
+/// doesn't know is ignored (dns-04 §5.2).
 fn read_flags(value: &[u8], start: usize) -> Result<bool, (PolicyRule, usize)> {
     if value.is_empty() {
         return Ok(false);
@@ -300,7 +300,7 @@ mod tests {
         }
     }
 
-    /// REC-054, ADR 0083, dns-03 §5, §5.1, draft-09 §14.8: the records that apply.
+    /// REC-054, ADR 0083, dns-04 §5, §5.1, draft-12 §14.8: the records that apply.
     #[test]
     fn key_080_records_that_apply() {
         let absent: [&[&str]; 7] = [
@@ -322,7 +322,7 @@ mod tests {
         assert_eq!(two, PolicyRead::Multiple);
     }
 
-    /// REC-054, dns-03 §5.2, draft-09 §8: `f=`, and the flags and tags the reader ignores.
+    /// REC-054, dns-04 §5.2, draft-12 §8: `f=`, and the flags and tags the reader ignores.
     #[test]
     fn key_081_flags() {
         let cases = [
@@ -339,7 +339,7 @@ mod tests {
         }
     }
 
-    /// REC-054, ADR 0027, dns-03 §5.2, draft-09 §8: malformed records, each with the rule and
+    /// REC-054, ADR 0027, dns-04 §5.2, draft-12 §8: malformed records, each with the rule and
     /// the offset of the first octet that broke it.
     #[test]
     fn key_082_malformed_records() {
@@ -360,7 +360,7 @@ mod tests {
         assert_eq!(list, PolicyRead::Malformed(PolicyRule::List(Rule::Name), 8));
     }
 
-    /// REC-054, ADR 0083, dns-03 §2.1, §5.2: an FWS holds one fold at most.
+    /// REC-054, ADR 0083, dns-04 §2.1, §5.2: an FWS holds one fold at most.
     #[test]
     fn key_086_one_fold_on_each_side_of_a_colon() {
         assert!(strict("v=DKIM1; f=a\r\n :\r\n strict"));

@@ -1,6 +1,6 @@
-//! The DKIM2-Signature field (draft-09 §10): its tags `i=`, `m=`, `t=`, `d=`, `s=`, `n=`, `f=`,
+//! The DKIM2-Signature field (draft-12 §10): its tags `i=`, `m=`, `t=`, `d=`, `s=`, `n=`, `f=`,
 //! `mf=`, `rt=` and `nd=`, the checks of one field in the order they run, and the string of
-//! draft-09 §14.2 for the first that fails.
+//! draft-12 §14.2 for the first that fails.
 
 use core::ops::Range;
 
@@ -20,29 +20,29 @@ use crate::{Limit, Limits};
 /// A DKIM2-Signature field that passed the checks of one field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Signature {
-    /// `i=`, the sequence number of the field (draft-09 §10.1).
+    /// `i=`, the sequence number of the field (draft-12 §10.1).
     pub(crate) sequence: Decimal,
-    /// `m=`, the highest Message-Instance when the field was added (draft-09 §10.2).
+    /// `m=`, the highest Message-Instance when the field was added (draft-12 §10.2).
     pub(crate) instance: Decimal,
-    /// `t=` (draft-09 §10.4).
+    /// `t=` (draft-12 §10.4).
     pub(crate) timestamp: Decimal,
-    /// `d=`, whose range counts from the start of the field (draft-09 §10.8).
+    /// `d=`, whose range counts from the start of the field (draft-12 §10.8).
     pub(crate) domain: DomainName,
     /// `s=`, the groups of signatures, whose ranges count from the start of the field
-    /// (draft-09 §10.9).
+    /// (draft-12 §10.9).
     pub(crate) signatures: Groups<SignatureValue>,
     /// The `s=` tag, as ranges of the field, which the signing input empties (HCN-007).
     pub(crate) s_tag: Tag,
-    /// Whether `f=` holds the `exploded` flag (draft-09 §10.10).
+    /// Whether `f=` holds the `exploded` flag (draft-12 §10.10).
     pub(crate) exploded: bool,
     /// `mf=` and `rt=`, or `nd=`.
     pub(crate) custody: Custody,
 }
 
-/// The chain of custody tags of a field: `nd=`, or both `mf=` and `rt=` (draft-09 §10).
+/// The chain of custody tags of a field: `nd=`, or both `mf=` and `rt=` (draft-12 §10).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Custody {
-    /// `mf=` and `rt=`, the envelope with which the signer sent the message (draft-09 §10.5,
+    /// `mf=` and `rt=`, the envelope with which the signer sent the message (draft-12 §10.5,
     /// §10.6).
     Envelope {
         /// `mf=`, the Reverse-path.
@@ -51,7 +51,7 @@ pub(crate) enum Custody {
         recipients: Vec<Recorded<ForwardPath>>,
     },
     /// `nd=`, the signing domain of the next signature, whose range counts from the start of
-    /// the field (draft-09 §10.7).
+    /// the field (draft-12 §10.7).
     Next(DomainName),
 }
 
@@ -80,7 +80,7 @@ pub(crate) struct Invalid {
 /// The check that failed, in the order the checks run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Fault {
-    /// The tag list breaks draft-09 §8 (HDR-006).
+    /// The tag list breaks draft-12 §8 (HDR-006).
     List(TagListError),
     /// A tag name holds an uppercase letter, as its range in the field (ADR 0079).
     UppercaseName(Range<usize>),
@@ -138,13 +138,13 @@ pub(crate) enum Fault {
         /// The limit.
         limit: SignatureLimit,
     },
-    /// A tag that draft-09 §10 requires is missing: `i`, `m`, `t`, `d` or `s`, or `mf` or `rt`
+    /// A tag that draft-12 §10 requires is missing: `i`, `m`, `t`, `d` or `s`, or `mf` or `rt`
     /// in a field without `nd=`.
     Missing(&'static str),
-    /// `nd=` comes with `mf=` or `rt=`, which it excludes (draft-09 §10.7). The tag named is
+    /// `nd=` comes with `mf=` or `rt=`, which it excludes (draft-12 §10.7). The tag named is
     /// `mf` if the field has it, else `rt`.
     Unexpected(&'static str),
-    /// `i=` is 1, and `f=` holds the `exploded` flag (draft-09 §12.5).
+    /// `i=` is 1, and `f=` holds the `exploded` flag (draft-12 §12.5).
     Exploded,
 }
 
@@ -187,7 +187,7 @@ impl SignatureLimit {
     }
 }
 
-/// A tag whose value is `1*DIGIT` (draft-09 §10.1, §10.2, §10.4).
+/// A tag whose value is `1*DIGIT` (draft-12 §10.1, §10.2, §10.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NumberTag {
     /// `i=`, the sequence number.
@@ -228,13 +228,13 @@ pub(crate) enum PathFault {
 /// The kind of field, as a text names it.
 const KIND: &str = "DKIM2-Signature";
 
-/// The kind and the tag that a string of draft-09 §14.2 names the field by.
+/// The kind and the tag that a string of draft-12 §14.2 names the field by.
 const LABEL: &str = "DKIM2-Signature i";
 
-/// The string of draft-09 §14.2 for a first signature with the `exploded` flag.
+/// The string of draft-12 §14.2 for a first signature with the `exploded` flag.
 const EXPLODED: &str = "PERMERROR: DKIM2-Signature i=1 has an exploded flag";
 
-/// The most octets of a nonce (draft-09 §10.3).
+/// The most octets of a nonce (draft-12 §10.3).
 const NONCE_SIZE: usize = 64;
 
 /// Reads `field`, the value of a DKIM2-Signature field after its colon, folds included.
@@ -292,7 +292,7 @@ fn decode(field: &[u8], list: &TagList, limits: &Limits) -> Result<Signature, Fa
             b"mf" => mail_from = Some(read_mail_from(value, start, limits)?),
             b"rt" => recipients = Some(read_recipients(value, start, limits)?),
             b"nd" => next = Some(read_domain("nd", value, start)?),
-            // draft-09 §8: a tag that this reader doesn't read is ignored.
+            // draft-12 §8: a tag that this reader doesn't read is ignored.
             _ => {}
         }
     }
@@ -312,7 +312,7 @@ fn decode(field: &[u8], list: &TagList, limits: &Limits) -> Result<Signature, Fa
         return Err(Fault::Missing("s"));
     };
     let custody = custody(mail_from, recipients, next)?;
-    // draft-09 §12.5: the first DKIM2-Signature never carries the exploded flag.
+    // draft-12 §12.5: the first DKIM2-Signature never carries the exploded flag.
     if exploded && sequence.value == Number::Finite(1) {
         return Err(Fault::Exploded);
     }
@@ -329,7 +329,7 @@ fn decode(field: &[u8], list: &TagList, limits: &Limits) -> Result<Signature, Fa
 }
 
 /// The chain of custody of a field: `nd=`, or both `mf=` and `rt=`, and no other mix
-/// (draft-09 §10, §10.7). A missing tag names `mf` before `rt`, and so does a tag that comes
+/// (draft-12 §10, §10.7). A missing tag names `mf` before `rt`, and so does a tag that comes
 /// with `nd=`.
 fn custody(
     mail_from: Option<Recorded<ReversePath>>,
@@ -349,7 +349,7 @@ fn custody(
     }
 }
 
-/// Reads the value of the tag `tag`, `1*DIGIT` (draft-09 §10.1, §10.2, §10.4), which starts at
+/// Reads the value of the tag `tag`, `1*DIGIT` (draft-12 §10.1, §10.2, §10.4), which starts at
 /// `start` in the field.
 fn read_number(tag: NumberTag, value: &[u8], start: usize) -> Result<Decimal, Fault> {
     match decimal(value, Digits::Dkim2) {
@@ -364,7 +364,7 @@ fn read_number(tag: NumberTag, value: &[u8], start: usize) -> Result<Decimal, Fa
     }
 }
 
-/// Reads `d=` or `nd=` (draft-09 §10.7, §10.8), the tag `tag`, whose value starts at `start` in
+/// Reads `d=` or `nd=` (draft-12 §10.7, §10.8), the tag `tag`, whose value starts at `start` in
 /// the field, with its range moved to count from the start of the field.
 fn read_domain(tag: &'static str, value: &[u8], start: usize) -> Result<DomainName, Fault> {
     match dkim2_domain(value, Octets::Ascii) {
@@ -376,7 +376,7 @@ fn read_domain(tag: &'static str, value: &[u8], start: usize) -> Result<DomainNa
     }
 }
 
-/// Reads `s=` (draft-09 §10.9), whose value starts at `start` in the field, with its ranges
+/// Reads `s=` (draft-12 §10.9), whose value starts at `start` in the field, with its ranges
 /// moved to count from the start of the field.
 fn read_signatures(value: &[u8], start: usize) -> Result<Groups<SignatureValue>, Fault> {
     let mut groups = match signatures(value) {
@@ -393,7 +393,7 @@ fn read_signatures(value: &[u8], start: usize) -> Result<Groups<SignatureValue>,
     Ok(groups)
 }
 
-/// The first octet of `value` that breaks `nonce-value`, `*64(%x21-3A / %x3C-7E)` (draft-09
+/// The first octet of `value` that breaks `nonce-value`, `*64(%x21-3A / %x3C-7E)` (draft-12
 /// §10.3), or `None` when `value` is one.
 pub(crate) fn nonce_fault(value: &[u8]) -> Option<usize> {
     for (at, octet) in value.iter().enumerate() {
@@ -412,7 +412,7 @@ fn check_nonce(value: &[u8], start: usize) -> Result<(), Fault> {
     }
 }
 
-/// Reads `f=` (draft-09 §10.10), whose value starts at `start` in the field, and gives whether
+/// Reads `f=` (draft-12 §10.10), whose value starts at `start` in the field, and gives whether
 /// it holds the `exploded` flag. A flag that the draft doesn't define has no effect.
 fn read_exploded(value: &[u8], start: usize) -> Result<bool, Fault> {
     let read = match flags(value) {
@@ -427,7 +427,7 @@ fn read_exploded(value: &[u8], start: usize) -> Result<bool, Fault> {
     Ok(false)
 }
 
-/// Reads `mf=`, the base64 of a Reverse-path (draft-09 §10.5), whose value starts at `start` in
+/// Reads `mf=`, the base64 of a Reverse-path (draft-12 §10.5), whose value starts at `start` in
 /// the field.
 fn read_mail_from(
     value: &[u8],
@@ -441,7 +441,7 @@ fn read_mail_from(
     }
 }
 
-/// Reads `rt=`, base64strings of Forward-paths joined by `,` (draft-09 §10.6), whose value
+/// Reads `rt=`, base64strings of Forward-paths joined by `,` (draft-12 §10.6), whose value
 /// starts at `start` in the field. A path past `rt_entry_count` gives the limit before it is
 /// read.
 fn read_recipients(
@@ -540,10 +540,10 @@ impl Invalid {
         }
     }
 
-    /// The string of draft-09 §14.2 for the field `field`, or `None` for a limit, or when the
+    /// The string of draft-12 §14.2 for the field `field`, or `None` for a limit, or when the
     /// field has no `i=` digits to name it by (ADR 0080).
     pub(crate) fn draft_text(&self, field: &[u8]) -> Option<String> {
-        // draft-09 §14.2 writes this string with `i=1` and no placeholder, so it stays the
+        // draft-12 §14.2 writes this string with `i=1` and no placeholder, so it stays the
         // same however the field writes its digits.
         if self.fault == Fault::Exploded {
             return Some(EXPLODED.to_owned());
@@ -568,7 +568,7 @@ impl Invalid {
         own_text(field, name, (KIND, place), &problem)
     }
 
-    /// The problem that the string of draft-09 §14.2 names for the fault, or the tag and the
+    /// The problem that the string of draft-12 §14.2 names for the fault, or the tag and the
     /// limit it went over, for which the draft has no string (DK2-013).
     fn problem(&self) -> Result<String, (&'static str, SignatureLimit)> {
         let tag_text;
@@ -610,7 +610,7 @@ mod tests {
     use crate::address::parts::Host;
     use crate::tags::number::Number;
 
-    /// A field with every tag that draft-09 §10 requires: `mf=` holds the null path `<>`, and
+    /// A field with every tag that draft-12 §10 requires: `mf=` holds the null path `<>`, and
     /// `rt=` the path `<b@void.test>`.
     const FIELD: &str = concat!(
         "i=1; m=1; t=1700000000; d=void.test; s=one:rsa-sha256:AAAA; ",
@@ -658,7 +658,7 @@ mod tests {
         (mail_from.path, paths)
     }
 
-    /// The string of draft-09 §14.2 for the DKIM2-Signature `field`, or `None` when the field
+    /// The string of draft-12 §14.2 for the DKIM2-Signature `field`, or `None` when the field
     /// gives none. The field must be invalid.
     fn text(field: &str) -> Option<String> {
         let bytes = field.as_bytes();
@@ -679,7 +679,7 @@ mod tests {
         invalid.text(bytes, 1, limits).unwrap()
     }
 
-    /// HDR-006, DK2-013, ADR 0080, draft-09 §8: a value outside ASCII breaks the tag list, so
+    /// HDR-006, DK2-013, ADR 0080, draft-12 §8: a value outside ASCII breaks the tag list, so
     /// no `i=` digits name the field.
     #[test]
     fn tag_009_a_value_outside_ascii() {
@@ -689,7 +689,7 @@ mod tests {
         assert_eq!(invalid.draft_text(field.as_bytes()), None);
     }
 
-    /// HDR-007, DK2-013, draft-09 §10.9, §14.2: `s=` names a selector twice.
+    /// HDR-007, DK2-013, draft-12 §10.9, §14.2: `s=` names a selector twice.
     #[test]
     fn tag_043_a_duplicate_selector() {
         let selectors = "s=one:rsa-sha256:AAAA|one:ed25519-sha256:BBBB";
@@ -697,7 +697,7 @@ mod tests {
         assert_eq!(text(&field), permerror("has a duplicate selector"));
     }
 
-    /// HDR-006, HDR-007, ADS-008, draft-09 §2.13, §8, §10: a field with the required tags, `mf=`
+    /// HDR-006, HDR-007, ADS-008, draft-12 §2.13, §8, §10: a field with the required tags, `mf=`
     /// and `rt=`, and one tag the draft doesn't define, and a `d=` with one label.
     #[test]
     fn tag_063_a_valid_field() {
@@ -730,7 +730,7 @@ mod tests {
         assert_eq!(&bytes[set.written.clone()], b"BBBB");
     }
 
-    /// DK2-013, ADR 0080, draft-09 §10, §14.2: the required tags, checked in the order `i`,
+    /// DK2-013, ADR 0080, draft-12 §10, §14.2: the required tags, checked in the order `i`,
     /// `m`, `t`, `d`, `s`.
     #[test]
     fn tag_064_missing_tags() {
@@ -744,7 +744,7 @@ mod tests {
         assert_eq!(text(no_m), permerror("tag=m missing"));
     }
 
-    /// DK2-013, HDR-013, ADS-008, ADR 0079, ADR 0080, draft-09 §10, §14.2: values that break
+    /// DK2-013, HDR-013, ADS-008, ADR 0079, ADR 0080, draft-12 §10, §14.2: values that break
     /// their rules, and tag names that aren't lowercase.
     #[test]
     fn tag_065_syntax_errors() {
@@ -762,7 +762,7 @@ mod tests {
         assert_eq!(text(&format!("{FIELD}; Nd=x")), syntax);
     }
 
-    /// DK2-013, draft-09 §10.3, §14.2: a nonce holds at most 64 octets of printable ASCII,
+    /// DK2-013, draft-12 §10.3, §14.2: a nonce holds at most 64 octets of printable ASCII,
     /// and no white space.
     #[test]
     fn tag_068_the_nonce() {
@@ -773,7 +773,7 @@ mod tests {
         assert_eq!(text(&format!("{FIELD}; n=a b")), syntax);
     }
 
-    /// DK2-013, draft-09 §10.10, §12.5, §14.2: the first signature has no exploded flag, and a
+    /// DK2-013, draft-12 §10.10, §12.5, §14.2: the first signature has no exploded flag, and a
     /// flag the draft doesn't define has no effect.
     #[test]
     fn tag_069_the_exploded_flag() {
@@ -787,7 +787,7 @@ mod tests {
         assert_eq!(text(&zero), permerror("has an exploded flag"));
     }
 
-    /// HDR-008, draft-09 §10.5, §10.6: `mf=` and `rt=` decode to paths, angle brackets
+    /// HDR-008, draft-12 §10.5, §10.6: `mf=` and `rt=` decode to paths, angle brackets
     /// included.
     #[test]
     fn tag_044_paths() {
@@ -805,7 +805,7 @@ mod tests {
         );
     }
 
-    /// HDR-008, draft-09 §10.5: `mf=PD4=` is the null path.
+    /// HDR-008, draft-12 §10.5: `mf=PD4=` is the null path.
     #[test]
     fn tag_045_the_null_path() {
         let (mail_from, _) = envelope(FIELD);
@@ -816,7 +816,7 @@ mod tests {
         assert_eq!(mail_from.octets, b"<>");
     }
 
-    /// HDR-007, ADS-008, draft-09 §10.7: `nd=` in place of `mf=` and `rt=`.
+    /// HDR-007, ADS-008, draft-12 §10.7: `nd=` in place of `mf=` and `rt=`.
     #[test]
     fn tag_070_the_next_domain() {
         let field = FIELD.replace(&format!("mf=PD4=; rt={B_PATH}"), "nd=next.void.test");
@@ -828,7 +828,7 @@ mod tests {
         assert_eq!(&field.as_bytes()[domain.written], b"next.void.test");
     }
 
-    /// DK2-013, draft-09 §10, §10.7, §14.2: `nd=`, or both `mf=` and `rt=`, and a missing or
+    /// DK2-013, draft-12 §10, §10.7, §14.2: `nd=`, or both `mf=` and `rt=`, and a missing or
     /// unexpected tag names `mf` before `rt`.
     #[test]
     fn tag_071_the_chain_of_custody_tags() {
@@ -849,7 +849,7 @@ mod tests {
         }
     }
 
-    /// DK2-013, HDR-008, draft-09 §10.5 to §10.7, §14.2: paths and a next domain that don't
+    /// DK2-013, HDR-008, draft-12 §10.5 to §10.7, §14.2: paths and a next domain that don't
     /// read.
     #[test]
     fn tag_072_paths_and_domains_that_dont_read() {
@@ -870,7 +870,7 @@ mod tests {
         assert_eq!(text(&dot), syntax);
     }
 
-    /// DK2-013, SAF-002, draft-09 §10.6, §14.2: `rt_entry_count` and `address_size` are limits,
+    /// DK2-013, SAF-002, draft-12 §10.6, §14.2: `rt_entry_count` and `address_size` are limits,
     /// for which the draft has no string.
     #[test]
     fn tag_073_limits() {
@@ -897,7 +897,7 @@ mod tests {
         assert_eq!(invalid.fault, Fault::Limit { tag: "rt", limit });
     }
 
-    /// DK2-013, SAF-002, ADR 0117, draft-09 §10, §10.6, §14.2: a field with no `i=` digits is
+    /// DK2-013, SAF-002, ADR 0117, draft-12 §10, §10.6, §14.2: a field with no `i=` digits is
     /// named by its place in its text, a limit gives the value the caller set, and a field with
     /// a draft string takes it as its text.
     #[test]

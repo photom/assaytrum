@@ -1,5 +1,5 @@
 //! The Message-Instance and DKIM2-Signature fields that DKIM2 signing writes: their tags in a
-//! fixed order, folded at 78 characters where draft-09 allows FWS
+//! fixed order, folded at 78 characters where draft-12 allows FWS
 //! ([ADR 0110](https://github.com/photom/assaytrum/blob/main/docs/adr/0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md)).
 
 use crate::FieldForm;
@@ -31,7 +31,7 @@ pub(crate) struct Numbers {
 }
 
 /// The values of the tags that the options fix for the DKIM2-Signature field. Domains are in
-/// lookup form, because the field holds ASCII alone (draft-09 §18).
+/// lookup form, because the field holds ASCII alone (draft-12 §18).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OptionTags {
     /// `t=`, in seconds.
@@ -46,7 +46,7 @@ pub(crate) struct OptionTags {
     pub(crate) flags: Dkim2Flags,
 }
 
-/// The chain of custody tags of a field: `nd=`, or both `mf=` and `rt=` (draft-09 §10).
+/// The chain of custody tags of a field: `nd=`, or both `mf=` and `rt=` (draft-12 §10).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CustodyTags {
     /// `mf=` and `rt=`: each path as the field records it, before base64.
@@ -67,7 +67,7 @@ pub(crate) struct SignatureSet<'a> {
     pub(crate) selector: &'a str,
     /// The algorithm.
     pub(crate) algorithm: Algorithm,
-    /// The signature, empty in the field that the signing input takes (draft-09 §12.8).
+    /// The signature, empty in the field that the signing input takes (draft-12 §12.8).
     pub(crate) signature: Vec<u8>,
 }
 
@@ -121,7 +121,7 @@ pub(crate) fn write_signature(
 }
 
 /// Appends `mf=` with `mail_from` and `rt=` with `recipients`, each path its own base64 value
-/// (draft-09 §10.5, §10.6).
+/// (draft-12 §10.5, §10.6).
 fn write_envelope(mail_from: &[u8], recipients: &[Vec<u8>], lines: &mut Lines) {
     let mut value = Vec::new();
     encode(mail_from, &mut value);
@@ -138,7 +138,7 @@ fn write_envelope(mail_from: &[u8], recipients: &[Vec<u8>], lines: &mut Lines) {
     write_tag(b"rt=", &value, lines);
 }
 
-/// Appends `f=` with the flags set in `flags`, or nothing when none is (draft-09 §10.10).
+/// Appends `f=` with the flags set in `flags`, or nothing when none is (draft-12 §10.10).
 fn write_flags(flags: Dkim2Flags, lines: &mut Lines) {
     let mut names = Vec::new();
     for (set, name) in [
@@ -155,7 +155,7 @@ fn write_flags(flags: Dkim2Flags, lines: &mut Lines) {
     }
 }
 
-/// Appends `s=` with `groups` (draft-09 §10.9), on a line of its own: the shortest signature,
+/// Appends `s=` with `groups` (draft-12 §10.9), on a line of its own: the shortest signature,
 /// of Ed25519, has 88 characters of base64, so the tag never fits on a line with another.
 /// Besides the folds inside a signature, a fold stands only before a selector or an algorithm.
 fn write_groups(groups: &[Vec<SignatureSet<'_>>], lines: &mut Lines) {
@@ -188,7 +188,7 @@ fn write_tag(start: &[u8], values: &[u8], lines: &mut Lines) {
 }
 
 /// Appends `start` and `values`, base64 values with what separates them and what follows them. A
-/// line ends only between two characters of one value, where a base64string takes FWS (draft-09
+/// line ends only between two characters of one value, where a base64string takes FWS (draft-12
 /// §2.14).
 fn write_values(start: &[u8], values: &[u8], lines: &mut Lines) {
     let mut whole = start.to_vec();
@@ -209,7 +209,7 @@ fn write_whole(text: &[u8], lines: &mut Lines) {
     lines.push(text);
 }
 
-/// Whether `octet` is a character of a base64 value (draft-09 §2.14).
+/// Whether `octet` is a character of a base64 value (draft-12 §2.14).
 fn in_base64(octet: Option<&u8>) -> bool {
     matches!(
         octet,
@@ -268,7 +268,7 @@ mod tests {
         String::from_utf8(value).unwrap()
     }
 
-    /// SIGN-088, draft-09 §9 and §2.14: `h=` breaks inside a hash and never beside a `:`, the
+    /// SIGN-088, draft-12 §9 and §2.14: `h=` breaks inside a hash and never beside a `:`, the
     /// last tag has no `;`, and the reader takes both fields.
     #[test]
     fn sign_088_a_message_instance() {
@@ -300,7 +300,7 @@ mod tests {
         assert!(instance::read(expected.as_bytes(), &Limits::default()).is_ok());
     }
 
-    /// SIGN-089, draft-09 §10 and STR-009: the order of the tags, the folds before and inside
+    /// SIGN-089, draft-12 §10 and STR-009: the order of the tags, the folds before and inside
     /// them, and the form.
     #[test]
     fn sign_089_a_signature_with_an_envelope() {
@@ -344,7 +344,7 @@ mod tests {
         assert!(value.starts_with(start.as_bytes()));
     }
 
-    /// SIGN-090, draft-09 §10.9 and §12.8: the groups of `s=`, a selector longer than a line,
+    /// SIGN-090, draft-12 §10.9 and §12.8: the groups of `s=`, a selector longer than a line,
     /// and the field with empty signature values.
     #[test]
     fn sign_090_the_groups_of_signatures() {
@@ -376,7 +376,7 @@ mod tests {
         assert!(value.ends_with(&format!(";\r\n\ts={long}:\r\n\ted25519-sha256:")));
     }
 
-    /// SIGN-091, draft-09 §2.14 and §10.6: the reader gets back what was written wherever a line
+    /// SIGN-091, draft-12 §2.14 and §10.6: the reader gets back what was written wherever a line
     /// ends, so no fold stands beside the `,` of `rt=`.
     #[test]
     fn sign_091_the_reader_reads_every_fold() {

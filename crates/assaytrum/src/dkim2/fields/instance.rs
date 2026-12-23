@@ -1,5 +1,5 @@
-//! The Message-Instance field (draft-09 §9): its tags `m=`, `h=` and `r=`, the checks of one
-//! field in the order they run, and the string of draft-09 §14.2 for the first that fails.
+//! The Message-Instance field (draft-12 §9): its tags `m=`, `h=` and `r=`, the checks of one
+//! field in the order they run, and the string of draft-12 §14.2 for the first that fails.
 
 use core::ops::Range;
 
@@ -36,7 +36,7 @@ pub(crate) struct Invalid {
 /// The check that failed, in the order the checks run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Fault {
-    /// The tag list breaks draft-09 §8 (HDR-006).
+    /// The tag list breaks draft-12 §8 (HDR-006).
     List(TagListError),
     /// A tag name holds an uppercase letter, as its range in the field (ADR 0079).
     UppercaseName(Range<usize>),
@@ -58,7 +58,7 @@ pub(crate) enum Fault {
         /// What the decoder found.
         error: RecipeError,
     },
-    /// `r=` decodes to JSON that breaks the schema of draft-09 §5 or the rules of §5.1 and
+    /// `r=` decodes to JSON that breaks the schema of draft-12 §5 or the rules of §5.1 and
     /// §5.2.
     Recipe {
         /// Where the value starts in the field.
@@ -66,14 +66,14 @@ pub(crate) enum Fault {
         /// What the recipe reader found.
         fault: recipe::Fault,
     },
-    /// A tag that draft-09 §9 requires, `m` or `h`, is missing.
+    /// A tag that draft-12 §9 requires, `m` or `h`, is missing.
     Missing(&'static str),
 }
 
 /// The kind of field, as a text names it.
 const KIND: &str = "Message-Instance";
 
-/// The kind and the tag that a string of draft-09 §14.2 names the field by.
+/// The kind and the tag that a string of draft-12 §14.2 names the field by.
 const LABEL: &str = "Message-Instance m";
 
 /// Reads `field`, the value of a Message-Instance field after its colon, folds included, with
@@ -101,7 +101,7 @@ pub(crate) fn read(field: &[u8], limits: &Limits) -> Result<MessageInstance, Inv
     }
 }
 
-/// Decodes the values of the tags that draft-09 §9 defines, in the order of the field, so the
+/// Decodes the values of the tags that draft-12 §9 defines, in the order of the field, so the
 /// first value that breaks its rule decides, then checks that the required tags are there.
 fn decode(field: &[u8], list: &TagList, limits: &Limits) -> Result<MessageInstance, Fault> {
     let mut number = None;
@@ -117,7 +117,7 @@ fn decode(field: &[u8], list: &TagList, limits: &Limits) -> Result<MessageInstan
             b"m" => number = Some(read_number(value, start)?),
             b"h" => groups = Some(read_hashes(value, start)?),
             b"r" => members = Some(read_recipes(value, start, limits)?),
-            // draft-09 §8: a tag that the draft doesn't define is ignored.
+            // draft-12 §8: a tag that the draft doesn't define is ignored.
             _ => {}
         }
     }
@@ -134,7 +134,7 @@ fn decode(field: &[u8], list: &TagList, limits: &Limits) -> Result<MessageInstan
     })
 }
 
-/// Reads `r=`, the base64 of a JSON object of recipes (draft-09 §5, §9.2), whose value starts at
+/// Reads `r=`, the base64 of a JSON object of recipes (draft-12 §5, §9.2), whose value starts at
 /// `start` in the field.
 fn read_recipes(value: &[u8], start: usize, limits: &Limits) -> Result<Recipes, Fault> {
     let members = match recipes(value, limits) {
@@ -147,7 +147,7 @@ fn read_recipes(value: &[u8], start: usize, limits: &Limits) -> Result<Recipes, 
     }
 }
 
-/// Reads `m=`, `1*DIGIT` (draft-09 §9.1), whose value starts at `start` in the field.
+/// Reads `m=`, `1*DIGIT` (draft-12 §9.1), whose value starts at `start` in the field.
 fn read_number(value: &[u8], start: usize) -> Result<Decimal, Fault> {
     match decimal(value, Digits::Dkim2) {
         Ok(read) => Ok(Decimal {
@@ -158,7 +158,7 @@ fn read_number(value: &[u8], start: usize) -> Result<Decimal, Fault> {
     }
 }
 
-/// Reads `h=` (draft-09 §9.3), whose value starts at `start` in the field, and moves the
+/// Reads `h=` (draft-12 §9.3), whose value starts at `start` in the field, and moves the
 /// algorithm ranges to count from the start of the field.
 fn read_hashes(value: &[u8], start: usize) -> Result<Groups<HashValues>, Fault> {
     let mut groups = match hashes(value) {
@@ -174,7 +174,7 @@ fn read_hashes(value: &[u8], start: usize) -> Result<Groups<HashValues>, Fault> 
 }
 
 impl Invalid {
-    /// The limit that decided the failure, also where draft-09 §14.2 gives the case the string
+    /// The limit that decided the failure, also where draft-12 §14.2 gives the case the string
     /// `JSON is unacceptably complex` (ADR 0098).
     pub(crate) fn limit(&self) -> Option<Limit> {
         match &self.fault {
@@ -213,7 +213,7 @@ impl Invalid {
         }
     }
 
-    /// The string of draft-09 §14.2 for the field `field`, or `None` when the field has no
+    /// The string of draft-12 §14.2 for the field `field`, or `None` when the field has no
     /// `m=` digits to name it by (ADR 0080).
     pub(crate) fn draft_text(&self, field: &[u8]) -> Option<String> {
         permerror(field, LABEL, self.number.clone(), &self.problem())
@@ -227,7 +227,7 @@ impl Invalid {
         own_text(field, name, (KIND, place), &self.problem())
     }
 
-    /// The problem that the string of draft-09 §14.2 names for the fault.
+    /// The problem that the string of draft-12 §14.2 names for the fault.
     fn problem(&self) -> String {
         let owned;
         let problem = match &self.fault {
@@ -242,7 +242,7 @@ impl Invalid {
                 owned = format!("recipe {written} is invalid");
                 owned.as_str()
             }
-            // draft-09 §9.2: r= holds an object of recipes, so JSON that breaks its schema
+            // draft-12 §9.2: r= holds an object of recipes, so JSON that breaks its schema
             // outside a step is not the JSON r= needs.
             Fault::Recipe {
                 fault:
@@ -254,7 +254,7 @@ impl Invalid {
                     | recipe::Fault::Unsigned,
                 ..
             } => "contains invalid JSON",
-            // draft-09 §14.2 leaves what is unacceptably complex to the verifier (SAF-002).
+            // draft-12 §14.2 leaves what is unacceptably complex to the verifier (SAF-002).
             Fault::Recipe {
                 fault: recipe::Fault::StepCount,
                 ..
@@ -272,7 +272,7 @@ impl Invalid {
             },
             Fault::Recipes { error, .. } => match error {
                 RecipeError::Value(_) => "syntax error",
-                // draft-09 §9.2: r= holds a JSON object, so other JSON is not what it needs.
+                // draft-12 §9.2: r= holds a JSON object, so other JSON is not what it needs.
                 RecipeError::Json(_) | RecipeError::Object(_) => "contains invalid JSON",
                 RecipeError::Size(_) | RecipeError::Depth(_) => "JSON is unacceptably complex",
             },
@@ -290,7 +290,7 @@ mod tests {
     use crate::tags::number::Number;
     use crate::{Limit, Limits};
 
-    /// The string of draft-09 §14.2 for the Message-Instance `field`, read with `limits`, or
+    /// The string of draft-12 §14.2 for the Message-Instance `field`, read with `limits`, or
     /// `None` when the field gives none. The field must be invalid.
     fn text_with(field: &str, limits: &Limits) -> Option<String> {
         let invalid = read(field.as_bytes(), limits).unwrap_err();
@@ -307,7 +307,7 @@ mod tests {
         Some(format!("PERMERROR: Message-Instance m={number} {problem}"))
     }
 
-    /// HDR-007, DK2-013, draft-09 §9.3, §14.2: `h=` names an algorithm twice.
+    /// HDR-007, DK2-013, draft-12 §9.3, §14.2: `h=` names an algorithm twice.
     #[test]
     fn tag_041_a_duplicate_hash_algorithm() {
         let field = "m=1; h=sha256:AAAA:BBBB|sha256:CCCC:DDDD";
@@ -315,14 +315,14 @@ mod tests {
         assert_eq!(text(field), permerror("1", problem));
     }
 
-    /// HDR-008, DK2-013, draft-09 §14.2: `r=` decodes to text that breaks RFC 8259.
+    /// HDR-008, DK2-013, draft-12 §14.2: `r=` decodes to text that breaks RFC 8259.
     #[test]
     fn tag_047_invalid_json() {
         let field = "m=1; h=sha256:AAAA:BBBB; r=eyJiIjo=";
         assert_eq!(text(field), permerror("1", "contains invalid JSON"));
     }
 
-    /// HDR-006 to HDR-008, draft-09 §8, §9: a field with every tag and one the draft doesn't
+    /// HDR-006 to HDR-008, draft-12 §8, §9: a field with every tag and one the draft doesn't
     /// define.
     #[test]
     fn tag_056_a_valid_field() {
@@ -353,7 +353,7 @@ mod tests {
         assert_eq!(&bytes[second.first.algorithm.clone()], b"sha512");
     }
 
-    /// DK2-013, ADR 0080, draft-09 §9, §14.2: a missing `h=` names the field by `m=`, and a
+    /// DK2-013, ADR 0080, draft-12 §9, §14.2: a missing `h=` names the field by `m=`, and a
     /// field without `m=` has no string.
     #[test]
     fn tag_057_missing_tags() {
@@ -365,7 +365,7 @@ mod tests {
         assert_eq!(neither.fault, Fault::Missing("m"));
     }
 
-    /// DK2-013, ADR 0117, draft-09 §9, §14.2: a field with no `m=` digits is named by its place
+    /// DK2-013, ADR 0117, draft-12 §9, §14.2: a field with no `m=` digits is named by its place
     /// in its text, and a field with them takes its draft string as its text.
     #[test]
     fn tag_081_the_text() {
@@ -388,7 +388,7 @@ mod tests {
         assert_eq!(invalid.text(field, 2), draft);
     }
 
-    /// HDR-006, ADR 0079, ADR 0080, draft-09 §8, §9: tag names are lowercase.
+    /// HDR-006, ADR 0079, ADR 0080, draft-12 §8, §9: tag names are lowercase.
     #[test]
     fn tag_058_an_uppercase_tag_name() {
         let upper = read(b"M=1; h=sha256:AAAA:BBBB", &Limits::default()).unwrap_err();
@@ -398,7 +398,7 @@ mod tests {
         assert_eq!(text(field), permerror("1", "syntax error"));
     }
 
-    /// DK2-013, HDR-007, HDR-008, ADR 0080, draft-09 §9.1, §14.2: values that break their
+    /// DK2-013, HDR-007, HDR-008, ADR 0080, draft-12 §9.1, §14.2: values that break their
     /// rules, with and without `m=` digits to name the field by.
     #[test]
     fn tag_059_syntax_errors() {
@@ -410,7 +410,7 @@ mod tests {
         assert_eq!(text(padding), permerror("1", "syntax error"));
     }
 
-    /// DK2-013, HDR-008, SAF-002, draft-09 §9.2, §14.2: JSON that isn't an object, and JSON
+    /// DK2-013, HDR-008, SAF-002, draft-12 §9.2, §14.2: JSON that isn't an object, and JSON
     /// past the recipe limits.
     #[test]
     fn tag_061_recipes_that_are_no_object_or_too_complex() {
@@ -431,7 +431,7 @@ mod tests {
         assert_eq!(text_with(deep, &shallow), complex);
     }
 
-    /// DK2-013, PAR-005, draft-09 §14.2: the values decode in the order of the field, and the
+    /// DK2-013, PAR-005, draft-12 §14.2: the values decode in the order of the field, and the
     /// first that fails gives the string.
     #[test]
     fn tag_062_the_first_value_that_fails() {
@@ -456,7 +456,7 @@ mod tests {
         instance.recipes.unwrap()
     }
 
-    /// DK2-007, ADR 0081, ADR 0096, draft-09 §5.2: a `c` number keeps its digits as written,
+    /// DK2-007, ADR 0081, ADR 0096, draft-12 §5.2: a `c` number keeps its digits as written,
     /// also one of more than 64 bits, and a `d` step and a `u` step stay apart (TAG-080).
     #[test]
     fn tag_080_steps_keep_what_was_written() {
@@ -475,7 +475,7 @@ mod tests {
         assert_eq!(*base64, encoded(&["A"]));
     }
 
-    /// HDR-008, draft-09 §5, §5.1, §5.2: recipes that follow the schema.
+    /// HDR-008, draft-12 §5, §5.1, §5.2: recipes that follow the schema.
     #[test]
     fn tag_074_valid_recipes() {
         let full =
@@ -497,7 +497,7 @@ mod tests {
         );
     }
 
-    /// DK2-013, ADR 0079, draft-09 §4, §5, §5.1, §14.2: faults outside any step.
+    /// DK2-013, ADR 0079, draft-12 §4, §5, §5.1, §14.2: faults outside any step.
     #[test]
     fn tag_075_faults_outside_a_step() {
         let cases = r#"{} ; {"x":1} ; {"h":{}} ; {"h":[]} ; {"h":{"subject":{}}} ; {"b":1}
@@ -512,7 +512,7 @@ mod tests {
         }
     }
 
-    /// DK2-013, ADR 0081, draft-09 §5, §5.2, §14.2: steps that break the schema, each quoted.
+    /// DK2-013, ADR 0081, draft-12 §5, §5.2, §14.2: steps that break the schema, each quoted.
     #[test]
     fn tag_076_steps_that_break_the_schema() {
         let cases = r#"{"c":[1,2],"d":["a"]} ; {"C":[1,2]} ; {"c":[1]} ; {"c":[0,1]} ; {"c":[1.0,2]}
@@ -525,7 +525,7 @@ mod tests {
         }
     }
 
-    /// DK2-013, draft-09 §5, §14.2, RFC 8259 §7: the step comes back as compact JSON, and the
+    /// DK2-013, draft-12 §5, §14.2, RFC 8259 §7: the step comes back as compact JSON, and the
     /// object is read in the order it's written.
     #[test]
     fn tag_077_compact_steps_and_the_order_of_the_object() {
@@ -537,7 +537,7 @@ mod tests {
         assert_eq!(text(&with_recipes(upper_first)), expected);
     }
 
-    /// DK2-007, DK2-013, draft-09 §5.1, §5.2, §14.2: the order of the `c` steps of each recipe,
+    /// DK2-007, DK2-013, draft-12 §5.1, §5.2, §14.2: the order of the `c` steps of each recipe,
     /// and the step that breaks it.
     #[test]
     fn tag_078_the_order_of_copy_steps() {
@@ -567,7 +567,7 @@ mod tests {
         assert_eq!(names, [("subject".to_owned(), 1), ("to".to_owned(), 1)]);
     }
 
-    /// SAF-002, DK2-007, draft-09 §14.2: `recipe_step_count` counts the steps of each recipe.
+    /// SAF-002, DK2-007, draft-12 §14.2: `recipe_step_count` counts the steps of each recipe.
     #[test]
     fn tag_079_the_step_count() {
         let two = Limits {
@@ -604,7 +604,7 @@ mod tests {
         }
     }
 
-    /// PAR-005, SAF-001, SAF-002, draft-09 §5: arrays nested down to the deepest that
+    /// PAR-005, SAF-001, SAF-002, draft-12 §5: arrays nested down to the deepest that
     /// `recipe_size` allows.
     #[test]
     fn prs_005_arrays_nested_to_any_depth() {

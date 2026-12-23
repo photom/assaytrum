@@ -1,4 +1,4 @@
-//! The recipes of a Message-Instance (draft-09 §5): the JSON object of `r=`, read against the
+//! The recipes of a Message-Instance (draft-12 §5): the JSON object of `r=`, read against the
 //! schema of §5 and the rules of §5.1 and §5.2, in the order the JSON is written, with the order
 //! of the `c` steps of each recipe and `recipe_step_count`. The rebuilds find the lines and fields
 //! that a step names.
@@ -18,13 +18,13 @@ use crate::tags::number::{Digits, Number, decimal};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Recipes {
     /// `h`: each header field name, lowercase, with its steps, in the order of the object.
-    /// `None` when the header fields didn't change (draft-09 §5.1).
+    /// `None` when the header fields didn't change (draft-12 §5.1).
     pub(crate) header: Option<Vec<(String, Vec<Step>)>>,
-    /// `b`. `None` when the body didn't change (draft-09 §5.2).
+    /// `b`. `None` when the body didn't change (draft-12 §5.2).
     pub(crate) body: Option<Body>,
 }
 
-/// What `b` says about the earlier body (draft-09 §5.2).
+/// What `b` says about the earlier body (draft-12 §5.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Body {
     /// `null`: the earlier body can't be rebuilt.
@@ -33,7 +33,7 @@ pub(crate) enum Body {
     Steps(Arc<[Step]>),
 }
 
-/// One step of a recipe (draft-09 §5.1, §5.2).
+/// One step of a recipe (draft-12 §5.1, §5.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Step {
     /// `c`: copy the fields or lines `start` to `end`, numbers of at least 1 (ADR 0081).
@@ -63,7 +63,7 @@ pub(crate) struct StepNumber {
     pub(crate) digits: String,
 }
 
-/// How a `d` or `u` step writes its lines or values (draft-09 §5).
+/// How a `d` or `u` step writes its lines or values (draft-12 §5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LineForm {
     /// `d`: UTF-8 strings.
@@ -83,7 +83,7 @@ pub(crate) enum Recipe {
 
 /// A step that breaks a rule: one that the reader refuses, or a `c` step that names a header
 /// field past the count of its name, or a body line past the end of the version it reads
-/// (draft-09 §5.1, §5.2, ADR 0096).
+/// (draft-12 §5.1, §5.2, ADR 0096).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BrokenStep {
     /// The recipe that holds it.
@@ -107,7 +107,7 @@ impl Recipes {
         }
     }
 
-    /// `broken` as compact JSON with its numbers as written, as the string of draft-09 §14.2
+    /// `broken` as compact JSON with its numbers as written, as the string of draft-12 §14.2
     /// quotes a recipe step (ADR 0081, ADR 0096), or `None` when it names no `c` step of these
     /// recipes.
     pub(crate) fn quote(&self, broken: BrokenStep) -> Option<String> {
@@ -118,7 +118,7 @@ impl Recipes {
     }
 }
 
-/// Why the recipes break the schema of draft-09 §5 or the rules of §5.1 and §5.2.
+/// Why the recipes break the schema of draft-12 §5 or the rules of §5.1 and §5.2.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Fault {
     /// The object holds neither `h` nor `b`.
@@ -127,13 +127,13 @@ pub(crate) enum Fault {
     Header,
     /// `b` is neither an array of steps nor `null`.
     Body,
-    /// A key outside a step holds an uppercase letter (draft-09 §5, ADR 0079).
+    /// A key outside a step holds an uppercase letter (draft-12 §5, ADR 0079).
     UppercaseKey,
     /// A recipe holds more steps than `recipe_step_count` (SAF-002).
     StepCount,
     /// A key of `h` isn't a header field name (§5.1, RFC 5322 §3.6.8).
     FieldName,
-    /// `h` names a field that draft-09 §4 or §6.2 leaves unsigned (§5.1).
+    /// `h` names a field that draft-12 §4 or §6.2 leaves unsigned (§5.1).
     Unsigned,
     /// A step breaks the schema or §5.1 and §5.2.
     Step {
@@ -163,7 +163,7 @@ pub(crate) fn read(members: &[(String, Json)], limits: &Limits) -> Result<Recipe
     Ok(Recipes { header, body })
 }
 
-/// Checks that `key`, a key outside a step, holds no uppercase letter (draft-09 §5, ADR 0079).
+/// Checks that `key`, a key outside a step, holds no uppercase letter (draft-12 §5, ADR 0079).
 fn check_lowercase(key: &str) -> Result<(), Fault> {
     for octet in key.bytes() {
         if octet.is_ascii_uppercase() {
@@ -174,7 +174,7 @@ fn check_lowercase(key: &str) -> Result<(), Fault> {
 }
 
 /// Checks that every key in `value`, a value that the schema doesn't name, is lowercase, at any
-/// depth (draft-09 §5).
+/// depth (draft-12 §5).
 fn check_keys(value: &Json) -> Result<(), Fault> {
     match value {
         Json::Object(members) => {
@@ -194,7 +194,7 @@ fn check_keys(value: &Json) -> Result<(), Fault> {
 }
 
 /// Reads `h`: an object with at least one member, whose keys name signed fields and whose
-/// values are arrays of steps (draft-09 §5, §5.1).
+/// values are arrays of steps (draft-12 §5, §5.1).
 fn read_header(value: &Json, limits: &Limits) -> Result<Vec<(String, Vec<Step>)>, Fault> {
     let Json::Object(members) = value else {
         return Err(Fault::Header);
@@ -205,7 +205,7 @@ fn read_header(value: &Json, limits: &Limits) -> Result<Vec<(String, Vec<Step>)>
     let mut header = Vec::new();
     for (name, steps) in members {
         check_lowercase(name)?;
-        // draft-09 §5.1: the keys of `h` are header field names.
+        // draft-12 §5.1: the keys of `h` are header field names.
         if !is_field_name(name) {
             return Err(Fault::FieldName);
         }
@@ -221,7 +221,7 @@ fn read_header(value: &Json, limits: &Limits) -> Result<Vec<(String, Vec<Step>)>
     Ok(header)
 }
 
-/// Reads `b`: an array of steps, or `null` (draft-09 §5, §5.2).
+/// Reads `b`: an array of steps, or `null` (draft-12 §5, §5.2).
 fn read_body(value: &Json, limits: &Limits) -> Result<Body, Fault> {
     match value {
         Json::Null => Ok(Body::Null),
@@ -232,7 +232,7 @@ fn read_body(value: &Json, limits: &Limits) -> Result<Body, Fault> {
 
 /// Reads each step of `steps`, those of `recipe`, in order: at most `recipe_step_count` of them,
 /// counted before any is read, with each `c` step ending no lower than it starts and starting
-/// above the end of every `c` step before it (draft-09 §5.1, §5.2).
+/// above the end of every `c` step before it (draft-12 §5.1, §5.2).
 fn read_steps(steps: &[Json], recipe: Recipe, limits: &Limits) -> Result<Vec<Step>, Fault> {
     if steps.len() > size(limits.recipe_step_count) {
         return Err(Fault::StepCount);
@@ -336,7 +336,7 @@ fn read_lines(value: &Json, form: LineForm) -> Option<Step> {
 }
 
 /// The octets of a `u` string: canonical base64 with no white space, as the `base64-line` of
-/// draft-09 §5 has it. An empty string is an empty line.
+/// draft-12 §5 has it. An empty string is an empty line.
 fn decode_line(text: &str) -> Option<Vec<u8>> {
     if text.is_empty() {
         return Some(Vec::new());

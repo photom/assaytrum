@@ -9,7 +9,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Base64Error {
     /// An octet that the base64string rule doesn't allow there (RFC 6376
-    /// §2.10, draft-09 §2.14), or the end of a value with no symbol.
+    /// §2.10, draft-12 §2.14), or the end of a value with no symbol.
     Syntax(usize),
     /// A surplus `=`, a last group of one symbol, which holds less than an
     /// octet, or a missing `=`, which the error places at the end of the value
@@ -19,7 +19,7 @@ pub(crate) enum Base64Error {
     PadBits(usize),
 }
 
-/// Decodes the base64string `input` (RFC 6376 §2.10, draft-09 §2.14), which
+/// Decodes the base64string `input` (RFC 6376 §2.10, draft-12 §2.14), which
 /// is a tag value as written, folds included. One FWS between two symbols
 /// and one before each `=` are ignored. The value must be canonical: padded
 /// to whole groups of four symbols, with pad bits of zero (ADR 0066). The
@@ -123,7 +123,7 @@ fn symbol_at(input: &[u8], at: usize) -> Option<u8> {
 
 /// Skips the FWS at `at`, if one is there, and returns the offset after it.
 /// An FWS is `[*WSP CRLF] 1*WSP`, RFC 5322's without obs-FWS (RFC 6376
-/// §2.8, draft-09 §2.12), so it holds one CRLF at most, and a CRLF folds
+/// §2.8, draft-12 §2.12), so it holds one CRLF at most, and a CRLF folds
 /// only before WSP.
 fn fws(input: &[u8], at: usize) -> Result<usize, Base64Error> {
     let end = wsp(input, at);

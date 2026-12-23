@@ -272,7 +272,7 @@ mod tests {
         Err(SignatureError::CustodyBroken { text })
     }
 
-    /// SIGN-026, SGN-004 and draft-09 §12.5: the `exploded` flag never stands on `i=1`.
+    /// SIGN-026, SGN-004 and draft-12 §12.5: the `exploded` flag never stands on `i=1`.
     #[test]
     fn sign_026_exploded_on_the_first_signature_stops_signing() {
         let mut signing = signing("void.test", "<a@void.test>");
@@ -302,7 +302,7 @@ mod tests {
         assert_eq!(planned(&signing), Err(error));
     }
 
-    /// SIGN-078, DK2-015 and draft-09 §12, §14.2: invalid DKIM2 fields stop DKIM2 signing, with
+    /// SIGN-078, DK2-015 and draft-12 §12, §14.2: invalid DKIM2 fields stop DKIM2 signing, with
     /// the text that verification gives for them.
     #[test]
     fn sign_078_invalid_dkim2_fields_stop_signing() {
@@ -354,7 +354,7 @@ mod tests {
         assert_eq!(planned, plan(3, 2, false));
     }
 
-    /// SIGN-080, DK2-015 and draft-09 §7.1, §12.2: the new signature has to match `rt=` of the
+    /// SIGN-080, DK2-015 and draft-12 §7.1, §12.2: the new signature has to match `rt=` of the
     /// highest one.
     #[test]
     fn sign_080_the_new_signature_keeps_the_chain_of_custody() {
@@ -375,7 +375,7 @@ mod tests {
         }
     }
 
-    /// SIGN-081, DK2-015 and draft-09 §7.1, §12.3: `d=` is the domain of `nd=` below, and each
+    /// SIGN-081, DK2-015 and draft-12 §7.1, §12.3: `d=` is the domain of `nd=` below, and each
     /// link between earlier signatures holds.
     #[test]
     fn sign_081_every_link_of_the_chain_holds() {
@@ -437,7 +437,7 @@ mod tests {
         }
     }
 
-    /// SIGN-087, DK2-016 and draft-09 §10.6: a long `rt=` takes the DKIM2-Signature over
+    /// SIGN-087, DK2-016 and draft-12 §10.6: a long `rt=` takes the DKIM2-Signature over
     /// `header_field_size`.
     #[test]
     fn sign_087_a_new_signature_over_the_field_size_stops_signing() {
@@ -493,7 +493,7 @@ mod tests {
         }
     }
 
-    /// SIGN-082, DK2-015 and draft-09 §11, §12.4: a first signature that can't make the From field
+    /// SIGN-082, DK2-015 and draft-12 §11, §12.4: a first signature that can't make the From field
     /// Authentic isn't written, with the text of the verifier's From check.
     #[test]
     fn sign_082_a_from_field_that_cannot_be_authentic_stops_signing() {
@@ -516,7 +516,7 @@ mod tests {
         }
     }
 
-    /// SIGN-083, DK2-015 and draft-09 §11.1, §12.4: `d=` is the From domain, a parent of it, or a
+    /// SIGN-083, DK2-015 and draft-12 §11.1, §12.4: `d=` is the From domain, a parent of it, or a
     /// subdomain of it, for which the Domain Policy Record decides later.
     #[test]
     fn sign_083_a_from_domain_that_matches_in_either_direction() {
@@ -528,7 +528,7 @@ mod tests {
         }
     }
 
-    /// SIGN-084, DK2-015 and draft-09 §12.4: a signature above `i=1` that comes with no revision
+    /// SIGN-084, DK2-015 and draft-12 §12.4: a signature above `i=1` that comes with no revision
     /// doesn't have to make the From field Authentic.
     #[test]
     fn sign_084_an_unchanged_from_field_is_not_checked() {
@@ -553,7 +553,7 @@ mod tests {
         Some(revision)
     }
 
-    /// SIGN-084, DK2-015, draft-09 §12.4 and ADR 0092: the signature of a Reviser that changed the
+    /// SIGN-084, DK2-015, draft-12 §12.4 and ADR 0092: the signature of a Reviser that changed the
     /// From field has to make it Authentic.
     #[test]
     fn sign_084_a_changed_from_field_has_to_be_authentic() {
@@ -572,7 +572,7 @@ mod tests {
         }
     }
 
-    /// SIGN-096, DK2-014 and draft-09 §9.1, §12.1: a revision gives the message a Message-Instance
+    /// SIGN-096, DK2-014 and draft-12 §9.1, §12.1: a revision gives the message a Message-Instance
     /// with the next number, which is `m=1` on a message that has none.
     #[test]
     fn sign_096_a_revision_adds_a_message_instance() {
@@ -587,7 +587,7 @@ mod tests {
         }
     }
 
-    /// SIGN-095, DK2-015 and draft-09 §5.1, §14.2: a header recipe that copies a field past the
+    /// SIGN-095, DK2-015 and draft-12 §5.1, §14.2: a header recipe that copies a field past the
     /// last one stops signing.
     #[test]
     fn sign_095_a_header_recipe_past_the_end_stops_signing() {
@@ -599,7 +599,7 @@ mod tests {
         assert_eq!(ended(signing, &raw, &Limits::default()), stopped);
     }
 
-    /// SIGN-085 and draft-09 §12.1: a message with no DKIM2 field gets `i=1` and `m=1`.
+    /// SIGN-085 and draft-12 §12.1: a message with no DKIM2 field gets `i=1` and `m=1`.
     #[test]
     fn sign_085_the_first_signature_comes_with_a_message_instance() {
         let signing = signing("void.test", "<a@void.test>");
@@ -607,12 +607,12 @@ mod tests {
         assert_eq!(planned, plan(1, 1, true));
     }
 
-    /// The base64 of the `sha256` header hash (draft-09 §6.2) of a message with From `a@void.test`
+    /// The base64 of the `sha256` header hash (draft-12 §6.2) of a message with From `a@void.test`
     /// and the Subject `Old`, then `New`.
     const OLD: &str = "9SMH8KXdfgpex/KMFUFZPd6g6+v/DD6nkt0I2s8Jn6Q=";
     const NEW: &str = "65GbDSq0b7yujIJ5PsQxetHGqAHqxG4TZ4/NlirHp9E=";
 
-    /// The base64 of the `sha256` body hash (draft-09 §6.1) of the lines `line 1` to `line 10`.
+    /// The base64 of the `sha256` body hash (draft-12 §6.1) of the lines `line 1` to `line 10`.
     const TEN: &str = "KdW5MqBPAto8IKOeS/lbxtbWcgzsSvVzfC/bFvHK/p0=";
     /// The same with the lines `-- ` and `list` after them.
     const FOOTER: &str = "ZgHS1WeBw4FVY7T4Bqt9og3WRI47gCLOyCyLv+f+NcU=";
@@ -736,7 +736,7 @@ mod tests {
         assert_eq!(described, Err(SignatureError::RevisionMismatch));
     }
 
-    /// SIGN-021, DK2-014 and draft-09 §5.2: a removed line comes back from the recipe.
+    /// SIGN-021, DK2-014 and draft-12 §5.2: a removed line comes back from the recipe.
     #[test]
     fn sign_021_a_removed_line_with_its_content() {
         let mut lines = ten(None);
@@ -749,7 +749,7 @@ mod tests {
         assert_eq!(described, second(2, OLD, WITHOUT));
     }
 
-    /// SIGN-022, DK2-014 and draft-09 §12.1: a body that changed needs a revision that says so.
+    /// SIGN-022, DK2-014 and draft-12 §12.1: a body that changed needs a revision that says so.
     #[test]
     fn sign_022_a_body_change_that_no_revision_describes() {
         let message = sha256(NEW, TEN);
@@ -763,7 +763,7 @@ mod tests {
         assert_eq!(hashed(None, message, &ten(None)), second(1, NEW, TEN));
     }
 
-    /// SIGN-025, DK2-014 and draft-09 §5.1: the earlier value of a changed field gives the earlier
+    /// SIGN-025, DK2-014 and draft-12 §5.1: the earlier value of a changed field gives the earlier
     /// header hash back.
     #[test]
     fn sign_025_the_earlier_value_of_a_changed_field() {
@@ -777,7 +777,7 @@ mod tests {
         assert_eq!(hashed(None, message, &lines), stopped);
     }
 
-    /// SIGN-024, SIGN-097, DK2-014 and draft-09 §12.1: a null recipe covers any change of the body,
+    /// SIGN-024, SIGN-097, DK2-014 and draft-12 §12.1: a null recipe covers any change of the body,
     /// and none of the header section.
     #[test]
     fn sign_097_a_null_recipe_describes_only_the_body() {
@@ -791,7 +791,7 @@ mod tests {
         assert_eq!(hashed(both, message, &lines), second(2, NEW, WITH_TEXT));
     }
 
-    /// SIGN-098, DK2-014 and draft-09 §14.7: a hash of an algorithm that assaytrum doesn't know shows
+    /// SIGN-098, DK2-014 and draft-12 §14.7: a hash of an algorithm that assaytrum doesn't know shows
     /// no change, and a `sha256` one beside it does.
     #[test]
     fn sign_098_hashes_of_an_unknown_algorithm() {
@@ -813,7 +813,7 @@ mod tests {
         }
     }
 
-    /// SIGN-085, SIGN-099, DK2-014 and draft-09 §5.2, §12.1: the hashes of a first Message-Instance,
+    /// SIGN-085, SIGN-099, DK2-014 and draft-12 §5.2, §12.1: the hashes of a first Message-Instance,
     /// and a revision that copies a line past the end of the new body.
     #[test]
     fn sign_099_a_revision_copies_a_line_past_the_end() {
@@ -904,7 +904,7 @@ mod tests {
         counts(&last, &format!("A\r\n{line}"), &recipe);
     }
 
-    /// SIGN-105, DK2-014 and draft-09 §5.2: a last line with a bare LF stays in its `c` step, even
+    /// SIGN-105, DK2-014 and draft-12 §5.2: a last line with a bare LF stays in its `c` step, even
     /// when the LF stands after the octets that signing keeps of the line.
     #[test]
     fn sign_105_a_long_last_line_with_a_bare_lf() {
@@ -920,7 +920,7 @@ mod tests {
     /// `mf=` and `rt=` that [`signing`] gives for `<a@void.test>` and `<c@next.test>`.
     const ENVELOPE: &str = "mf=PGFAdm9pZC50ZXN0Pg==;rt=PGNAbmV4dC50ZXN0Pg==";
 
-    /// SIGN-003, SGN-002 and draft-09 §3.4, §12.8: an `mldsa44` signer gets the signing input
+    /// SIGN-003, SGN-002 and draft-12 §3.5, §12.8: an `mldsa44` signer gets the signing input
     /// unhashed.
     #[test]
     fn sign_003_mldsa44_signs_the_input_unhashed() {
@@ -941,7 +941,7 @@ mod tests {
         assert_eq!(str::from_utf8(&request.data), Ok(expected.as_str()));
     }
 
-    /// CAN-243, HCN-007, SGN-002 and draft-09 §12.8: the signing input holds the earlier DKIM2
+    /// CAN-243, HCN-007, SGN-002 and draft-12 §12.8: the signing input holds the earlier DKIM2
     /// fields with their signature values, by ascending `m=` and `i=`, then the new field.
     #[test]
     fn can_243_the_input_of_a_third_signature() {
@@ -989,7 +989,7 @@ mod tests {
         dkim2
     }
 
-    /// SIGN-100, SGN-002, DK2-009 and draft-09 §3, §12.8: one request for each signer, in the order
+    /// SIGN-100, SGN-002, DK2-009 and draft-12 §3, §12.8: one request for each signer, in the order
     /// of `s=`, over a Message-Instance with recipes.
     #[test]
     fn sign_100_one_request_for_each_signer() {
@@ -1071,7 +1071,7 @@ mod tests {
         AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygp\r\n\
         \tKissLS4vMDEyMzQ1Njc4OTo7PD0+Pw==";
 
-    /// SIGN-085, DK2-003 and draft-09 §9, §12.1: the first signature comes with a Message-Instance
+    /// SIGN-085, DK2-003 and draft-12 §9, §12.1: the first signature comes with a Message-Instance
     /// that has both hashes, and the next signature of an unchanged message comes alone.
     #[test]
     fn sign_085_the_fields_of_two_signatures() {
@@ -1099,7 +1099,7 @@ mod tests {
         assert!(field.value().starts_with(start.as_bytes()));
     }
 
-    /// SIGN-086, DK2-003, STR-009 and draft-09 §10, §12.8: the tags that the options give, with the
+    /// SIGN-086, DK2-003, STR-009 and draft-12 §10, §12.8: the tags that the options give, with the
     /// signature, in the form of the options.
     #[test]
     fn sign_086_the_tags_of_a_signature() {
@@ -1138,7 +1138,7 @@ mod tests {
         message(dkim2, &header_of("Old", None), &ten(None))
     }
 
-    /// SIGN-101, SGN-004, CHK-003 and draft-09 §10.9: the first signer in the order of `s=` whose
+    /// SIGN-101, SGN-004, CHK-003 and draft-12 §10.9: the first signer in the order of `s=` whose
     /// answer gives no signature to write stops DKIM2 signing, whatever the order of the answers.
     #[test]
     fn sign_101_the_first_answer_without_a_signature_stops_signing() {
@@ -1212,7 +1212,7 @@ mod tests {
         (statement, Ok(Signature::new(signature)))
     }
 
-    /// SIGN-102, SGN-006, VAL-143 and draft-09 §3.2 to §3.4: with `verify` on, a signature from
+    /// SIGN-102, SGN-006, VAL-143 and draft-12 §3.2, §3.3, §3.5: with `verify` on, a signature from
     /// another key than the stated one stops DKIM2 signing.
     #[test]
     fn sign_102_each_signature_has_to_verify() {

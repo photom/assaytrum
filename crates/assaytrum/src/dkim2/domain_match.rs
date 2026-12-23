@@ -1,4 +1,4 @@
-//! The relaxed domain match of draft-09 §7.2, on domains in their lookup form (ADS-002, ADS-003).
+//! The relaxed domain match of draft-12 §7.2, on domains in their lookup form (ADS-002, ADS-003).
 //! Each use in §7.1 reads the domain part of an address first and gives a literal no match
 //! itself (§7.2 step 2).
 
@@ -18,7 +18,7 @@ pub(crate) enum Relaxed {
 }
 
 /// The relaxed domain match of the lookup forms `first`, Parameter1, and `second`, Parameter2,
-/// each `None` for a domain with none (draft-09 §7.2).
+/// each `None` for a domain with none (draft-12 §7.2).
 pub(crate) fn relaxed_forms(first: Option<&str>, second: Option<&str>) -> Relaxed {
     let (Some(first), Some(second)) = (first, second) else {
         return Relaxed::NoLookupForm;
@@ -48,7 +48,7 @@ mod tests {
     use crate::Parties;
     use crate::address::Domain;
 
-    /// The relaxed domain match of `first`, Parameter1, with `second`, Parameter2 (draft-09 §7.2).
+    /// The relaxed domain match of `first`, Parameter1, with `second`, Parameter2 (draft-12 §7.2).
     fn relaxed(first: &Domain, second: &Domain) -> Relaxed {
         relaxed_forms(first.lookup.as_deref(), second.lookup.as_deref())
     }
@@ -72,7 +72,7 @@ mod tests {
         relaxed(&domains[0], &domains[1])
     }
 
-    /// ADS-002, ADS-003, draft-09 §7.2: matches, with the labels gone from Parameter1.
+    /// ADS-002, ADS-003, draft-12 §7.2: matches, with the labels gone from Parameter1.
     #[test]
     fn path_069_matches() {
         let cases = [
@@ -87,7 +87,7 @@ mod tests {
         }
     }
 
-    /// draft-09 §7.2: only Parameter1 loses labels, and a label goes whole.
+    /// draft-12 §7.2: only Parameter1 loses labels, and a label goes whole.
     #[test]
     fn path_070_no_matches() {
         let cases = [
@@ -101,7 +101,7 @@ mod tests {
         }
     }
 
-    /// ADS-002, ADS-003, draft-09 §7.2: a domain with no lookup form matches no domain.
+    /// ADS-002, ADS-003, draft-12 §7.2: a domain with no lookup form matches no domain.
     #[test]
     fn path_071_domains_with_no_lookup_form() {
         let cases = [

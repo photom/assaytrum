@@ -1,4 +1,4 @@
-//! The trace steps of the DKIM2 header hash of one version (draft-09 §6.2, HCN-009): a
+//! The trace steps of the DKIM2 header hash of one version (draft-12 §6.2, HCN-009): a
 //! `dkim2.taken_field` for each field it took, a `dkim2.left_out_line` for each line it left out,
 //! with `dkim2.caution.not_a_field` under a line that isn't a header field (HCN-006).
 
@@ -18,33 +18,33 @@ const HEADER_HASH: u64 = 1;
 const NOT_A_FIELD: u64 = 1;
 
 /// The cite of `dkim2.header_hash`, and of the fields and lines that §6.2 takes or leaves out.
-const HASH_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-09 §6.2"];
+const HASH_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-12 §6.2"];
 
 /// The cites of a field that a header recipe gave.
 const RECIPE_CITES: [&str; 2] = [
-    "draft-ietf-dkim-dkim2-spec-09 §6.2",
-    "draft-ietf-dkim-dkim2-spec-09 §5.1",
+    "draft-ietf-dkim-dkim2-spec-12 §6.2",
+    "draft-ietf-dkim-dkim2-spec-12 §5.1",
 ];
 
-/// The cite of a field that draft-09 §4.1 lists as not signed.
-const UNSIGNED_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-09 §4.1"];
+/// The cite of a field that draft-12 §4.1 lists as not signed.
+const UNSIGNED_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-12 §4.1"];
 
 /// The cite of a field of the header section that header recipes replaced or removed.
-const REPLACED_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-09 §5.1"];
+const REPLACED_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-12 §5.1"];
 
 /// Why a version's header hash input has no field of a line of the header section.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Exclusion {
-    /// A rule of the hash leaves the line out (draft-09 §4.1, §6.2, HCN-006).
+    /// A rule of the hash leaves the line out (draft-12 §4.1, §6.2, HCN-006).
     Rule(Rule),
-    /// Header recipes replaced or removed the field, in an earlier version (draft-09 §5.1).
+    /// Header recipes replaced or removed the field, in an earlier version (draft-12 §5.1).
     Recipe,
 }
 
 /// The cites of `dkim2.caution.not_a_field`.
 const NOT_A_FIELD_CITES: [&str; 2] = [
-    "draft-ietf-dkim-dkim2-spec-09 §2.7",
-    "draft-ietf-dkim-dkim2-spec-09 §6.2",
+    "draft-ietf-dkim-dkim2-spec-12 §2.7",
+    "draft-ietf-dkim-dkim2-spec-12 §6.2",
 ];
 
 /// Records the header hash of a version at child 1 of the step of its instance, `instance`, which
@@ -298,7 +298,7 @@ mod tests {
         positions
     }
 
-    /// HCN-005, HCN-006, HCN-009, draft-09 §2.7, §4.1, §6.2, ADR 0029: the fields the header
+    /// HCN-005, HCN-006, HCN-009, draft-12 §2.7, §4.1, §6.2, ADR 0029: the fields the header
     /// hash took, in hash order, then the lines it left out with their rules, and the caution
     /// for a line that isn't a header field (STEP-222).
     #[test]
@@ -314,10 +314,10 @@ mod tests {
         has_step(&events, &caution(), (NOT_A_FIELD, None), raw);
         let event = at(&events, &caution()).unwrap();
         assert!(event.contains(r#""kind":"caution""#));
-        assert!(event.contains(r#"§2.7","draft-ietf-dkim-dkim2-spec-09 §6.2"]"#));
+        assert!(event.contains(r#"§2.7","draft-ietf-dkim-dkim2-spec-12 §6.2"]"#));
         let received = left_out(3, "unsigned", Some("Received"));
         has_step(&events, &child(4), (LEFT_OUT, None), &received);
-        let unsigned = r#""cite":["draft-ietf-dkim-dkim2-spec-09 §4.1"]"#;
+        let unsigned = r#""cite":["draft-ietf-dkim-dkim2-spec-12 §4.1"]"#;
         assert!(at(&events, &child(4)).unwrap().contains(unsigned));
         let instance = left_out(4, "dkim2_field", Some("Message-Instance"));
         has_step(&events, &child(5), (LEFT_OUT, None), &instance);
@@ -325,7 +325,7 @@ mod tests {
         has_step(&events, &HEADER_HASH, ("dkim2.header_hash", None), &hashes);
     }
 
-    /// HCN-009, draft-09 §5.1, §6.2: a field that a header recipe gave, in the version before
+    /// HCN-009, draft-12 §5.1, §6.2: a field that a header recipe gave, in the version before
     /// the current one, and the field of the header section that it replaced (STEP-223).
     #[test]
     fn step_223_a_field_from_a_recipe() {
@@ -336,11 +336,11 @@ mod tests {
         has_step(&events, &child(1), (TAKEN, None), &from);
         let given = r#"{"source":"recipe","field":{"text":"subject:Old\r\n","from":["sender"]}}"#;
         has_step(&events, &child(2), (TAKEN, None), given);
-        let cites = r#"§6.2","draft-ietf-dkim-dkim2-spec-09 §5.1"]"#;
+        let cites = r#"§6.2","draft-ietf-dkim-dkim2-spec-12 §5.1"]"#;
         assert!(at(&events, &child(2)).unwrap().contains(cites));
         let replaced = left_out(1, "recipe", Some("Subject"));
         has_step(&events, &child(3), (LEFT_OUT, None), &replaced);
-        let recipe = r#""cite":["draft-ietf-dkim-dkim2-spec-09 §5.1"]"#;
+        let recipe = r#""cite":["draft-ietf-dkim-dkim2-spec-12 §5.1"]"#;
         assert!(at(&events, &child(3)).unwrap().contains(recipe));
         let malformed = left_out(2, "not_a_field", None);
         has_step(&events, &child(4), (LEFT_OUT, None), &malformed);

@@ -60,7 +60,7 @@ pub enum SigningOutcome {
 /// | `signature.custody_broken` | [`CustodyBroken`](Self::CustodyBroken) | The end of the header section | | DK2-015, ADR 0110 | SIGN-080, SIGN-081 |
 /// | `signature.from_not_authentic` | [`FromNotAuthentic`](Self::FromNotAuthentic) | The end of the header section, for DKIM2 signing | | DK2-015, ADR 0110 | SIGN-082, SIGN-084 |
 /// | `signature.limit` | [`Limit`](Self::Limit) | The end of the header section or of the message, for DKIM2 signing | | DK2-016 | SIGN-087, SIGN-104 |
-/// | `signature.exploded_first_signature` | [`ExplodedFirstSignature`](Self::ExplodedFirstSignature) | The end of the header section | | draft-09 §12.5 | SIGN-026 |
+/// | `signature.exploded_first_signature` | [`ExplodedFirstSignature`](Self::ExplodedFirstSignature) | The end of the header section | | draft-12 §12.5 | SIGN-026 |
 /// | `signature.revision_mismatch` | [`RevisionMismatch`](Self::RevisionMismatch) | The end of the message, for DKIM2 signing | | DK2-014 | SIGN-022, SIGN-023, SIGN-097 to SIGN-099 |
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -110,7 +110,7 @@ pub enum SignatureError {
     /// [ADR 0115](https://github.com/photom/assaytrum/blob/main/docs/adr/0115-signing-stops-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md)).
     FirstLineFolded,
     /// `signature.dkim2_fields_invalid`: a DKIM2 field of the message, or
-    /// their numbering, breaks a rule of draft-09 §14.2, so the message can't
+    /// their numbering, breaks a rule of draft-12 §14.2, so the message can't
     /// become a Fully Verified DKIM2 Message (draft-09 §13.1).
     Dkim2FieldsInvalid {
         /// The text that a check gives for the same fields, such as
@@ -119,7 +119,7 @@ pub enum SignatureError {
     },
     /// `signature.custody_broken`: a link of the chain of custody is broken,
     /// between two earlier signatures or between the highest one and the new
-    /// one (draft-09 §7.1, §12.2).
+    /// one (draft-12 §7.1, §12.2).
     CustodyBroken {
         /// The text that a check gives for the message with the new
         /// signature, such as
@@ -128,7 +128,7 @@ pub enum SignatureError {
     },
     /// `signature.from_not_authentic`: the From field can't be Authentic under
     /// the signing domain, and the new signature has to make it so, because it
-    /// is `i=1` or the revision changes the From field (draft-09 §11, §12.4).
+    /// is `i=1` or the revision changes the From field (draft-12 §11, §12.4).
     /// A signing domain that is a subdomain of the From domain doesn't give
     /// this error, because the Domain Policy Record decides then.
     FromNotAuthentic {

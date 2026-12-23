@@ -1,4 +1,4 @@
-//! The envelope comparison of the DKIM2 chain of custody (draft-09 §12.2, §14.4): MAIL FROM
+//! The envelope comparison of the DKIM2 chain of custody (draft-12 §12.2, §14.4): MAIL FROM
 //! against the decoded `mf=`, and a RCPT TO against a path of the decoded `rt=`, with local
 //! parts as written (ADR 0016), domains in their lookup form without regard to case (ADS-003),
 //! and address literals as written without regard to case (ADR 0084).
@@ -133,52 +133,52 @@ mod tests {
         rcpt_to(sent.as_bytes(), &path, &recorded)
     }
 
-    /// ADS-024, draft-09 §12.2, §14.4: domains compare without regard to case.
+    /// ADS-024, draft-12 §12.2, §14.4: domains compare without regard to case.
     #[test]
     fn path_060_domain_case() {
         assert_eq!(from("<a@VOID.test>", "<a@void.test>"), Match);
     }
 
-    /// ADS-024, ADR 0016, draft-09 §12.2, §14.4: local parts are case-sensitive.
+    /// ADS-024, ADR 0016, draft-12 §12.2, §14.4: local parts are case-sensitive.
     #[test]
     fn path_061_local_part_case() {
         let found = from("<A@void.test>", "<a@void.test>");
         assert_eq!(found, NoMatch { quoting: false });
     }
 
-    /// ADS-024, draft-09 §18: domains compare in their lookup form.
+    /// ADS-024, draft-12 §18: domains compare in their lookup form.
     #[test]
     fn path_062_lookup_forms() {
         assert_eq!(from("<a@例え.test>", "<a@xn--r8jz45g.test>"), Match);
     }
 
-    /// ADS-024, ADR 0016, draft-09 §14.4, RFC 5321 §4.1.2: local parts differ in quoting.
+    /// ADS-024, ADR 0016, draft-12 §14.4, RFC 5321 §4.1.2: local parts differ in quoting.
     #[test]
     fn path_063_quoting_in_mail_from() {
         let found = from("<\"a\"@void.test>", "<a@void.test>");
         assert_eq!(found, NoMatch { quoting: true });
     }
 
-    /// ADS-024, ADR 0016, draft-09 §10.5, RFC 5321 §4.1.2: a source route in MAIL FROM.
+    /// ADS-024, ADR 0016, draft-12 §10.5, RFC 5321 §4.1.2: a source route in MAIL FROM.
     #[test]
     fn path_064_source_route_in_mail_from() {
         assert_eq!(from("<@relay.test:a@void.test>", "<a@void.test>"), Match);
     }
 
-    /// ADS-024, ADR 0016, draft-09 §10.6, §14.4, RFC 5321 §4.1.2: quoting in RCPT TO.
+    /// ADS-024, ADR 0016, draft-12 §10.6, §14.4, RFC 5321 §4.1.2: quoting in RCPT TO.
     #[test]
     fn path_067_quoting_in_rcpt_to() {
         let found = to("<\"b\"@void.test>", "<b@void.test>");
         assert_eq!(found, NoMatch { quoting: true });
     }
 
-    /// ADS-024, ADR 0016, draft-09 §10.5, RFC 5321 §4.1.2: a source route in `mf=`.
+    /// ADS-024, ADR 0016, draft-12 §10.5, RFC 5321 §4.1.2: a source route in `mf=`.
     #[test]
     fn path_068_source_route_in_mf() {
         assert_eq!(from("<a@void.test>", "<@relay.test:a@void.test>"), Match);
     }
 
-    /// ADR 0084, draft-09 §14.4, RFC 5321 §4.1.3: address literals as written.
+    /// ADR 0084, draft-12 §14.4, RFC 5321 §4.1.3: address literals as written.
     #[test]
     fn path_072_address_literals() {
         let cases = [

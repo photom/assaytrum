@@ -1,4 +1,4 @@
-//! The digests of the version that each Message-Instance describes (draft-09 §6.1, §6.2,
+//! The digests of the version that each Message-Instance describes (draft-12 §6.1, §6.2,
 //! §14.7): the versions are built from the highest `m=` down, each header set from the one above
 //! by the header recipes of the instance above it (§5.1), and each body hash comes from the body
 //! as it arrived (DK2-006).
@@ -175,7 +175,7 @@ mod tests {
         }
     }
 
-    /// DV2-065, DK2-006, DK2-007, HCN-005, ADR 0096, draft-09 §5.1, §6.2, §9.2, §14.7: the
+    /// DV2-065, DK2-006, DK2-007, HCN-005, ADR 0096, draft-12 §5.1, §6.2, §9.2, §14.7: the
     /// digests of each version, and the step that stops the versions below it.
     #[test]
     fn dv2_065_the_digests_of_each_version() {

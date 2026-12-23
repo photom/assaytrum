@@ -1,4 +1,4 @@
-//! The trace steps of the recipes of one Message-Instance (draft-09 §5.1, §5.2, DK2-004): a
+//! The trace steps of the recipes of one Message-Instance (draft-12 §5.1, §5.2, DK2-004): a
 //! `dkim2.recipe` for each recipe, after the hash-sets of its `dkim2.instance`, with a
 //! `dkim2.recipe_step` for each of its steps.
 
@@ -11,24 +11,24 @@ use crate::trace::recorder::Recorder;
 use crate::{Parties, Value};
 
 /// The cites of a header recipe and its steps, then past the end (ADR 0096).
-const HEADER_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-09 §5.1"];
+const HEADER_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-12 §5.1"];
 const HEADER_PAST_END_CITES: [&str; 2] = [
-    "draft-ietf-dkim-dkim2-spec-09 §5.1",
-    "draft-ietf-dkim-dkim2-spec-09 §14.2",
+    "draft-ietf-dkim-dkim2-spec-12 §5.1",
+    "draft-ietf-dkim-dkim2-spec-12 §14.2",
 ];
 
 /// The cites of the body recipe and its steps, then past the end (ADR 0096).
-const BODY_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-09 §5.2"];
+const BODY_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-12 §5.2"];
 const BODY_PAST_END_CITES: [&str; 2] = [
-    "draft-ietf-dkim-dkim2-spec-09 §5.2",
-    "draft-ietf-dkim-dkim2-spec-09 §14.2",
+    "draft-ietf-dkim-dkim2-spec-12 §5.2",
+    "draft-ietf-dkim-dkim2-spec-12 §14.2",
 ];
 
 /// The cites of `dkim2.raw_line` (ADR 0008). `dkim2.added_line_ending` has those of the body
 /// recipe (ADR 0087).
 const RAW_LINE_CITES: [&str; 2] = [
-    "draft-ietf-dkim-dkim2-spec-09 §5.2",
-    "draft-ietf-dkim-dkim2-spec-09 §6.1",
+    "draft-ietf-dkim-dkim2-spec-12 §5.2",
+    "draft-ietf-dkim-dkim2-spec-12 §6.1",
 ];
 
 /// A recipe as the trace names it.
@@ -109,7 +109,7 @@ pub(crate) fn record_recipes(
             let notes = by_step(notes, steps.len());
             record_recipe(recorder, (&position, decided), recipe, (ran, &notes));
         }
-        // draft-09 §5.2: no `b` means no change to the body. ADR 0082: the fields hold no null
+        // draft-12 §5.2: no `b` means no change to the body. ADR 0082: the fields hold no null
         // body recipe above m=1.
         None | Some(Body::Null) => {}
     }
@@ -279,12 +279,12 @@ mod tests {
 
     /// The cites of a recipe or a step in a header recipe, and in the body recipe, then the
     /// same past the end.
-    const HEADER: &str = r#""cite":["draft-ietf-dkim-dkim2-spec-09 §5.1"]"#;
-    const BODY: &str = r#""cite":["draft-ietf-dkim-dkim2-spec-09 §5.2"]"#;
+    const HEADER: &str = r#""cite":["draft-ietf-dkim-dkim2-spec-12 §5.1"]"#;
+    const BODY: &str = r#""cite":["draft-ietf-dkim-dkim2-spec-12 §5.2"]"#;
     const HEADER_PAST: &str =
-        r#""cite":["draft-ietf-dkim-dkim2-spec-09 §5.1","draft-ietf-dkim-dkim2-spec-09 §14.2"]"#;
+        r#""cite":["draft-ietf-dkim-dkim2-spec-12 §5.1","draft-ietf-dkim-dkim2-spec-12 §14.2"]"#;
     const BODY_PAST: &str =
-        r#""cite":["draft-ietf-dkim-dkim2-spec-09 §5.2","draft-ietf-dkim-dkim2-spec-09 §14.2"]"#;
+        r#""cite":["draft-ietf-dkim-dkim2-spec-12 §5.2","draft-ietf-dkim-dkim2-spec-12 §14.2"]"#;
 
     /// The parameters of a header recipe for `name`, and of the body recipe.
     fn header(name: &str) -> String {
@@ -364,7 +364,7 @@ mod tests {
         step: 0,
     };
 
-    /// DK2-004, draft-09 §5.1, §5.2: each recipe after the hash-set, the header recipes in the
+    /// DK2-004, draft-12 §5.1, §5.2: each recipe after the hash-set, the header recipes in the
     /// order of `h`, then the body recipe, with each step and what it emitted (STEP-230).
     #[test]
     fn step_230_recipes_that_run_to_the_end() {
@@ -406,7 +406,7 @@ mod tests {
         assert_eq!(below(&events), expected);
     }
 
-    /// DK2-007, draft-09 §5.1, §14.2, ADR 0096: a header recipe past the end, with the steps
+    /// DK2-007, draft-12 §5.1, §14.2, ADR 0096: a header recipe past the end, with the steps
     /// after it and the recipes after it skipped (STEP-231).
     #[test]
     fn step_231_a_header_recipe_past_the_end() {
@@ -443,7 +443,7 @@ mod tests {
         );
     }
 
-    /// DK2-007, draft-09 §5.2, §14.2, ADR 0081, ADR 0096: the body recipe after two hash-sets,
+    /// DK2-007, draft-12 §5.2, §14.2, ADR 0081, ADR 0096: the body recipe after two hash-sets,
     /// past the end in its second step, which keeps its digits as written (STEP-232).
     #[test]
     fn step_232_a_body_recipe_past_the_end() {
@@ -494,7 +494,7 @@ mod tests {
         assert!(below(&not_decided).is_empty());
     }
 
-    /// TRC-012, DK2-008, ADR 0008, draft-09 §5.2, §6.1: a copy of an empty line at the end of
+    /// TRC-012, DK2-008, ADR 0008, draft-12 §5.2, §6.1: a copy of an empty line at the end of
     /// the raw body gets its note under the step that copied it (STEP-014).
     #[test]
     fn step_014_a_copied_empty_line_at_the_end() {
@@ -503,7 +503,7 @@ mod tests {
         let raw = ("dkim2.raw_line", None);
         has_step(&events, &child(&[4, 1, 1]), raw, r#"{"line":2}"#);
         let cites =
-            r#""cite":["draft-ietf-dkim-dkim2-spec-09 §5.2","draft-ietf-dkim-dkim2-spec-09 §6.1"]"#;
+            r#""cite":["draft-ietf-dkim-dkim2-spec-12 §5.2","draft-ietf-dkim-dkim2-spec-12 §6.1"]"#;
         holds(
             &events,
             &child(&[4, 1, 1]),
@@ -518,7 +518,7 @@ mod tests {
         assert!(at(&events, &child(&[4, 2, 1])).is_none());
     }
 
-    /// TRC-012, DK2-008, ADR 0087, draft-09 §5.2: a copy of a last line with no CRLF gets its
+    /// TRC-012, DK2-008, ADR 0087, draft-12 §5.2: a copy of a last line with no CRLF gets its
     /// note under the step that copied it (STEP-096).
     #[test]
     fn step_096_a_copied_last_line_with_no_crlf() {

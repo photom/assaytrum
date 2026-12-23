@@ -1,6 +1,6 @@
 //! The forms of one header field: DKIM `simple` (RFC 6376 §3.4.1), DKIM `relaxed` (§3.4.2 as
-//! erratum 5839 corrects it), which the DKIM2 header hash uses too (draft-09 §6.2), and the form
-//! of a field in the DKIM2 signing input (draft-09 §12.8). The protocols pick the fields and
+//! erratum 5839 corrects it), which the DKIM2 header hash uses too (draft-12 §6.2), and the form
+//! of a field in the DKIM2 signing input (draft-12 §12.8). The protocols pick the fields and
 //! build the hash inputs.
 
 use crate::header::section::{HeaderLine, LineKind};
@@ -59,7 +59,7 @@ pub(crate) fn write_field(
 
 /// Appends the `relaxed` form of a field named `name` with the value `value`, ending in CRLF:
 /// a field that no line of an input holds, such as one that a DKIM2 header recipe gives
-/// (draft-09 §5.1, §6.2).
+/// (draft-12 §5.1, §6.2).
 #[cfg(feature = "unstable-dkim2")]
 pub(crate) fn write_relaxed(name: &[u8], value: &[u8], output: &mut Vec<u8>) {
     for byte in name {
@@ -71,7 +71,7 @@ pub(crate) fn write_relaxed(name: &[u8], value: &[u8], output: &mut Vec<u8>) {
 }
 
 /// Appends `value` unfolded, with no WSP at its start or end. Inside it, each run of WSP
-/// becomes one SP when `relaxed` holds, and goes otherwise (RFC 6376 §3.4.2, draft-09 §12.8).
+/// becomes one SP when `relaxed` holds, and goes otherwise (RFC 6376 §3.4.2, draft-12 §12.8).
 /// Each CRLF in a value is a fold, because a field goes on only over lines that start with
 /// WSP. A bare CR or LF is an octet and not WSP (HDR-012).
 fn write_value(value: &[u8], relaxed: bool, output: &mut Vec<u8>) {

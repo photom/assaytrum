@@ -1,5 +1,5 @@
 //! The Message-Instance values that a rebuild of the public canonicalizer reads: the recipes on
-//! the way to the version asked for, and the error for a value that can't be used (draft-09 §5.2,
+//! the way to the version asked for, and the error for a value that can't be used (draft-12 §5.2,
 //! §9, DK2-006, DK2-007).
 
 use std::collections::BTreeMap;
@@ -36,7 +36,7 @@ pub(super) fn read_all(
             Err(error) => return Err(refused(value, &error)),
         };
         let number = &instance.number;
-        // draft-09 §9.1: the numbers start at 1, and none occurs twice.
+        // draft-12 §9.1: the numbers start at 1, and none occurs twice.
         let valid = match number.value {
             Number::Finite(own) if own > 0 => instances.insert(own, instance.recipes).is_none(),
             Number::Finite(_) | Number::Infinite => false,
@@ -202,7 +202,7 @@ pub(super) mod tests {
         assert_eq!(error, &CanonicalizerError::InstanceInvalid(expected));
     }
 
-    /// DK2-006, draft-09 §9.1: a value without `m=`.
+    /// DK2-006, draft-12 §9.1: a value without `m=`.
     #[test]
     fn api_603_a_value_without_a_number() {
         let field = b"h=sha256:AAAA:BBBB".to_vec();
@@ -239,7 +239,7 @@ pub(super) mod tests {
         assert_eq!(below, Ok(()));
     }
 
-    /// DK2-007, draft-09 §5.2: the `c` steps go up. The error names the Message-Instance as its
+    /// DK2-007, draft-12 §5.2: the `c` steps go up. The error names the Message-Instance as its
     /// value does.
     #[test]
     fn api_606_steps_out_of_order() {
@@ -284,7 +284,7 @@ pub(super) mod tests {
         }
     }
 
-    /// DK2-006, draft-09 §9.1: the numbers start at 1, and none occurs twice.
+    /// DK2-006, draft-12 §9.1: the numbers start at 1, and none occurs twice.
     #[test]
     fn api_607_a_number_twice_and_the_number_0() {
         let (two, one) = (value(2, None), value(1, None));

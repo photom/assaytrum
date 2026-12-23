@@ -1,4 +1,4 @@
-//! The timestamp checks of the DKIM2-Signature fields (draft-09 §14.3, TIM-001 to TIM-004): each
+//! The timestamp checks of the DKIM2-Signature fields (draft-12 §14.3, TIM-001 to TIM-004): each
 //! `t=` against the verification time, the time the message was accepted over SMTP, from the
 //! lowest `i=` up. With time checks off, each check still works out what it found.
 
@@ -8,14 +8,14 @@ use crate::VerificationTime;
 use crate::tags::number::Number;
 
 /// The longest that a signature may have been created before the verification time: 14 days
-/// (draft-09 §14.3).
+/// (draft-12 §14.3).
 const OLDEST: u64 = 14 * 86_400;
 
-/// The furthest that a signature's time may lie after the verification time: one day (draft-09
+/// The furthest that a signature's time may lie after the verification time: one day (draft-12
 /// §14.3).
 const NEWEST: u64 = 86_400;
 
-/// Why a signature's `t=` fails (draft-09 §14.3).
+/// Why a signature's `t=` fails (draft-12 §14.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stale {
     /// It lies more than 14 days before the verification time.
@@ -83,7 +83,7 @@ pub(crate) fn check(fields: &Fields, time: VerificationTime, on: bool) -> Timest
     Timestamps { time, stamps }
 }
 
-/// What the check of the time `signed` finds at `now`. Both bounds are included (draft-09
+/// What the check of the time `signed` finds at `now`. Both bounds are included (draft-12
 /// §14.3), and a time too large for 64 bits lies more than a day in the future (HDR-013).
 fn stale(signed: Number, now: u64) -> Option<Stale> {
     let Number::Finite(signed) = signed else {
@@ -112,7 +112,7 @@ impl Timestamps {
 }
 
 impl Failure {
-    /// The string of draft-09 §14.3, with the `i=` digits as the header section `raw` writes
+    /// The string of draft-12 §14.3, with the `i=` digits as the header section `raw` writes
     /// them (ADR 0080), or `None` when `raw` doesn't hold them.
     pub(crate) fn draft_text(&self, raw: &[u8], fields: &Fields) -> Option<String> {
         let digits = digits(raw, fields, self.at)?;
@@ -173,7 +173,7 @@ pub(crate) mod tests {
         Some(format!("FAIL: DKIM2-Signature i={sequence} {problem}"))
     }
 
-    /// DV2-021, HDR-013, draft-09 §14.3: the bounds of `t=`.
+    /// DV2-021, HDR-013, draft-12 §14.3: the bounds of `t=`.
     #[test]
     fn dv2_021_the_bounds() {
         assert_eq!(text(&[("1", "1698790400")]), None);
@@ -186,7 +186,7 @@ pub(crate) mod tests {
         assert_eq!(text(&[("1", &digits)]), future);
     }
 
-    /// DV2-022, draft-09 §14.3, ADR 0080: the lowest `i=` that fails, by its digits as written.
+    /// DV2-022, draft-12 §14.3, ADR 0080: the lowest `i=` that fails, by its digits as written.
     #[test]
     fn dv2_022_the_lowest_i() {
         let signatures = [("2", "1698790399"), ("01", "1700086401")];
@@ -194,7 +194,7 @@ pub(crate) mod tests {
         assert_eq!(text(&signatures), expected);
     }
 
-    /// DV2-023, TIM-001, TIM-002, TIM-004, draft-09 §14.3: time checks off.
+    /// DV2-023, TIM-001, TIM-002, TIM-004, draft-12 §14.3: time checks off.
     #[test]
     fn dv2_023_time_checks_off() {
         let raw = header(&[
