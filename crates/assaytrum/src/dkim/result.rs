@@ -190,6 +190,7 @@ pub(crate) fn key_failed(
     };
     let mut result = result_without_key(shown.clone(), signature, (outcome, reason));
     result.key_records = key_records(signature, found, &[]);
+    result.testing = lists_testing(&result.key_records);
     Some(result)
 }
 
@@ -204,20 +205,31 @@ pub(crate) fn signature_checked(
     (found, checked): (&KeyLookup, &Verification),
     unsigned_body: Option<u64>,
 ) -> DkimResult {
+    let key_records = key_records(signature, found, &checked.verdicts);
     let (outcome, reason, testing) = match checked.outcome {
         SignatureOutcome::Verified { testing, .. } => {
             (DkimOutcome::Success, DkimReason::Verified, testing)
         }
         SignatureOutcome::Failed { why, .. } => {
             let reason = unverified(signature, why);
-            (DkimOutcome::Permfail, reason, false)
+            (DkimOutcome::Permfail, reason, lists_testing(&key_records))
         }
     };
     let mut result = result_without_key(shown, signature, (outcome, reason));
     result.testing = testing;
-    result.key_records = key_records(signature, found, &checked.verdicts);
+    result.key_records = key_records;
     result.unsigned_body = unsigned_body;
     result
+}
+
+/// Whether a record of `tried` has `t=y`, which marks a signature that no record verified as
+/// testing (DKV-009, REC-052).
+fn lists_testing(tried: &[DkimKeyRecord]) -> bool {
+    let mut testing = false;
+    for record in tried {
+        testing = testing || record.testing;
+    }
+    testing
 }
 
 /// The reason of the signature at `signature` that `why` failed: the body hash at
@@ -389,7 +401,9 @@ mod tests {
     use crate::dkim::lookup_steps::tests::{Events, at, holds, records, rsa_record};
     use crate::dkim::steps::step;
     use crate::dkim::values::decode_values;
-    use crate::dkim::verify::{SignatureOutcome, Verdict, Verification};
+    use crate::dkim::verify::{
+        BodyHash, SignatureOutcome, Verdict, Verification, verify_signature,
+    };
     use crate::dns::codes::Lookup;
     use crate::tags::{Grammar, TagList};
     use crate::trace::recorder::Recorder;
@@ -681,6 +695,37 @@ mod tests {
         }
         let verified = DkimReason::Verified;
         assert_eq!(flags, [(false, verified.clone()), (true, verified)]);
+    }
+
+    /// DKV-009, REC-052, RFC 6376 §3.6.1: a signature that no record verifies counts as testing
+    /// when a record that was tried has `t=y`, whether that record failed the signature check or
+    /// a key check, and whichever record gives the reason (POL-021, KEY-039).
+    #[test]
+    fn pol_021_key_039_a_failed_signature_counts_as_testing() {
+        let plain = rsa_record(0xc0);
+        let testing = plain.replace("v=DKIM1; ", "v=DKIM1; t=y; ");
+        // `k` sorts before `p`, and `t` after it.
+        let first = plain.replace("v=DKIM1; ", "v=DKIM1; k=rsa; t=y; ");
+        let limits = Limits::default();
+        for (texts, expected) in [
+            ([&testing, "v=DKIM1; p="], true),
+            ([&plain, &testing], true),
+            ([&first, &plain], true),
+            ([&plain, "v=DKIM1; t=y; p="], true),
+            ([&plain, "v=DKIM1; p="], false),
+        ] {
+            let lookup = found(&Lookup::Answer(&records(&texts)), &limits);
+            for body in [BodyHash::Matched, BodyHash::Mismatched] {
+                let checked = verify_signature(&lookup, body, &[7; 32], b"AAAA").unwrap();
+                let result = signature_checked(shown(), &[3, 1], (&lookup, &checked), None);
+                assert_eq!(result.outcome, DkimOutcome::Permfail);
+                assert_eq!(result.testing, expected, "{texts:?}");
+            }
+        }
+        for (text, expected) in [("v=DKIM1; t=y; p=", true), ("v=DKIM1; p=", false)] {
+            let result = no_key(&found(&Lookup::Answer(&records(&[text])), &limits));
+            assert_eq!(result.testing, expected, "{text}");
+        }
     }
 
     /// A verification in which the record at `index` verifies the signature, with no `t=y`.
