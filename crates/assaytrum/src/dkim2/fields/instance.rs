@@ -219,7 +219,7 @@ impl Invalid {
         permerror(field, LABEL, self.number.clone(), &self.problem())
     }
 
-    /// The text for the field `field` (ADR 0103): its draft string, or for a field with no
+    /// The text for the field `field` (ADR 0117): its draft string, or for a field with no
     /// `m=` digits, the same problem with the field named by `place`, its place among the
     /// Message-Instance fields from the top of the header section.
     pub(crate) fn text(&self, field: &[u8], place: usize) -> Option<String> {
@@ -365,7 +365,7 @@ mod tests {
         assert_eq!(neither.fault, Fault::Missing("m"));
     }
 
-    /// DK2-013, ADR 0103, draft-09 §9, §14.2: a field with no `m=` digits is named by its place
+    /// DK2-013, ADR 0117, draft-09 §9, §14.2: a field with no `m=` digits is named by its place
     /// in its text, and a field with them takes its draft string as its text.
     #[test]
     fn tag_081_the_text() {

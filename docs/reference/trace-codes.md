@@ -1162,9 +1162,9 @@ Each keyword names the row of [Domain Policy Records](design/dkim2.md#domain-pol
 | Outcomes | `none`, `pass`, `fail`, `permerror`, `temperror` |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §14.1`, and `draft-ietf-dkim-dkim2-spec-09 §14.2` for `none` |
 | English | "The DKIM2 result is {outcome}."; " The draft gives {draft_text}."; " The limit {limit} decided." |
-| Requirement | DK2-013, GEN-004, SAF-002, [ADR 0103](../adr/0103-a-dkim2-result-other-than-pass-carries-a-text-in-the-drafts-words-where-it-has-them-and-in-assaytrums-own-otherwise.md) |
+| Requirement | DK2-013, GEN-004, SAF-002, [ADR 0117](../adr/0117-a-dkim2-result-other-than-pass-carries-a-text-and-its-authentication-results-comment-shows-it-in-ascii-up-to-400-characters.md) |
 
-The step is on the decided path. The step of the check that decided keeps its own outcome and `draft_text`, and `dkim2.result` gives the string again. The step doesn't record the text of the result, since the steps below it already say which check failed ([ADR 0103](../adr/0103-a-dkim2-result-other-than-pass-carries-a-text-in-the-drafts-words-where-it-has-them-and-in-assaytrums-own-otherwise.md)). For `none` the step has no parameters: the string `NONE: No DKIM2 header fields found` of draft-09 §14.2 is fixed, and no party controls it (TRC-013), so the outcome and its cite stand for it.
+The step is on the decided path. The step of the check that decided keeps its own outcome and `draft_text`, and `dkim2.result` gives the string again. The step doesn't record the text of the result, since the steps below it already say which check failed ([ADR 0117](../adr/0117-a-dkim2-result-other-than-pass-carries-a-text-and-its-authentication-results-comment-shows-it-in-ascii-up-to-400-characters.md)). For `none` the step has no parameters: the string `NONE: No DKIM2 header fields found` of draft-09 §14.2 is fixed, and no party controls it (TRC-013), so the outcome and its cite stand for it.
 
 ### DKIM2 cautions
 
