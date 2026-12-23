@@ -102,6 +102,7 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
 - [DKIM2 signing](#dkim2-signing)
   - [The DKIM2 signing tree](#the-dkim2-signing-tree)
   - [`dkim2.sign`](#dkim2sign)
+  - [`dkim2.sign.instance`](#dkim2signinstance)
 - [Header section](#header-section)
   - [`header.section`](#headersection)
   - [`header.bare_cr_lf`](#headerbare_cr_lf)
@@ -1001,7 +1002,7 @@ A signing compares only the instance with the highest `m=`. It takes the message
 | Field | Value |
 |---|---|
 | Kind | `fact` |
-| Position | Child 1 of `dkim2.instance`, when the instance's version was built |
+| Position | Child 1 of `dkim2.instance`, when the instance's version was built, or of `dkim2.sign.instance`, for the message to sign |
 | Parameters | `sha256`: hash, the SHA-256 hash of the header hash input of the instance's version; `sha512`: hash, the SHA-512 hash of that input |
 | Outcomes | none |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §6.2` |
@@ -1029,7 +1030,7 @@ A field counts as one line, folds included, as the header section splits into li
 | Field | Value |
 |---|---|
 | Kind | `fact` |
-| Position | Child 2 of `dkim2.instance`, when the instance's version was built and its body is known |
+| Position | Child 2 of `dkim2.instance`, when the instance's version was built and its body is known, or of `dkim2.sign.instance`, for the message to sign |
 | Parameters | `sha256`: hash, the SHA-256 hash of the canonical body of the instance's version; `sha512`: hash, the SHA-512 hash of that body; `octets`: count, the canonical octets hashed |
 | Outcomes | none |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §6.1` |
@@ -1038,7 +1039,7 @@ A field counts as one line, folds included, as the header section splits into li
 
 The instance with the highest `m=` describes the body as received, and only its `dkim2.body_hash` has the steps of [Body](#body) as children. The bodies of lower versions come from body recipes, whose steps explain them. DKIM2 hashes the body like `simple` and has no `l=` (draft-09 §6.1), so only `body.empty_lines`, `body.crlf_added` and `body.bare_cr_lf` occur there.
 
-In a signing without a revision, the instance describes the message to sign, and the step has the same children. A revision that asks for a null body recipe says that nobody can rebuild the earlier body (draft-09 §5.2), so the instance has no `dkim2.body_hash` then.
+In a signing, the step that describes the message to sign has the same children: the one under `dkim2.sign.instance`, or, when signing adds no Message-Instance, the one under `dkim2.instance`. A revision that asks for a null body recipe says that nobody can rebuild the earlier body (draft-09 §5.2), so `dkim2.instance` has no `dkim2.body_hash` then.
 
 ### `dkim2.hash_set`
 
@@ -1059,8 +1060,8 @@ The set that the instance's result names decides, as [ADR 0088](../adr/0088-a-dk
 | Field | `dkim2.recipe` | `dkim2.recipe_step` |
 |---|---|---|
 | Kind | `fact` | `fact` |
-| Position | Child 2 + S + r of `dkim2.instance`, for the r-th recipe of `r=`: the header recipes in the order of `h`, then the body recipe, where S is the count of hash-sets of `h=`. Only when the instance's version was built and `m=` is 2 or more | Child j of `dkim2.recipe`, for the j-th step, in the order of the recipe |
-| Parameters | `kind`: keyword, `header` or `body`; `name`: data, from the sender, for a header recipe, the field name as the key of `h` writes it, in lowercase (draft-09 §5) | `key`: keyword, `c`, `d` or `u`; `start` and `end`: numbers, the two numbers of a `c` step as written; `count`: count, when the outcome is `applied`, the header fields or body lines that the step emitted |
+| Position | Child 2 + S + r of `dkim2.instance`, for the r-th recipe of `r=`: the header recipes in the order of `h`, then the body recipe, where S is the count of hash-sets of `h=`. Only when the instance's version was built and `m=` is 2 or more. Also child 2 + r of `dkim2.sign.instance`, for the r-th recipe that the revision describes, in the same order | Child j of `dkim2.recipe`, for the j-th step, in the order of the recipe |
+| Parameters | `kind`: keyword, `header` or `body`; `name`: data, from the sender, or from the caller in a signing, for a header recipe, the field name as the key of `h` writes it, in lowercase (draft-09 §5) | `key`: keyword, `c`, `d` or `u`; `start` and `end`: numbers, the two numbers of a `c` step as written; `count`: count, when the outcome is `applied`, the header fields or body lines that the step emitted |
 | Outcomes | `applied`; `past_end`, when one of its `c` steps names a header field past the count of its name or a body line past the end of the version it reads; `skipped`, when a recipe before it went past the end | `applied`; `past_end`, for that `c` step; `skipped`, for the steps after it and for every step of a recipe that was skipped |
 | Cites | `draft-ietf-dkim-dkim2-spec-09 §5.1` for a header recipe or `draft-ietf-dkim-dkim2-spec-09 §5.2` for the body recipe, and `draft-ietf-dkim-dkim2-spec-09 §14.2` for `past_end` | `draft-ietf-dkim-dkim2-spec-09 §5.1` in a header recipe or `draft-ietf-dkim-dkim2-spec-09 §5.2` in the body recipe, and `draft-ietf-dkim-dkim2-spec-09 §14.2` for `past_end` |
 | English | "The header recipe for {name}: {outcome}."; "The body recipe: {outcome}." | "The {key} step: {outcome}."; " It names {start} to {end}."; " Header fields or body lines that it gave: {count}." |
@@ -1069,6 +1070,8 @@ The set that the instance's result names decides, as [ADR 0088](../adr/0088-a-dk
 The recipes of `m=k` rebuild version k-1 from version k, the version that `m=k` describes, so only an instance whose version was built has recipe steps. No instance describes the version before `m=1`, so the recipes of `m=1` have none ([ADR 0082](../adr/0082-a-null-body-recipe-gives-permerror-only-above-the-first-message-instance.md)). A null body recipe gets no `dkim2.recipe` either: above `m=1`, it is a PERMERROR of §14.2, which decides before the hashes. The header recipes run in the order of `h`, then the body recipe, as the header section arrives before the body. An empty header recipe has no step, and removes every field of its name (§5.1).
 
 Once a `c` step goes past the end, version k-1 can't be built ([ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md)). The steps after it and the recipes after its recipe are `skipped`. When the instance decides the hashes with the PERMERROR of that step, the step and its recipe join the instance on the decided path, and no other recipe or step does.
+
+A signing rebuilds the version of its `dkim2.instance` with the recipes as the revision describes them, and these are the ones it records. The field that it writes can have other steps, as [`dkim2.sign.instance`](#dkim2signinstance) tells. A `c` step past the end stops signing, and is on the decided path with its recipe.
 
 ### `dkim2.raw_line` and `dkim2.added_line_ending`
 
@@ -1528,7 +1531,7 @@ The trace leaves out the signer's description of a failure, which only the `Sign
 
 ## DKIM2 signing
 
-The steps of DKIM2 signing (draft-09 §12), as [DKIM2](design/dkim2.md#signing) describes them. STEP-269 to STEP-276 and the signing scenarios check them. No step holds a byte of a private key (SEC-002).
+The steps of DKIM2 signing (draft-09 §12), as [DKIM2](design/dkim2.md#signing) describes them. STEP-269 to STEP-279 and the signing scenarios check them. No step holds a byte of a private key (SEC-002).
 
 ### The DKIM2 signing tree
 
@@ -1540,6 +1543,10 @@ The checks that signing shares with verification have the codes and the children
 | `dkim2.sign` | 2 | `dkim2.custody`, the chain of custody over the earlier signatures and the new one, which has the highest `i=`. The new signature records the outgoing envelope, so there is no envelope to compare it with, and no step has the child number 1 |
 | `dkim2.sign` | 3 | `dkim2.from`, the From check of the version that the new signature covers, when signing adds a Message-Instance. It also appears when a header recipe of the message can't be undone |
 | `dkim2.sign` | 4 | `dkim2.instance`, the hashes of the Message-Instance with the highest `m=` in the message, compared with those of the message to sign, or of the version that the revision rebuilds from it (DK2-014). It appears once the message has ended, unless signing stopped before |
+| `dkim2.sign` | 5 | `dkim2.sign.instance`, the new Message-Instance, when signing adds one. It appears once the message has ended, unless signing stopped before |
+| `dkim2.sign.instance` | 1 | `dkim2.header_hash`, the header hash of the message to sign |
+| `dkim2.sign.instance` | 2 | `dkim2.body_hash`, the body hash of the message to sign, with the `body.*` steps as its children |
+| `dkim2.sign.instance` | 2 + r | `dkim2.recipe` for the r-th recipe that the revision describes, with its steps |
 
 A check that finds a fault stops signing, and is then on the decided path with the child that found the fault.
 
@@ -1556,6 +1563,22 @@ A check that finds a fault stops signing, and is then on the decided path with t
 | Requirement | DK2-003, DK2-015, DK2-016, SGN-004 |
 
 The step is on the decided path. When a header limit, a folded first line or the exploded flag on a first signature stops signing, the step is the only one that says so. The signer's description of a failure stays out of the trace (SEC-002).
+
+### `dkim2.sign.instance`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 5 of `dkim2.sign`, when signing adds a Message-Instance and the message has ended |
+| Parameters | `number`: number, `m=` of the new field; `field`: data, from the caller, when the outcome is `written`, the Message-Instance field that assaytrum writes, in the form the signing caller asked for (STR-009) |
+| Outcomes | `written`; `stopped`, when signing writes no field |
+| Cites | `draft-ietf-dkim-dkim2-spec-09 §9`, `draft-ietf-dkim-dkim2-spec-09 §12.1` |
+| English | "The new Message-Instance field {number}: {outcome}."; " The field to add: {field}" |
+| Requirement | DK2-003, DK2-014, STR-009 |
+
+The step is on the decided path when the field is written. When signing stops, it is on the path only if the new field is the reason: a body recipe copies a line past the end of the message, or the field goes over a limit, which `dkim2.sign` names.
+
+The steps of the body recipe can differ from those in the field. Where a `c` step copies an empty line at the end of the body, or a last line with no CRLF that other lines follow, verifiers could read draft-09 §5.2 in two ways, so the field gives that line in a `d` or `u` step ([ADR 0008](../adr/0008-dkim2-recipe-line-numbers-count-the-raw-body.md), [ADR 0087](../adr/0087-a-dkim2-copy-step-emits-each-line-with-crlf-also-a-last-line-that-has-none.md)). The `dkim2.raw_line` or `dkim2.added_line_ending` under the step names the line. A null body recipe has no `dkim2.recipe`. Only the field shows it.
 
 ## Header section
 

@@ -2,13 +2,13 @@
 //! `dkim2.recipe` for each recipe, after the hash-sets of its `dkim2.instance`, with a
 //! `dkim2.recipe_step` for each of its steps.
 
-use super::codes::{Dkim2Code, count, keyword, sender_data, step};
+use super::codes::{Dkim2Code, count, data, keyword, step};
 use super::hash_steps::BEFORE_SETS;
 use super::rebuild::Note;
 use super::recipe::{Body, BrokenStep, LineForm, Recipe, Recipes, Step};
-use crate::Value;
 use crate::tags::number::Number;
 use crate::trace::recorder::Recorder;
+use crate::{Parties, Value};
 
 /// The cites of a header recipe and its steps, then past the end (ADR 0096).
 const HEADER_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-09 §5.1"];
@@ -34,8 +34,8 @@ const RAW_LINE_CITES: [&str; 2] = [
 /// A recipe as the trace names it.
 #[derive(Debug, Clone, Copy)]
 enum Kind<'r> {
-    /// A header recipe, with its field name.
-    Header(&'r str),
+    /// A header recipe, with its field name and who gave it.
+    Header(&'r str, Parties),
     /// The body recipe.
     Body,
 }
@@ -74,14 +74,15 @@ impl Ran {
 
 /// Records the recipes of the `dkim2.instance` at `instance`, whose `h=` has `sets` hash-sets,
 /// as its children after them: the header recipes in the order of `h`, then the body recipe,
-/// each with its steps. `broken` is the `c` step that went past the end, if any, and `decided`
+/// each with its steps. A `dkim2.sign.instance` has no hash-sets. `given` names who gave the
+/// recipes: the sender, or the signing caller for a revision. `broken` is the `c` step that went past the end, if any, and `decided`
 /// says whether the instance decides the hashes with its PERMERROR (ADR 0096). `notes` are the
 /// notes that the chain gave for the body recipe once the body ended (ADR 0008, ADR 0087). The
 /// instance's version was built, and its `m=` is 2 or more (ADR 0082).
 pub(crate) fn record_recipes(
     recorder: &mut Recorder,
     (instance, decided): (&[u64], bool),
-    (sets, recipes): (u64, &Recipes),
+    (sets, recipes, given): (u64, &Recipes, Parties),
     (broken, notes): (Option<BrokenStep>, &[Note]),
 ) {
     if !recorder.records() {
@@ -95,7 +96,7 @@ pub(crate) fn record_recipes(
             child += 1;
             let ran = ran(broken, Recipe::Header(index), &mut past);
             let position = [instance, &[child]].concat();
-            let recipe = (Kind::Header(name), steps.as_slice());
+            let recipe = (Kind::Header(name, given), steps.as_slice());
             record_recipe(recorder, (&position, decided), recipe, (ran, &[]));
         }
     }
@@ -167,9 +168,9 @@ fn record_recipe(
         record_ran(recorder, (&at, decided), (code, kind), (ran, &params));
     }
     let params = match kind {
-        Kind::Header(name) => vec![
+        Kind::Header(name, given) => vec![
             ("kind", keyword("header")),
-            ("name", sender_data(name.as_bytes())),
+            ("name", data(name.as_bytes(), given)),
         ],
         Kind::Body => vec![("kind", keyword("body"))],
     };
@@ -210,8 +211,8 @@ fn record_ran(
 /// The cites of a recipe of `kind` or of one of its steps, which went past the end or not.
 fn cites(kind: Kind<'_>, past_end: bool) -> &'static [&'static str] {
     match (kind, past_end) {
-        (Kind::Header(_), false) => &HEADER_CITES,
-        (Kind::Header(_), true) => &HEADER_PAST_END_CITES,
+        (Kind::Header(..), false) => &HEADER_CITES,
+        (Kind::Header(..), true) => &HEADER_PAST_END_CITES,
         (Kind::Body, false) => &BODY_CITES,
         (Kind::Body, true) => &BODY_PAST_END_CITES,
     }
@@ -261,7 +262,7 @@ fn copied(start: Number, end: Number) -> Option<u64> {
 mod tests {
     use super::record_recipes;
     use crate::Level;
-    use crate::dkim2::codes::{Dkim2Code, step};
+    use crate::dkim2::codes::{Dkim2Code, FROM_SENDER, step};
     use crate::dkim2::field_steps::tests::{Events, at, events, has, has_step, holds};
     use crate::dkim2::rebuild::Note;
     use crate::dkim2::recipe::tests::{copy, data, encoded};
@@ -316,7 +317,7 @@ mod tests {
         record_recipes(
             &mut recorder,
             (&INSTANCE, decided),
-            (sets, recipes),
+            (sets, recipes, FROM_SENDER),
             stopped,
         );
         if level == Level::Summary {
@@ -337,7 +338,7 @@ mod tests {
         };
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
         let at = (INSTANCE.as_slice(), false);
-        record_recipes(&mut recorder, at, (1, &recipes), (None, notes));
+        record_recipes(&mut recorder, at, (1, &recipes, FROM_SENDER), (None, notes));
         events(&mut recorder)
     }
 
@@ -536,7 +537,7 @@ mod tests {
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
         let (place, recipes) = ((INSTANCE.as_slice(), false), recipes());
         let stopped = (Some(SUBJECT_COPY), notes.as_slice());
-        record_recipes(&mut recorder, place, (1, &recipes), stopped);
+        record_recipes(&mut recorder, place, (1, &recipes, FROM_SENDER), stopped);
         let events = events(&mut recorder);
         let skipped = r#"{"key":"c","start":"1","end":"3"}"#;
         has(&events, &child(&[6, 1]), (STEP, "skipped"), skipped);

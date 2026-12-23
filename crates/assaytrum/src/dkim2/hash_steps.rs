@@ -169,7 +169,7 @@ pub(crate) fn record_instance(
             // Only the PERMERROR of a step past the end puts a recipe on the decided path
             // (ADR 0096).
             let decided = decided && matches!(result, Some(Err(Failed::Recipe { .. })));
-            let recipes = (set_count(instance), recipes);
+            let recipes = (set_count(instance), recipes, source.given);
             record_recipes(recorder, (position, decided), recipes, (*broken, notes));
         }
     }
