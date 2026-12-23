@@ -2,11 +2,6 @@
 //! selects a result value and a fixed phrase, the text of RFC 6376 §6.1 where that names the
 //! failure (AR-002, ADR 0056).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the function that writes the results comes later")
-)]
-
 use super::writer::ResultItems;
 use crate::{DkimFieldCheck, DkimKeyCheck, DkimReason, DkimResult, DkimResults, Limit};
 

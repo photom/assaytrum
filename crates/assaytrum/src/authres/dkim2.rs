@@ -1,11 +1,6 @@
 //! The `dkim2` result of an Authentication-Results field (authres-02 §3). The typed reason and the
 //! state select a fixed phrase (AR-002, ADR 0056).
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the function that writes the results comes later")
-)]
-
 use super::writer::ResultItems;
 use crate::{Dkim2Reason, Dkim2Result, Dkim2State};
 
