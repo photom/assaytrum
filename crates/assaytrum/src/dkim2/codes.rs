@@ -294,7 +294,10 @@ pub(crate) const DKIM2_CODES: &[CodeEntry] = &[
     },
     CodeEntry {
         code: "dkim2.from",
-        params: &[("version", ParamType::Count)],
+        params: &[
+            ("version", ParamType::Count),
+            ("draft_text", ParamType::Data),
+        ],
     },
     CodeEntry {
         code: "dkim2.from_version",
@@ -419,9 +422,11 @@ pub(crate) const DKIM2_TEXTS: &[Text] = &[
     Text("dkim2.added_line_ending", &[], "A copy step emits each line with CRLF, so line {line} gets one."),
     Text("dkim2.from", &[], "The From check: {outcome}."),
     Text("dkim2.from", &[], " Child {version} decided."),
+    Text("dkim2.from", &[], " The draft gives {draft_text}."),
     Text("dkim2.from_version", &[("outcome", "unchanged")], "The version has the From fields of the version before, so the check doesn't read it."),
     Text("dkim2.from_version", &[("outcome", "unsigned")], "No DKIM2-Signature field covers the version, so the check doesn't read it."),
     Text("dkim2.from_version", &[], "The From fields against d={signing_domain} of the DKIM2-Signature field {number}: {outcome}."),
+    Text("dkim2.from_version", &[("outcome", "undecided")], " The Domain Policy Record of {domain} decides, and signing doesn't ask for it."),
     Text("dkim2.from_version", &[], " The problem is {problem}."),
     Text("dkim2.from_version", &[], " The From field breaks {rule} at byte {offset}."),
     Text("dkim2.from_version", &[], " The From field goes over {limit} at byte {offset}."),

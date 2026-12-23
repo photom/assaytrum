@@ -13,13 +13,14 @@ use super::digests::{Section, computed, earlier};
 use super::field_steps::record_fields;
 use super::fields::instance::MessageInstance;
 use super::fields::set::{Fields, INSTANCE, Invalid, Placed, SIGNATURE, numbered, pick};
-use super::from_check::{NotBuilt, versions};
+use super::from_check::{NotBuilt, VersionCheck, versions};
+use super::from_steps::{record_new, record_unbuilt};
 use super::hashes::{Failed, compare, header_fails};
 use super::header_sets::HeaderSet;
 use super::key::Algorithm;
 use super::recipe::Recipes;
 use super::recipe_writing::{json, settled};
-use super::sign_steps::{CUSTODY, FIELDS, record_sign};
+use super::sign_steps::{CUSTODY, FIELDS, FROM, record_sign};
 use super::signing_input::signature_input;
 use crate::crypto::rsa::{self, KeyData};
 use crate::crypto::{Digest, ed25519, mldsa, sha256};
@@ -357,8 +358,8 @@ fn verifies(request: &SigningRequest, signature: &[u8]) -> bool {
 /// of `input` with placeholders for what the header section doesn't show yet, and pass three checks
 /// of a verifier with the limits `limits`: that of the DKIM2 fields, with their counts, that of the
 /// chain of custody, and the From check (DK2-015, DK2-016). No new field goes over
-/// `header_field_size`. The recorder gets the steps of the fields of the message and of the chain
-/// of custody.
+/// `header_field_size`. The recorder gets the steps of the fields of the message, of the chain of
+/// custody and of the From check.
 fn plan(
     checked: &Checked,
     (input, section): (&[u8], &HeaderSection),
@@ -404,7 +405,7 @@ fn plan(
     if let Err(broken) = &walk.chain {
         return Err(custody_broken(broken, &raw, &fields));
     }
-    from_authentic((&raw, lines.lines()), &fields, limits)?;
+    from_authentic(&plan, (&raw, lines.lines()), &fields, limits, recorder)?;
     Ok((plan, highest))
 }
 
@@ -563,28 +564,46 @@ fn asks(
 
 /// Checks that the new signature makes the From fields Authentic where it has to: on `i=1`, and on
 /// a version whose From fields the revision changes (draft-09 §12.4, ADR 0092). `fields` are the
-/// DKIM2 fields of the outgoing header section `raw`, split into `lines`. A `d=` that is a
-/// subdomain of the From domain passes, because the Domain Policy Record decides then (ADR 0110).
+/// DKIM2 fields of the outgoing header section `raw`, split into `lines`, with the new ones of
+/// `plan`. A `d=` that is a subdomain of the From domain passes, because the Domain Policy Record
+/// decides then (ADR 0110). The recorder gets the step of the check when the new signature covers a
+/// new version, or when the check can't read the versions.
 fn from_authentic(
+    plan: &Plan,
     (raw, lines): (&[u8], &[HeaderLine]),
     fields: &Fields,
     limits: &Limits,
+    recorder: &mut Recorder,
 ) -> Result<(), SignatureError> {
     let checks = match versions((raw, lines), fields, limits) {
         Ok(checks) => checks,
-        Err(not_built) => return Err(recipe_invalid(&not_built, raw, fields)),
+        Err(not_built) => {
+            let error = recipe_invalid(&not_built, raw, fields);
+            if let SignatureError::Dkim2FieldsInvalid { text } = &error {
+                record_unbuilt(recorder, &FROM, text);
+            }
+            return Err(error);
+        }
     };
+    let mut new = None;
     for check in &checks {
-        if check.relevant.at == NEW
-            && let Err(why) = &check.matched
-        {
-            return Err(match why.draft_text(raw, fields, NEW) {
-                Some(text) => SignatureError::FromNotAuthentic { text },
-                None => UNREACHED,
-            });
+        if check.relevant.at == NEW {
+            new = Some(check);
         }
     }
-    Ok(())
+    if plan.adds_instance {
+        record_new(recorder, &FROM, (raw, fields), (plan.numbers.instance, new));
+    }
+    let Some(VersionCheck {
+        matched: Err(why), ..
+    }) = new
+    else {
+        return Ok(());
+    };
+    Err(match why.draft_text(raw, fields, NEW) {
+        Some(text) => SignatureError::FromNotAuthentic { text },
+        None => UNREACHED,
+    })
 }
 
 /// The error for the versions of `fields` that `not_built` leaves out: a header recipe in the
@@ -673,7 +692,8 @@ fn new_fields(
 #[cfg(test)]
 mod tests {
     use super::{
-        UNREACHED, custody_broken, fields_invalid, from_authentic, hashed, highest, recipe_invalid,
+        Numbers, Plan, UNREACHED, custody_broken, fields_invalid, from_authentic, hashed, highest,
+        recipe_invalid,
     };
     use crate::dkim2::bodies::Reading;
     use crate::dkim2::custody::links;
@@ -684,7 +704,8 @@ mod tests {
     use crate::dkim2::from_check::tests::{PAST, two_versions};
     use crate::header::section::split;
     use crate::tags::number::Number;
-    use crate::{Limits, SignatureError};
+    use crate::trace::recorder::Recorder;
+    use crate::{Level, Limits, SignatureError};
 
     /// ADR 0004: a fault that meets another header section has no text, and stops DKIM2 signing as
     /// at the limit of the section.
@@ -712,7 +733,16 @@ mod tests {
         let raw = two_versions("void.test", PAST, ("void.test", "void.test"));
         let lines = split(raw.as_bytes());
         let fields = read(raw.as_bytes(), &lines, &limits).unwrap().unwrap();
-        let given = from_authentic((b"", &[]), &fields, &limits);
+        let numbers = Numbers {
+            sequence: 3,
+            instance: 2,
+        };
+        let plan = Plan {
+            numbers,
+            adds_instance: false,
+        };
+        let mut recorder = Recorder::new(Level::Off, None, 0);
+        let given = from_authentic(&plan, (b"", &[]), &fields, &limits, &mut recorder);
         assert_eq!(given, Err(UNREACHED));
     }
 
