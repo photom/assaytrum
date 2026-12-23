@@ -40,7 +40,7 @@ impl Signings {
         };
         #[cfg(feature = "unstable-dkim2")]
         let dkim2 = match checked.dkim2 {
-            Some(tags) => Some(dkim2::signing::Signing::new(tags)),
+            Some(checked) => Some(dkim2::signing::Signing::new(checked)),
             None => None,
         };
         Signings {
