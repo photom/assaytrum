@@ -20,7 +20,7 @@ use super::recipe_writing::{json, settled};
 use super::signing_input::signature_input;
 use crate::crypto::rsa::{self, KeyData};
 use crate::crypto::{Digest, ed25519, mldsa, sha256};
-use crate::header::section::{HeaderLine, HeaderSection, split};
+use crate::header::section::{HeaderLine, HeaderSection, first_line_folded, split};
 use crate::limits::as_size;
 use crate::trace::wide;
 use crate::{
@@ -161,7 +161,7 @@ impl Signing {
 
     /// Ends the header section `input`, split into `section`, which reached the header limit
     /// `limit` if one is given: plans the fields to write, or stops DKIM2 signing, at that limit
-    /// (SAF-002) or as [`plan`] says.
+    /// (SAF-002), at a folded first line (SGN-007, ADR 0115) or as [`plan`] says.
     pub(crate) fn end_header(
         &mut self,
         (input, section): (&[u8], &HeaderSection),
@@ -170,6 +170,7 @@ impl Signing {
     ) {
         let planned = match limit {
             Some(limit) => Err(SignatureError::HeaderLimit(limit)),
+            None if first_line_folded(input) => Err(SignatureError::FirstLineFolded),
             None => plan(&self.checked, (input, section), limits),
         };
         self.state = match planned {

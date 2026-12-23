@@ -117,6 +117,15 @@ impl AuthenticationResults {
     /// Each parameter is valid by its type, so the function has no rule to
     /// check (ARH-008).
     ///
+    /// The verifying caller puts the field above the header section (RFC 8601
+    /// §5). If the line below the field starts with a space or a tab, that
+    /// line becomes part of the field (RFC 5322 §2.2.3), and a sender can add
+    /// a result with it, such as ` ; dmarc=pass`. This function doesn't see
+    /// the message, so the verifying caller looks at that line first
+    /// ([ADR 0115](https://github.com/photom/assaytrum/blob/main/docs/adr/0115-signing-stops-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md)).
+    /// When it starts that way, the caller refuses the message, or puts
+    /// another field between the two.
+    ///
     /// # Parameters
     ///
     /// - `results`: the results of a check.

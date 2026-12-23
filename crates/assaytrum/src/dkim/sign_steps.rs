@@ -177,6 +177,7 @@ fn record_answer(
             SignatureError::SignerFailed { .. }
             | SignatureError::HeaderLimit(_)
             | SignatureError::FromCount { .. }
+            | SignatureError::FirstLineFolded
             | SignatureError::ExplodedFirstSignature
             | SignatureError::RevisionMismatch
             | SignatureError::Dkim2FieldsInvalid { .. }

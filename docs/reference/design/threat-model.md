@@ -101,6 +101,7 @@ flowchart LR
 | THR-021 | Denial of service | An author domain with many labels | The DMARC tree walk asks at most 8 questions | DMC-003 |
 | THR-022 | Injection | A sender's or publisher's value runs as script or markup in a trace reader | Each such value carries a mark, readers escape it, and the demo shows it as text | TRC-013, DEM-010 |
 | THR-023 | Injection | A value from the input breaks out of a header field that assaytrum generates | Design rule: a generated field holds no CR or LF except its folds, and no input value that its grammar doesn't allow | AR-001, STR-009 |
+| THR-028 | Injection | The first line of the header section starts with a space or a tab, so it becomes part of a field that a caller puts above it, for example as one more result in an Authentication-Results field | Signing stops. For an Authentication-Results field, this is a [risk left to the caller](#risks-left-to-the-caller) | SGN-007, [ADR 0115](../../adr/0115-signing-stops-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md) |
 | THR-024 | Injection | An SPF explanation that poses as the receiver's own text | The trace marks it as text from a third party | REC-016, TRC-013 |
 | THR-025 | Supply chain | A dependency with a vulnerability or a hostile release | Few dependencies, cargo-deny for advisories, licenses and sources, CodeQL, and pinned CI actions | STB-002, ADR 0049 |
 
@@ -116,4 +117,5 @@ flowchart LR
 | Replay inside the windows that the specifications allow | RFC 6376 and draft-09 set those windows | The verifying caller's own defenses |
 | Personal data in stored traces | The trace is the main feature | The caller picks the level and where traces go (TRC-006) |
 | Acting on test modes | assaytrum acts on nothing (GEN-006) | The verifying caller ([ADR 0020](../../adr/0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md)) |
+| A first header line that continues the Authentication-Results field put above it | `AuthenticationResults::generate` takes the results of a check, not the message | The verifying caller looks at the line below the new field. When it starts with a space or a tab, the caller refuses the message, or puts another field between the two |
 | Demo page policies, such as its Content-Security-Policy | Decided with the demo | The demo ([open item](../requirements.md#open-items)) |
