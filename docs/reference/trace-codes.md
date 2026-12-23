@@ -71,7 +71,7 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
     - [DKIM2 From field rules](#dkim2-from-field-rules)
   - [`dkim2.policy` and `dkim2.policy_record`](#dkim2policy-and-dkim2policy_record)
     - [DKIM2 policy cases](#dkim2-policy-cases)
-  - [`dkim2.result`](#dkim2result)
+  - [`dkim2.result` and `dkim2.null_recipe`](#dkim2result-and-dkim2null_recipe)
   - [DKIM2 cautions](#dkim2-cautions)
 - [DMARC](#dmarc)
   - [The DMARC tree](#the-dmarc-tree)
@@ -725,6 +725,7 @@ flowchart TD
     policy --> policytxt["1: dns.txt"]
     policy --> policyrec["1 + j: dkim2.policy_record for the j-th record"]
     verify --> result["7: dkim2.result"]
+    result --> nullrecipe["k: dkim2.null_recipe for the k-th null body recipe"]
 ```
 
 | Parent | Child number | Step |
@@ -763,6 +764,7 @@ flowchart TD
 | `dkim2.from_version` | 1 | `dkim2.policy`, the Domain Policy Record of the From domain, when `d=` matches the From domain as its subdomain |
 | `dkim2.policy` | 1 | `dns.txt`, the policy question, when one went out and the check didn't refuse it |
 | `dkim2.policy` | 1 + j | `dkim2.policy_record` for the j-th TXT record, counted in ascending order of the record's octets, so the order of the answer changes no position |
+| `dkim2.result` | k | `dkim2.null_recipe` for the null body recipe with the k-th lowest `m=`, when the result names its null body recipes |
 
 `dkim2.result` holds the state of the message, and the step that decided it carries its own outcome and `draft_text`.
 
@@ -786,11 +788,11 @@ The step is on the decided path. The counts take in every field of each kind, al
 |---|---|
 | Kind | `fact` |
 | Position | Child 1 of `dkim2.verify` or of `dkim2.sign`, when the header section has a DKIM2 field |
-| Parameters | When the outcome is `permerror`, one of: `field`: count, the child number of the `dkim2.field` that failed its own checks and decided; `rule`: keyword, for fields that each passed their own checks and break a rule together: `instance_missing`, `instance_duplicated`, `signature_missing`, `signature_duplicated`, `not_signed` or `null_recipe`, then `number`: number, the `m=` or `i=` that the rule names, and `draft_text`: data, from the sender, the string of draft-09 §14.2; `limit`: keyword, `message_instance_count` or `dkim2_signature_count`, for more fields of a kind than the limit allows, which leaves every field unread (SAF-002) |
+| Parameters | When the outcome is `permerror`, one of: `field`: count, the child number of the `dkim2.field` that failed its own checks and decided; `rule`: keyword, for fields that each passed their own checks and break a rule together: `instance_missing`, `instance_duplicated`, `signature_missing`, `signature_duplicated` or `not_signed`, then `number`: number, the `m=` or `i=` that the rule names, and `draft_text`: data, from the sender, the string of draft-12 §14.2; `limit`: keyword, `message_instance_count` or `dkim2_signature_count`, for more fields of a kind than the limit allows, which leaves every field unread (SAF-002) |
 | Outcomes | `valid`, `permerror` |
-| Cites | `draft-ietf-dkim-dkim2-spec-12 §14.2`, and `draft-ietf-dkim-dkim2-spec-12 §9.1`, `draft-ietf-dkim-dkim2-spec-12 §10.1` and `draft-ietf-dkim-dkim2-spec-12 §10.2` for a numbering rule, `draft-ietf-dkim-dkim2-spec-09 §13` for `null_recipe` |
+| Cites | `draft-ietf-dkim-dkim2-spec-12 §14.2`, and `draft-ietf-dkim-dkim2-spec-12 §9.1`, `draft-ietf-dkim-dkim2-spec-12 §10.1` and `draft-ietf-dkim-dkim2-spec-12 §10.2` for a numbering rule |
 | English | "The DKIM2 fields are valid." when the outcome is `valid`; "DKIM2 field {field} is invalid."; "The DKIM2 fields break {rule} at {number}."; "The header section holds more DKIM2 fields than {limit} allows." |
-| Requirement | DK2-003, DK2-007, DK2-013, SAF-002, [ADR 0082](../adr/0082-a-null-body-recipe-gives-permerror-only-above-the-first-message-instance.md) |
+| Requirement | DK2-003, DK2-007, DK2-013, SAF-002 |
 
 The fields of each kind are counted first. Within the limits, each field is read on its own and gets its own `dkim2.field`, whichever field decides. A Message-Instance field that fails decides before a DKIM2-Signature field, and a field nearer the top of the header section before one below it, as the checks run. The rules that the fields break together come after, in the order of the list above.
 
@@ -1068,7 +1070,7 @@ The set that the instance's result names decides, as [ADR 0088](../adr/0088-a-dk
 | English | "The body recipe is null, so nobody can rebuild the earlier body." when the outcome is `null`; "The header recipe for {name}: {outcome}."; "The body recipe: {outcome}." | "The {key} step: {outcome}."; " It names {start} to {end}."; " Header fields or body lines that it gave: {count}." |
 | Requirement | DK2-004, DK2-007, [ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) | DK2-004, DK2-007, [ADR 0096](../adr/0096-dkim2-message-instances-combine-as-hash-all-the-highest-m-gives-the-string-and-a-recipe-past-the-end-is-its-holders-permerror.md) |
 
-The recipes of `m=k` rebuild version k-1 from version k, the version that `m=k` describes, so only an instance whose version was built has recipe steps. No instance describes the version before `m=1`, so the recipes of `m=1` have none ([ADR 0082](../adr/0082-a-null-body-recipe-gives-permerror-only-above-the-first-message-instance.md)). The header recipes run in the order of `h`, then the body recipe, as the header section arrives before the body. An empty header recipe has no step, and removes every field of its name (§5.1).
+The recipes of `m=k` rebuild version k-1 from version k, the version that `m=k` describes, so only an instance whose version was built has recipe steps. No instance describes the version before `m=1`, so the recipes of `m=1` have none (draft-12 §12.1). A null body recipe there still counts for the [result](#dkim2result-and-dkim2null_recipe). The header recipes run in the order of `h`, then the body recipe, as the header section arrives before the body. An empty header recipe has no step, and removes every field of its name (§5.1).
 
 A null body recipe has no step either. It says that nobody can rebuild the body of version k-1 (draft-12 §5.2), so the body of each lower version isn't known (§13). The body recipes of the instances below then have nothing to read and are `skipped`, while their header recipes run.
 
@@ -1167,19 +1169,21 @@ Each keyword names the row of [Domain Policy Records](design/dkim2.md#domain-pol
 | `multiple` | `permerror` | More than one record applies (dns-04 §5) |
 | `syntax` | `permerror` | The one record that applies breaks a rule, which its `dkim2.policy_record` names ([ADR 0027](../adr/0027-a-malformed-dkim2-domain-policy-record-gives-permerror.md)) |
 
-### `dkim2.result`
+### `dkim2.result` and `dkim2.null_recipe`
 
-| Field | Value |
-|---|---|
-| Kind | `fact` |
-| Position | Child 7 of `dkim2.verify` |
-| Parameters | For `fail`, `permerror` and `temperror`: `draft_text`: data, from the sender, the string of draft-12 §14 with its placeholders filled in, absent where the draft has none (DK2-013); `limit`: keyword, the limit that decided, such as `dns_question_count` ([Limits](design/limits.md)) |
-| Outcomes | `none`, `pass`, `fail`, `permerror`, `temperror` |
-| Cites | `draft-ietf-dkim-dkim2-spec-09 §14.1`, and `draft-ietf-dkim-dkim2-spec-09 §14.2` for `none` |
-| English | "The DKIM2 result is {outcome}."; " The draft gives {draft_text}."; " The limit {limit} decided." |
-| Requirement | DK2-013, GEN-004, SAF-002, [ADR 0117](../adr/0117-a-dkim2-result-other-than-pass-carries-a-text-and-its-authentication-results-comment-shows-it-in-ascii-up-to-400-characters.md) |
+| Field | `dkim2.result` | `dkim2.null_recipe` |
+|---|---|---|
+| Kind | `fact` | `fact` |
+| Position | Child 7 of `dkim2.verify` | Child k of `dkim2.result`, for the null body recipe with the k-th lowest `m=`, when the outcome is `localpass`, or when it is `fail` because the message awaits the verifying caller's signature |
+| Parameters | For `fail`, `permerror` and `temperror`: `draft_text`: data, from the sender, the string of draft-12 §14 with its placeholders filled in, absent where the draft has none (DK2-013); `limit`: keyword, the limit that decided, such as `dns_question_count` ([Limits](design/limits.md)) | `number`: number, the `m=` of the Message-Instance; `signature`: number, the `i=` of the signature for the change; `domain`: data, from the sender, the `d=` of that signature as written |
+| Outcomes | `none`, `pass`, `localpass`, `fail`, `permerror`, `temperror` | none |
+| Cites | `draft-ietf-dkim-dkim2-spec-12 §14.1`, and `draft-ietf-dkim-dkim2-spec-12 §14.2` for `none`, or `draft-ietf-dkim-dkim2-spec-12 §13` for `localpass` | `draft-ietf-dkim-dkim2-spec-12 §11.2`, `draft-ietf-dkim-dkim2-spec-12 §13` |
+| English | "The DKIM2 result is localpass, which isn't a pass: a null body recipe hides an earlier body." when the outcome is `localpass`; "The DKIM2 result is {outcome}."; " The draft gives {draft_text}."; " The limit {limit} decided." | "The Message-Instance field {number} has a null body recipe. The signing domain for the change is {domain}, from the DKIM2-Signature field {signature}." |
+| Requirement | DK2-007, DK2-013, GEN-004, SAF-002, [ADR 0117](../adr/0117-a-dkim2-result-other-than-pass-carries-a-text-and-its-authentication-results-comment-shows-it-in-ascii-up-to-400-characters.md), [ADR 0120](../adr/0120-a-null-body-recipe-gives-localpass-and-the-result-names-each-one-with-its-signing-domain.md) | DK2-007, [ADR 0120](../adr/0120-a-null-body-recipe-gives-localpass-and-the-result-names-each-one-with-its-signing-domain.md) |
 
-The step is on the decided path. The step of the check that decided keeps its own outcome and `draft_text`, and `dkim2.result` gives the string again. The step doesn't record the text of the result, since the steps below it already say which check failed ([ADR 0117](../adr/0117-a-dkim2-result-other-than-pass-carries-a-text-and-its-authentication-results-comment-shows-it-in-ascii-up-to-400-characters.md)). For `none` the step has no parameters: the string `NONE: No DKIM2 header fields found` of draft-12 §14.2 is fixed, and no party controls it (TRC-013), so the outcome and its cite stand for it.
+`dkim2.result` is on the decided path. The step of the check that decided keeps its own outcome and `draft_text`, and `dkim2.result` gives the string again. The step doesn't record the text of the result, since the steps below it already say which check failed ([ADR 0117](../adr/0117-a-dkim2-result-other-than-pass-carries-a-text-and-its-authentication-results-comment-shows-it-in-ascii-up-to-400-characters.md)). For `none` the step has no parameters: the string `NONE: No DKIM2 header fields found` of draft-12 §14.2 is fixed, and no party controls it (TRC-013), so the outcome and its cite stand for it.
+
+With `localpass`, every check passed, and each `dkim2.null_recipe` is on the decided path, also the one of `m=1`. The signing domain for the change is the `d=` of the lowest `i=` whose `m=` is at least `number` (draft-12 §11.2). The verifying caller refuses the message unless it trusts each of these domains ([Null body recipes](design/dkim2.md#null-body-recipes)). Below `fail`, the steps are off the decided path.
 
 ### DKIM2 cautions
 

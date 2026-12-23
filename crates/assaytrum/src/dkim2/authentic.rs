@@ -42,14 +42,9 @@ pub(crate) fn relevant(fields: &Fields, from: &[Vec<Vec<u8>>]) -> Option<OneOrMo
     if from.len() != fields.instances.len() {
         return None;
     }
-    // The signatures in ascending order of `i=`, each with its `m=`.
-    let mut signed = Vec::with_capacity(fields.signature_order.len());
-    for &at in &fields.signature_order {
-        let placed = fields.signatures.get(at)?;
-        signed.push((at, placed.field.instance.value));
-    }
-    let &(first, instance) = signed.first()?;
-    let first_version = named(instance, from.len())?;
+    let &first = fields.signature_order.first()?;
+    let lowest = &fields.signatures.get(first)?.field;
+    let first_version = named(lowest.instance.value, from.len())?;
     let mut relevant = OneOrMore {
         first: Relevant {
             version: first_version,
@@ -64,7 +59,7 @@ pub(crate) fn relevant(fields: &Fields, from: &[Vec<Vec<u8>>]) -> Option<OneOrMo
         if from.get(version - 2) == from.get(version - 1) {
             continue;
         }
-        let at = lowest(&signed, version)?;
+        let at = fields.covering(Number::Finite(wide(version)))?;
         relevant.rest.push(Relevant { version, at });
     }
     Some(relevant)
@@ -77,18 +72,6 @@ fn named(instance: Number, count: usize) -> Option<usize> {
     };
     let version = usize::try_from(instance).ok()?;
     (1..=count).contains(&version).then_some(version)
-}
-
-/// The place of the lowest `i=` among `signed`, in ascending order of `i=` with each `m=`, whose
-/// `m=` is `version` or more.
-fn lowest(signed: &[(usize, Number)], version: usize) -> Option<usize> {
-    let version = Number::Finite(wide(version));
-    for &(at, instance) in signed {
-        if instance >= version {
-            return Some(at);
-        }
-    }
-    None
 }
 
 /// A match of the From domain with `d=` (draft-12 §7.1 item 3).

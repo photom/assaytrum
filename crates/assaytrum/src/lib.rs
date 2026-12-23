@@ -268,7 +268,7 @@ pub use sign::{
 };
 
 #[cfg(feature = "unstable-dkim2")]
-pub use dkim2::{Dkim2Reason, Dkim2Result, Dkim2State};
+pub use dkim2::{Dkim2NullRecipe, Dkim2Reason, Dkim2Result, Dkim2State};
 
 #[cfg(test)]
 mod tests {

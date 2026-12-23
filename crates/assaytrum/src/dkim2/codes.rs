@@ -74,8 +74,11 @@ pub(crate) enum Dkim2Code {
     Policy,
     /// `dkim2.policy_record`: one TXT record of the policy question.
     PolicyRecord,
-    /// `dkim2.result`: the output state of draft-09 §14.1.
+    /// `dkim2.result`: the output state of draft-12 §14.1.
     Result,
+    /// `dkim2.null_recipe`: one Message-Instance with a null body recipe, with the signing domain
+    /// for the change (draft-12 §11.2).
+    NullRecipe,
     /// `dkim2.caution.not_a_field`: a line of the header section that isn't a header field.
     NotAField,
     /// `dkim2.sign`: DKIM2 signing of the message (draft-12 §12).
@@ -345,6 +348,14 @@ pub(crate) const DKIM2_CODES: &[CodeEntry] = &[
         ],
     },
     CodeEntry {
+        code: "dkim2.null_recipe",
+        params: &[
+            ("number", ParamType::Number),
+            ("signature", ParamType::Number),
+            ("domain", ParamType::Data),
+        ],
+    },
+    CodeEntry {
         code: "dkim2.caution.not_a_field",
         params: &[("raw", ParamType::Data)],
     },
@@ -468,9 +479,11 @@ pub(crate) const DKIM2_TEXTS: &[Text] = &[
     Text("dkim2.policy", &[], " The policy question reached the limit {limit}."),
     Text("dkim2.policy_record", &[], "The policy record {record}: {outcome}."),
     Text("dkim2.policy_record", &[], " It breaks {rule} at byte {offset}."),
+    Text("dkim2.result", &[("outcome", "localpass")], "The DKIM2 result is localpass, which isn't a pass: a null body recipe hides an earlier body."),
     Text("dkim2.result", &[], "The DKIM2 result is {outcome}."),
     Text("dkim2.result", &[], " The draft gives {draft_text}."),
     Text("dkim2.result", &[], " The limit {limit} decided."),
+    Text("dkim2.null_recipe", &[], "The Message-Instance field {number} has a null body recipe. The signing domain for the change is {domain}, from the DKIM2-Signature field {signature}."),
     Text("dkim2.caution.not_a_field", &[], "The line isn't a header field, so the DKIM2 header hash leaves it out: {raw}"),
     Text("dkim2.sign", &[], "DKIM2 signing: {outcome}. Signers: {signers}."),
     Text("dkim2.sign", &[], " The error is {error}."),
@@ -519,6 +532,7 @@ impl Code for Dkim2Code {
             Dkim2Code::Policy => "dkim2.policy",
             Dkim2Code::PolicyRecord => "dkim2.policy_record",
             Dkim2Code::Result => "dkim2.result",
+            Dkim2Code::NullRecipe => "dkim2.null_recipe",
             Dkim2Code::Verify => "dkim2.verify",
             Dkim2Code::NotAField => "dkim2.caution.not_a_field",
             Dkim2Code::Sign => "dkim2.sign",
