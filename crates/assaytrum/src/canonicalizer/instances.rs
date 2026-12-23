@@ -6,10 +6,10 @@ use std::collections::BTreeMap;
 
 use super::CanonicalizerError;
 use crate::dkim2::field_steps::{base64_offset, hashes_rule, list_rule, recipe_rule};
-use crate::dkim2::fields::instance::{Fault, read};
+use crate::dkim2::fields::instance::{Fault, Invalid, read};
 use crate::dkim2::fields::size;
 use crate::dkim2::recipe::{self, Body, Recipe, Recipes};
-use crate::tags::number::Number;
+use crate::tags::number::{Digits, Number, decimal};
 use crate::tags::recipe::RecipeError;
 use crate::trace::wide;
 use crate::{Limit, Limits, ParseError};
@@ -33,7 +33,7 @@ pub(super) fn read_all(
     for value in values {
         let instance = match read(value, limits) {
             Ok(instance) => instance,
-            Err(error) => return Err(refused(value, &error.fault)),
+            Err(error) => return Err(refused(value, &error)),
         };
         let number = &instance.number;
         // draft-09 §9.1: the numbers start at 1, and none occurs twice.
@@ -77,9 +77,10 @@ pub(super) fn above(
     Ok(above)
 }
 
-/// The error for `value`, a Message-Instance value that broke a rule or a limit, as `fault` says.
-fn refused(value: &[u8], fault: &Fault) -> CanonicalizerError {
-    let place = match fault {
+/// The error for `value`, a Message-Instance value that broke a rule or a limit, as `error` says.
+fn refused(value: &[u8], error: &Invalid) -> CanonicalizerError {
+    let instance = own_number(value, error);
+    let place = match &error.fault {
         Fault::List(error) => {
             let (rule, _, at) = list_rule(value, error);
             (rule, at, VALUE)
@@ -94,15 +95,15 @@ fn refused(value: &[u8], fault: &Fault) -> CanonicalizerError {
             RecipeError::Value(error) => ("base64string", start + base64_offset(error), VALUE),
             RecipeError::Json(at) => ("JSON-text", *at, JSON),
             RecipeError::Object(at) => ("object", *at, JSON),
-            RecipeError::Size(_) => return limited(Limit::RecipeSize),
-            RecipeError::Depth(_) => return limited(Limit::RecipeDepth),
+            RecipeError::Size(_) => return limited(instance, Limit::RecipeSize),
+            RecipeError::Depth(_) => return limited(instance, Limit::RecipeDepth),
         },
         Fault::Recipe { start, fault } => match (fault, recipe_rule(fault)) {
             (recipe::Fault::Step { broken, .. }, _) if broken.recipe == Recipe::Body => {
-                return broken_step(broken.step);
+                return broken_step(instance, broken.step);
             }
             (_, Some(rule)) => (rule, *start, VALUE),
-            (_, None) => return limited(Limit::RecipeStepCount),
+            (_, None) => return limited(instance, Limit::RecipeStepCount),
         },
         // The value ends without the tag, `m` or `h`.
         Fault::Missing("m") => ("mi-m-tag", value.len(), VALUE),
@@ -121,17 +122,29 @@ fn invalid((rule, offset, input): (&str, usize, &str), limit: Option<Limit>) -> 
     })
 }
 
-/// The error for the step at place `step`, from 0, of a body recipe.
-pub(super) fn broken_step(step: usize) -> CanonicalizerError {
+/// The `m=` of `value`, a Message-Instance value that broke a rule, when it holds a number of at most
+/// 64 bits.
+fn own_number(value: &[u8], error: &Invalid) -> Option<u64> {
+    let digits = value.get(error.number.clone()?)?;
+    match decimal(digits, Digits::Dkim2) {
+        Ok(Number::Finite(own)) => Some(own),
+        Ok(Number::Infinite) | Err(_) => None,
+    }
+}
+
+/// The error for the step at place `step`, from 0, of the body recipe of `instance`.
+pub(super) fn broken_step(instance: Option<u64>, step: usize) -> CanonicalizerError {
     CanonicalizerError::RecipeInvalid {
+        instance,
         step: Some(wide(step) + 1),
         limit: None,
     }
 }
 
-/// The error for a recipe that reached `limit`.
-fn limited(limit: Limit) -> CanonicalizerError {
+/// The error for a recipe of `instance` that reached `limit`.
+fn limited(instance: Option<u64>, limit: Limit) -> CanonicalizerError {
     CanonicalizerError::RecipeInvalid {
+        instance,
         step: None,
         limit: Some(limit),
     }
@@ -226,13 +239,49 @@ pub(super) mod tests {
         assert_eq!(below, Ok(()));
     }
 
-    /// DK2-007, draft-09 §5.2: the `c` steps go up.
+    /// DK2-007, draft-09 §5.2: the `c` steps go up. The error names the Message-Instance as its
+    /// value does.
     #[test]
     fn api_606_steps_out_of_order() {
-        let recipe = r#"{"b":[{"c":[5,6]},{"c":[3,4]}]}"#;
-        let (step, limit) = (Some(2), None);
-        let expected = CanonicalizerError::RecipeInvalid { step, limit };
-        assert_eq!(refused(1, &values(&[None, Some(recipe)])), expected);
+        let (broken, kept) = (r#"{"b":[{"c":[5,6]},{"c":[3,4]}]}"#, r#"{"b":[]}"#);
+        let recipe = String::from_utf8(value(2, Some(broken))).unwrap();
+        let (_, tags) = recipe.split_once("; ").unwrap();
+        for (instances, instance, named) in [
+            (
+                values(&[None, Some(broken), Some(kept)]),
+                Some(2),
+                " of Message-Instance 2",
+            ),
+            (
+                values(&[None, Some(kept), Some(broken)]),
+                Some(3),
+                " of Message-Instance 3",
+            ),
+            (
+                vec![value(0, Some(broken))],
+                Some(0),
+                " of Message-Instance 0",
+            ),
+            (vec![tags.into()], None, ""),
+            (vec![format!("{tags}; m=x").into()], None, ""),
+            (
+                vec![format!("m=18446744073709551616; {tags}").into()],
+                None,
+                "",
+            ),
+        ] {
+            let error = refused(1, &instances);
+            let (step, limit) = (Some(2), None);
+            let expected = CanonicalizerError::RecipeInvalid {
+                instance,
+                step,
+                limit,
+            };
+            assert_eq!(error, expected);
+            let text =
+                format!("canonicalizer.recipe_invalid: a recipe{named} is invalid at step 2");
+            assert_eq!(error.to_string(), text);
+        }
     }
 
     /// DK2-006, draft-09 §9.1: the numbers start at 1, and none occurs twice.
@@ -276,8 +325,11 @@ pub(super) mod tests {
                 recipe_depth: depth,
                 ..Limits::default()
             };
-            let (step, limit) = (None, Some(limit));
-            let expected = CanonicalizerError::RecipeInvalid { step, limit };
+            let expected = CanonicalizerError::RecipeInvalid {
+                instance: Some(2),
+                step: None,
+                limit: Some(limit),
+            };
             let instances = values(&[None, Some(recipe)]);
             assert_eq!(within(1, &instances, &limits), Err(expected));
         }
