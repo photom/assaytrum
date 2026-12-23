@@ -22,7 +22,10 @@ use super::header_sets::HeaderSet;
 use super::key::Algorithm;
 use super::recipe::Recipes;
 use super::recipe_writing::{json, settled};
-use super::sign_steps::{CUSTODY, FIELDS, FROM, INSTANCE as BELOW, record_sign};
+use super::sign_steps::{
+    CUSTODY, FIELDS, FROM, INSTANCE as BELOW, record_new_hashes, record_new_instance,
+    record_new_recipes, record_sign,
+};
 use super::signing_input::signature_input;
 use crate::canonical::places::BodyFacts;
 use crate::crypto::rsa::{self, KeyData};
@@ -213,7 +216,7 @@ impl Signing {
     /// Ends the message, whose header section is `section`: hashes it for the new Message-Instance
     /// and asks each signer, in the order of `s=`, for a signature (SGN-002), or stops DKIM2 signing
     /// as [`asked`] says. `limits` are those of the end of the header section. The recorder gets the
-    /// steps of the hashes that signing compares.
+    /// steps of the hashes that signing compares, and of the new Message-Instance.
     pub(crate) fn end_message(
         &mut self,
         section: Section<'_>,
@@ -221,23 +224,28 @@ impl Signing {
         recorder: &mut Recorder,
     ) -> Vec<Ask> {
         let (plan, versions) = match core::mem::replace(&mut self.state, State::Open) {
-            State::Planned(plan, versions) => (plan, versions),
+            State::Planned(plan, versions) => (plan, *versions),
             state => {
                 self.state = state;
                 return Vec::new();
             }
         };
-        match asked(
-            &self.checked,
-            (&plan, *versions),
-            (section, limits),
-            recorder,
-        ) {
+        let bodies = versions.bodies.finish();
+        let planned = (&plan, versions.open_line.string());
+        let read = (&bodies, versions.highest.as_ref());
+        match asked(&self.checked, planned, read, (section, limits), recorder) {
             Ok((contents, asks)) => {
                 self.state = State::Asked(plan, contents);
                 asks
             }
             Err(error) => {
+                if plan.adds_instance {
+                    // `dkim2.instance` has the hashes that differ. The DKIM2-Signature kept its
+                    // limits in `plan`, so a limit is one of the new Message-Instance.
+                    let limit = matches!(error, SignatureError::Limit(_));
+                    let decided = limit || bodies.rejected.is_some();
+                    record_new_instance(recorder, (plan.numbers.instance, decided), None);
+                }
                 self.state = State::Stopped(error);
                 Vec::new()
             }
@@ -271,8 +279,8 @@ impl Signing {
         Ok(new_fields(&self.checked, (plan, contents), &groups, form))
     }
 
-    /// Records `dkim2.sign`, with the error of `outcome`, which [`Signing::outcome`] gave
-    /// (TRC-002).
+    /// Records the new Message-Instance that signing had ready for its requests, and `dkim2.sign`,
+    /// with the fields or the error of `outcome`, which [`Signing::outcome`] gave (TRC-002).
     pub(crate) fn record(
         &self,
         recorder: &mut Recorder,
@@ -281,6 +289,18 @@ impl Signing {
         let mut signers = 0;
         for group in &self.checked.groups {
             signers += group.len();
+        }
+        if let State::Asked(plan, _) = &self.state
+            && plan.adds_instance
+        {
+            // `new_fields` gives the Message-Instance last. Once the requests are out, only a
+            // signer stops signing, so a field that isn't written isn't the reason.
+            let field = match outcome {
+                Ok(fields) => fields.last(),
+                Err(_) => None,
+            };
+            let place = (plan.numbers.instance, field.is_some());
+            record_new_instance(recorder, place, field);
         }
         record_sign(recorder, signers, outcome.as_ref().err());
     }
@@ -479,8 +499,9 @@ fn highest(fields: Fields) -> Result<Placed<MessageInstance>, SignatureError> {
 /// below, which `recipes` rebuild from the message, has the hashes of `highest`, the highest
 /// Message-Instance, as [`compare_below`] says. Without recipes, that version is the message
 /// itself. A null body recipe leaves only its header hashes to compare (DK2-014, draft-09 §12.1).
+/// `adds` says whether signing adds a Message-Instance, whose steps the recorder gets then.
 fn hashed(
-    recipes: Option<&Recipes>,
+    (adds, recipes): (bool, Option<&Recipes>),
     (bodies, highest): (&Bodies, Option<&Placed<MessageInstance>>),
     (input, lines): Section<'_>,
     recorder: &mut Recorder,
@@ -498,8 +519,15 @@ fn hashed(
         return Err(UNREACHED);
     };
     let hashes = Hashes { header, body };
-    let version = match earlier(set, (OUTGOING, recipes), bodies.rejected) {
-        (Some(set), _) => {
+    if adds {
+        record_new_hashes(recorder, (input, lines), (&set, &digests), bodies);
+    }
+    let (rebuilt, broken) = earlier(set, (OUTGOING, recipes), bodies.rejected);
+    if let Some(recipes) = recipes {
+        record_new_recipes(recorder, recipes, broken, bodies);
+    }
+    let version = match rebuilt {
+        Some(set) => {
             let Some(rebuilt) = computed(&set, (input, lines), *below) else {
                 return Err(UNREACHED);
             };
@@ -509,7 +537,7 @@ fn hashed(
                 broken: None,
             }
         }
-        (None, _) => Version::NotBuilt,
+        None => Version::NotBuilt,
     };
     if let Some(highest) = highest {
         // Without recipes, the instance describes the message to sign, body and all.
@@ -558,23 +586,23 @@ fn compare_below(
     }
 }
 
-/// The contents of a new Message-Instance for the message whose header section is `section`, and
-/// what each signer signs over them. DKIM2 signing stops as [`hashed`] says for `versions`, or when
-/// the recipes as [`settled`] writes them break a limit of `limits`.
+/// The contents of a new Message-Instance for the header section `section` and the bodies of
+/// `read`, and what each signer signs over them. `open` is the last line of the outgoing body, if a
+/// string of a recipe can hold it. DKIM2 signing stops as [`hashed`] says, or when the recipes as
+/// [`settled`] writes them break a limit of `limits`.
 fn asked(
     checked: &Checked,
-    (plan, versions): (&Plan, Versions),
+    (plan, open): (&Plan, Option<&[u8]>),
+    read: (&Bodies, Option<&Placed<MessageInstance>>),
     (section, limits): (Section<'_>, &Limits),
     recorder: &mut Recorder,
 ) -> Result<(Contents, Vec<Ask>), SignatureError> {
-    let (bodies, highest) = (versions.bodies.finish(), versions.highest.as_ref());
-    let read = (&bodies, highest);
-    let hashes = hashed(checked.recipes.as_ref(), read, section, recorder)?;
-    let open = versions.open_line.string();
-    let contents = match &checked.recipes {
+    let recipes = checked.recipes.as_ref();
+    let hashes = hashed((plan.adds_instance, recipes), read, section, recorder)?;
+    let contents = match recipes {
         Some(recipes) => {
             let most = as_size(limits.recipe_size);
-            let settled = settled(recipes, &bodies.notes, open, most);
+            let settled = settled(recipes, &read.0.notes, open, most);
             contents(hashes, Some(&settled))
         }
         None => contents(hashes, None),
@@ -831,7 +859,7 @@ mod tests {
             let bodies = bodies.finish();
             let mut recorder = Recorder::new(Level::Off, None, 0);
             let read = (&bodies, Some(&highest));
-            let given = hashed(None, read, (input, lines), &mut recorder);
+            let given = hashed((false, None), read, (input, lines), &mut recorder);
             assert_eq!(given, Err(UNREACHED));
         }
         let mut other = fields;

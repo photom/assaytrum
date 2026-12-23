@@ -80,6 +80,8 @@ pub(crate) enum Dkim2Code {
     NotAField,
     /// `dkim2.sign`: DKIM2 signing of the message (draft-09 §12).
     Sign,
+    /// `dkim2.sign.instance`: the new Message-Instance field (draft-09 §12.1).
+    SignInstance,
     /// `dkim2.hint.quoted_local_part`: two local parts that differ only in quoting.
     QuotedLocalPart,
 }
@@ -351,6 +353,10 @@ pub(crate) const DKIM2_CODES: &[CodeEntry] = &[
         ],
     },
     CodeEntry {
+        code: "dkim2.sign.instance",
+        params: &[("number", ParamType::Number), ("field", ParamType::Data)],
+    },
+    CodeEntry {
         code: "dkim2.hint.quoted_local_part",
         params: &[("recorded", ParamType::Data), ("envelope", ParamType::Data)],
     },
@@ -442,6 +448,8 @@ pub(crate) const DKIM2_TEXTS: &[Text] = &[
     Text("dkim2.sign", &[], "DKIM2 signing: {outcome}. Signers: {signers}."),
     Text("dkim2.sign", &[], " The error is {error}."),
     Text("dkim2.sign", &[], " The limit is {limit}."),
+    Text("dkim2.sign.instance", &[], "The new Message-Instance field {number}: {outcome}."),
+    Text("dkim2.sign.instance", &[], " The field to add: {field}"),
     Text("dkim2.hint.quoted_local_part", &[], "The local parts {recorded} and {envelope} differ only in quoting, and RFC 5321 §4.1.2 treats them as one mailbox."),
 ];
 
@@ -481,6 +489,7 @@ impl Code for Dkim2Code {
             Dkim2Code::Verify => "dkim2.verify",
             Dkim2Code::NotAField => "dkim2.caution.not_a_field",
             Dkim2Code::Sign => "dkim2.sign",
+            Dkim2Code::SignInstance => "dkim2.sign.instance",
             Dkim2Code::QuotedLocalPart => "dkim2.hint.quoted_local_part",
         }
     }

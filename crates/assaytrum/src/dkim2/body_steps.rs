@@ -9,16 +9,16 @@ use crate::canonical::codes::record_body_facts;
 use crate::canonical::places::BodyFacts;
 use crate::trace::recorder::Recorder;
 
-/// The child of `dkim2.instance` that `dkim2.body_hash` is.
+/// The child of `dkim2.instance` or `dkim2.sign.instance` that `dkim2.body_hash` is.
 const BODY_HASH: u64 = 2;
 
 /// The cite of `dkim2.body_hash`, which the `body.*` steps under it add to their own.
 const HASH_CITES: [&str; 1] = ["draft-ietf-dkim-dkim2-spec-09 §6.1"];
 
-/// Records the body hash of a version at child 2 of its `dkim2.instance` at `instance`, which
+/// Records the body hash of a version at child 2 of the step of its instance, `instance`, which
 /// `decided` puts on the decided path or not: the digests of `body` with their canonical octets,
-/// and the `body.*` steps of `facts`, the facts of the body as received, which only the highest
-/// instance has.
+/// and the `body.*` steps of `facts`, the facts of the body as received or to sign, which only the
+/// highest instance has.
 pub(crate) fn record_body_hash(
     recorder: &mut Recorder,
     (instance, decided): (&[u64], bool),

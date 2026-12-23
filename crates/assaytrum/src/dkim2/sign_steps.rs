@@ -2,20 +2,35 @@
 //! (TRC-002, ADR 0118,
 //! [Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#dkim2-signing)).
 
-use super::codes::{Dkim2Code, count, keyword, step};
-use crate::SignatureError;
+use super::bodies::Bodies;
+use super::body_steps::record_body_hash;
+use super::codes::{Dkim2Code, FROM_CALLER, FROM_SENDER, count, data, keyword, step};
+use super::digests::Section;
+use super::hashes::Computed;
+use super::header_sets::HeaderSet;
+use super::header_steps::record_header_hash;
+use super::recipe::{BrokenStep, Recipes};
+use super::recipe_steps::record_recipes;
 use crate::trace::recorder::Recorder;
+use crate::{HeaderFieldOut, SignatureError, Value};
 
 /// The trace slot of DKIM2 signing.
 const SLOT: u64 = 7;
 
-/// `dkim2.fields` of the message to sign, `dkim2.custody` and `dkim2.from` with the new signature, and
-/// `dkim2.instance` of the highest Message-Instance of the message
+/// `dkim2.fields` of the message to sign, `dkim2.custody` and `dkim2.from` with the new signature,
+/// `dkim2.instance` of the highest Message-Instance of the message, and `dkim2.sign.instance`
 /// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim2-signing-tree)).
 pub(crate) const FIELDS: [u64; 2] = [SLOT, 1];
 pub(crate) const CUSTODY: [u64; 2] = [SLOT, 2];
 pub(crate) const FROM: [u64; 2] = [SLOT, 3];
 pub(crate) const INSTANCE: [u64; 2] = [SLOT, 4];
+pub(crate) const NEW_INSTANCE: [u64; 2] = [SLOT, 5];
+
+/// The cites of `dkim2.sign.instance`.
+const NEW_INSTANCE_CITES: [&str; 2] = [
+    "draft-ietf-dkim-dkim2-spec-09 §9",
+    "draft-ietf-dkim-dkim2-spec-09 §12.1",
+];
 
 /// Records `dkim2.sign` for DKIM2 signing with `signers` signers, which `stopped` stopped if it
 /// is given. It names the limit of an error that comes from one.
@@ -54,9 +69,72 @@ pub(crate) fn record_sign(
     recorder.record(&sign);
 }
 
+/// Records the hashes `digests` that a new Message-Instance has, as children of its
+/// `dkim2.sign.instance`: those of the message to sign, with the header section `section`, whose
+/// fields are `set`, and `bodies`.
+pub(crate) fn record_new_hashes(
+    recorder: &mut Recorder,
+    section: Section<'_>,
+    (set, digests): (&HeaderSet<'_>, &Computed),
+    bodies: &Bodies,
+) {
+    let place = (NEW_INSTANCE.as_slice(), false);
+    record_header_hash(recorder, place, section, (set, FROM_SENDER), digests);
+    if let Some(sent) = &digests.body {
+        record_body_hash(recorder, place, sent, bodies.facts());
+    }
+}
+
+/// Records `recipes`, those of a new Message-Instance as the revision describes them, as children
+/// of its `dkim2.sign.instance`, with the notes of `bodies`. `broken` is the `c` step that went past
+/// the end, if any. It stops signing, so it is on the decided path.
+pub(crate) fn record_new_recipes(
+    recorder: &mut Recorder,
+    recipes: &Recipes,
+    broken: Option<BrokenStep>,
+    bodies: &Bodies,
+) {
+    if !recorder.records() {
+        return;
+    }
+    let mut notes = Vec::with_capacity(bodies.notes.len());
+    for (_, note) in &bodies.notes {
+        notes.push(*note);
+    }
+    let recipes = (0, recipes, FROM_CALLER);
+    record_recipes(recorder, (&NEW_INSTANCE, true), recipes, (broken, &notes));
+}
+
+/// Records `dkim2.sign.instance` for the new Message-Instance numbered `number`, with `field`, the
+/// field that signing writes, or `None` when it stopped. `decided` says whether the step is on the
+/// decided path.
+pub(crate) fn record_new_instance(
+    recorder: &mut Recorder,
+    (number, decided): (u64, bool),
+    field: Option<&HeaderFieldOut>,
+) {
+    if !recorder.records() {
+        return;
+    }
+    let mut params = vec![("number", Value::Number(number.to_string()))];
+    let outcome = match field {
+        Some(field) => {
+            let bytes = [field.name().as_bytes(), b":", field.value()].concat();
+            params.push(("field", data(&bytes, FROM_CALLER)));
+            "written"
+        }
+        None => "stopped",
+    };
+    let (code, cites) = (&Dkim2Code::SignInstance, &NEW_INSTANCE_CITES);
+    let new = step(&NEW_INSTANCE, code, Some(outcome), &params, cites, decided);
+    recorder.record(&new);
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::dkim2::field_steps::tests::{Events, at, has, holds};
+    use crate::base64::encode;
+    use crate::crypto::sha256;
+    use crate::dkim2::field_steps::tests::{Events, at, has, has_step, holds};
     use crate::dkim2::fields::set::tests::{instance, null_instance, section, signature};
     use crate::dkim2::from_check::tests::{PAST, two_versions};
     use crate::sign::dkim2_signing::{
@@ -480,5 +558,182 @@ mod tests {
             &["dkim2.instance", "permerror", text],
             &[],
         );
+    }
+
+    /// The From field, and the body `Hi`, CRLF, CRLF with the CRLF that [`signed`] adds.
+    const WITH_BODY: &str = "From: a@void.test\r\n\r\nHi\r\n";
+
+    /// The message `raw` as DKIM2 signing for `void.test` signed it for `<list@lists.test>`, with
+    /// the new Message-Instance field and the steps.
+    fn first_of(raw: &str, mode: (&Limits, Level)) -> (String, String, Events) {
+        let signing = signing("void.test", "<a@void.test>", "<list@lists.test>");
+        let (outcome, events) = signed(signing, raw, mode, &answered());
+        (with_fields(&outcome, raw), new_instance(&outcome), events)
+    }
+
+    /// The Message-Instance field of `outcome`, as `dkim2.sign.instance` holds it.
+    fn new_instance(outcome: &SigningOutcome) -> String {
+        let SigningOutcome::Written(fields) = outcome else {
+            panic!("DKIM2 signing stopped: {outcome:?}");
+        };
+        let field = fields.last().unwrap();
+        let value = String::from_utf8(field.value().to_vec()).unwrap();
+        format!("{}:{value}", field.name())
+    }
+
+    /// The parameters of a `dkim2.sign.instance` that wrote `field` with the number `number`.
+    fn written(number: &str, field: &str) -> String {
+        let text = field.replace("\r\n", "\\r\\n").replace('\t', "\\t");
+        format!(r#"{{"number":"{number}","field":{{"text":"{text}","from":["caller"]}}}}"#)
+    }
+
+    /// `field` without its folds and other white space.
+    fn unfolded(field: &str) -> String {
+        field.replace(['\r', '\n', ' ', '\t'], "")
+    }
+
+    /// The base64 of `octets`.
+    fn encoded(octets: &[u8]) -> String {
+        let mut out = Vec::new();
+        encode(octets, &mut out);
+        String::from_utf8(out).unwrap()
+    }
+
+    /// The `sha256` parameter of the event at `position`.
+    fn hash<'e>(events: &'e Events, position: &[u64]) -> &'e str {
+        let event = at(events, position).unwrap();
+        let (_, after) = event.split_once(r#""sha256":""#).unwrap();
+        after.split_once('"').unwrap().0
+    }
+
+    /// STEP-277, TRC-002, TRC-010, DK2-003, draft-09 §12.1: the first Message-Instance with its
+    /// hashes, and signings that add none.
+    #[test]
+    fn step_277_a_new_message_instance() {
+        let limits = Limits::default();
+        let (first, field, events) = first_of(WITH_BODY, (&limits, Level::Full));
+        let new = ("dkim2.sign.instance", "written");
+        has(&events, &[7, 5], new, &written("1", &field));
+        let octets = r#""octets":4}"#;
+        holds(&events, &[7, 5, 2], &["dkim2.body_hash", octets], &[]);
+        holds(&events, &[7, 5, 2, 2], &["body.empty_lines"], &[]);
+        let hashes = (hash(&events, &[7, 5, 1]), hash(&events, &[7, 5, 2]));
+        assert_eq!(hashes.1, encoded(&sha256(b"Hi\r\n")));
+        let tag = format!("h=sha256:{}:{}", hashes.0, hashes.1);
+        assert!(unfolded(&field).contains(&tag), "{field}");
+        let (_, field, events) = first_of(WITH_BODY, (&limits, Level::Summary));
+        has(&events, &[7, 5], new, &written("1", &field));
+        assert!(at(&events, &[7, 5, 1]).is_none());
+        for body in ["\r\nHi\r\n", "\r\nHo\r\n"] {
+            let raw = first.replace("\r\nHi\r\n", body);
+            let (_, events) = signed(later(), &raw, (&limits, Level::Full), &answered());
+            assert!(at(&events, &[7, 4]).is_some());
+            for (position, _) in &events {
+                assert!(!position.starts_with(&[7, 5]), "{position:?}");
+            }
+        }
+    }
+
+    /// STEP-278, TRC-012, DK2-014, draft-09 §5.1, §5.2, ADR 0008: the recipes that a revision
+    /// describes, a line that the field gives in a `d` step, and a null body recipe.
+    #[test]
+    fn step_278_the_recipes_of_a_revision() {
+        let limits = Limits::default();
+        let mode = (&limits, Level::Full);
+        let (first, _, _) = first_of(WITH_BODY, mode);
+        let raw = first.replace(FROM, &[FROM, "Subject: New\r\n"].concat());
+        let copied = EarlierLines::Unchanged { first: 1, last: 2 };
+        let mut copying = revised(BodyRevision::Earlier(vec![copied]));
+        let mut null = revised(BodyRevision::NullRecipe);
+        for signing in [&mut copying, &mut null] {
+            let subject = FieldRevision {
+                name: "Subject".to_owned(),
+                earlier_values: Vec::new(),
+            };
+            signing.revision.as_mut().unwrap().header_fields = vec![subject];
+        }
+        let new = ("dkim2.sign.instance", "written");
+        let (recipe, applied) = ("dkim2.recipe", "applied");
+        let subject = r#"{"kind":"header","name":{"text":"subject","from":["caller"]}}"#;
+        let (outcome, events) = signed(copying, &raw, mode, &answered());
+        let field = new_instance(&outcome);
+        has(&events, &[7, 5], new, &written("2", &field));
+        has(&events, &[7, 5, 3], (recipe, applied), subject);
+        assert!(at(&events, &[7, 5, 3, 1]).is_none());
+        let body = r#"{"kind":"body"}"#;
+        has(&events, &[7, 5, 4], (recipe, applied), body);
+        let copy = r#"{"key":"c","start":"1","end":"2","count":2}"#;
+        let step = ("dkim2.recipe_step", applied);
+        has(&events, &[7, 5, 4, 1], step, copy);
+        let line = ("dkim2.raw_line", None);
+        has_step(&events, &[7, 5, 4, 1, 1], line, r#"{"line":2}"#);
+        let json = br#"{"h":{"subject":[]},"b":[{"c":[1,1]},{"d":[""]}]}"#;
+        let recipes = format!("r={}", encoded(json));
+        assert!(unfolded(&field).contains(&recipes), "{field}");
+        let (outcome, events) = signed(null, &raw, mode, &answered());
+        let written = written("2", &new_instance(&outcome));
+        has(&events, &[7, 5], new, &written);
+        assert_eq!(hash(&events, &[7, 5, 2]), encoded(&sha256(b"Hi\r\n")));
+        has(&events, &[7, 5, 3], (recipe, applied), subject);
+        assert!(at(&events, &[7, 5, 4]).is_none());
+    }
+
+    /// STEP-279, TRC-004, DK2-014, DK2-016, ADR 0096: the new Message-Instance is on the decided
+    /// path only when it is the reason that signing stopped.
+    #[test]
+    fn step_279_a_message_instance_that_is_not_written() {
+        let limits = Limits::default();
+        let mut small = limits.clone();
+        small.recipe_size = 19;
+        let (raw, _, _) = first_of(WITH_BODY, (&limits, Level::Off));
+        let copy = EarlierLines::Unchanged { first: 1, last: 2 };
+        let copy = revised(BodyRevision::Earlier(vec![copy]));
+        let past = EarlierLines::Unchanged { first: 1, last: 3 };
+        let past = revised(BodyRevision::Earlier(vec![past]));
+        let other = EarlierLines::Replaced(vec![b"Ho".to_vec()]);
+        let other = revised(BodyRevision::Earlier(vec![other]));
+        let failure = Err(SignerFailure {
+            description: "HSM offline".to_owned(),
+        });
+        let mismatch = r#""signature.revision_mismatch""#;
+        let size = r#""signature.limit","limit":"recipe_size""#;
+        let failed = r#""signature.signer_failed""#;
+        for (signing, limits, answer, error, decided) in [
+            (past, &limits, answered(), mismatch, true),
+            (other, &limits, answered(), mismatch, false),
+            (copy.clone(), &small, answered(), size, true),
+            (copy, &limits, failure, failed, false),
+        ] {
+            let (_, events) = signed(signing.clone(), &raw, (limits, Level::Summary), &answer);
+            let error = format!(r#"{{"signers":1,"error":{error}}}"#);
+            has(&events, &[7], ("dkim2.sign", "stopped"), &error);
+            assert_eq!(at(&events, &[7, 5]).is_some(), decided, "{error}");
+            let past = limits.recipe_size > 19 && decided;
+            for position in [&[7, 5, 3][..], &[7, 5, 3, 1]] {
+                assert_eq!(at(&events, position).is_some(), past, "{error}");
+            }
+            let (_, events) = signed(signing, &raw, (limits, Level::Full), &answer);
+            let new = ("dkim2.sign.instance", "stopped");
+            has(&events, &[7, 5], new, r#"{"number":"2"}"#);
+            let ran = if past { "past_end" } else { "applied" };
+            holds(&events, &[7, 5, 3, 1], &["recipe_step", ran], &[]);
+        }
+    }
+
+    /// CAN-261, HCN-006, ADR 0029, draft-09 §2.7, §6.2: the new Message-Instance hashes no line
+    /// that isn't a field, and the trace has a caution for it.
+    #[test]
+    fn can_261_signing_leaves_out_a_line_that_is_no_field() {
+        let limits = Limits::default();
+        let raw = "Subject: Hi\r\nnot a field\r\nFrom: a@void.test\r\n";
+        let (_, field, events) = first_of(raw, (&limits, Level::Full));
+        let expected = encoded(&sha256(b"from:a@void.test\r\nsubject:Hi\r\n"));
+        let tag = format!("h=sha256:{expected}:");
+        assert!(unfolded(&field).contains(&tag), "{field}");
+        let caution = [
+            r#""kind":"caution","code":"dkim2.caution.not_a_field""#,
+            r#""text":"not a field\r\n""#,
+        ];
+        holds(&events, &[7, 5, 1, 3, 1], &caution, &[]);
     }
 }

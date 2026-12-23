@@ -11,7 +11,7 @@ use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
 use crate::{EventKind, Parties, Value};
 
-/// The child of `dkim2.instance` that `dkim2.header_hash` is.
+/// The child of `dkim2.instance` or `dkim2.sign.instance` that `dkim2.header_hash` is.
 const HEADER_HASH: u64 = 1;
 
 /// `dkim2.caution.not_a_field`, child 1 of `dkim2.left_out_line`.
@@ -47,7 +47,7 @@ const NOT_A_FIELD_CITES: [&str; 2] = [
     "draft-ietf-dkim-dkim2-spec-09 §6.2",
 ];
 
-/// Records the header hash of a version at child 1 of its `dkim2.instance` at `instance`, which
+/// Records the header hash of a version at child 1 of the step of its instance, `instance`, which
 /// `decided` puts on the decided path or not: `set`, the version's fields, read from the current
 /// header section `input` split into `lines`, and the header digests of `computed`. `given` names who
 /// gave the values of its header recipes: the sender, or the signing caller for a revision (ADR
