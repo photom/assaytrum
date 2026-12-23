@@ -32,6 +32,7 @@ flowchart TB
         sign["sign"]
         authres["authres"]
         canonicalizer["canonicalizer"]
+        event["event"]
         render["render"]
     end
     subgraph protocols["Protocol contexts"]
@@ -80,7 +81,7 @@ flowchart TB
 | Kernel | Shared helpers, limits, the verification time, the write-once slot, and the trace recorder and event model | The kernel |
 | Supporting contexts | The message, tag lists, addresses and domain names, what the core and the caller exchange, and cryptography | The kernel, and the modules of its own context |
 | Protocol contexts | SPF, DKIM, DKIM2 and DMARC | The kernel and the supporting contexts. Never another protocol context |
-| Application | The `Check` and `Signing` aggregate roots, Authentication-Results, the public canonicalizer and the English renderer | Every layer below |
+| Application | The `Check` and `Signing` aggregate roots, Authentication-Results, the public canonicalizer, the reader of trace events and the English renderer | Every layer below |
 | Adapters | The driver and its traits, blocking adapters, snapshots and the signer for keys in memory | Every layer below |
 
 ## Modules of the assaytrum crate
@@ -112,6 +113,7 @@ flowchart TB
 | `sign` | Application | Signing | Yes | `Signing`, `SigningOptions`, `DkimSigning`, `DkimCanonicalization`, `CanonAlgorithm`, `Dkim2Signing`, `Dkim2Signer`, `Dkim2Flags`, `Revision`, `BodyRevision`, `EarlierLines`, `FieldRevision`, `SigningWaiting`, `SigningResults`, `SigningOutcome`, `SigningError`, `SigningOptionsError`, `SignaturePlace`, `SignatureError`, and the crate-private parts of [Inside the signing](#inside-the-signing) | CHK-006, DKS-001 to DKS-006, DK2-014, SGN-002 to SGN-006 |
 | `authres` | Application | Authentication-Results | Yes | `AuthservId`, the generator, the parser, `AuthenticationResults` and `AuthResError` | AR-001 to AR-006, HDR-009 |
 | `canonicalizer` | Application | Message | Yes | `Canonicalizer`, `CanonicalizerMode`, `Rebuild`, `Progress`, `Finish` and `CanonicalizerError`, which join `canonical` with the recipe reading of `dkim2` | STR-012 |
+| `event` | Application | Trace | Yes | `Event::parse`, which reads the parameter types of every code owner ([ADR 0111](../../adr/0111-each-area-lists-the-parameter-types-of-its-trace-codes-and-event-parse-sits-in-the-application-layer.md)) | TRC-007, TRC-011 |
 | `render` | Application | Trace | Yes | `Event::render_english`, which reads the English templates of every code owner ([ADR 0061](../../adr/0061-each-context-owns-its-trace-codes-and-the-english-renderer-sits-in-the-application-layer.md)) | TRC-011 |
 | `driver` | Adapters | Exchange | Yes | `Resolver`, `SuffixSource`, `Signer`, `NoSuffixSource`, `drive_check`, `drive_signing` and `DriveError` | CHK-005, DNS-003 |
 | `io` | Adapters | Check, Signing | Yes | `read_message`, `read_message_to_sign`, `write_trace` and `write_signing_trace` for a standard blocking reader and writer, and `StreamError` | STR-004 |
@@ -261,6 +263,7 @@ Each code belongs to the module that owns its area, which declares it in a crate
 |---|---|
 | The recorder takes any value that implements the kernel's crate-private `Code` trait | The kernel depends on no context |
 | A context's code enum is visible only inside its module tree | A context records only its own codes |
+| Each owner gives the crate a table with the parameters of each of its codes and their types, and `event` picks the table from the first part of the code | `Event::parse` gives typed values, and the JSON alone doesn't tell a keyword from a hash or an address |
 | Each owner gives the crate a function that returns the English template of one of its codes, and `render` picks the owner from the first part of the code | `render_english` renders any event, including one read back from trace bytes |
 | A context names its slot under the root in a constant: `SLOT`, or `HELO_SLOT` and `MAIL_FROM_SLOT` for the two slots of SPF. Each child number of a step, and the base `b` of each computed child "b + i", is a constant named after the child step, with a doc comment that cites its row in [Trace codes](../trace-codes.md), defined once next to the code of the parent step, or, for steps that one area writes under several parents such as the `body.*` steps, next to the code that writes them, and used everywhere that writes or reads the child. A child with no fixed number, such as a child of `spf.term`, is a constant for the place the step takes on one path, and its doc comment names the path. Tests write positions as plain numbers and never use these constants | Positions belong to the trace format, which changes only with its version ([Trace format](../trace-format.md#versions)), so each place is written once in the code. Tests that write the numbers themselves catch a constant that drifts from the format |
 

@@ -3,6 +3,7 @@
 //! TRC-004, TRC-005,
 //! [ADR 0031](https://github.com/photom/assaytrum/blob/main/docs/adr/0031-the-code-that-decides-writes-the-trace-as-events-with-tree-positions.md)).
 
+use super::codes::{CodeEntry, ParamType};
 use super::writer::{Step, write_event};
 use super::{EventKind, Level, Value, wide};
 
@@ -25,6 +26,16 @@ pub(crate) enum TraceCode {
     /// `trace`: the root event of every trace.
     Root,
 }
+
+/// The entries of the `trace` codes.
+pub(crate) const TRACE_CODES: &[CodeEntry] = &[CodeEntry {
+    code: "trace",
+    params: &[
+        ("level", ParamType::Keyword),
+        ("events", ParamType::Count),
+        ("cut_short", ParamType::Boolean),
+    ],
+}];
 
 impl Code for TraceCode {
     fn text(&self) -> &'static str {

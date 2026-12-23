@@ -92,10 +92,6 @@ impl Json {
     /// [Trace format](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-format.md#bytes):
     /// no white space between tokens, and members in their order. The depth limit of the reader
     /// bounds the recursion.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the reader of trace events comes later")
-    )]
     pub(crate) fn write(&self, out: &mut Vec<u8>) {
         match self {
             Json::Null => out.extend_from_slice(b"null"),

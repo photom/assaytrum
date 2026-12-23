@@ -310,7 +310,6 @@ pub(crate) fn wide(offset: usize) -> u64 {
 /// body content (TRC-006, TRC-010). Values that a sender or a DNS publisher
 /// controls come out unescaped, and the reader escapes them for its output
 /// (TRC-013).
-#[cfg(doc)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Event {
@@ -332,32 +331,6 @@ pub struct Event {
     pub params: Vec<Param>,
     /// The sections the step applies, from `cite` (TRC-002).
     pub cite: Vec<String>,
-}
-
-#[cfg(doc)]
-impl Event {
-    /// Reads one event from one record of a trace.
-    ///
-    /// # Parameters
-    ///
-    /// - `record`: one record: one JSON text, with or without the RS before it
-    ///   and the LF after it.
-    /// - `limits`: the size and depth limits of
-    ///   [Limits](https://github.com/photom/assaytrum/blob/main/docs/reference/design/limits.md#limits-outside-a-check-or-a-signing).
-    ///
-    /// # Validation
-    ///
-    /// | ID | Input | Rule | Error code | Requirement | Scenario |
-    /// |---|---|---|---|---|---|
-    /// | VAL-509 | `limits` | Each limit within its range, as [`DocumentLimits::validate`](crate::DocumentLimits::validate) checks them | [`trace.limits_invalid`](TraceError::LimitsInvalid), which carries the [`LimitsError`](crate::LimitsError) | PAR-004 | API-509 |
-    /// | VAL-510 | `record` | One JSON text, with an RS before it and an LF after it, or neither | [`trace.record_malformed`](TraceError::RecordMalformed) | TRC-007 | API-510 |
-    /// | VAL-511 | `record` | The rules of VAL-503 to VAL-505 of [`sort_trace`] | As VAL-503 to VAL-505 | TRC-007 | API-511 |
-    /// | VAL-512 | `record` | `kind` is `fact`, `caution` or `hint`, and `code` is a keyword | [`trace.event_malformed`](TraceError::EventMalformed) | TRC-003, TRC-011 | API-512 |
-    ///
-    /// Requirements: TRC-007.
-    pub fn parse(record: &[u8], limits: &DocumentLimits) -> Result<Event, TraceError> {
-        unimplemented!()
-    }
 }
 
 /// The version of the trace format, `major` and `minor` (TRC-007).
@@ -437,8 +410,9 @@ pub enum Value {
     Data(Data),
     /// A list of values of one type.
     List(Vec<Value>),
-    /// The JSON text of a parameter of a code that this version of the library
-    /// doesn't list, whose type it can't tell from the JSON.
+    /// The JSON text of a parameter that this version of the library doesn't
+    /// list, whose type it can't tell from the JSON. A build without the
+    /// feature `unstable-dkim2` lists none of the `dkim2` codes.
     Unknown(Vec<u8>),
 }
 

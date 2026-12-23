@@ -10,6 +10,16 @@ use super::{Data, Place, Value, count, member, position};
 use crate::base64;
 use crate::json::Json;
 
+/// What the event of one code holds, as its entry in
+/// [Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md)
+/// gives it.
+pub(crate) struct CodeEntry {
+    /// The code, such as `spf.term`.
+    pub(crate) code: &'static str,
+    /// The parameters and their types, in the order the event holds them.
+    pub(crate) params: &'static [(&'static str, ParamType)],
+}
+
 /// The type of a parameter
 /// ([Trace format](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-format.md#values)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

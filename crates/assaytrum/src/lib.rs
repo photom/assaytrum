@@ -192,6 +192,7 @@ mod dkim2;
 mod dmarc;
 mod dns;
 mod driver;
+mod event;
 #[cfg(feature = "fuzzing")]
 #[doc(hidden)]
 pub mod fuzz;
@@ -251,9 +252,7 @@ pub use snapshot::{DocumentError, PastedRecords, Snapshot, SnapshotResolver};
 pub use spf::{SpfIdentity, SpfOutcome, SpfReason, SpfResult};
 pub use suffix::{SuffixAnswer, SuffixQuestion};
 pub use time::{TimeError, VerificationTime};
-#[cfg(doc)]
-pub use trace::Event;
-pub use trace::{Data, EventKind, Level, Param, Parties, Place, Position};
+pub use trace::{Data, Event, EventKind, Level, Param, Parties, Place, Position};
 pub use trace::{TraceError, Value, Version, sort_trace};
 
 #[cfg(feature = "unstable-dkim2")]
@@ -270,7 +269,7 @@ mod tests {
     use crate::Dkim2Result;
     use crate::{
         Answer, Canonicalizer, Check, CheckOptions, CheckResults, DkimResult, DkimResults,
-        DkimSigning, DmarcResult, DocumentLimits, Envelope, Kind, Limits, MemorySigner,
+        DkimSigning, DmarcResult, DocumentLimits, Envelope, Event, Kind, Limits, MemorySigner,
         PastedRecords, Position, Question, Signature, Signing, SigningOptions, SigningOutcome,
         SigningRequest, SigningResults, Snapshot, SnapshotResolver, SpfResult, SuffixAnswer,
         SuffixQuestion, VerificationTime, drive_check, drive_signing,
@@ -282,8 +281,7 @@ mod tests {
     /// Compiles only for a value that a thread can move to another one.
     fn send<T: Send>(_: &T) {}
 
-    /// The rows of the table in concurrency.md, in its order. `Event` joins when the library
-    /// compiles it.
+    /// The rows of the table in concurrency.md, in its order.
     #[test]
     fn run_035_public_types_are_send_and_sync() {
         send_and_sync::<Check>();
@@ -313,6 +311,7 @@ mod tests {
         send_and_sync::<SigningOutcome>();
 
         send_and_sync::<Position>();
+        send_and_sync::<Event>();
         send_and_sync::<Canonicalizer>();
         send_and_sync::<Snapshot>();
         send_and_sync::<SnapshotResolver>();
