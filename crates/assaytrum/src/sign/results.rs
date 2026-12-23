@@ -51,8 +51,9 @@ pub enum SigningOutcome {
 /// | `signature.not_verified` | [`NotVerified`](Self::NotVerified) | [`Signing::answer`], with `verify` on in the signing options | VAL-143 | SGN-006 | SIGN-016 |
 /// | `signature.header_limit` | [`HeaderLimit`](Self::HeaderLimit) | The end of the header section | | SAF-002 | SIGN-027 |
 /// | `signature.from_count` | [`FromCount`](Self::FromCount) | The end of the header section, for DKIM signing | | DKS-003, ADR 0105 | SIGN-043 |
-/// | `signature.dkim2_fields_invalid` | [`Dkim2FieldsInvalid`](Self::Dkim2FieldsInvalid) | The end of the header section | | DK2-015, DK2-016, ADR 0110 | SIGN-078, SIGN-094 |
+/// | `signature.dkim2_fields_invalid` | [`Dkim2FieldsInvalid`](Self::Dkim2FieldsInvalid) | The end of the header section | | DK2-015, DK2-016, ADR 0110 | SIGN-078, SIGN-094, SIGN-095 |
 /// | `signature.custody_broken` | [`CustodyBroken`](Self::CustodyBroken) | The end of the header section | | DK2-015, ADR 0110 | SIGN-080, SIGN-081 |
+/// | `signature.from_not_authentic` | [`FromNotAuthentic`](Self::FromNotAuthentic) | The end of the header section, for DKIM2 signing | | DK2-015, ADR 0110 | SIGN-082, SIGN-084 |
 /// | `signature.limit` | [`Limit`](Self::Limit) | The end of the header section, for DKIM2 signing | | DK2-016 | SIGN-087 |
 /// | `signature.exploded_first_signature` | [`ExplodedFirstSignature`](Self::ExplodedFirstSignature) | The end of the header section | | draft-09 §12.5 | SIGN-026 |
 /// | `signature.revision_mismatch` | [`RevisionMismatch`](Self::RevisionMismatch) | The end of the message | | DK2-014 | SIGN-022, SIGN-023 |
@@ -117,6 +118,17 @@ pub enum SignatureError {
         /// `FAIL: DKIM2-Signature i=2 mf= does not match the rt= of i=1`.
         text: String,
     },
+    /// `signature.from_not_authentic`: the From field can't be Authentic under
+    /// the signing domain, and the new signature has to make it so, because it
+    /// is `i=1` or the revision changes the From field (draft-09 §11, §12.4).
+    /// A signing domain that is a subdomain of the From domain doesn't give
+    /// this error, because the Domain Policy Record decides then.
+    FromNotAuthentic {
+        /// The text that a check gives for the message with the new
+        /// signature, such as
+        /// `FAIL: DKIM2-Signature i=1 matching From is not authentic`.
+        text: String,
+    },
     /// `signature.limit`: a field that DKIM2 signing would write goes over
     /// this limit, so a check with the same limits would refuse the message.
     Limit(Limit),
@@ -139,6 +151,7 @@ impl SignatureError {
             SignatureError::FromCount { .. } => "signature.from_count",
             SignatureError::Dkim2FieldsInvalid { .. } => "signature.dkim2_fields_invalid",
             SignatureError::CustodyBroken { .. } => "signature.custody_broken",
+            SignatureError::FromNotAuthentic { .. } => "signature.from_not_authentic",
             SignatureError::Limit(_) => "signature.limit",
             SignatureError::ExplodedFirstSignature => "signature.exploded_first_signature",
             SignatureError::RevisionMismatch => "signature.revision_mismatch",
@@ -192,6 +205,9 @@ impl core::fmt::Display for SignatureError {
             SignatureError::CustodyBroken { text } => {
                 write!(f, "the chain of custody is broken: {text}")
             }
+            SignatureError::FromNotAuthentic { text } => {
+                write!(f, "the From field can't be Authentic: {text}")
+            }
             SignatureError::Limit(limit) => {
                 write!(f, "a field to write goes over {}", limit.name())
             }
@@ -219,6 +235,13 @@ mod tests {
     /// The signer of SIGN-066 in an error: its domain and its selector.
     fn named() -> (String, Vec<u8>) {
         ("void.test".to_owned(), b"sel".to_vec())
+    }
+
+    /// Checks that an error gives its code, and a message that starts with it.
+    fn check((error, code, message): &(SignatureError, &str, &str)) {
+        assert_eq!(error.code(), *code);
+        assert_eq!(error.to_string(), format!("{code}: {message}"));
+        assert!(error.source().is_none());
     }
 
     /// SIGN-066 and SGN-004: each variant gives the code of its table and a
@@ -268,6 +291,26 @@ mod tests {
                 "the header section holds 2 From fields, not one",
             ),
             (
+                SignatureError::ExplodedFirstSignature,
+                "signature.exploded_first_signature",
+                "the exploded flag on a message with no DKIM2-Signature field",
+            ),
+            (
+                SignatureError::RevisionMismatch,
+                "signature.revision_mismatch",
+                "the rebuilt earlier version has other hashes than the highest Message-Instance",
+            ),
+        ];
+        for case in &cases {
+            check(case);
+        }
+    }
+
+    /// SIGN-066 and SGN-004: the errors that hold what a check gives for the message.
+    #[test]
+    fn sign_066_each_error_from_a_check_has_its_code_and_message() {
+        let cases = [
+            (
                 SignatureError::Dkim2FieldsInvalid {
                     text: "PERMERROR: DKIM2-Signature i=2 missing".to_owned(),
                 },
@@ -282,25 +325,20 @@ mod tests {
                 "the chain of custody is broken: FAIL: DKIM2-Signature i=2 nd= does not match",
             ),
             (
+                SignatureError::FromNotAuthentic {
+                    text: "FAIL: DKIM2-Signature i=1 From uses a domain literal".to_owned(),
+                },
+                "signature.from_not_authentic",
+                "the From field can't be Authentic: FAIL: DKIM2-Signature i=1 From uses a domain literal",
+            ),
+            (
                 SignatureError::Limit(Limit::RecipeSize),
                 "signature.limit",
                 "a field to write goes over recipe_size",
             ),
-            (
-                SignatureError::ExplodedFirstSignature,
-                "signature.exploded_first_signature",
-                "the exploded flag on a message with no DKIM2-Signature field",
-            ),
-            (
-                SignatureError::RevisionMismatch,
-                "signature.revision_mismatch",
-                "the rebuilt earlier version has other hashes than the highest Message-Instance",
-            ),
         ];
-        for (error, code, message) in &cases {
-            assert_eq!(error.code(), *code);
-            assert_eq!(error.to_string(), format!("{code}: {message}"));
-            assert!(error.source().is_none());
+        for case in &cases {
+            check(case);
         }
     }
 

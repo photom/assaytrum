@@ -15,11 +15,17 @@ pub(crate) mod fields;
 
 use super::custody::{Broken, links};
 use super::fields::set::{Fields, INSTANCE, Invalid, SIGNATURE, numbered, pick};
+use super::from_check::{NotBuilt, versions};
+use super::hashes::Failed;
 use super::key::Algorithm;
-use crate::header::section::{HeaderSection, split};
+use crate::header::section::{HeaderLine, HeaderSection, split};
 use crate::trace::wide;
 use crate::{FieldForm, HeaderLimit, Limits, SignatureError};
 use fields::{InstanceTags, Numbers, OptionTags, SignatureSet, write_instance, write_signature};
+
+/// The place of the new DKIM2-Signature among those of the outgoing header section, whose top it
+/// takes.
+const NEW: usize = 0;
 
 /// The error where no input leads, such as a fault without a text, which takes a header section
 /// other than the fault's own. DKIM2 signing stops as at the limit of the section, so the signing
@@ -120,8 +126,9 @@ impl Signing {
 
 /// The fields to write above the header section `input`, split into `section`, or the error that
 /// stops DKIM2 signing. The new fields go on top of `input` with placeholders for what the header
-/// section doesn't show yet, and pass two checks of a verifier with the limits `limits`: that of
-/// the DKIM2 fields, with their counts, and that of the chain of custody (DK2-015, DK2-016).
+/// section doesn't show yet, and pass three checks of a verifier with the limits `limits`: that of
+/// the DKIM2 fields, with their counts, that of the chain of custody, and the From check
+/// (DK2-015, DK2-016).
 /// Nothing checks the size of a new field against `header_field_size` yet.
 fn plan(
     checked: &Checked,
@@ -150,7 +157,8 @@ fn plan(
         adds_instance,
     };
     let raw = outgoing(checked, &plan, input);
-    let fields = match numbered(pick(&raw, &split(&raw)), limits) {
+    let lines = split(&raw);
+    let fields = match numbered(pick(&raw, &lines), limits) {
         Ok(fields) => fields,
         Err(invalid) => {
             return Err(match invalid.limit() {
@@ -159,9 +167,55 @@ fn plan(
             });
         }
     };
-    match links(&fields) {
-        Ok(()) => Ok(plan),
-        Err(broken) => Err(custody_broken(&broken, &raw, &fields)),
+    if let Err(broken) = links(&fields) {
+        return Err(custody_broken(&broken, &raw, &fields));
+    }
+    from_authentic((&raw, lines.lines()), &fields, limits)?;
+    Ok(plan)
+}
+
+/// Checks that the new signature makes the From fields Authentic where it has to: on `i=1`, and on
+/// a version whose From fields the revision changes (draft-09 §12.4, ADR 0092). `fields` are the
+/// DKIM2 fields of the outgoing header section `raw`, split into `lines`. A `d=` that is a
+/// subdomain of the From domain passes, because the Domain Policy Record decides then (ADR 0110).
+fn from_authentic(
+    (raw, lines): (&[u8], &[HeaderLine]),
+    fields: &Fields,
+    limits: &Limits,
+) -> Result<(), SignatureError> {
+    let checks = match versions((raw, lines), fields, limits) {
+        Ok(checks) => checks,
+        Err(not_built) => return Err(recipe_invalid(&not_built, raw, fields)),
+    };
+    for check in &checks {
+        if check.relevant.at == NEW
+            && let Err(why) = &check.matched
+        {
+            return Err(match why.draft_text(raw, fields, NEW) {
+                Some(text) => SignatureError::FromNotAuthentic { text },
+                None => UNREACHED,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The error for the versions of `fields` that `not_built` leaves out: a header recipe in the
+/// header section `raw` copies a field past the end, so no verifier rebuilds them (draft-09 §14.2,
+/// ADR 0096).
+fn recipe_invalid(not_built: &NotBuilt, raw: &[u8], fields: &Fields) -> SignatureError {
+    let NotBuilt::Recipe { at, step } = *not_built else {
+        return UNREACHED;
+    };
+    let Some(placed) = fields.instances.get(at) else {
+        return UNREACHED;
+    };
+    let Some(field) = raw.get(placed.value.clone()) else {
+        return UNREACHED;
+    };
+    match (Failed::Recipe { step }).draft_text(field, &placed.field) {
+        Some(text) => SignatureError::Dkim2FieldsInvalid { text },
+        None => UNREACHED,
     }
 }
 
@@ -225,11 +279,13 @@ fn push_field(name: &str, value: &[u8], raw: &mut Vec<u8>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{UNREACHED, custody_broken, fields_invalid};
+    use super::{UNREACHED, custody_broken, fields_invalid, from_authentic, recipe_invalid};
     use crate::dkim2::custody::links;
     use crate::dkim2::custody::tests::{envelope, header};
     use crate::dkim2::fields::set::read;
     use crate::dkim2::fields::set::tests::{instance, section, signature};
+    use crate::dkim2::from_check::NotBuilt;
+    use crate::dkim2::from_check::tests::{PAST, two_versions};
     use crate::header::section::split;
     use crate::{Limits, SignatureError};
 
@@ -254,5 +310,12 @@ mod tests {
         let given = custody_broken(&broken, raw.as_bytes(), &fields);
         assert_eq!(given, SignatureError::CustodyBroken { text });
         assert_eq!(custody_broken(&broken, b"", &fields), UNREACHED);
+        let other = NotBuilt::OtherSection;
+        assert_eq!(recipe_invalid(&other, raw.as_bytes(), &fields), UNREACHED);
+        let raw = two_versions("void.test", PAST, ("void.test", "void.test"));
+        let lines = split(raw.as_bytes());
+        let fields = read(raw.as_bytes(), &lines, &limits).unwrap().unwrap();
+        let given = from_authentic((b"", &[]), &fields, &limits);
+        assert_eq!(given, Err(UNREACHED));
     }
 }

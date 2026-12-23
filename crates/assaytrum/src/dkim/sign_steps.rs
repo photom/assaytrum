@@ -181,6 +181,7 @@ fn record_answer(
             | SignatureError::RevisionMismatch
             | SignatureError::Dkim2FieldsInvalid { .. }
             | SignatureError::CustodyBroken { .. }
+            | SignatureError::FromNotAuthentic { .. }
             | SignatureError::Limit(_),
         ) => ("passed", Some(true), false),
     };

@@ -130,6 +130,7 @@ mod tests {
     use crate::dkim2::custody::tests::{envelope, header};
     use crate::dkim2::fields::set::read;
     use crate::dkim2::fields::set::tests::{instance, null_instance, section, signature};
+    use crate::dkim2::from_check::tests::{PAST, two_versions};
     use crate::dkim2::signing::fields::Numbers;
     use crate::dkim2::signing::{Header, Plan};
     use crate::header::section::split;
@@ -354,6 +355,68 @@ mod tests {
             let raw = format!(" folded\r\n{fields}");
             assert_eq!(ended(signing, &raw, &Limits::default()), stopped);
         }
+    }
+
+    /// SIGN-082, DK2-015 and draft-09 §11, §12.4: a first signature that can't make the From field
+    /// Authentic isn't written, with the text of the verifier's From check.
+    #[test]
+    fn sign_082_a_from_field_that_cannot_be_authentic_stops_signing() {
+        let no_match = "matching From is not authentic";
+        let several = "From has more than one address";
+        for (raw, text) in [
+            ("From: a@other.test\r\n", no_match),
+            ("From: a@void.test, b@void.test\r\n", several),
+            ("From: a@[192.0.2.1]\r\n", "From uses a domain literal"),
+            ("From: none:;\r\n", no_match),
+            ("From: a@void..test\r\n", no_match),
+            ("From: a@void.test\r\nFrom: a@void.test\r\n", several),
+            ("Subject: Hi\r\n", no_match),
+        ] {
+            let signing = signing("void.test", "<a@void.test>");
+            let signing = read_header(signing, raw, &Limits::default());
+            let text = format!("FAIL: DKIM2-Signature i=1 {text}");
+            let stopped = Header::Stopped(SignatureError::FromNotAuthentic { text });
+            let header = signing.signings.dkim2().unwrap().header();
+            assert_eq!(header, &stopped, "{raw}");
+        }
+    }
+
+    /// SIGN-083, DK2-015 and draft-09 §11.1, §12.4: `d=` is the From domain, a parent of it, or a
+    /// subdomain of it, for which the Domain Policy Record decides later.
+    #[test]
+    fn sign_083_a_from_domain_that_matches_in_either_direction() {
+        for from in ["a@void.test", "a@b.void.test", "a@test"] {
+            let signing = signing("void.test", "<a@void.test>");
+            let raw = format!("From: {from}\r\n");
+            let planned = ended(signing, &raw, &Limits::default());
+            assert_eq!(planned, plan(1, 1, true), "{from}");
+        }
+    }
+
+    /// SIGN-084, DK2-015 and draft-09 §12.4: a signature above `i=1` that comes with no revision
+    /// doesn't have to make the From field Authentic.
+    #[test]
+    fn sign_084_an_unchanged_from_field_is_not_checked() {
+        let first = envelope("<a@void.test>", &["<list@lists.test>"]);
+        let raw = header(&[("1", "void.test", first)]);
+        for from in ["a@void.test", "a@other.test"] {
+            let raw = raw.replace("From: a@void.test", &format!("From: {from}"));
+            let signing = signing("lists.test", "<list@lists.test>");
+            let planned = ended(signing, &raw, &Limits::default());
+            assert_eq!(planned, plan(2, 1, false), "{from}");
+        }
+    }
+
+    /// SIGN-095, DK2-015 and draft-09 §5.1, §14.2: a header recipe that copies a field past the
+    /// last one stops signing.
+    #[test]
+    fn sign_095_a_header_recipe_past_the_end_stops_signing() {
+        let raw = two_versions("void.test", PAST, ("void.test", "mail.void.test"));
+        let text = r#"PERMERROR: Message-Instance m=2 recipe {"c":[2,2]} is invalid"#;
+        let text = text.to_owned();
+        let stopped = Header::Stopped(SignatureError::Dkim2FieldsInvalid { text });
+        let signing = signing("void.test", "<b@void.test>");
+        assert_eq!(ended(signing, &raw, &Limits::default()), stopped);
     }
 
     /// SIGN-085 and draft-09 §12.1: a message with no DKIM2 field gets `i=1` and `m=1`.

@@ -456,7 +456,9 @@ impl Checking {
                     false => None,
                 };
                 let reading = Reading::new(&fields, place_count);
-                let from = versions((raw, section.lines()), &fields, limits);
+                // Versions that aren't built give no From check: the hash check decides then
+                // (ADR 0096).
+                let from = versions((raw, section.lines()), &fields, limits).ok();
                 let mut questions = asked(raw, &fields);
                 if let Some(from) = &from {
                     questions.ask_policies(policy_names(from));

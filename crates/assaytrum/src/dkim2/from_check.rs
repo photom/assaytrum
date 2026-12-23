@@ -11,7 +11,7 @@ use super::header_sets::HeaderSet;
 use super::policy::{PolicyQuestion, authorized, policy_question};
 use super::policy_steps::Asked;
 use super::questions::Answers;
-use super::recipe::Recipes;
+use super::recipe::{BrokenStep, Recipes};
 use crate::Limits;
 use crate::address::header::ListLimits;
 use crate::header::section::HeaderLine;
@@ -39,6 +39,16 @@ pub(crate) struct VersionCheck {
     pub(crate) matched: Result<Matched, NotAuthentic>,
 }
 
+/// Why the From check can't read the versions of a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NotBuilt {
+    /// `step`, a `c` step in the header recipes of the Message-Instance at the place `at` of
+    /// [`Fields::instances`], goes past the end, so the versions below it aren't built.
+    Recipe { at: usize, step: BrokenStep },
+    /// The fields don't come from the header section.
+    OtherSection,
+}
+
 /// What the From check gives once its policy names have their answers: the check of each
 /// version, and the policy name and answer of each version whose `d=` matches the From domain as
 /// its subdomain, by version, for the trace.
@@ -46,16 +56,14 @@ pub(crate) type Checked<'a> = (OneOrMore<FromCheck>, BTreeMap<usize, Asked<'a>>)
 
 /// The checks of the versions of `fields` that the From check reads, in ascending order, from
 /// the header section `raw`, split into `lines`, with the address lists read under `limits`
-/// (draft-09 §11, §14.8, ADR 0092). `None` when a header recipe has a `c` step past the end, so
-/// the versions below it aren't built and the From check doesn't run, or when `fields` don't
-/// come from `raw`.
+/// (draft-09 §11, §14.8, ADR 0092), or why the From check doesn't run.
 pub(crate) fn versions(
     section: Section<'_>,
     fields: &Fields,
     limits: &Limits,
-) -> Option<OneOrMore<VersionCheck>> {
+) -> Result<OneOrMore<VersionCheck>, NotBuilt> {
     let (relaxed, values) = from_fields(section, fields)?;
-    let relevant = relevant(fields, &relaxed)?;
+    let relevant = relevant(fields, &relaxed).ok_or(NotBuilt::OtherSection)?;
     let limits = ListLimits {
         comment_depth: as_size(limits.comment_depth),
         mailbox_count: as_size(limits.mailbox_count),
@@ -66,36 +74,46 @@ pub(crate) fn versions(
     for found in relevant.rest {
         rest.push(version_check(found, fields, &values, &limits)?);
     }
-    Some(OneOrMore { first, rest })
+    Ok(OneOrMore { first, rest })
 }
 
 /// The From fields of each version of `fields`, from the header section `raw`, split into
-/// `lines`. `None` when a header recipe has a `c` step past the end, or when a field lies outside
-/// `raw`.
-fn from_fields<'v>((raw, lines): Section<'v>, fields: &'v Fields) -> Option<FromFields<'v>> {
-    let mut set = HeaderSet::current(raw, lines)?;
+/// `lines`, or why a version isn't built.
+fn from_fields<'v>(
+    (raw, lines): Section<'v>,
+    fields: &'v Fields,
+) -> Result<FromFields<'v>, NotBuilt> {
+    let mut set = HeaderSet::current(raw, lines).ok_or(NotBuilt::OtherSection)?;
     let count = fields.instance_order.len();
     let (mut relaxed, mut values) = (Vec::with_capacity(count), Vec::with_capacity(count));
     // The versions from the highest down: the header recipes of `m=k` rebuild version `k-1`
     // (§5.1), and no version comes before `m=1` (§9.2).
     for (place, at) in fields.instance_order.iter().enumerate().rev() {
-        relaxed.push(set.relaxed(FROM, raw, lines)?);
-        values.push(set.values(FROM, raw, lines)?);
+        let version = (set.relaxed(FROM, raw, lines), set.values(FROM, raw, lines));
+        let (Some(form), Some(written)) = version else {
+            return Err(NotBuilt::OtherSection);
+        };
+        relaxed.push(form);
+        values.push(written);
         if place == 0 {
             break;
         }
-        set = match &fields.instances.get(*at)?.field.recipes {
+        let instance = fields.instances.get(*at).ok_or(NotBuilt::OtherSection)?;
+        set = match &instance.field.recipes {
             Some(Recipes {
                 header: Some(recipes),
                 ..
-            }) => set.earlier(recipes).ok()?,
+            }) => match set.earlier(recipes) {
+                Ok(earlier) => earlier,
+                Err(step) => return Err(NotBuilt::Recipe { at: *at, step }),
+            },
             // §5.1: no `h` means no change to the header fields.
             Some(Recipes { header: None, .. }) | None => set,
         };
     }
     relaxed.reverse();
     values.reverse();
-    Some((relaxed, values))
+    Ok((relaxed, values))
 }
 
 /// The check of the From fields of `found`, among `values` by version, against the `d=` of its
@@ -105,12 +123,15 @@ fn version_check(
     fields: &Fields,
     values: &[Vec<&[u8]>],
     limits: &ListLimits,
-) -> Option<VersionCheck> {
-    let written = values.get(found.version.checked_sub(1)?)?;
-    let signing = &fields.signatures.get(found.at)?.field.domain;
-    Some(VersionCheck {
+) -> Result<VersionCheck, NotBuilt> {
+    // The versions count from 1, and `values` holds each of them.
+    let written = values.get(found.version.wrapping_sub(1));
+    let (Some(written), Some(signature)) = (written, fields.signatures.get(found.at)) else {
+        return Err(NotBuilt::OtherSection);
+    };
+    Ok(VersionCheck {
         relevant: found,
-        matched: check(written, signing, limits),
+        matched: check(written, &signature.field.domain, limits),
     })
 }
 
@@ -185,7 +206,7 @@ fn from_check<'a>(
 pub(crate) mod tests {
     use std::collections::BTreeMap;
 
-    use super::{VersionCheck, checked, policy_names, versions};
+    use super::{NotBuilt, VersionCheck, checked, policy_names, versions};
     use crate::base64;
     use crate::dkim2::State;
     use crate::dkim2::authentic::{FromCheck, Matched, Relevant, Unauthentic};
@@ -194,6 +215,7 @@ pub(crate) mod tests {
     use crate::dkim2::policy::PolicyFailure;
     use crate::dkim2::policy_steps::Asked;
     use crate::dkim2::questions::asked;
+    use crate::dkim2::recipe::{BrokenStep, Recipe};
     use crate::dns::codes::Lookup;
     use crate::dns::{Answer, Record};
     use crate::header::section::split;
@@ -227,7 +249,7 @@ pub(crate) mod tests {
     }
 
     /// The DKIM2 fields of `raw` and the checks of its versions.
-    fn read_versions(raw: &str) -> (Fields, Option<OneOrMore<VersionCheck>>) {
+    fn read_versions(raw: &str) -> (Fields, Result<OneOrMore<VersionCheck>, NotBuilt>) {
         let (bytes, limits) = (raw.as_bytes(), Limits::default());
         let section = split(bytes);
         let fields = read(bytes, &section, &limits).unwrap().unwrap();
@@ -295,7 +317,11 @@ pub(crate) mod tests {
         assert_eq!(checks.rest, [version(&fields, (2, 2), subdomain(&long()))]);
         assert_eq!(policy_names(&checks), ["_domainkey.News.void.test"]);
         let raw = two_versions("void.test", PAST, (low, "mail.void.test"));
-        assert_eq!(read_versions(&raw).1, None);
+        let (fields, checks) = read_versions(&raw);
+        let recipe = Recipe::Header(0);
+        let step = BrokenStep { recipe, step: 0 };
+        let at = fields.instance_order[1];
+        assert_eq!(checks, Err(NotBuilt::Recipe { at, step }));
     }
 
     /// The policy name and the place of the answer of each version in `policies`, with `lookups`
