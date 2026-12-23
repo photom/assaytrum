@@ -13,10 +13,11 @@ use crate::dkim::key_check::RSA_FEWEST_BITS;
 use crate::dkim2::custody::{form, host_name, relaxed_match};
 use crate::dkim2::fields::signature::nonce_fault;
 use crate::dkim2::keys::key_name;
+use crate::dkim2::signing::fields::{CustodyTags, OptionTags};
 use crate::idna::lookup::lookup_form;
 use crate::limits::as_size;
 use crate::sign::dkim2_signing::{Dkim2Signer, Dkim2Signing};
-use crate::{Algorithm, Limits, LineBreak, SignaturePlace, SigningOptionsError};
+use crate::{Algorithm, Limits, SignaturePlace, SigningOptions, SigningOptionsError};
 use std::collections::BTreeSet;
 
 /// A signer of the DKIM2 signature, with its place.
@@ -47,15 +48,14 @@ struct RsaKey {
     exponent_is_65537: bool,
 }
 
-/// Checks the rules of `signing`, with the limits `limits` and field values that fold with
-/// `folds`, in the order of the validation table of [`Signing::new`](crate::Signing::new), and
-/// gives the error of the first rule broken.
+/// Checks the rules of `signing`, of `options`, in the order of the validation table of
+/// [`Signing::new`](crate::Signing::new), and gives the tag values they checked, or the error of
+/// the first rule broken.
 pub(super) fn validate(
     signing: &Dkim2Signing,
-    limits: &Limits,
-    folds: LineBreak,
-) -> Result<(), SigningOptionsError> {
-    check_domain(&signing.domain, SignaturePlace::Dkim2)?;
+    options: &SigningOptions,
+) -> Result<OptionTags, SigningOptionsError> {
+    let domain = domain_form(&signing.domain, SignaturePlace::Dkim2)?;
     let signers = placed(&signing.groups)?;
     let names = key_names(&signers, &signing.domain)?;
     check_repeats(&signers, names)?;
@@ -65,37 +65,35 @@ pub(super) fn validate(
             keys.push((signer, key));
         }
     }
-    check_rsa_keys(&keys, limits.rsa_key_bits)?;
-    check_custody(signing)?;
-    // The count comes first, so it bounds the paths that the next rule parses (SAF-004).
-    let most = limits.rcpt_to_count.min(limits.rt_entry_count);
-    if signing.rcpt_to.len() > as_size(most) {
-        return Err(SigningOptionsError::RcptToLimit);
-    }
-    if let Some(sender) = check_paths(signing, as_size(limits.address_size))? {
-        check_mail_from(&sender, &signing.domain)?;
-    }
-    if let Some(domain) = &signing.next_domain {
-        check_domain(domain, SignaturePlace::Dkim2NextDomain)?;
-    }
+    check_rsa_keys(&keys, options.limits.rsa_key_bits)?;
+    let custody = custody(signing, &domain, &options.limits)?;
     if let Some(nonce) = &signing.nonce
         && nonce_fault(nonce.as_bytes()).is_some()
     {
         return Err(SigningOptionsError::NonceInvalid);
     }
     if let Some(revision) = &signing.revision {
-        revision::validate(revision, folds)?;
+        revision::validate(revision, options.field_form.folds)?;
     }
-    Ok(())
+    Ok(OptionTags {
+        timestamp: options.time.unix_seconds(),
+        domain,
+        custody,
+        nonce: signing.nonce.clone(),
+        flags: signing.flags,
+    })
 }
 
-/// Checks that `domain`, the `d=` or `nd=` at `place`, is an RFC 5321 Domain, in A-labels or
-/// U-labels, with a lookup form (VAL-230, VAL-240, draft-09 §10.7, §10.8).
-fn check_domain(domain: &str, place: SignaturePlace) -> Result<(), SigningOptionsError> {
-    if dkim2_domain(domain.as_bytes(), Octets::Utf8).is_err() || lookup_form(domain).is_err() {
-        return Err(SigningOptionsError::SigningDomainInvalid { place });
+/// The lookup form of `domain`, the `d=` or `nd=` at `place`, or the error when it isn't an
+/// RFC 5321 Domain, in A-labels or U-labels, with a lookup form (VAL-230, VAL-240, draft-09
+/// §10.7, §10.8).
+fn domain_form(domain: &str, place: SignaturePlace) -> Result<String, SigningOptionsError> {
+    if dkim2_domain(domain.as_bytes(), Octets::Utf8).is_ok()
+        && let Ok(form) = lookup_form(domain)
+    {
+        return Ok(form);
     }
-    Ok(())
+    Err(SigningOptionsError::SigningDomainInvalid { place })
 }
 
 /// Every signer of `groups` with its place, in order, or the error when there is no group or a
@@ -210,78 +208,86 @@ fn check_rsa_keys(
     Ok(())
 }
 
-/// Checks that `signing` has either `next_domain` alone, or `mail_from` and at least one
-/// `rcpt_to` (VAL-237, draft-09 §10, §10.7).
-fn check_custody(signing: &Dkim2Signing) -> Result<(), SigningOptionsError> {
-    let paths = (signing.mail_from.is_some(), !signing.rcpt_to.is_empty());
-    match (&signing.next_domain, paths) {
-        (Some(_), (false, false)) | (None, (true, true)) => Ok(()),
-        _ => Err(SigningOptionsError::Dkim2EnvelopeInvalid),
-    }
-}
-
-/// Checks that the outgoing MAIL FROM is a Reverse-path and each RCPT TO a Forward-path, and that
-/// each has at most `limit` octets, as given and as the field records it (VAL-238, draft-09
-/// §10.5, §10.6). Gives the mailbox of MAIL FROM, or `None` for `<>` or no MAIL FROM.
-fn check_paths(
+/// `nd=` when `signing` has `next_domain` alone, or `mf=` and `rt=` when it has `mail_from` and at
+/// least one `rcpt_to` (VAL-237, draft-09 §10, §10.7), under the rules of its domain or its paths
+/// (VAL-238 to VAL-240, VAL-246). `domain` is `d=`, and `limits` gives `rcpt_to_count`,
+/// `rt_entry_count` and `address_size`.
+fn custody(
     signing: &Dkim2Signing,
-    limit: usize,
-) -> Result<Option<Mailbox>, SigningOptionsError> {
-    let mut sender = None;
-    if let Some(mail_from) = &signing.mail_from {
-        let holds = match reverse_path(mail_from, limit) {
-            Ok(ReversePath::Null) => true,
-            Ok(ReversePath::Mailbox(mailbox)) => {
-                let holds = records(mail_from, &mailbox, limit);
-                sender = Some(mailbox);
-                holds
-            }
-            Err(_) => false,
-        };
-        if !holds {
-            let place = SignaturePlace::Dkim2MailFrom;
-            return Err(SigningOptionsError::PathInvalid { place });
+    domain: &str,
+    limits: &Limits,
+) -> Result<CustodyTags, SigningOptionsError> {
+    let rcpt_to = signing.rcpt_to.as_slice();
+    let mail_from = match (&signing.next_domain, &signing.mail_from, rcpt_to) {
+        (Some(next), None, []) => {
+            let next = domain_form(next, SignaturePlace::Dkim2NextDomain)?;
+            return Ok(CustodyTags::Next(next));
         }
+        (None, Some(mail_from), [_, ..]) => mail_from,
+        _ => return Err(SigningOptionsError::Dkim2EnvelopeInvalid),
+    };
+    // The count comes first, so it bounds the paths that the next rule parses (SAF-004).
+    let most = limits.rcpt_to_count.min(limits.rt_entry_count);
+    if rcpt_to.len() > as_size(most) {
+        return Err(SigningOptionsError::RcptToLimit);
     }
-    for (index, rcpt_to) in signing.rcpt_to.iter().enumerate() {
-        let holds = match forward_path(rcpt_to, limit) {
-            Ok(ForwardPath::Postmaster) => true,
-            Ok(ForwardPath::Mailbox(mailbox)) => records(rcpt_to, &mailbox, limit),
-            Err(_) => false,
-        };
-        if !holds {
+    let limit = as_size(limits.address_size);
+    let Some((mail_from, sender)) = recorded_mail_from(mail_from, limit) else {
+        let place = SignaturePlace::Dkim2MailFrom;
+        return Err(SigningOptionsError::PathInvalid { place });
+    };
+    let mut recipients = Vec::with_capacity(rcpt_to.len());
+    for (index, path) in rcpt_to.iter().enumerate() {
+        let Some(recipient) = recorded_rcpt_to(path, limit) else {
             let place = SignaturePlace::Dkim2RcptTo { index };
             return Err(SigningOptionsError::PathInvalid { place });
-        }
+        };
+        recipients.push(recipient);
     }
-    Ok(sender)
+    if let Some(sender) = sender {
+        check_mail_from(&sender, domain)?;
+    }
+    Ok(CustodyTags::Envelope {
+        mail_from,
+        recipients,
+    })
 }
 
-/// Checks that the domain of `sender`, the mailbox of MAIL FROM, is `domain`, the `d=`, or a
-/// subdomain of it, as a verifier compares them (VAL-246, draft-09 §7.1 item 2, §10.8). An address
-/// literal never matches (§7.2 step 2).
+/// The octets that `mf=` records for the outgoing MAIL FROM `path`, and its mailbox, or `None` for
+/// `<>`. Gives `None` when `path` isn't a Reverse-path of at most `limit` octets, as given and as
+/// recorded (VAL-238, draft-09 §10.5).
+fn recorded_mail_from(path: &[u8], limit: usize) -> Option<(Vec<u8>, Option<Mailbox>)> {
+    match reverse_path(path, limit).ok()? {
+        ReversePath::Null => Some((path.to_vec(), None)),
+        ReversePath::Mailbox(mailbox) => Some((recorded(path, &mailbox, limit)?, Some(mailbox))),
+    }
+}
+
+/// The octets that `rt=` records for the outgoing RCPT TO `path`, or `None` when it isn't a
+/// Forward-path of at most `limit` octets, as given and as recorded (VAL-238, draft-09 §10.6).
+fn recorded_rcpt_to(path: &[u8], limit: usize) -> Option<Vec<u8>> {
+    match forward_path(path, limit).ok()? {
+        ForwardPath::Postmaster => Some(path.to_vec()),
+        ForwardPath::Mailbox(mailbox) => recorded(path, &mailbox, limit),
+    }
+}
+
+/// Checks that the domain of `sender`, the mailbox of MAIL FROM, is `domain`, the `d=` in lookup
+/// form, or a subdomain of it, as a verifier compares them (VAL-246, draft-09 §7.1 item 2,
+/// §10.8). An address literal never matches (§7.2 step 2).
 fn check_mail_from(sender: &Mailbox, domain: &str) -> Result<(), SigningOptionsError> {
-    let first = form(host_name(&sender.host));
-    let second = lookup_form(domain).ok();
-    match relaxed_match(first.as_deref(), second.as_deref()) {
+    let sender = form(host_name(&sender.host));
+    match relaxed_match(sender.as_deref(), Some(domain)) {
         true => Ok(()),
         false => Err(SigningOptionsError::MailFromMismatch),
-    }
-}
-
-/// Whether the field can record `path`, which parsed as `mailbox`, in at most `limit` octets.
-fn records(path: &[u8], mailbox: &Mailbox, limit: usize) -> bool {
-    match recorded(path, mailbox) {
-        Some(recorded) => recorded.len() <= limit,
-        None => false,
     }
 }
 
 /// The octets that `mf=` or `rt=` records for `path`, which parsed as `mailbox`: the local part
 /// as given and the domain in lookup form (draft-09 §18), or the address literal as given, in
 /// angle brackets. A source route stays out, since RFC 5321 §4.1.2 has systems ignore it and
-/// §4.1.1.3 strip it. `None` when the domain has no lookup form.
-fn recorded(path: &[u8], mailbox: &Mailbox) -> Option<Vec<u8>> {
+/// §4.1.1.3 strip it. `None` when the domain has no lookup form, or for more than `limit` octets.
+fn recorded(path: &[u8], mailbox: &Mailbox, limit: usize) -> Option<Vec<u8>> {
     let mut octets = b"<".to_vec();
     octets.extend_from_slice(path.get(mailbox.local_part.written.clone())?);
     octets.push(b'@');
@@ -290,12 +296,13 @@ fn recorded(path: &[u8], mailbox: &Mailbox) -> Option<Vec<u8>> {
         Host::Literal(written, _) => octets.extend_from_slice(path.get(written.clone())?),
     }
     octets.push(b'>');
-    Some(octets)
+    (octets.len() <= limit).then_some(octets)
 }
 
 #[cfg(test)]
 mod tests {
     use crate::crypto::rsa::tests::key;
+    use crate::dkim2::signing::fields::{CustodyTags, OptionTags};
     use crate::sign::dkim2_signing::{Dkim2Flags, Dkim2Signer, Dkim2Signing};
     use crate::{
         Algorithm, SignaturePlace, SignerStatement, Signing, SigningOptions, SigningOptionsError,
@@ -424,6 +431,44 @@ mod tests {
         assert_eq!(error, SigningOptionsError::NoSigner { group: Some(1) });
         let message = "signing_options.no_signer: dkim2.groups[1] has no signer";
         assert_eq!(error.to_string(), message);
+    }
+
+    /// SIGN-092, DK2-003, ADS-002 and draft-09 §18: DKIM2 signing keeps the tag values that the
+    /// rules checked, with domains in lookup form.
+    #[test]
+    fn sign_092_signing_keeps_the_checked_dkim2_values() {
+        let groups = vec![vec![first()]];
+        let mut signing = Dkim2Signing::new("ü.void.test".to_owned(), groups);
+        signing.mail_from = Some("<@a.test:a@m.ü.void.test>".as_bytes().to_vec());
+        for path in ["<b@ü.test>", "<Postmaster>", "<c@[192.0.2.1]>"] {
+            signing.rcpt_to.push(path.as_bytes().to_vec());
+        }
+        signing.nonce = Some("id42".to_owned());
+        signing.flags.feedback = true;
+        let mut recipients = Vec::new();
+        for path in ["<b@xn--tda.test>", "<Postmaster>", "<c@[192.0.2.1]>"] {
+            recipients.push(path.as_bytes().to_vec());
+        }
+        let tags = OptionTags {
+            timestamp: 1_700_000_000,
+            domain: "xn--tda.void.test".to_owned(),
+            custody: CustodyTags::Envelope {
+                mail_from: b"<a@m.xn--tda.void.test>".to_vec(),
+                recipients,
+            },
+            nonce: Some("id42".to_owned()),
+            flags: signing.flags,
+        };
+        let mut options = options(signing);
+        options.time = VerificationTime::from_unix_seconds(1_700_000_000).unwrap();
+        let signing = Signing::new(options.clone()).unwrap();
+        assert_eq!(*signing.signings.dkim2().unwrap().tags(), tags);
+        options.dkim2 = Some(next("ü.test"));
+        let signing = Signing::new(options).unwrap();
+        let tags = signing.signings.dkim2().unwrap().tags();
+        assert_eq!(tags.domain, "void.test");
+        assert_eq!(tags.custody, CustodyTags::Next("xn--tda.test".to_owned()));
+        assert_eq!((&tags.nonce, tags.flags), (&None, Dkim2Flags::default()));
     }
 
     /// API-232, VAL-232, DNS-008 and dns-03 §3: a selector matches `selector`, in A-labels or
