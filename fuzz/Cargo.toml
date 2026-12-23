@@ -66,3 +66,10 @@ path = "fuzz_targets/dmarc_record.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "authentication_results"
+path = "fuzz_targets/authentication_results.rs"
+test = false
+doc = false
+bench = false
