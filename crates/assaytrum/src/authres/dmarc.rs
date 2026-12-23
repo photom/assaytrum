@@ -77,7 +77,7 @@ fn dmarc_reason(reason: &DmarcReason) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::writer::line;
     use super::dmarc;
     use crate::{
@@ -103,7 +103,10 @@ mod tests {
     }
 
     /// A DMARC result for the author domain `void.test`, with no policy.
-    fn dmarc_result(outcome: DmarcOutcome, reason: DmarcReason) -> DmarcResult {
+    pub(in crate::authres) fn dmarc_result(
+        outcome: DmarcOutcome,
+        reason: DmarcReason,
+    ) -> DmarcResult {
         DmarcResult {
             author_domain: Some(domain("void.test")),
             outcome,

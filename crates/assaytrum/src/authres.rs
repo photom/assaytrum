@@ -306,8 +306,17 @@ impl std::error::Error for AuthResError {
 
 #[cfg(test)]
 mod tests {
-    use super::{AuthResError, AuthenticationResults, AuthservId};
-    use crate::{Limit, Limits, LimitsError, ParseError};
+    #[cfg(feature = "unstable-dkim2")]
+    use super::dkim2::tests::result as dkim2_result;
+    use super::spf::tests::{SENDER, spf_result};
+    use super::{AuthResError, AuthenticationResults, AuthservId, dkim, dmarc};
+    use crate::{
+        CheckResults, Data, DkimReason, DkimResults, DmarcOutcome, DmarcReason, DmarcResult,
+        Domain, FieldForm, LeadingSpace, Limit, Limits, LimitsError, LineBreak, ParseError,
+        PolicyTag, PolicyTagName, QuestionType, SpfIdentity, SpfOutcome, SpfReason, SpfResult,
+    };
+    #[cfg(feature = "unstable-dkim2")]
+    use crate::{Dkim2Reason, Dkim2Result, Dkim2State, Position};
 
     /// The error of `value` with `limits`, whose text starts with its code.
     fn error(value: &[u8], limits: &Limits) -> AuthResError {
@@ -414,5 +423,259 @@ mod tests {
         assert!(AuthenticationResults::parse(b"void.test (a (b)); none", &limits).is_ok());
         let error = error(b"void.test (a (b (c))); none", &limits);
         assert_eq!(error, reached("comment", 16, Limit::CommentDepth));
+    }
+
+    /// The next number below `below` from the generator `state`, a linear congruential step with
+    /// the constants of Knuth's MMIX.
+    fn pick(state: &mut u64, below: usize) -> usize {
+        *state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        usize::try_from(*state >> 33).unwrap() % below
+    }
+
+    /// Up to six pieces of names and of the syntax of the field, in one of four texts as the quoted
+    /// local part of an address.
+    fn text(state: &mut u64) -> Data {
+        let pieces: [&[u8]; 18] = [
+            b"void",
+            b".test",
+            b"a",
+            b"_",
+            b".",
+            b"@",
+            b"\"",
+            b"\\",
+            b"(",
+            b")",
+            b";",
+            b"=",
+            b" ",
+            b"\t",
+            b"\r\n ",
+            b"\n",
+            b"\xff",
+            "例え".as_bytes(),
+        ];
+        let mut bytes = Vec::new();
+        let local_part = pick(state, 4) == 0;
+        if local_part {
+            bytes.push(b'"');
+        }
+        for _ in 0..pick(state, 7) {
+            bytes.extend_from_slice(pieces[pick(state, pieces.len())]);
+        }
+        if local_part {
+            bytes.extend_from_slice(b"\"@void.test");
+        }
+        Data {
+            bytes,
+            from: SENDER,
+        }
+    }
+
+    /// The domain written as `text`.
+    fn domain(text: &Data) -> Domain {
+        match Domain::new(&text.bytes, &String::from_utf8_lossy(&text.bytes), SENDER) {
+            Ok(domain) => domain,
+            Err((domain, _)) => domain,
+        }
+    }
+
+    /// A result as the field gives it: the method and the result, the reason, and each property
+    /// with its value.
+    type Written = (&'static str, &'static str, Vec<(&'static str, Vec<u8>)>);
+
+    /// Adds the property `name` with `text` to `written`, without the CRLF of its folds, unless
+    /// no quoted-string can hold it.
+    fn property(written: &mut Written, name: &'static str, text: &Data) {
+        let Ok(value) = str::from_utf8(&text.bytes) else {
+            return;
+        };
+        let value = value.replace("\r\n ", " ");
+        if !value.contains('\n') {
+            written.2.push((name, value.into_bytes()));
+        }
+    }
+
+    /// SPF results for HELO and MAIL FROM with texts from the generator `state`, and what the field
+    /// gives for them.
+    fn spf_results(state: &mut u64, expected: &mut Vec<Written>) -> Vec<SpfResult> {
+        let mut made = Vec::new();
+        for (identity, name) in [
+            (SpfIdentity::Helo, "smtp.helo"),
+            (SpfIdentity::MailFrom, "smtp.mailfrom"),
+        ] {
+            let reason = SpfReason::TemporaryFailure {
+                record_type: QuestionType::Txt,
+                name: text(state).bytes,
+                description: Some(text(state).bytes),
+                limit: None,
+            };
+            let shown = text(state);
+            let mut result = spf_result(identity, "", SpfOutcome::Temperror, reason);
+            result.domain = domain(&shown);
+            let mut written = ("spf=temperror", "DNS temporary failure", Vec::new());
+            let holds = match identity {
+                SpfIdentity::Helo => shown.bytes.is_ascii(),
+                SpfIdentity::MailFrom => result.domain.lookup.is_some(),
+            };
+            if holds {
+                property(&mut written, name, &shown);
+            }
+            expected.push(written);
+            made.push(result);
+        }
+        made
+    }
+
+    /// One to three DKIM results with texts from the generator `state`, and what the field gives
+    /// for them.
+    fn dkim_results(state: &mut u64, expected: &mut Vec<Written>) -> DkimResults {
+        let mut signatures = Vec::new();
+        for _ in 0..=pick(state, 3) {
+            let mut result = dkim::tests::bare(DkimReason::KeyTemporaryFailure {
+                description: Some(text(state).bytes),
+                limit: None,
+            });
+            let mut written = ("dkim=temperror", "key unavailable", Vec::new());
+            let shown = text(state);
+            property(&mut written, "header.d", &shown);
+            result.domain = Some(domain(&shown));
+            for (name, tag) in [
+                ("header.i", &mut result.identity),
+                ("header.a", &mut result.algorithm),
+                ("header.s", &mut result.selector),
+            ] {
+                let shown = text(state);
+                property(&mut written, name, &shown);
+                *tag = Some(shown);
+            }
+            expected.push(written);
+            signatures.push(result);
+        }
+        DkimResults {
+            signatures,
+            stopped: None,
+        }
+    }
+
+    /// A DKIM2 result with texts from the generator `state`, and what the field gives for it.
+    #[cfg(feature = "unstable-dkim2")]
+    fn dkim2_written(state: &mut u64, expected: &mut Vec<Written>) -> Dkim2Result {
+        let step = Position { path: vec![4] };
+        let mut result = dkim2_result(Dkim2State::Temperror, Dkim2Reason::Keys { step });
+        result.text = Some(String::from_utf8_lossy(&text(state).bytes).into_owned());
+        let mut written = ("dkim2=temperror", "public key unavailable", Vec::new());
+        let shown = text(state);
+        property(&mut written, "header.d", &shown);
+        result.header_d = Some(shown);
+        expected.push(written);
+        result
+    }
+
+    /// An author domain with comments and white space around its dots, and the domain without them.
+    fn author(state: &mut u64) -> (Data, Data) {
+        let labels = ["void", "a_b", "例え", "test"];
+        let dots = [".", "\t. ", "(.void.test).", ".\r\n (\\\n\"; a=b (c))"];
+        let label = labels[pick(state, labels.len())];
+        let (mut written, mut read) = (label.to_owned(), label.to_owned());
+        for _ in 0..pick(state, 4) {
+            let label = labels[pick(state, labels.len())];
+            written.push_str(dots[pick(state, dots.len())]);
+            written.push_str(label);
+            read.push('.');
+            read.push_str(label);
+        }
+        let (bytes, read) = (written.into_bytes(), read.into_bytes());
+        let from = SENDER;
+        (Data { bytes, from }, Data { bytes: read, from })
+    }
+
+    /// A DMARC result with texts from the generator `state`, and what the field gives for it.
+    fn dmarc_written(state: &mut u64, expected: &mut Vec<Written>) -> DmarcResult {
+        let reason = DmarcReason::TemporaryFailure {
+            record_type: QuestionType::Txt,
+            name: text(state).bytes,
+            description: Some(text(state).bytes),
+            limit: None,
+        };
+        let mut result = dmarc::tests::dmarc_result(DmarcOutcome::Temperror, reason);
+        result.policy_tag = PolicyTag::Applied {
+            tag: PolicyTagName::P,
+            value: text(state),
+        };
+        let mut written = ("dmarc=temperror", "DNS temporary failure", Vec::new());
+        let (shown, read) = author(state);
+        property(&mut written, "header.from", &read);
+        result.author_domain = Some(domain(&shown));
+        expected.push(written);
+        result
+    }
+
+    /// The results of a check with texts from the generator `state` in each place that a sender or
+    /// a resolver controls, and what the field gives for them.
+    fn results(state: &mut u64) -> (CheckResults, Vec<Written>) {
+        let mut expected = Vec::new();
+        let mut spf = spf_results(state, &mut expected);
+        let mail_from = spf.pop();
+        let results = CheckResults {
+            spf_helo: spf.pop(),
+            spf_mail_from: mail_from,
+            dkim: Some(dkim_results(state, &mut expected)),
+            #[cfg(feature = "unstable-dkim2")]
+            dkim2: Some(dkim2_written(state, &mut expected)),
+            dmarc: Some(dmarc_written(state, &mut expected)),
+            time_checks: pick(state, 2) == 0,
+        };
+        (results, expected)
+    }
+
+    /// A result as the parser reads it, in the parts of `Written`.
+    type Found = (String, String, Vec<(String, Vec<u8>)>);
+
+    /// The results that `field` holds, read by the parser.
+    fn read(field: &[u8]) -> Vec<Found> {
+        let field = AuthenticationResults::parse(field, &Limits::default()).unwrap();
+        assert_eq!(field.authserv_id, b"mx.void.test");
+        let mut found = Vec::new();
+        for result in field.results {
+            let mut properties = Vec::new();
+            for property in result.properties {
+                let name = format!("{}.{}", property.ptype, property.property);
+                properties.push((name, property.value));
+            }
+            let value = format!("{}={}", result.method, result.result);
+            let reason = String::from_utf8(result.reason.unwrap()).unwrap();
+            found.push((value, reason, properties));
+        }
+        found
+    }
+
+    /// AR-001, AR-002, AR-006, STR-009, HDR-009 and RFC 8601 §2.4: a field reads back as its
+    /// results in both forms, whatever a sender or a resolver put into them.
+    #[test]
+    fn arh_008_030_a_field_reads_back() {
+        let id = AuthservId::new(b"mx.void.test").unwrap();
+        let milter = FieldForm {
+            folds: LineBreak::Lf,
+            leading_space: LeadingSpace::Removed,
+        };
+        let mut state = 0x4152_4830_3038;
+        for round in 0..5_000 {
+            let (results, expected) = results(&mut state);
+            let field = AuthenticationResults::generate(&results, &id, FieldForm::default());
+            let found = format!("{:?}", read(field.value()));
+            assert_eq!(found, format!("{expected:?}"), "round {round}");
+            let other = AuthenticationResults::generate(&results, &id, milter);
+            let other = str::from_utf8(other.value()).unwrap();
+            let field = str::from_utf8(field.value()).unwrap();
+            assert_eq!(format!(" {other}"), field.replace("\r\n", "\n"));
+            let mut starts = 0;
+            for line in other.split('\n') {
+                starts += usize::from(line.starts_with('\t') && line.contains(" reason="));
+            }
+            assert_eq!(starts, expected.len(), "{other}");
+        }
     }
 }

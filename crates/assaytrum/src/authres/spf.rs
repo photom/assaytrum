@@ -42,7 +42,7 @@ fn spf_reason(reason: &SpfReason) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::writer::line;
     use super::spf;
     use crate::{
@@ -51,7 +51,7 @@ mod tests {
     };
 
     /// The sender as the only party.
-    const SENDER: Parties = Parties {
+    pub(in crate::authres) const SENDER: Parties = Parties {
         caller: false,
         dns: false,
         sender: true,
@@ -71,7 +71,7 @@ mod tests {
     }
 
     /// An SPF result for the domain written as `written`.
-    fn spf_result(
+    pub(in crate::authres) fn spf_result(
         identity: SpfIdentity,
         written: &str,
         outcome: SpfOutcome,

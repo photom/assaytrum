@@ -9,9 +9,9 @@
 )]
 
 use assaytrum::{
-    Answer, AuthenticationResults, AuthservId, Check, CheckOptions, DkimSigning, Envelope,
-    FieldForm, Kind, Level, Limits, MemorySigner, Record, Request, Signing, SigningOptions,
-    SigningOutcome, VerificationTime,
+    Answer, AuthenticationResults, AuthservId, Check, CheckOptions, DkimSigning, DkimSource,
+    DmarcMode, Envelope, FieldForm, Kind, Level, Limits, MemorySigner, Record, Request, Signing,
+    SigningOptions, SigningOutcome, SpfSource, SuffixAnswer, VerificationTime,
 };
 
 /// The signed message of RFC 8463 Appendix A.3.
@@ -99,6 +99,7 @@ fn field(
     envelope.client_ip = Some("192.0.2.1".parse().unwrap());
     envelope.helo = Some(helo.as_bytes().to_vec());
     envelope.mail_from = Some(mail_from.as_bytes().to_vec());
+    envelope.rcpt_to = vec![b"<b@void.test>".to_vec()];
     check.envelope(envelope).unwrap();
     if !message.is_empty() {
         check.whole_message(message.as_bytes()).unwrap();
@@ -109,12 +110,20 @@ fn field(
             break;
         }
         for request in requests {
-            let Request::Question(question) = request else {
-                panic!("only DNS questions");
-            };
-            check
-                .answer(question.id, answer_for(&question.name, answers))
-                .unwrap();
+            match request {
+                Request::Question(question) => {
+                    let answer = answer_for(&question.name, answers);
+                    check.answer(question.id, answer).unwrap();
+                }
+                Request::Suffix(question) => {
+                    let answer = SuffixAnswer::Suffix {
+                        labels: 1,
+                        list: None,
+                    };
+                    check.answer_suffix(question.id, answer).unwrap();
+                }
+                _ => panic!("no other request"),
+            }
         }
     }
     let id = AuthservId::new(b"mx.void.test").unwrap();
@@ -319,4 +328,84 @@ fn arh_057_the_largest_field() {
         }
     }
     assert_eq!((read.results.len(), largest), (2 + 17 + 1, 3 * 16));
+}
+
+/// The options of a check that evaluates DMARC without any authenticated identifier.
+fn dmarc_alone() -> CheckOptions {
+    let mut options = options(vec![Kind::Dmarc], 0);
+    options.dmarc_spf = SpfSource::Absent;
+    options.dmarc_dkim = DkimSource::Absent;
+    options
+}
+
+/// AR-006, DMC-006, RFC 9989 §9.1 and RFC 8601 §2.2: the author domain and the policy.
+#[test]
+fn arh_026_028_dmarc_with_a_record() {
+    let mut options = options(vec![Kind::Dkim, Kind::Dmarc], 1_000);
+    options.dmarc_spf = SpfSource::Absent;
+    let reject = txt(&["v=DMARC1; p=reject"]);
+    let answers = [
+        ("sel._domainkey.void.test", txt(&[ED25519])),
+        ("_dmarc.void.test", reject.clone()),
+    ];
+    let field = written(options, &signed(None), &answers);
+    let (_, dmarc) = field.split_once("; dmarc=").unwrap();
+    assert_eq!(
+        dmarc,
+        "pass (policy p=reject) reason=\"aligned identifier passed\" header.from=void.test"
+    );
+    let message = "From: user@under_score.void.test\r\n\r\n";
+    let answers = [("_dmarc.under_score.void.test", reject)];
+    assert_eq!(
+        written(dmarc_alone(), message, &answers),
+        "; dmarc=fail (policy p=reject) reason=\"no aligned identifier passed\" \
+         header.from=\"under_score.void.test\""
+    );
+}
+
+/// AR-006, DMC-002, SAF-002, REC-030, ADR 0056, ADR 0075 and RFC 7489 §6.6.3: a message that DMARC
+/// can't evaluate is `permerror`.
+#[test]
+fn arh_027_031_032_dmarc_not_evaluated() {
+    let threat = "; dmarc=permerror reason=\"From field threat\"";
+    let two = "From: a@void.test, b@other.test\r\n\r\n";
+    assert_eq!(written(dmarc_alone(), two, &[]), threat);
+
+    let mut limited = dmarc_alone();
+    limited.limits.header_field_count = 2;
+    let fields = "From: a@void.test\r\nTo: b@void.test\r\nCc: c@void.test\r\n\r\n";
+    assert_eq!(written(limited, fields, &[]), threat);
+
+    let mut older = dmarc_alone();
+    older.dmarc_mode = DmarcMode::Rfc7489;
+    let records = txt(&["v=DMARC1; p=reject", "v=DMARC1; p=none"]);
+    let answers = [("_dmarc.mail.void.test", records)];
+    assert_eq!(
+        written(older, "From: a@mail.void.test\r\n\r\n", &answers),
+        "; dmarc=permerror reason=\"several DMARC records\" header.from=mail.void.test"
+    );
+}
+
+/// AR-004, AR-006: the order of the methods, whatever the order of the kinds.
+#[test]
+fn arh_054_the_order_of_the_methods() {
+    let kinds = [
+        Kind::Dmarc,
+        #[cfg(feature = "unstable-dkim2")]
+        Kind::Dkim2,
+        Kind::Dkim,
+        Kind::SpfMailFrom,
+        Kind::SpfHelo,
+    ];
+    let dkim2 = match cfg!(feature = "unstable-dkim2") {
+        true => "; dkim2=none reason=\"no DKIM2 header fields found\"",
+        false => "",
+    };
+    let expected = format!(
+        "; spf=none reason=\"no SPF record\" smtp.helo=mx.test; \
+         spf=none reason=\"no SPF record\" smtp.mailfrom=mx.test; dkim=none{dkim2}; \
+         dmarc=none reason=\"no DMARC policy record\" header.from=void.test"
+    );
+    let message = "From: a@void.test\r\n\r\n";
+    assert_eq!(written(options(kinds.to_vec(), 0), message, &[]), expected);
 }
