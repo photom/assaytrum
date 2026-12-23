@@ -123,6 +123,7 @@ mod tests {
         let statement = SignerStatement::new(Algorithm::Ed25519Sha256, vec![0; 32]);
         let signer = Dkim2Signer::new(b"sel".to_vec(), statement);
         let mut signing = Dkim2Signing::new("void.test".to_owned(), vec![vec![signer]]);
+        signing.next_domain = Some("next.test".to_owned());
         signing.revision = Some(revision);
         let mut options = SigningOptions::new(VerificationTime::from_unix_seconds(0).unwrap());
         options.dkim2 = Some(signing);

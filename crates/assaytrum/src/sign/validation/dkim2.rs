@@ -1,14 +1,19 @@
-//! The rules of [`Dkim2Signing`], the options of DKIM2 signing (VAL-230 to VAL-236). The rules of
+//! The rules of [`Dkim2Signing`], the options of DKIM2 signing (VAL-230 to VAL-241). The rules of
 //! its revision are in [`revision`].
 
 use super::revision;
 use crate::address::dkim::{dkim2_domain, selector};
-use crate::address::envelope::Octets;
+use crate::address::envelope::{
+    ForwardPath, Mailbox, Octets, ReversePath, forward_path, reverse_path,
+};
+use crate::address::parts::Host;
 use crate::crypto::rsa::KeyData;
 use crate::crypto::{ed25519, mldsa};
 use crate::dkim::key_check::RSA_FEWEST_BITS;
+use crate::dkim2::fields::signature::nonce_fault;
 use crate::dkim2::keys::key_name;
 use crate::idna::lookup::lookup_form;
+use crate::limits::as_size;
 use crate::sign::dkim2_signing::{Dkim2Signer, Dkim2Signing};
 use crate::{Algorithm, Limits, LineBreak, SignaturePlace, SigningOptionsError};
 use std::collections::BTreeSet;
@@ -49,7 +54,7 @@ pub(super) fn validate(
     limits: &Limits,
     folds: LineBreak,
 ) -> Result<(), SigningOptionsError> {
-    check_domain(&signing.domain)?;
+    check_domain(&signing.domain, SignaturePlace::Dkim2)?;
     let signers = placed(&signing.groups)?;
     let names = key_names(&signers, &signing.domain)?;
     check_repeats(&signers, names)?;
@@ -60,16 +65,29 @@ pub(super) fn validate(
         }
     }
     check_rsa_keys(&keys, limits.rsa_key_bits)?;
+    check_custody(signing)?;
+    // The count comes first, so it bounds the paths that the next rule parses (SAF-004).
+    if signing.rcpt_to.len() > as_size(limits.rcpt_to_count) {
+        return Err(SigningOptionsError::RcptToLimit);
+    }
+    check_paths(signing, as_size(limits.address_size))?;
+    if let Some(domain) = &signing.next_domain {
+        check_domain(domain, SignaturePlace::Dkim2NextDomain)?;
+    }
+    if let Some(nonce) = &signing.nonce
+        && nonce_fault(nonce.as_bytes()).is_some()
+    {
+        return Err(SigningOptionsError::NonceInvalid);
+    }
     if let Some(revision) = &signing.revision {
         revision::validate(revision, folds)?;
     }
     Ok(())
 }
 
-/// Checks that `domain` is an RFC 5321 Domain, in A-labels or U-labels, with a lookup form
-/// (VAL-230, draft-09 §10.8).
-fn check_domain(domain: &str) -> Result<(), SigningOptionsError> {
-    let place = SignaturePlace::Dkim2;
+/// Checks that `domain`, the `d=` or `nd=` at `place`, is an RFC 5321 Domain, in A-labels or
+/// U-labels, with a lookup form (VAL-230, VAL-240, draft-09 §10.7, §10.8).
+fn check_domain(domain: &str, place: SignaturePlace) -> Result<(), SigningOptionsError> {
     if dkim2_domain(domain.as_bytes(), Octets::Utf8).is_err() || lookup_form(domain).is_err() {
         return Err(SigningOptionsError::SigningDomainInvalid { place });
     }
@@ -188,6 +206,69 @@ fn check_rsa_keys(
     Ok(())
 }
 
+/// Checks that `signing` has either `next_domain` alone, or `mail_from` and at least one
+/// `rcpt_to` (VAL-237, draft-09 §10, §10.7).
+fn check_custody(signing: &Dkim2Signing) -> Result<(), SigningOptionsError> {
+    let paths = (signing.mail_from.is_some(), !signing.rcpt_to.is_empty());
+    match (&signing.next_domain, paths) {
+        (Some(_), (false, false)) | (None, (true, true)) => Ok(()),
+        _ => Err(SigningOptionsError::Dkim2EnvelopeInvalid),
+    }
+}
+
+/// Checks that the outgoing MAIL FROM is a Reverse-path and each RCPT TO a Forward-path, and that
+/// each has at most `limit` octets, as given and as the field records it (VAL-238, draft-09
+/// §10.5, §10.6).
+fn check_paths(signing: &Dkim2Signing, limit: usize) -> Result<(), SigningOptionsError> {
+    if let Some(mail_from) = &signing.mail_from {
+        let holds = match reverse_path(mail_from, limit) {
+            Ok(ReversePath::Null) => true,
+            Ok(ReversePath::Mailbox(mailbox)) => records(mail_from, &mailbox, limit),
+            Err(_) => false,
+        };
+        if !holds {
+            let place = SignaturePlace::Dkim2MailFrom;
+            return Err(SigningOptionsError::PathInvalid { place });
+        }
+    }
+    for (index, rcpt_to) in signing.rcpt_to.iter().enumerate() {
+        let holds = match forward_path(rcpt_to, limit) {
+            Ok(ForwardPath::Postmaster) => true,
+            Ok(ForwardPath::Mailbox(mailbox)) => records(rcpt_to, &mailbox, limit),
+            Err(_) => false,
+        };
+        if !holds {
+            let place = SignaturePlace::Dkim2RcptTo { index };
+            return Err(SigningOptionsError::PathInvalid { place });
+        }
+    }
+    Ok(())
+}
+
+/// Whether the field can record `path`, which parsed as `mailbox`, in at most `limit` octets.
+fn records(path: &[u8], mailbox: &Mailbox, limit: usize) -> bool {
+    match recorded(path, mailbox) {
+        Some(recorded) => recorded.len() <= limit,
+        None => false,
+    }
+}
+
+/// The octets that `mf=` or `rt=` records for `path`, which parsed as `mailbox`: the local part
+/// as given and the domain in lookup form (draft-09 §18), or the address literal as given, in
+/// angle brackets. A source route stays out, since RFC 5321 §4.1.2 has systems ignore it and
+/// §4.1.1.3 strip it. `None` when the domain has no lookup form.
+fn recorded(path: &[u8], mailbox: &Mailbox) -> Option<Vec<u8>> {
+    let mut octets = b"<".to_vec();
+    octets.extend_from_slice(path.get(mailbox.local_part.written.clone())?);
+    octets.push(b'@');
+    match &mailbox.host {
+        Host::Domain(domain) => octets.extend_from_slice(domain.lookup()?.as_bytes()),
+        Host::Literal(written, _) => octets.extend_from_slice(path.get(written.clone())?),
+    }
+    octets.push(b'>');
+    Some(octets)
+}
+
 #[cfg(test)]
 mod tests {
     use crate::crypto::rsa::tests::key;
@@ -213,15 +294,49 @@ mod tests {
         signer("sel", rsa(256, &[1, 0, 1]))
     }
 
+    /// DKIM2 signing for `domain` with `groups`, with an outgoing envelope.
+    fn signing(domain: &str, groups: Vec<Vec<Dkim2Signer>>) -> Dkim2Signing {
+        let mut signing = Dkim2Signing::new(domain.to_owned(), groups);
+        signing.mail_from = Some(b"<a@void.test>".to_vec());
+        signing.rcpt_to = vec![b"<b@void.test>".to_vec()];
+        signing
+    }
+
+    /// Options with the time 0 and `signing` alone.
+    fn options(signing: Dkim2Signing) -> SigningOptions {
+        let time = VerificationTime::from_unix_seconds(0).unwrap();
+        let mut options = SigningOptions::new(time);
+        options.dkim2 = Some(signing);
+        options
+    }
+
     /// What `Signing::new` gives for DKIM2 signing for `domain` with `groups`, alone.
     fn created(
         domain: &str,
         groups: Vec<Vec<Dkim2Signer>>,
     ) -> Result<Signing, SigningOptionsError> {
-        let time = VerificationTime::from_unix_seconds(0).unwrap();
-        let mut options = SigningOptions::new(time);
-        options.dkim2 = Some(Dkim2Signing::new(domain.to_owned(), groups));
-        Signing::new(options)
+        Signing::new(options(signing(domain, groups)))
+    }
+
+    /// What `Signing::new` gives for DKIM2 signing with the outgoing MAIL FROM and RCPT TO paths.
+    fn sent(mail_from: Option<&str>, rcpt_to: &[&str]) -> Result<Signing, SigningOptionsError> {
+        let mut signing = signing("void.test", vec![vec![first()]]);
+        signing.mail_from = match mail_from {
+            Some(path) => Some(path.as_bytes().to_vec()),
+            None => None,
+        };
+        signing.rcpt_to = Vec::new();
+        for path in rcpt_to {
+            signing.rcpt_to.push(path.as_bytes().to_vec());
+        }
+        Signing::new(options(signing))
+    }
+
+    /// DKIM2 signing with `next_domain` alone.
+    fn next(next_domain: &str) -> Dkim2Signing {
+        let mut signing = Dkim2Signing::new("void.test".to_owned(), vec![vec![first()]]);
+        signing.next_domain = Some(next_domain.to_owned());
+        signing
     }
 
     /// The error for `second` as the second signer of the only group.
@@ -382,5 +497,126 @@ mod tests {
         let message = "signing_options.rsa_exponent_not_65537: dkim2.groups[0][1] states an RSA \
                        key whose public exponent isn't 65537";
         assert_eq!(error.to_string(), message);
+    }
+
+    /// API-237, VAL-237 and draft-09 §10.7: a DKIM2 signature has `nd=` alone, or both `mf=` and
+    /// `rt=`.
+    #[test]
+    fn api_237_the_next_domain_or_the_envelope() {
+        let mut with_from = next("next.void.test");
+        with_from.mail_from = Some(b"<a@void.test>".to_vec());
+        let mut with_to = next("next.void.test");
+        with_to.rcpt_to = vec![b"<b@void.test>".to_vec()];
+        let refused = [
+            Signing::new(options(with_from)),
+            Signing::new(options(with_to)),
+            sent(Some("<a@void.test>"), &[]),
+            sent(None, &["<b@void.test>"]),
+            sent(None, &[]),
+        ];
+        for result in refused {
+            let error = result.unwrap_err();
+            assert_eq!(error, SigningOptionsError::Dkim2EnvelopeInvalid);
+            assert_eq!(error.code(), "signing_options.dkim2_envelope_invalid");
+            let message = "signing_options.dkim2_envelope_invalid: dkim2 needs either mail_from \
+                           with rcpt_to or next_domain alone";
+            assert_eq!(error.to_string(), message);
+        }
+        assert!(Signing::new(options(next("next.void.test"))).is_ok());
+        assert!(sent(Some("<a@void.test>"), &["<b@void.test>"]).is_ok());
+    }
+
+    /// API-238, VAL-238, ADS-020, ADS-021 and draft-09 §10.5, §10.6, §18: each outgoing path is
+    /// one of RFC 5321 §4.1.2, and a domain in it has a lookup form.
+    #[test]
+    fn api_238_the_outgoing_paths() {
+        for path in ["a@void.test", "<a@xn--a.test>"] {
+            let error = sent(Some(path), &["<b@void.test>"]).unwrap_err();
+            let place = SignaturePlace::Dkim2MailFrom;
+            assert_eq!(error, SigningOptionsError::PathInvalid { place });
+            assert_eq!(error.code(), "signing_options.path_invalid");
+            let message = "signing_options.path_invalid: dkim2.mail_from isn't an SMTP path whose \
+                           domain has a lookup form";
+            assert_eq!(error.to_string(), message);
+            let error = sent(Some("<>"), &["<b@void.test>", path]).unwrap_err();
+            let place = SignaturePlace::Dkim2RcptTo { index: 1 };
+            assert_eq!(error, SigningOptionsError::PathInvalid { place });
+            let message = "signing_options.path_invalid: dkim2.rcpt_to[1] ";
+            assert!(error.to_string().starts_with(message));
+        }
+        let rcpt_to = ["<Postmaster>", "<b@ü.test>", "<c@[192.0.2.1]>"];
+        for path in ["<>", "<@xn--a.test:a@void.test>"] {
+            assert!(sent(Some(path), &rcpt_to).is_ok());
+        }
+    }
+
+    /// API-238, VAL-238, ADS-007 and draft-09 §18: an outgoing path has at most `address_size`
+    /// octets, as given and with its domain in lookup form.
+    #[test]
+    fn api_238_the_size_of_an_outgoing_path() {
+        let mut options = options(signing("void.test", vec![vec![first()]]));
+        options.limits.address_size = 13;
+        assert!(Signing::new(options.clone()).is_ok());
+        options.limits.address_size = 12;
+        let error = Signing::new(options.clone()).unwrap_err();
+        let place = SignaturePlace::Dkim2MailFrom;
+        assert_eq!(error, SigningOptionsError::PathInvalid { place });
+        let mut signing = signing("void.test", vec![vec![first()]]);
+        signing.rcpt_to = vec!["<b@ü.test>".as_bytes().to_vec()];
+        options.dkim2 = Some(signing);
+        // The path has 11 octets as given and 16 as `<b@xn--tda.test>`.
+        options.limits.address_size = 16;
+        assert!(Signing::new(options.clone()).is_ok());
+        options.limits.address_size = 15;
+        let error = Signing::new(options).unwrap_err();
+        let place = SignaturePlace::Dkim2RcptTo { index: 0 };
+        assert_eq!(error, SigningOptionsError::PathInvalid { place });
+    }
+
+    /// API-239, VAL-239 and SAF-004: at most `rcpt_to_count` outgoing RCPT TO paths, counted
+    /// before any path is read.
+    #[test]
+    fn api_239_the_count_of_outgoing_recipients() {
+        let mut signing = signing("void.test", vec![vec![first()]]);
+        signing.rcpt_to = vec![b"b".to_vec(); 3];
+        let mut three = options(signing.clone());
+        three.limits.rcpt_to_count = 2;
+        let error = Signing::new(three).unwrap_err();
+        assert_eq!(error, SigningOptionsError::RcptToLimit);
+        assert_eq!(error.code(), "signing_options.rcpt_to_limit");
+        let message = "signing_options.rcpt_to_limit: more outgoing RCPT TO paths than ";
+        assert!(error.to_string().starts_with(message));
+        signing.rcpt_to = vec![b"<b@void.test>".to_vec(); 2];
+        let mut two = options(signing);
+        two.limits.rcpt_to_count = 2;
+        assert!(Signing::new(two).is_ok());
+    }
+
+    /// API-240, VAL-240 and draft-09 §10.7: `nd=` is a Domain with a lookup form.
+    #[test]
+    fn api_240_the_next_domain_has_a_lookup_form() {
+        let long = format!("{}.void.test", "a".repeat(64));
+        let error = Signing::new(options(next(&long))).unwrap_err();
+        let place = SignaturePlace::Dkim2NextDomain;
+        assert_eq!(error, SigningOptionsError::SigningDomainInvalid { place });
+        let message = "signing_options.signing_domain_invalid: dkim2.next_domain ";
+        assert!(error.to_string().starts_with(message));
+    }
+
+    /// API-241, VAL-241 and draft-09 §10.3: a nonce has at most 64 characters of printable ASCII
+    /// other than `;`.
+    #[test]
+    fn api_241_the_nonce() {
+        let mut signing = signing("void.test", vec![vec![first()]]);
+        for nonce in ["a;b".to_owned(), "n".repeat(65)] {
+            signing.nonce = Some(nonce);
+            let error = Signing::new(options(signing.clone())).unwrap_err();
+            assert_eq!(error, SigningOptionsError::NonceInvalid);
+            assert_eq!(error.code(), "signing_options.nonce_invalid");
+            let message = "signing_options.nonce_invalid: dkim2 has a nonce over 64 characters ";
+            assert!(error.to_string().starts_with(message));
+        }
+        signing.nonce = Some("n".repeat(64));
+        assert!(Signing::new(options(signing)).is_ok());
     }
 }
