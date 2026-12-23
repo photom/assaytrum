@@ -227,7 +227,7 @@ The reader takes the TXT records, each with its strings joined.
 | The record's tags, in the order of the record | A tag list that breaks draft-09 §8, such as a repeated tag, or an `f=` that isn't a list of hyphenated-words joined by `:` | PERMERROR with no draft text | REC-054, ADR 0027, dns-03 §5.2 |
 | `f=` | `strict` among the flags | The subdomains aren't authorized, and the From check gives FAIL `From <value> forbids subdomain signing` | DK2-012, dns-03 §5.2, draft-09 §14.8 |
 
-The reader finds the first tag past FWS, and FWS may stand on each side of `=` (dns-03 §5.1). `f=` may be empty. The reader ignores a flag it doesn't know (dns-03 §5.2) and a tag it doesn't know (draft-09 §8). Tag names and flags are compared as written, so `F=strict` and `f=STRICT` set no flag.
+The reader finds the first tag past one FWS, and one FWS may stand on each side of `=` (dns-03 §5.1). An FWS holds one fold at most (dns-03 §2.1). `f=` may be empty. The reader ignores a flag it doesn't know (dns-03 §5.2) and a tag it doesn't know (draft-09 §8). Tag names and flags are compared as written, so `F=strict` and `f=STRICT` set no flag.
 
 ## The relaxed domain match
 

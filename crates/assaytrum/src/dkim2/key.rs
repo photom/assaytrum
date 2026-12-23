@@ -5,6 +5,7 @@
 use crate::base64::{self, Base64Error};
 use crate::crypto::rsa::KeyData;
 use crate::crypto::{ed25519, mldsa};
+use crate::tags::groups::fws;
 use crate::tags::{Grammar, Rule, TagList, TagListError};
 
 /// What the TXT records at a selector gave.
@@ -189,19 +190,19 @@ pub(super) fn hyphenated_word(value: &[u8], at: usize) -> Result<usize, usize> {
     }
 }
 
-/// The value of the `v=` that `record` begins with, past FWS, or `None` when its first tag
+/// The value of the `v=` that `record` begins with, past one FWS, or `None` when its first tag
 /// isn't `v=`. It's read without the tag-list grammar, so a record that breaks the grammar
 /// still has one (dns-03 §3, §4.1, §5).
 pub(super) fn version(record: &[u8]) -> Option<&[u8]> {
-    let name = fws(record, 0);
+    let name = fws(record, 0, 1);
     if record.get(name) != Some(&b'v') {
         return None;
     }
-    let equals = fws(record, name + 1);
+    let equals = fws(record, name + 1, 1);
     if record.get(equals) != Some(&b'=') {
         return None;
     }
-    let start = fws(record, equals + 1);
+    let start = fws(record, equals + 1, 1);
     let mut end = start;
     while let Some(octet) = record.get(end) {
         if *octet == b';' {
@@ -213,18 +214,6 @@ pub(super) fn version(record: &[u8]) -> Option<&[u8]> {
         end -= 1;
     }
     record.get(start..end)
-}
-
-/// The offset after the FWS at `at` in `record`: WSP, and a CRLF only before WSP
-/// (draft-09 §2.12).
-pub(super) fn fws(record: &[u8], mut at: usize) -> usize {
-    loop {
-        match record.get(at..) {
-            Some([b' ' | b'\t', ..]) => at += 1,
-            Some([b'\r', b'\n', b' ' | b'\t', ..]) => at += 3,
-            _ => return at,
-        }
-    }
 }
 
 /// A signature algorithm that DKIM2 verifies (draft-09 §3).
@@ -370,7 +359,7 @@ mod tests {
     /// The octets of `AAAA`.
     const ZEROS: [u8; 3] = [0, 0, 0];
 
-    /// REC-053, dns-03 §3, §4.1, draft-09 §14.5: the record that applies.
+    /// REC-053, dns-03 §2.1, §3, §4.1, draft-09 §14.5: the record that applies.
     #[test]
     fn key_062_the_record_that_applies() {
         assert_eq!(text(&[]), "does not exist");
@@ -383,8 +372,9 @@ mod tests {
             (broken.key_type, broken.data),
             (KeyType::Rsa, ZEROS.to_vec())
         );
-        let bare = text(&["\nv=DKIM2; p=AAAA", "v=DKIM1; p=BBBB"]);
-        assert_eq!(bare, "has multiple records");
+        for other in ["\nv=DKIM2; p=AAAA", "\r\n \r\n v=DKIM2; p=AAAA"] {
+            assert_eq!(text(&[other, "v=DKIM1; p=BBBB"]), "has multiple records");
+        }
     }
 
     /// REC-053, dns-03 §2.4, §4, §4.1 to §4.3: records that break a rule.
