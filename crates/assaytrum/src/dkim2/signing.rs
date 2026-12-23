@@ -17,13 +17,14 @@ use super::key::Algorithm;
 use super::recipe::Recipes;
 use super::recipe_writing::json;
 use super::signing_input::signature_input;
-use crate::crypto::{Digest, sha256};
+use crate::crypto::rsa::{self, KeyData};
+use crate::crypto::{Digest, ed25519, mldsa, sha256};
 use crate::header::section::{HeaderLine, HeaderSection, split};
 use crate::limits::as_size;
 use crate::trace::wide;
 use crate::{
-    FieldForm, HeaderFieldOut, HeaderLimit, Limit, Limits, Signature, SignatureError,
-    SignerFailure, SigningRequest,
+    Algorithm as StatedAlgorithm, FieldForm, HeaderFieldOut, HeaderLimit, Limit, Limits, Signature,
+    SignatureError, SignerFailure, SigningRequest,
 };
 use fields::{InstanceTags, Numbers, OptionTags, SignatureSet, write_instance, write_signature};
 
@@ -117,6 +118,9 @@ pub(crate) struct Checked {
     pub(crate) groups: Vec<Vec<SignerTags>>,
     /// The recipes of the new Message-Instance, when the revision describes a change (DK2-014).
     pub(crate) recipes: Option<Recipes>,
+    /// Whether each signature has to verify with the stated key before the field is written
+    /// (VAL-143, SGN-006).
+    pub(crate) verify: bool,
 }
 
 /// What one signer gives `s=` besides its signature (draft-09 §10.9).
@@ -212,7 +216,7 @@ impl Signing {
         for group in &self.checked.groups {
             let mut signatures = Vec::with_capacity(group.len());
             for signer in group {
-                let signature = signature_of(signer, answers.next())?;
+                let signature = signature_of(signer, self.checked.verify, answers.next())?;
                 signatures.push(signer.set(signature.bytes.clone()));
             }
             groups.push(signatures);
@@ -245,10 +249,12 @@ impl SignerTags {
 }
 
 /// The signature in the answer of `answered`, or the error that stops DKIM2 signing: the failure of
-/// the signer, or a signature of another size than the key of `signer` gives (VAL-142). The error
-/// names the signer in lookup form, as its request does.
+/// the signer, a signature of another size than the key of `signer` gives (VAL-142), or, with
+/// `verify` on, one that doesn't verify (VAL-143). The error names the signer in lookup form, as
+/// its request does.
 fn signature_of<'a>(
     signer: &SignerTags,
+    verify: bool,
     answered: Option<&Answered<'a>>,
 ) -> Result<&'a Signature, SignatureError> {
     let Some((request, answer)) = answered else {
@@ -264,12 +270,45 @@ fn signature_of<'a>(
                 actual: signature.bytes.len(),
             })
         }
+        Ok(signature) if verify && !verifies(request, &signature.bytes) => {
+            Err(SignatureError::NotVerified { domain, selector })
+        }
         Ok(signature) => Ok(signature),
         Err(failure) => Err(SignatureError::SignerFailed {
             domain,
             selector,
             description: failure.description.clone(),
         }),
+    }
+}
+
+/// Whether `signature` verifies with the public key that `request` states, over the request's data:
+/// the SHA-256 hash of the signing input for `rsa-sha256` and `ed25519-sha256` (draft-09 §3.2,
+/// §3.3), and the input itself for `mldsa44` (§3.4). `Signing::new` decoded the key (VAL-234), so a
+/// key that doesn't decode here, which no input gives, verifies nothing.
+fn verifies(request: &SigningRequest, signature: &[u8]) -> bool {
+    let (key, data) = (&request.statement.public_key, request.data.as_slice());
+    match request.statement.algorithm {
+        StatedAlgorithm::RsaSha256 => {
+            let Ok(digest) = <&[u8; 32]>::try_from(data) else {
+                return false;
+            };
+            let Ok(key) = KeyData::decode(key) else {
+                return false;
+            };
+            match rsa::PublicKey::new(&key) {
+                Some(key) => key.verify_sha256(digest, signature),
+                None => false,
+            }
+        }
+        StatedAlgorithm::Ed25519Sha256 => match ed25519::PublicKey::from_bytes(key) {
+            Ok(key) => key.verify(data, signature),
+            Err(_) => false,
+        },
+        StatedAlgorithm::Mldsa44 => match mldsa::PublicKey::from_bytes(key) {
+            Ok(key) => key.verify(data, signature),
+            Err(_) => false,
+        },
     }
 }
 

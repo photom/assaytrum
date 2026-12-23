@@ -165,7 +165,9 @@ impl Signings {
 mod tests {
     use crate::base64::encode;
     use crate::crypto::ed25519::tests::hex;
+    use crate::crypto::rsa::secret::tests::{Counter, signer as rsa_signer};
     use crate::crypto::rsa::tests::key;
+    use crate::crypto::{ed25519, mldsa};
     use crate::dkim::signing::Header;
     use crate::dkim2;
     use crate::dkim2::custody::tests::{envelope, header};
@@ -1067,6 +1069,68 @@ mod tests {
             let dkim2 = signing.signings.dkim2().unwrap();
             let error = SignatureError::HeaderLimit(HeaderLimit::HeaderSectionSize);
             assert_eq!(dkim2.outcome(&[], FieldForm::default()), Err(error));
+        }
+    }
+
+    /// The statement of the key of `algorithm` that `seed` gives, and its signature of `data`.
+    fn signs(algorithm: Algorithm, seed: u8, data: &[u8]) -> (SignerStatement, Answer) {
+        let (public_key, signature) = match algorithm {
+            Algorithm::RsaSha256 => {
+                let (key, public_key) = rsa_signer(1024, seed.into());
+                let digest = data.try_into().unwrap();
+                let signature = key.sign_sha256(digest, &mut Counter::new(0));
+                (public_key, signature.unwrap())
+            }
+            Algorithm::Ed25519Sha256 => {
+                let key = ed25519::SecretKey::from_bytes(&[seed; 32]);
+                let public_key = key.public_key().to_bytes();
+                (public_key.to_vec(), key.sign(data).to_vec())
+            }
+            Algorithm::Mldsa44 => {
+                let key = mldsa::SecretKey::from_seed(&[seed; 32]);
+                let signature = key.sign(data, &[0; 32]).unwrap();
+                (key.public_key().to_bytes().to_vec(), signature.to_vec())
+            }
+        };
+        let statement = SignerStatement::new(algorithm, public_key);
+        (statement, Ok(Signature::new(signature)))
+    }
+
+    /// SIGN-102, SGN-006, VAL-143 and draft-09 §3.2 to §3.4: with `verify` on, a signature from
+    /// another key than the stated one stops DKIM2 signing.
+    #[test]
+    fn sign_102_each_signature_has_to_verify() {
+        let algorithms = [
+            Algorithm::RsaSha256,
+            Algorithm::Ed25519Sha256,
+            Algorithm::Mldsa44,
+        ];
+        let mut statements = stated();
+        for (statement, algorithm) in statements.iter_mut().zip(algorithms) {
+            *statement = signs(algorithm, 1, &[0; 32]).0;
+        }
+        let mut dkim2 = three(&statements);
+        dkim2.verify = true;
+        let requests = unsigned(dkim2.clone()).take_requests();
+        let mut good = Vec::new();
+        for (request, algorithm) in requests[1..].iter().zip(algorithms) {
+            good.push(signs(algorithm, 1, &request.data).1);
+        }
+        let written = outcome(unsigned(dkim2.clone()), good.clone()).unwrap();
+        assert_eq!(written.len(), 2);
+        for (place, algorithm) in algorithms.into_iter().enumerate() {
+            let mut answers = good.clone();
+            answers[place] = signs(algorithm, 2, &requests[1 + place].data).1;
+            let error = SignatureError::NotVerified {
+                domain: "void.test".to_owned(),
+                selector: SELECTORS[place].as_bytes().to_vec(),
+            };
+            assert_eq!(
+                outcome(unsigned(dkim2.clone()), answers.clone()),
+                Err(error)
+            );
+            let unchecked = three(&statements);
+            assert!(outcome(unsigned(unchecked), answers).is_ok());
         }
     }
 }

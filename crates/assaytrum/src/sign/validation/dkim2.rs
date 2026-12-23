@@ -111,6 +111,7 @@ pub(super) fn validate(
         tags,
         groups,
         recipes,
+        verify: signing.verify,
     })
 }
 
