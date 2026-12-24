@@ -137,6 +137,33 @@ fn demo_052_no_records_and_no_name() {
     assert_eq!(answer(kind, b"a.test", &unknown), Answer::NameNotFound);
 }
 
+/// DEMO-043, DNS-002, RFC 1034 §3.6.2, RFC 2308 §2.1 and §2.2: CNAME records lead to the last name,
+/// and the answer is the one for that name.
+#[test]
+fn demo_043_cname_records() {
+    let first: Given<'_> = (NAME, 5, b"\x01b\xc0\x0e");
+    let second: Given<'_> = (b"\x01b\xc0\x0e", 5, b"\x01c\xc0\x0e");
+    let last: Given<'_> = (b"\x01c\xc0\x0e", 16, b"\x01x");
+    let other: Given<'_> = (b"\x01d\xc0\x0e", 16, b"\x01y");
+    let found = Answer::Records(vec![Record::Txt(vec![b"x".to_vec()])]);
+    assert_eq!(
+        records(QuestionType::Txt, &[first, second, other, last]),
+        found
+    );
+    assert_eq!(records(QuestionType::Txt, &[last, second, first]), found);
+    assert_eq!(
+        records(QuestionType::Txt, &[first, second]),
+        Answer::NoRecords
+    );
+    assert_eq!(records(QuestionType::Txt, &[other]), Answer::NoRecords);
+    assert_eq!(records(QuestionType::Txt, &[]), Answer::NoRecords);
+    let missing = response(QuestionType::Txt, 0x8183, &[first]);
+    assert_eq!(
+        answer(QuestionType::Txt, b"a.test", &missing),
+        Answer::NameNotFound
+    );
+}
+
 /// DEMO-044, DNS-009, RFC 8484 §10 and RFC 1035 §4.1: a response without a complete answer is a
 /// temporary failure that says why.
 #[test]
@@ -149,6 +176,8 @@ fn demo_044_no_complete_answer() {
     // and the second one to a pointer that does.
     let itself: Given<'_> = (b"\xc0\x18", 1, b"\xc0\x00\x02\x01");
     let further: [Given<'_>; 2] = [(NAME, 16, b"\xc0\x24"), (b"\xc0\x24", 1, b"")];
+    let beyond: Given<'_> = (NAME, 5, b"\xc0\x0e\x00");
+    let around: [Given<'_>; 2] = [(NAME, 5, b"\x01b\xc0\x0e"), (b"\x01b\xc0\x0e", 5, NAME)];
     let malformed = "the response is no DNS message";
     for (message, text) in [
         (Vec::new(), malformed),
@@ -168,6 +197,11 @@ fn demo_044_no_complete_answer() {
         (response(kind, 0x8180, &[long]), malformed),
         (response(kind, 0x8180, &[itself]), malformed),
         (response(kind, 0x8180, &further), malformed),
+        (response(kind, 0x8180, &[beyond]), malformed),
+        (
+            response(kind, 0x8180, &around),
+            "the CNAME records form a loop",
+        ),
     ] {
         assert_eq!(
             answer(kind, b"a.test", &message),
@@ -188,4 +222,36 @@ fn demo_044_no_complete_answer() {
     message[23] = 1;
     message[5] = 0;
     assert_eq!(answer(kind, b"a.test", &message), failure(another));
+}
+
+/// DEMO-045, SAF-001: random octets, and random changes of the response of DEMO-041 at different
+/// lengths, end with an answer.
+#[test]
+fn demo_045_random_octets() {
+    let mut state = 45_u64;
+    for round in 0..20_000 {
+        let mut changed = RFC_8484.to_vec();
+        let mut random = Vec::new();
+        for _ in 0..8 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            random.extend_from_slice(&state.to_be_bytes()[..5]);
+        }
+        for change in random.as_chunks().0.iter().take(round % 4 + 1) {
+            let [place, octet] = *change;
+            changed[usize::from(place) % RFC_8484.len()] = octet;
+        }
+        changed.truncate(RFC_8484.len() - round % 7 * 9);
+        match answer(QuestionType::Aaaa, b"www.example.com", &changed) {
+            Answer::Records(records) => assert_eq!(records.len(), 1),
+            Answer::TemporaryFailure(text) => assert!(text.is_some()),
+            Answer::NameNotFound | Answer::NoRecords => {}
+        }
+        let answer = answer(QuestionType::Aaaa, b"www.example.com", &random);
+        assert!(
+            matches!(answer, Answer::TemporaryFailure(Some(_))),
+            "{random:x?}"
+        );
+    }
 }

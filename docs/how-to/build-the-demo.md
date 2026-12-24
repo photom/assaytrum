@@ -9,6 +9,7 @@ Use this guide to run the browser demo on your own computer, to change it, or to
 - [Work on the page](#work-on-the-page)
 - [Run the tests](#run-the-tests)
 - [Build the site](#build-the-site)
+- [Update the Public Suffix List](#update-the-public-suffix-list)
 - [Related](#related)
 
 ## Install the tools
@@ -74,8 +75,20 @@ npm run preview
 
 The first command checks the types and writes the site to `demo/dist/`. The second serves it, with the Content-Security-Policy, at the address that it prints. The links in the site are relative, so you can put the files below any path of a web server.
 
+## Update the Public Suffix List
+
+In RFC 7489 mode, the page takes public suffixes from the copy in `demo/public-suffix-list/`. Replace the copy with the current list, and look at the difference:
+
+```sh
+npm run suffix-list
+git diff --stat public-suffix-list
+```
+
+The script downloads the list from publicsuffix.org, which asks for no more than one download a day. If the copy is of the same day, the script leaves it as it is. Open a pull request with the new copy, and run the tests before.
+
 ## Related
 
 - [Requirements of the demo](../reference/requirements.md#browser-demo)
 - [ADR 0127](../adr/0127-the-demo-lives-in-the-library-workspace-and-uses-typescript-preact-and-vite.md): why the demo uses TypeScript, Preact and Vite
 - [ADR 0128](../adr/0128-the-page-of-the-demo-carries-a-content-security-policy-that-allows-only-its-own-site-and-the-dns-providers.md): what the Content-Security-Policy allows
+- [ADR 0132](../adr/0132-the-demo-serves-a-copy-of-the-public-suffix-list-as-a-file-of-its-own-and-uses-all-of-its-rules.md): how the page uses the Public Suffix List

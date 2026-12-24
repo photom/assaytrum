@@ -255,7 +255,9 @@ pub use sign::{
 pub use signing::{
     Algorithm, RequestId, Signature, SignerFailure, SignerStatement, SigningKind, SigningRequest,
 };
-pub use snapshot::{DocumentError, PastedRecords, Snapshot, SnapshotResolver};
+pub use snapshot::{
+    DemoCase, DocumentError, LineEndings, PastedRecords, Snapshot, SnapshotResolver,
+};
 pub use spf::{SpfIdentity, SpfOutcome, SpfReason, SpfResult};
 pub use suffix::{SuffixAnswer, SuffixQuestion};
 pub use time::{TimeError, VerificationTime};

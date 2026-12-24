@@ -12,9 +12,11 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
+mod case;
 mod pasted;
 #[cfg(doc)]
 use crate::drive_check;
+pub use case::{DemoCase, LineEndings};
 
 /// The key of an answer: its name in ASCII lowercase and its type keyword, in VAL-907's order.
 type AnswerKey = (Vec<u8>, &'static str);
@@ -40,7 +42,7 @@ const NO_SUFFIX: &[u8] = b"the snapshot holds no public suffix answer for this d
 /// The guide
 /// [Run a check again from its trace](https://github.com/photom/assaytrum/blob/main/docs/how-to/run-a-check-again.md)
 /// uses one for a replay.
-/// Demo cases get their API with the demo, which settles their options.
+/// A [`DemoCase`] holds one beside the message and the options of a check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     /// The answers, in the order of VAL-907.

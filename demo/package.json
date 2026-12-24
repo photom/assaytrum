@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "wasm": "./build-wasm.sh",
+    "suffix-list": "node suffix-list.ts",
     "dev": "vite",
     "typecheck": "tsc",
     "test": "node --test test/*.test.ts",
