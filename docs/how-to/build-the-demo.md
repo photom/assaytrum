@@ -84,7 +84,9 @@ npm run suffix-list
 git diff --stat public-suffix-list
 ```
 
-The script downloads the list from publicsuffix.org, which asks for no more than one download a day. If the copy is of the same day, the script leaves it as it is. Open a pull request with the new copy, and run the tests before.
+The script downloads the list from publicsuffix.org, which asks for no more than one download a day. If the copy is of the same day, the script leaves it as it is. Run the tests, and open a pull request with the new copy.
+
+A test checks the list with `test_psl.txt`, from the repository of the list. If it fails after an update, a rule that the file relies on may have changed. Take the file from the commit that the list names in its `COMMIT` line, and change the commit in [Third-party test data](../testing/README.md#third-party-test-data).
 
 ## Related
 

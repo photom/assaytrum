@@ -13,7 +13,7 @@ use assaytrum::{
 mod tests;
 
 impl CheckFailure {
-    fn new(code: &str, text: String) -> CheckFailure {
+    pub(crate) fn new(code: &str, text: String) -> CheckFailure {
         CheckFailure {
             code: String::from(code),
             text,
