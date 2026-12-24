@@ -5,6 +5,8 @@
 use crate::Check;
 use crate::{ExpectedInput, RequestId, Signature, SignerFailure, SigningRequest, TraceRead};
 
+#[cfg(all(doc, feature = "unstable-dkim2"))]
+mod comparison;
 #[cfg(feature = "unstable-dkim2")]
 pub(crate) mod dkim2_signing;
 mod dkim_signing;
@@ -25,6 +27,8 @@ use requests::Requests;
 use signings::Signings;
 use validation::validate;
 
+#[cfg(all(doc, feature = "unstable-dkim2"))]
+pub use comparison::{EarlierBody, RevisionError};
 pub use dkim_signing::{CanonAlgorithm, DkimCanonicalization, DkimSigning};
 #[cfg(feature = "unstable-dkim2")]
 pub use dkim2_signing::{
