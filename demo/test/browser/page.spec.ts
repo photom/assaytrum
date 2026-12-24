@@ -71,6 +71,28 @@ test('DEMO-027: the page works with the keyboard alone', async ({ page }) => {
     .toBeFocused();
 });
 
+// DEMO-093, DEM-014.
+test('DEMO-093: a screen appears with the focus on its heading', async ({ page }) => {
+  await open(page);
+  const seen = await page.evaluateHandle(() => {
+    const focused: boolean[] = [];
+    let last = document.querySelector('h1');
+    // The browser calls this right after a change, before the user can press a key.
+    new MutationObserver(() => {
+      const heading = document.querySelector('h1');
+      if (heading !== last) {
+        last = heading;
+        focused.push(document.activeElement === heading);
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+    return focused;
+  });
+  await checkExample(page, 'Passes every check');
+  await page.getByRole('button', { name: 'Edit and check again' }).click();
+  await expect(page.getByRole('button', { name: 'Check message' })).toBeVisible();
+  expect(await seen.jsonValue()).toEqual([true, true]);
+});
+
 // DEMO-028, DEM-014.
 test.describe('in a narrow window', () => {
   test.use({ viewport: { width: 390, height: 844 } });

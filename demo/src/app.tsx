@@ -1,6 +1,6 @@
 // The page: the check screen, and the result screen after a check.
 
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { AskDialog } from './ask-dialog.tsx';
 import { caseOf, openCase } from './cases.ts';
 import type { CaseFile } from './cases.ts';
@@ -124,7 +124,8 @@ export function App() {
     addEventListener('popstate', back);
     return () => removeEventListener('popstate', back);
   }, []);
-  useEffect(() => {
+  // The focus moves before the browser draws the new screen, so no key press can come in between.
+  useLayoutEffect(() => {
     document.title = shown === undefined ? 'Check a message - assaytrum' : 'Result - assaytrum';
     scrollTo(0, 0);
     // Back on the check screen, the focus goes to its heading. The first load leaves it alone.
