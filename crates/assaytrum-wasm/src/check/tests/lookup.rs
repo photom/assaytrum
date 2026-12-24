@@ -6,7 +6,9 @@ use super::super::lookup::LookupCheck;
 use super::check_message;
 use super::examples::examples;
 use crate::dns_query::query;
-use crate::page::{CheckInput, Lookup, SpfOutcomeWord};
+use crate::page::{
+    CheckInput, DmarcOutcomeWord, DmarcReasonWord, Lookup, SpfOutcomeWord, SuffixList,
+};
 
 /// The server of the tests.
 const SERVER: &str = "https://dns.test/dns-query";
@@ -35,6 +37,22 @@ fn response(lookup: &Lookup, records: &str) -> Vec<u8> {
     message
 }
 
+/// Gives `check` the responses of a server that knows `records`, the last lookup of each round first.
+fn answer_all(check: &mut LookupCheck, records: &str) {
+    let mut lookups = check.take_lookups().unwrap();
+    assert!(!lookups.is_empty());
+    while let Some(lookup) = lookups.pop() {
+        let start = "https://dns.test/dns-query?dns=AAABAAAB";
+        assert!(lookup.url.starts_with(start), "{}", lookup.url);
+        assert_eq!(lookup.record_type, "TXT");
+        let body = response(&lookup, records);
+        check
+            .respond(lookup.number, 200, DNS_MESSAGE, &body)
+            .unwrap();
+        lookups.extend(check.take_lookups().unwrap());
+    }
+}
+
 /// DEMO-046, DEM-013, DEM-016, CHK-003: the report of a check that gets the records of an example
 /// as DNS messages, the last question of each round first, is the one with pasted records.
 #[test]
@@ -43,18 +61,7 @@ fn demo_046_the_report_is_that_of_pasted_records() {
         let input = example.input();
         let message = example.message.as_bytes();
         let mut check = LookupCheck::new(message, &input, SERVER.to_owned()).unwrap();
-        let mut lookups = check.take_lookups().unwrap();
-        assert!(!lookups.is_empty());
-        while let Some(lookup) = lookups.pop() {
-            let start = "https://dns.test/dns-query?dns=AAABAAAB";
-            assert!(lookup.url.starts_with(start), "{}", lookup.url);
-            assert_eq!(lookup.record_type, "TXT");
-            let body = response(&lookup, &input.records);
-            check
-                .respond(lookup.number, 200, DNS_MESSAGE, &body)
-                .unwrap();
-            lookups.extend(check.take_lookups().unwrap());
-        }
+        answer_all(&mut check, &input.records);
         let expected = check_message(message, &input).unwrap();
         assert_eq!(check.events().unwrap().len(), expected.all_steps.len());
         let report = check.report().unwrap();
@@ -161,4 +168,51 @@ fn demo_054_a_call_out_of_turn() {
     assert!(check.take_lookups().unwrap().is_empty());
     let spf = check.report().unwrap().spf.unwrap();
     assert_eq!(spf.outcome, SpfOutcomeWord::Temperror);
+}
+
+/// A message, and the input of its check in RFC 7489 mode. Its MAIL FROM domain and its From domain
+/// share an organizational domain when `co.test` is a public suffix.
+pub(super) fn relaxed() -> (&'static [u8], CheckInput) {
+    let mut input = CheckInput::new(1_800_000_060);
+    input.client_ip = Some("192.0.2.1".to_owned());
+    input.helo = Some("mail.void.co.test".to_owned());
+    input.mail_from = Some("a@bounce.void.co.test".to_owned());
+    input.records = concat!(
+        "bounce.void.co.test. TXT \"v=spf1 ip4:192.0.2.1 -all\"\n",
+        "_dmarc.void.co.test. TXT \"v=DMARC1; p=reject\"\n",
+    )
+    .to_owned();
+    input.rfc7489 = true;
+    (b"From: a@news.void.co.test\r\n\r\n", input)
+}
+
+/// DEMO-077, DEM-009, DMC-010, DMC-011: the list gives the public suffixes of a check with pasted
+/// records and of one with lookups. Without a list, the result is a temporary error.
+#[test]
+fn demo_077_public_suffixes_from_the_list() {
+    let (message, mut input) = relaxed();
+    for list in [None, Some("// VERSION: 7\ntest\nco.test\n")] {
+        let mut expected = (
+            DmarcOutcomeWord::Temperror,
+            DmarcReasonWord::SuffixUnavailable,
+        );
+        if let Some(list) = list {
+            input.use_suffix_list(&SuffixList::new(list.as_bytes()).unwrap());
+            expected = (DmarcOutcomeWord::Pass, DmarcReasonWord::AlignedPass);
+        }
+        let mut check = LookupCheck::new(message, &input, SERVER.to_owned()).unwrap();
+        answer_all(&mut check, &input.records);
+        for report in [
+            check.report().unwrap(),
+            check_message(message, &input).unwrap(),
+        ] {
+            let mut named = false;
+            for step in report.all_steps {
+                named |= step.event.contains("Public Suffix List 7");
+            }
+            let dmarc = report.dmarc.unwrap();
+            assert_eq!((dmarc.outcome, dmarc.reason), expected);
+            assert_eq!(named, list.is_some());
+        }
+    }
 }

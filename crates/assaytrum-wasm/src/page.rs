@@ -9,6 +9,7 @@ use assaytrum::{DemoCase, LineEndings};
 use wasm_bindgen::prelude::wasm_bindgen;
 
 use crate::check::{self, cases, lookup};
+use crate::suffix_list;
 
 mod words;
 
@@ -54,6 +55,8 @@ pub struct CheckInput {
     pub time_checks: bool,
     /// Whether DMARC follows RFC 7489 instead of RFC 9989 (DMC-001).
     pub rfc7489: bool,
+    /// The list that answers the public suffix questions of RFC 7489 mode, unless `snapshot` does.
+    pub(crate) suffix_list: Option<suffix_list::SuffixList>,
 }
 
 #[wasm_bindgen]
@@ -72,7 +75,36 @@ impl CheckInput {
             time,
             time_checks: true,
             rfc7489: false,
+            suffix_list: None,
         }
+    }
+
+    /// Takes the public suffixes of a check in RFC 7489 mode from `list` (DEM-009).
+    #[wasm_bindgen(js_name = useSuffixList)]
+    pub fn use_suffix_list(&mut self, list: &SuffixList) {
+        self.suffix_list = Some(list.list.clone());
+    }
+}
+
+/// A copy of the Public Suffix List (DEM-009, ADR 0132).
+#[wasm_bindgen]
+pub struct SuffixList {
+    list: suffix_list::SuffixList,
+}
+
+#[wasm_bindgen]
+impl SuffixList {
+    /// Reads the file `bytes` of the list.
+    #[wasm_bindgen(constructor)]
+    pub fn new(bytes: &[u8]) -> Result<SuffixList, CheckFailure> {
+        let list = suffix_list::SuffixList::parse(bytes)?;
+        Ok(SuffixList { list })
+    }
+
+    /// The version of the list, which starts with its date, such as `2026-12-23_14-22-00_UTC`.
+    #[wasm_bindgen(getter)]
+    pub fn version(&self) -> String {
+        self.list.version.clone()
     }
 }
 
@@ -224,7 +256,8 @@ pub struct Lookup {
 pub struct CheckFailure {
     /// The library's error code, `demo.client_ip` for a client IP address that isn't one,
     /// `demo.unknown_lookup` for a number that no lookup has, `demo.case_kinds` for a case without
-    /// DMARC, or `demo.case_text` for a case whose envelope the form can't show.
+    /// DMARC, `demo.case_text` for a case whose envelope the form can't show, or
+    /// `demo.suffix_list` for a file that is no Public Suffix List.
     pub code: String,
     /// The error in English.
     pub text: String,

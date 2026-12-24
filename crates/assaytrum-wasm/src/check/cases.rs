@@ -6,7 +6,7 @@ use assaytrum::{
 
 use crate::page::{CheckFailure, CheckInput, CheckReport};
 
-use super::{report, set_up};
+use super::{Answers, report, set_up};
 
 /// The bytes of a case, as [`page::save_case`](crate::save_case) describes.
 pub(crate) fn save(
@@ -45,11 +45,15 @@ pub(crate) fn open(bytes: &[u8]) -> Result<DemoCase, CheckFailure> {
 
 /// Checks the message of `case` again with the answers that the case holds.
 pub(crate) fn replay(case: &DemoCase) -> Result<CheckReport, CheckFailure> {
+    let answers = Answers {
+        resolver: SnapshotResolver::new(case.snapshot.clone()),
+        suffixes: None,
+    };
     report(
         &case.checked_message(),
         &case.envelope,
         case.options(),
-        &SnapshotResolver::new(case.snapshot.clone()),
+        &answers,
     )
 }
 

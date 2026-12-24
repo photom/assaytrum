@@ -3,6 +3,7 @@
 use core::net::IpAddr;
 
 use crate::page::{CheckFailure, CheckInput, CheckReport, Step};
+use crate::suffix_list::SuffixList;
 use assaytrum::{
     Check, CheckError, CheckOptions, CheckOptionsError, CheckResults, DmarcMode, DocumentError,
     DocumentLimits, Envelope, Event, Kind, Level, PastedRecords, Request, Snapshot,
@@ -58,6 +59,13 @@ impl From<DocumentError> for CheckFailure {
     }
 }
 
+/// The answers of a check that needs no lookup.
+struct Answers<'a> {
+    resolver: SnapshotResolver,
+    /// The list for the public suffix questions. Without one, `resolver` answers them.
+    suffixes: Option<&'a SuffixList>,
+}
+
 /// Checks `message` as [`page::check_message`](crate::check_message) describes.
 pub(crate) fn check_message(
     message: &[u8],
@@ -66,23 +74,29 @@ pub(crate) fn check_message(
     let (envelope, options) = set_up(input)?;
     let limits = DocumentLimits::default();
     let answers = match &input.snapshot {
-        Some(snapshot) => Snapshot::parse(snapshot, &limits)?,
-        None => PastedRecords::parse(&input.records, &limits)?,
+        Some(snapshot) => Answers {
+            resolver: SnapshotResolver::new(Snapshot::parse(snapshot, &limits)?),
+            suffixes: None,
+        },
+        None => Answers {
+            resolver: SnapshotResolver::new(PastedRecords::parse(&input.records, &limits)?),
+            suffixes: input.suffix_list.as_ref(),
+        },
     };
-    report(message, &envelope, options, &SnapshotResolver::new(answers))
+    report(message, &envelope, options, &answers)
 }
 
-/// Checks `message` with the answers of `resolver`, once for each level of the trace.
+/// Checks `message` with `answers`, once for each level of the trace.
 fn report(
     message: &[u8],
     envelope: &Envelope,
     mut options: CheckOptions,
-    resolver: &SnapshotResolver,
+    answers: &Answers,
 ) -> Result<CheckReport, CheckFailure> {
     let limits = DocumentLimits::default();
-    let (results, deciding_steps) = run(message, envelope, &options, resolver, &limits)?;
+    let (results, deciding_steps) = run(message, envelope, &options, answers, &limits)?;
     options.trace_level = Level::Full;
-    let (_, all_steps) = run(message, envelope, &options, resolver, &limits)?;
+    let (_, all_steps) = run(message, envelope, &options, answers, &limits)?;
     Ok(CheckReport::new(&results, deciding_steps, all_steps))
 }
 
@@ -147,13 +161,13 @@ fn kinds(envelope: &Envelope) -> Vec<Kind> {
     kinds
 }
 
-/// Runs one check with the answers of `resolver`, and gives its results and its steps in the order
-/// of their positions.
+/// Runs one check with `answers`, and gives its results and its steps in the order of their
+/// positions.
 fn run(
     message: &[u8],
     envelope: &Envelope,
     options: &CheckOptions,
-    resolver: &SnapshotResolver,
+    answers: &Answers,
     limits: &DocumentLimits,
 ) -> Result<(CheckResults, Vec<Step>), CheckFailure> {
     let mut check = start(message, envelope, options)?;
@@ -165,10 +179,14 @@ fn run(
         for request in requests {
             match request {
                 Request::Question(question) => {
-                    check.answer(question.id, resolver.answer(&question))?;
+                    check.answer(question.id, answers.resolver.answer(&question))?;
                 }
                 Request::Suffix(question) => {
-                    check.answer_suffix(question.id, resolver.answer_suffix(&question))?;
+                    let answer = match answers.suffixes {
+                        Some(list) => list.answer(&question.domain),
+                        None => answers.resolver.answer_suffix(&question),
+                    };
+                    check.answer_suffix(question.id, answer)?;
                 }
                 _ => {}
             }
