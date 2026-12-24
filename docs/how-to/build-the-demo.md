@@ -1,0 +1,71 @@
+# Build and test the demo
+
+Use this guide to run the browser demo on your own computer, to change it, or to try a change of the library in it. The demo is a static page in `demo/`. It calls assaytrum through WebAssembly, so a build has two parts: the bindings from Rust, and the page from TypeScript.
+
+## Contents
+
+- [Install the tools](#install-the-tools)
+- [Build the bindings](#build-the-bindings)
+- [Work on the page](#work-on-the-page)
+- [Run the tests](#run-the-tests)
+- [Build the site](#build-the-site)
+- [Related](#related)
+
+## Install the tools
+
+You need Rust through [rustup](https://rustup.rs/), and Node 26 or later. rustup reads `rust-toolchain.toml` and installs the right compiler together with the WebAssembly target.
+
+The `wasm-bindgen` tool has to have the same version as the crate in `Cargo.lock`. Install that version, and repeat the command after an update of the crate:
+
+```sh
+cargo install --locked wasm-bindgen-cli --version "$(cargo pkgid wasm-bindgen | cut -d @ -f 2)"
+```
+
+Then install the npm packages that the lockfile names. None of them needs an install script:
+
+```sh
+cd demo
+npm ci --ignore-scripts
+```
+
+Run the commands of the next sections in `demo/` too.
+
+## Build the bindings
+
+```sh
+npm run wasm
+```
+
+This compiles `crates/assaytrum-wasm` and writes the module, its JavaScript and its TypeScript declarations to `demo/src/wasm/`. Run it again after each change to a Rust file. Git ignores the directory.
+
+## Work on the page
+
+```sh
+npm run dev
+```
+
+Vite prints the address of the page and reloads it when you save a file. This page has no Content-Security-Policy, because Vite's development server needs inline scripts. Check a new script, style or font in the built site too.
+
+## Run the tests
+
+```sh
+npm run typecheck
+npm test
+```
+
+The tests run in Node against the bindings that you built. They cover the message handling, the examples, the sentence, the paths and the highlights. Each test names a scenario of [demo.md](../testing/demo.md).
+
+## Build the site
+
+```sh
+npm run build
+npm run preview
+```
+
+The first command checks the types and writes the site to `demo/dist/`. The second serves it, with the Content-Security-Policy, at the address that it prints. The links in the site are relative, so you can put the files below any path of a web server.
+
+## Related
+
+- [Requirements of the demo](../reference/requirements.md#browser-demo)
+- [ADR 0127](../adr/0127-the-demo-lives-in-the-library-workspace-and-uses-typescript-preact-and-vite.md): why the demo uses TypeScript, Preact and Vite
+- [ADR 0128](../adr/0128-the-page-of-the-demo-carries-a-content-security-policy-that-allows-only-its-own-site-and-the-dns-providers.md): what the Content-Security-Policy allows
