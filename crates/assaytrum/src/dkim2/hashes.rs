@@ -334,7 +334,7 @@ impl Failed {
 }
 
 /// The octets of `field` in `range`, which the field's ASCII check makes text.
-fn written<'a>(field: &'a [u8], range: &Range<usize>) -> Option<&'a str> {
+pub(crate) fn written<'a>(field: &'a [u8], range: &Range<usize>) -> Option<&'a str> {
     core::str::from_utf8(field.get(range.clone())?).ok()
 }
 

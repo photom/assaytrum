@@ -1,12 +1,15 @@
-//! The From check of draft-09 §11 and §14.8: the versions whose From fields the check reads, the
+//! The From check of draft-12 §11 and §14.8: the versions whose From fields the check reads, the
 //! DKIM2-Signature that each version is checked against, the check of one version's From fields
-//! against the `d=` of that signature, and the combination of the checks (ADR 0092).
+//! against the `d=` of that signature, and the combination of the checks (ADR 0124).
 
 use super::State;
 use super::custody::digits;
 use super::domain_match::{Relaxed, relaxed_forms};
-use super::fields::set::Fields;
+use super::fields::instance::MessageInstance;
+use super::fields::set::{Fields, Placed};
+use super::hashes::written;
 use super::policy::PolicyFailure;
+use super::recipe::Body;
 use crate::address::header::{AddressError, ListLimits, address_list};
 use crate::address::parts::{DomainName, Host};
 use crate::tags::groups::OneOrMore;
@@ -22,16 +25,29 @@ pub(crate) struct Relevant {
     pub(crate) version: usize,
     /// The signature, a place in [`Fields::signatures`].
     pub(crate) at: usize,
+    /// Why the check reads the version.
+    pub(crate) change: Change,
+}
+
+/// What changed in a version that the From check reads (draft-12 §11, §11.2, ADR 0124).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Change {
+    /// The From fields, or the version is the one that `i=1` signed.
+    From,
+    /// The body, under the From fields of the version before. The Message-Instance has a body
+    /// recipe that isn't null, which can still rebuild the same body.
+    Body,
 }
 
 /// The versions whose From fields the From check reads, in ascending order, each with the
-/// signature that it's checked against (draft-12 §11, §14.8, ADR 0092). `from` holds the From
+/// signature that it's checked against (draft-12 §11, §14.8, ADR 0124). `from` holds the From
 /// fields of each version, version `k` at place `k-1`: each field in the form of §6.2, from the
 /// bottom up.
 ///
 /// The version that the `m=` of `i=1` names is checked against `i=1`. A later version `k` whose
 /// From fields differ from those of version `k-1`, in number, in order or in form, is checked
-/// against the lowest `i=` whose `m=` is `k` or more.
+/// against the lowest `i=` whose `m=` is `k` or more. So is one with the same From fields whose
+/// Message-Instance has a body recipe that isn't null (§11.2).
 ///
 /// Gives `None` when `from` doesn't hold one version for each Message-Instance field, when the
 /// `m=` of `i=1` names none of them, or when a changed version finds no signature. The fields
@@ -49,6 +65,7 @@ pub(crate) fn relevant(fields: &Fields, from: &[Vec<Vec<u8>>]) -> Option<OneOrMo
         first: Relevant {
             version: first_version,
             at: first,
+            change: Change::From,
         },
         rest: Vec::new(),
     };
@@ -56,13 +73,34 @@ pub(crate) fn relevant(fields: &Fields, from: &[Vec<Vec<u8>>]) -> Option<OneOrMo
     // the system that added its Message-Instance. Version `k` stands at place `k-1`, and
     // `version` is 2 or more here.
     for version in first_version + 1..=from.len() {
-        if from.get(version - 2) == from.get(version - 1) {
-            continue;
-        }
+        let change = match from.get(version - 2) == from.get(version - 1) {
+            false => Change::From,
+            true => match body_recipe(fields, version) {
+                Some(Body::Steps(_)) => Change::Body,
+                Some(Body::Null) | None => continue,
+            },
+        };
         let at = fields.covering(Number::Finite(wide(version)))?;
-        relevant.rest.push(Relevant { version, at });
+        let found = Relevant {
+            version,
+            at,
+            change,
+        };
+        relevant.rest.push(found);
     }
     Some(relevant)
+}
+
+/// The Message-Instance of `version` in `fields`.
+fn instance(fields: &Fields, version: usize) -> Option<&Placed<MessageInstance>> {
+    let at = fields.instance_order.get(version.checked_sub(1)?)?;
+    fields.instances.get(*at)
+}
+
+/// The body recipe in the Message-Instance of `version` in `fields`.
+fn body_recipe(fields: &Fields, version: usize) -> Option<&Body> {
+    let recipes = instance(fields, version)?.field.recipes.as_ref()?;
+    recipes.body.as_ref()
 }
 
 /// The version that the `m=` `instance` names, when it is one of the `count` versions from 1.
@@ -96,7 +134,7 @@ pub(crate) enum Matched {
     },
 }
 
-/// Why the From fields of a version aren't Authentic (draft-12 §11, §14.8, ADR 0092), in the
+/// Why the From fields of a version aren't Authentic (draft-12 §11, §14.8, ADR 0124), in the
 /// order in which the faults decide.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum NotAuthentic {
@@ -134,7 +172,7 @@ pub(crate) enum NotAuthentic {
 
 /// Checks `values`, the From fields of one version as written, against `signing`, the `d=` of
 /// the signature that the version is checked against, reading the address list under `limits`
-/// (draft-12 §7.1 item 3, §11, §14.8, ADR 0092).
+/// (draft-12 §7.1 item 3, §11, §14.8, ADR 0124).
 pub(crate) fn check(
     values: &[&[u8]],
     signing: &DomainName,
@@ -236,7 +274,7 @@ pub(crate) struct FromCheck {
     pub(crate) result: Result<Matched, Unauthentic>,
 }
 
-/// Why the From fields of the versions aren't all Authentic: the check that decides (ADR 0092).
+/// Why the From fields of the versions aren't all Authentic: the check that decides (ADR 0124).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FromFailed {
     /// The deciding version, and the signature it's checked against.
@@ -246,7 +284,7 @@ pub(crate) struct FromFailed {
 }
 
 /// Combines `checks`, the From checks of the versions, as `sig-all` in draft-12 §14.6 step 6
-/// (ADR 0092): FAIL when a check fails, TEMPERROR when every check that isn't Authentic is
+/// (ADR 0124): FAIL when a check fails, TEMPERROR when every check that isn't Authentic is
 /// TEMPERROR, and PERMERROR otherwise. The check of the lowest version whose state is the
 /// combined one decides, in whatever order `checks` holds them, also when the draft has no
 /// string for it.
@@ -258,7 +296,7 @@ pub(crate) fn combine(checks: &OneOrMore<FromCheck>) -> Result<(), FromFailed> {
         let Err(why) = &check.result else {
             continue;
         };
-        let lowest = match why.state() {
+        let lowest = match why.state(check.relevant.change) {
             State::Fail => &mut failed,
             State::Temporary => &mut temporary,
             State::Permanent => &mut permanent,
@@ -285,10 +323,25 @@ impl Unauthentic {
         }
     }
 
-    /// The state that the failure gives the version's check (draft-12 §14.8). `Strict` is the
-    /// one policy failure that is FAIL.
-    pub(crate) fn state(&self) -> State {
+    /// Whether `d=` doesn't match From fields that had to change with the body: `change` is the
+    /// body, and the From fields or a `strict` policy fail the check (draft-12 §11.2).
+    fn unchanged(&self, change: Change) -> bool {
+        let unmatched = matches!(
+            self,
+            Unauthentic::Fields(_)
+                | Unauthentic::Policy {
+                    failure: PolicyFailure::Strict,
+                    ..
+                }
+        );
+        unmatched && change == Change::Body
+    }
+
+    /// The state that the failure gives the check of a version with `change` (draft-12 §14.8).
+    /// `Strict` is the one policy failure that is FAIL.
+    pub(crate) fn state(&self, change: Change) -> State {
         match self {
+            _ if self.unchanged(change) => State::Permanent,
             Unauthentic::Fields(_)
             | Unauthentic::Policy {
                 failure: PolicyFailure::Strict,
@@ -299,11 +352,18 @@ impl Unauthentic {
         }
     }
 
-    /// The string of draft-12 §14.8 for the version checked against the signature at `at` of
-    /// `fields`, with its `i=` digits as the header section `raw` writes them (ADR 0080). `None`
-    /// where the draft has no string, or when `raw` doesn't hold the digits.
-    pub(crate) fn draft_text(&self, raw: &[u8], fields: &Fields, at: usize) -> Option<String> {
+    /// The string of draft-12 §14.8 for the version `relevant` of `fields`, with the digits of
+    /// its `i=` or its `m=` as the header section `raw` writes them (ADR 0080). `None` where the
+    /// draft has no string, or when `raw` doesn't hold the digits.
+    pub(crate) fn draft_text(
+        &self,
+        raw: &[u8],
+        fields: &Fields,
+        relevant: Relevant,
+    ) -> Option<String> {
+        let at = relevant.at;
         match self {
+            _ if self.unchanged(relevant.change) => unchanged_text(raw, fields, relevant.version),
             Unauthentic::Fields(reason) => reason.draft_text(raw, fields, at),
             Unauthentic::Policy {
                 domain, failure, ..
@@ -311,51 +371,65 @@ impl Unauthentic {
         }
     }
 
-    /// The text for the version checked against the signature at `at` of `fields` (ADR 0117):
-    /// the draft string, or the policy's own text with the values that `limits` sets.
+    /// The text for the version `relevant` of `fields` (ADR 0117): the draft string, or the
+    /// policy's own text with the values that `limits` sets.
     pub(crate) fn text(
         &self,
         raw: &[u8],
         fields: &Fields,
-        at: usize,
+        relevant: Relevant,
         limits: &Limits,
     ) -> Option<String> {
         match self {
-            Unauthentic::Fields(reason) => reason.draft_text(raw, fields, at),
             Unauthentic::Policy {
                 domain, failure, ..
-            } => failure.text(raw, fields, (at, domain), limits),
+            } if !self.unchanged(relevant.change) => {
+                failure.text(raw, fields, (relevant.at, domain), limits)
+            }
+            Unauthentic::Fields(_) | Unauthentic::Policy { .. } => {
+                self.draft_text(raw, fields, relevant)
+            }
         }
     }
+}
+
+/// The string of draft-12 §14.8 for `version` of `fields`, whose body changed under From fields
+/// that aren't Authentic (§11.2), with the `m=` digits as the header section `raw` writes them.
+fn unchanged_text(raw: &[u8], fields: &Fields, version: usize) -> Option<String> {
+    let placed = instance(fields, version)?;
+    let digits = written(raw.get(placed.value.clone())?, &placed.field.number.written)?;
+    Some(format!(
+        "PERMERROR: Message-Instance m={digits} From header field is unchanged"
+    ))
 }
 
 impl FromFailed {
     /// The state of the check that decides, which is the combined state.
     pub(crate) fn state(&self) -> State {
-        self.why.state()
+        self.why.state(self.relevant.change)
     }
 
-    /// The string of draft-12 §14.8 for the check that decides, with the `i=` digits of its
-    /// signature as the header section `raw` writes them (ADR 0080). `None` where the draft has
-    /// no string, or when `raw` doesn't hold the digits.
+    /// The string of draft-12 §14.8 for the check that decides, as [`Unauthentic::draft_text`]
+    /// gives it.
     pub(crate) fn draft_text(&self, raw: &[u8], fields: &Fields) -> Option<String> {
-        self.why.draft_text(raw, fields, self.relevant.at)
+        self.why.draft_text(raw, fields, self.relevant)
     }
 
     /// The text for the check that decides (ADR 0117), with the values that `limits` sets.
     pub(crate) fn text(&self, raw: &[u8], fields: &Fields, limits: &Limits) -> Option<String> {
-        self.why.text(raw, fields, self.relevant.at, limits)
+        self.why.text(raw, fields, self.relevant, limits)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        FromCheck, FromFailed, Matched, NotAuthentic, Relevant, State, Unauthentic, check, combine,
-        relevant,
+        Change, FromCheck, FromFailed, Matched, NotAuthentic, Relevant, State, Unauthentic, check,
+        combine, relevant,
     };
     use crate::address::header::{AddressError, ListLimits, Rule};
     use crate::address::parts::DomainName;
+    use crate::base64;
     use crate::dkim2::fields::set::{Fields, read};
     use crate::dkim2::header_sets::HeaderSet;
     use crate::dkim2::policy::{
@@ -511,6 +585,40 @@ mod tests {
         assert_eq!(relevant(&fields, versions.get(1..).unwrap()), None);
     }
 
+    /// The versions that the From check reads of a message with the From field `from`, the signature
+    /// `i=1` with `m=<first>`, and `i=2`, whose Message-Instance `m=2` has the recipes `recipes`:
+    /// each with the place of its signature and what changed.
+    fn changed(from: &str, recipes: &str, first: u64) -> Vec<(usize, usize, Change)> {
+        let mut encoded = Vec::new();
+        base64::encode(recipes.as_bytes(), &mut encoded);
+        let tag = format!("m=2; r={};", String::from_utf8(encoded).unwrap());
+        let raw = header(&[from], 2, &[(1, first), (2, 2)]).replacen("m=2;", &tag, 1);
+        let bytes = raw.as_bytes();
+        let section = split(bytes);
+        let fields = read(bytes, &section, &Limits::default()).unwrap().unwrap();
+        let before = vec![b"from:a@news.void.test\r\n".to_vec()];
+        let current = HeaderSet::current(bytes, section.lines()).unwrap();
+        let now = current.relaxed(b"from", bytes, section.lines()).unwrap();
+        let mut found = Vec::new();
+        for version in &relevant(&fields, &[before, now]).unwrap() {
+            found.push((version.version, version.at, version.change));
+        }
+        found
+    }
+
+    /// DV2-077, DK2-012, draft-12 §11.2, §14.8, ADR 0124: a body recipe under the same From field.
+    #[test]
+    fn dv2_077_a_body_recipe_under_the_same_from_field() {
+        let (from, lines) = (" a@news.void.test", r#"{"b":[{"c":[1,2]}]}"#);
+        let first = (1, 1, Change::From);
+        assert_eq!(changed(from, lines, 1), [first, (2, 0, Change::Body)]);
+        assert_eq!(changed(from, r#"{"b":null}"#, 1), [first]);
+        assert_eq!(changed(from, r#"{"h":{"subject":[]}}"#, 1), [first]);
+        let list = changed(" list@lists.void.test", lines, 1);
+        assert_eq!(list, [first, (2, 0, Change::From)]);
+        assert_eq!(changed(from, lines, 2), [(2, 1, Change::From)]);
+    }
+
     /// The limits of the address list under `Limits::default()`, each converted by `as_size`.
     fn limits() -> ListLimits {
         let limits = Limits::default();
@@ -600,7 +708,7 @@ mod tests {
         assert_eq!(check(&before, &signing, &limits()), Ok(exact));
     }
 
-    /// DV2-037, draft-12 §11, §14.1, §14.8, ADR 0092: From fields that give no domain.
+    /// DV2-037, draft-12 §11, §14.1, §14.8, ADR 0124: From fields that give no domain.
     #[test]
     fn dv2_037_no_domain() {
         let long = format!("{}.void.test", "x".repeat(64));
@@ -663,7 +771,7 @@ mod tests {
         }
     }
 
-    /// DV2-038, draft-12 §11, §14.8, RFC 6854 §2.1, ADR 0092: more than one address.
+    /// DV2-038, draft-12 §11, §14.8, RFC 6854 §2.1, ADR 0124: more than one address.
     #[test]
     fn dv2_038_more_than_one_address() {
         let same = &[" a@news.void.test", " a@news.void.test"];
@@ -708,7 +816,7 @@ mod tests {
         assert_eq!(empty, exact);
     }
 
-    /// DV2-039, draft-12 §7.2, §11, §14.8, ADR 0092: a domain literal, after the count.
+    /// DV2-039, draft-12 §7.2, §11, §14.8, ADR 0124: a domain literal, after the count.
     #[test]
     fn dv2_039_a_domain_literal() {
         let literal = "FAIL: DKIM2-Signature i=1 From uses a domain literal";
@@ -894,6 +1002,7 @@ mod tests {
             relevant: Relevant {
                 version: 1,
                 at: one,
+                change: Change::From,
             },
             result: matched(first),
         };
@@ -901,6 +1010,7 @@ mod tests {
             relevant: Relevant {
                 version: 2,
                 at: two,
+                change: Change::From,
             },
             result: matched(second),
         };
@@ -955,7 +1065,7 @@ mod tests {
         })
     }
 
-    /// DV2-040, DK2-012, draft-12 §11, §14.6, §14.8, ADR 0092: a check that fails decides.
+    /// DV2-040, DK2-012, draft-12 §11, §14.6, §14.8, ADR 0124: a check that fails decides.
     #[test]
     fn dv2_040_a_check_that_fails() {
         assert_eq!(combined(Ok(()), Ok(())), Ok(()));
@@ -989,7 +1099,7 @@ mod tests {
         );
     }
 
-    /// DV2-041, DK2-012, ADR 0027, SAF-002, draft-12 §14.6, §14.8, ADR 0092: TEMPERROR only when
+    /// DV2-041, DK2-012, ADR 0027, SAF-002, draft-12 §14.6, §14.8, ADR 0124: TEMPERROR only when
     /// every check that isn't Authentic is TEMPERROR, and the first PERMERROR otherwise.
     #[test]
     fn dv2_041_temperror_and_permerror() {
@@ -1015,6 +1125,60 @@ mod tests {
             let (failed, text) = combined(first.clone(), second).unwrap_err();
             assert_eq!((failed.state(), text), (State::Permanent, None));
             assert_eq!(Err(failed.why), first);
+        }
+    }
+
+    /// The state and the string of the check that decides `first`, the check of version 1, and
+    /// `second`, that of version 2, written `m=02`, whose body changed under the same From field.
+    fn kept(first: Result<(), Unauthentic>, second: Result<(), Unauthentic>) -> (State, String) {
+        let raw =
+            header(&[], 2, TWO).replacen("Message-Instance: m=2", "Message-Instance: m=02", 1);
+        let bytes = raw.as_bytes();
+        let fields = read(bytes, &split(bytes), &Limits::default());
+        let fields = fields.unwrap().unwrap();
+        let mut checks = Vec::new();
+        for (result, change) in [(first, Change::From), (second, Change::Body)] {
+            let version = checks.len() + 1;
+            let at = fields.signature_order[version - 1];
+            let relevant = Relevant {
+                version,
+                at,
+                change,
+            };
+            let result = matched(result);
+            checks.push(FromCheck { relevant, result });
+        }
+        let rest = checks.split_off(1);
+        let first = checks.remove(0);
+        let failed = combine(&OneOrMore { first, rest }).unwrap_err();
+        let text = failed.draft_text(bytes, &fields).unwrap();
+        let same = failed.text(bytes, &fields, &Limits::default());
+        assert_eq!(same.as_deref(), Some(text.as_str()));
+        (failed.state(), text)
+    }
+
+    /// DV2-080, DK2-012, draft-12 §11.2, §14.8, ADR 0080, ADR 0124: the fault of a From field
+    /// decides before the change of the body under it.
+    #[test]
+    fn dv2_080_a_from_field_that_stays_under_a_changed_body() {
+        for (reason, text) in [
+            (
+                NotAuthentic::SeveralAddresses { count: 2 },
+                "From has more than one address",
+            ),
+            (NotAuthentic::DomainLiteral, "From uses a domain literal"),
+            (NotAuthentic::NoField, "matching From is not authentic"),
+        ] {
+            let decided = kept(field_fault(reason.clone()), field_fault(reason));
+            let expected = format!("FAIL: DKIM2-Signature i=1 {text}");
+            assert_eq!(decided, (State::Fail, expected));
+        }
+        let domain = String::from("void.test");
+        let other = field_fault(NotAuthentic::NoMatch { domain });
+        for failure in [other, record(PolicyFailure::Strict)] {
+            let (state, text) = kept(Ok(()), failure);
+            let expected = "PERMERROR: Message-Instance m=02 From header field is unchanged";
+            assert_eq!((state, text.as_str()), (State::Permanent, expected));
         }
     }
 

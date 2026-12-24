@@ -1696,7 +1696,7 @@ pub(crate) mod tests {
         (state, reason, strings)
     }
 
-    /// DV2-069, DK2-012, DK2-013, REC-054, SAF-002, ADR 0092, ADR 0098, ADR 0099, draft-12 §11.1,
+    /// DV2-069, DK2-012, DK2-013, REC-054, SAF-002, ADR 0124, ADR 0098, ADR 0099, draft-12 §11.1,
     /// §14.1, §14.8: the From check decides once the hashes pass, with the answers that the
     /// check hands over again when the hashes pass at the end of the body.
     #[test]

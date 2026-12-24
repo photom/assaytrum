@@ -1,11 +1,13 @@
 //! The From check of draft-09 §11 and §14.8 as the evaluation runs it: the From fields of each
 //! version, read and checked against `d=` when the header section ends, the policy names of the
 //! versions whose `d=` matches the From domain as its subdomain, and the check of each version
-//! once those names have their answers (ADR 0092, ADR 0094).
+//! once those names have their answers (ADR 0124, ADR 0094).
 
 use std::collections::BTreeMap;
 
-use super::authentic::{FromCheck, Matched, NotAuthentic, Relevant, Unauthentic, check, relevant};
+use super::authentic::{
+    Change, FromCheck, Matched, NotAuthentic, Relevant, Unauthentic, check, relevant,
+};
 use super::fields::set::Fields;
 use super::header_sets::HeaderSet;
 use super::policy::{PolicyQuestion, authorized, policy_question};
@@ -56,7 +58,7 @@ pub(crate) type Checked<'a> = (OneOrMore<FromCheck>, BTreeMap<usize, Asked<'a>>)
 
 /// The checks of the versions of `fields` that the From check reads, in ascending order, from
 /// the header section `raw`, split into `lines`, with the address lists read under `limits`
-/// (draft-12 §11, §14.8, ADR 0092), or why the From check doesn't run.
+/// (draft-12 §11, §14.8, ADR 0124), or why the From check doesn't run.
 pub(crate) fn versions(
     section: Section<'_>,
     fields: &Fields,
@@ -72,6 +74,10 @@ pub(crate) fn versions(
     let first = version_check(relevant.first, fields, &values, &limits)?;
     let mut rest = Vec::with_capacity(relevant.rest.len());
     for found in relevant.rest {
+        // The rule of §11.2 needs the body hashes, which the From check doesn't get yet.
+        if found.change == Change::Body {
+            continue;
+        }
         rest.push(version_check(found, fields, &values, &limits)?);
     }
     Ok(OneOrMore { first, rest })
@@ -209,7 +215,7 @@ pub(crate) mod tests {
     use super::{NotBuilt, VersionCheck, checked, policy_names, versions};
     use crate::base64;
     use crate::dkim2::State;
-    use crate::dkim2::authentic::{FromCheck, Matched, Relevant, Unauthentic};
+    use crate::dkim2::authentic::{Change, FromCheck, Matched, Relevant, Unauthentic};
     use crate::dkim2::custody::tests::{envelope, null};
     use crate::dkim2::fields::set::{Fields, read};
     use crate::dkim2::policy::PolicyFailure;
@@ -264,7 +270,12 @@ pub(crate) mod tests {
         matched: Matched,
     ) -> VersionCheck {
         let at = fields.signature_order[sequence - 1];
-        let relevant = Relevant { version, at };
+        let change = Change::From;
+        let relevant = Relevant {
+            version,
+            at,
+            change,
+        };
         let matched = Ok(matched);
         VersionCheck { relevant, matched }
     }
@@ -286,7 +297,7 @@ pub(crate) mod tests {
         labels.join(".")
     }
 
-    /// DV2-067, DK2-012, DNS-008, ADR 0092, ADR 0094, dns-04 §5, draft-12 §11, §14.8: the
+    /// DV2-067, DK2-012, DNS-008, ADR 0124, ADR 0094, dns-04 §5, draft-12 §11, §14.8: the
     /// versions that the From check reads when the header section ends, and their policy
     /// names by ascending version.
     #[test]
@@ -375,6 +386,7 @@ pub(crate) mod tests {
             relevant: Relevant {
                 version: 1,
                 at: fields.signature_order[0],
+                change: Change::From,
             },
             result: Ok(subdomain("News.void.test")),
         };
@@ -384,6 +396,7 @@ pub(crate) mod tests {
             relevant: Relevant {
                 version: 2,
                 at: fields.signature_order[1],
+                change: Change::From,
             },
             result: Err(Unauthentic::Policy {
                 removed: 1,
@@ -411,7 +424,7 @@ pub(crate) mod tests {
             domain,
             failure,
         };
-        assert_eq!(why.state(), State::Permanent);
+        assert_eq!(why.state(Change::From), State::Permanent);
         assert_eq!(from.rest[0].result, Err(why));
         let unanswered = questions.answers(&lookups[..3]);
         assert!(checked(checks, &unanswered).is_none());
