@@ -7,7 +7,7 @@
 
 use wasm_bindgen::prelude::wasm_bindgen;
 
-use crate::check;
+use crate::check::{self, lookup};
 
 mod words;
 
@@ -68,11 +68,76 @@ impl CheckInput {
     }
 }
 
+/// A check whose DNS lookups the page makes (DEM-016).
+///
+/// The page takes the lookups, fetches the URL of each and hands over the response, or says why it
+/// has none. New lookups can follow each answer. When all of them have an answer, the page takes
+/// the report.
+///
+/// Requirements: DEM-002, DEM-016, CHK-002.
+#[wasm_bindgen]
+pub struct LookupCheck {
+    check: lookup::LookupCheck,
+}
+
+#[wasm_bindgen]
+impl LookupCheck {
+    /// Starts a check of `message` with the envelope and the time of `input`, whose records it
+    /// ignores. `server` is the URL of a DNS-over-HTTPS server, such as
+    /// `https://dns.google/dns-query`.
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        message: &[u8],
+        input: &CheckInput,
+        server: String,
+    ) -> Result<LookupCheck, CheckFailure> {
+        let check = lookup::LookupCheck::new(message, input, server)?;
+        Ok(LookupCheck { check })
+    }
+
+    /// The lookups that the check needs since the last call.
+    #[wasm_bindgen(js_name = takeLookups)]
+    pub fn take_lookups(&mut self) -> Result<Vec<Lookup>, CheckFailure> {
+        self.check.take_lookups()
+    }
+
+    /// Takes the DNS message that the server sent back for the lookup `number`.
+    pub fn respond(&mut self, number: usize, message: &[u8]) -> Result<(), CheckFailure> {
+        self.check.respond(number, message)
+    }
+
+    /// Ends the lookup `number` without a response. The check records `reason` with a temporary
+    /// failure (DNS-009).
+    pub fn fail(&mut self, number: usize, reason: &str) -> Result<(), CheckFailure> {
+        self.check.fail(number, reason)
+    }
+
+    /// The report, once each lookup has its answer.
+    pub fn report(&mut self) -> Result<CheckReport, CheckFailure> {
+        self.check.report()
+    }
+}
+
+/// One DNS lookup of a [`LookupCheck`].
+#[wasm_bindgen(getter_with_clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lookup {
+    /// The number by which the page names the lookup.
+    pub number: usize,
+    /// The type of the records, such as `TXT`.
+    pub record_type: String,
+    /// The name that the server sees.
+    pub name: String,
+    /// The URL of the GET request (RFC 8484 §4.1).
+    pub url: String,
+}
+
 /// Why a check gave no result.
 #[wasm_bindgen(getter_with_clone)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckFailure {
-    /// The library's error code, or `demo.client_ip` for a client IP address that isn't one.
+    /// The library's error code, `demo.client_ip` for a client IP address that isn't one, or
+    /// `demo.unknown_lookup` for a number that no lookup has.
     pub code: String,
     /// The error in English.
     pub text: String,

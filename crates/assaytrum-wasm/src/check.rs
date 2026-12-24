@@ -9,6 +9,7 @@ use assaytrum::{
     SpfSource, TimeError, TraceError, VerificationTime, sort_trace,
 };
 
+pub(crate) mod lookup;
 #[cfg(test)]
 mod tests;
 
@@ -61,19 +62,25 @@ pub(crate) fn check_message(
     message: &[u8],
     input: &CheckInput,
 ) -> Result<CheckReport, CheckFailure> {
-    let time = VerificationTime::from_unix_seconds(input.time)?;
-    let envelope = envelope(input)?;
+    let (envelope, mut options) = set_up(input)?;
     let limits = DocumentLimits::default();
     let resolver = SnapshotResolver::new(PastedRecords::parse(&input.records, &limits)?);
+    let (results, deciding_steps) = run(message, &envelope, &options, &resolver, &limits)?;
+    options.trace_level = Level::Full;
+    let (_, all_steps) = run(message, &envelope, &options, &resolver, &limits)?;
+    Ok(CheckReport::new(&results, deciding_steps, all_steps))
+}
+
+/// The envelope of `input`, and the options of its check with a trace of the summary level.
+fn set_up(input: &CheckInput) -> Result<(Envelope, CheckOptions), CheckFailure> {
+    let time = VerificationTime::from_unix_seconds(input.time)?;
+    let envelope = envelope(input)?;
     let mut options = CheckOptions::new(kinds(&envelope), time);
     options.time_checks = input.time_checks;
     if !options.kinds.contains(&Kind::SpfMailFrom) {
         options.dmarc_spf = SpfSource::Absent;
     }
-    let (results, deciding_steps) = run(message, &envelope, &options, &resolver, &limits)?;
-    options.trace_level = Level::Full;
-    let (_, all_steps) = run(message, &envelope, &options, &resolver, &limits)?;
-    Ok(CheckReport::new(&results, deciding_steps, all_steps))
+    Ok((envelope, options))
 }
 
 /// The envelope of `input`.
@@ -131,9 +138,7 @@ fn run(
     resolver: &SnapshotResolver,
     limits: &DocumentLimits,
 ) -> Result<(CheckResults, Vec<Step>), CheckFailure> {
-    let mut check = Check::new(options.clone())?;
-    check.envelope(envelope.clone())?;
-    check.whole_message(message)?;
+    let mut check = start(message, envelope, options)?;
     loop {
         let requests = check.take_requests();
         if requests.is_empty() {
@@ -152,24 +157,38 @@ fn run(
         }
     }
     let results = check.take_results()?;
-    let steps = steps(&mut check, limits)?;
-    Ok((results, steps))
+    let mut trace = Vec::new();
+    read_trace(&mut check, &mut trace)?;
+    Ok((results, steps(&trace, limits)?))
 }
 
-/// The steps in the trace of `check`, which has finished.
-fn steps(check: &mut Check, limits: &DocumentLimits) -> Result<Vec<Step>, CheckFailure> {
-    let mut trace = Vec::new();
+/// A check with `options` that has `envelope` and the whole `message`.
+fn start(
+    message: &[u8],
+    envelope: &Envelope,
+    options: &CheckOptions,
+) -> Result<Check, CheckFailure> {
+    let mut check = Check::new(options.clone())?;
+    check.envelope(envelope.clone())?;
+    check.whole_message(message)?;
+    Ok(check)
+}
+
+/// Moves the octets that `check` has written of its trace since the last call to the end of `trace`.
+fn read_trace(check: &mut Check, trace: &mut Vec<u8>) -> Result<(), CheckFailure> {
     let mut buffer = [0; 4096];
     loop {
         let read = check.read_trace(&mut buffer)?;
-        if let Some(bytes) = buffer.get(..read.written) {
-            trace.extend_from_slice(bytes);
-        }
-        if read.complete {
-            break;
+        match buffer.get(..read.written) {
+            None | Some([]) => return Ok(()),
+            Some(octets) => trace.extend_from_slice(octets),
         }
     }
-    let sorted = sort_trace(&trace, limits)?;
+}
+
+/// The steps in `trace`, which is complete, in the order of their positions.
+fn steps(trace: &[u8], limits: &DocumentLimits) -> Result<Vec<Step>, CheckFailure> {
+    let sorted = sort_trace(trace, limits)?;
     let mut steps = Vec::new();
     // Each record is RS, one JSON text in UTF-8 without an RS or LF, and LF (Trace format).
     for record in String::from_utf8_lossy(&sorted).lines() {

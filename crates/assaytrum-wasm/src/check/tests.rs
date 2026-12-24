@@ -9,6 +9,7 @@ use crate::page::{
 };
 
 mod examples;
+mod lookup;
 
 /// The position of `step`, whose text is the English form of its event.
 fn position(step: &Step) -> Vec<u64> {

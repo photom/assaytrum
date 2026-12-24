@@ -1,0 +1,77 @@
+//! Tests of the check that takes one response at a time. The scenarios are in docs/testing/demo.md.
+
+use assaytrum::QuestionType;
+
+use super::super::lookup::LookupCheck;
+use super::check_message;
+use super::examples::examples;
+use crate::dns_query::query;
+use crate::page::Lookup;
+
+/// The server of the tests.
+const SERVER: &str = "https://dns.test/dns-query";
+
+/// The response to `lookup` from a server that knows `records`, all of which are TXT records.
+fn response(lookup: &Lookup, records: &str) -> Vec<u8> {
+    let mut message = query(QuestionType::Txt, lookup.name.as_bytes()).unwrap();
+    let owner = format!("{}. TXT \"", lookup.name);
+    for line in records.lines() {
+        if let Some(text) = line.strip_prefix(&owner) {
+            let text = text.strip_suffix('"').unwrap();
+            let size = u8::try_from(text.len()).unwrap();
+            // The name is that of the question, which starts at octet 12.
+            message.extend_from_slice(b"\xc0\x0c\x00\x10\x00\x01\x00\x00\x00\x3c");
+            message.extend_from_slice(&u16::to_be_bytes(u16::from(size) + 1));
+            message.push(size);
+            message.extend_from_slice(text.as_bytes());
+            message[7] += 1;
+        }
+    }
+    // RFC 8020 §2: a name above one that exists exists.
+    let exists = message[7] > 0 || records.contains(&format!(".{}. ", lookup.name));
+    message[2..4].copy_from_slice(if exists { b"\x81\x80" } else { b"\x81\x83" });
+    message
+}
+
+/// DEMO-046, DEM-013, DEM-016, CHK-003: the report of a check that gets the records of an example
+/// as DNS messages, the last question of each round first, is the one with pasted records.
+#[test]
+fn demo_046_the_report_is_that_of_pasted_records() {
+    for example in examples() {
+        let input = example.input();
+        let message = example.message.as_bytes();
+        let mut check = LookupCheck::new(message, &input, SERVER.to_owned()).unwrap();
+        let mut lookups = check.take_lookups().unwrap();
+        assert!(!lookups.is_empty());
+        while let Some(lookup) = lookups.pop() {
+            let start = "https://dns.test/dns-query?dns=AAABAAAB";
+            assert!(lookup.url.starts_with(start), "{}", lookup.url);
+            assert_eq!(lookup.record_type, "TXT");
+            let body = response(&lookup, &input.records);
+            check.respond(lookup.number, &body).unwrap();
+            lookups.extend(check.take_lookups().unwrap());
+        }
+        let report = check.report().unwrap();
+        let expected = check_message(message, &input).unwrap();
+        assert_eq!(format!("{report:?}"), format!("{expected:?}"));
+    }
+}
+
+/// DEMO-054, CHK-002, CHK-004: a call out of turn is an error, and the check goes on.
+#[test]
+fn demo_054_a_call_out_of_turn() {
+    let input = examples()[0].input();
+    let message = b"From: a@void.test\r\n\r\n";
+    let mut check = LookupCheck::new(message, &input, SERVER.to_owned()).unwrap();
+    assert_eq!(check.fail(0, "").unwrap_err().code, "demo.unknown_lookup");
+    let lookups = check.take_lookups().unwrap();
+    assert_eq!(check.report().unwrap_err().code, "check.not_finished");
+    for lookup in &lookups {
+        check.fail(lookup.number, "no server").unwrap();
+        let second = check.fail(lookup.number, "").unwrap_err();
+        assert_eq!(second.code, "check.already_answered");
+    }
+    assert!(check.take_lookups().unwrap().is_empty());
+    let spf = check.report().unwrap().spf.unwrap();
+    assert_eq!(spf.outcome, super::SpfOutcomeWord::Temperror);
+}

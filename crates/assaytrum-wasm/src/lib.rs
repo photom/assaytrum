@@ -6,6 +6,9 @@
 //! The demo calls [`check_message`] with a message, its envelope and pasted DNS records. The
 //! [`CheckReport`] that comes back has the results as typed values, so the page never reads an
 //! outcome from English text, and the steps of the trace at two levels.
+//!
+//! A [`LookupCheck`] gives the same report without pasted records. It names the DNS lookups that the
+//! check needs, and takes one response of a DNS-over-HTTPS server at a time.
 
 mod check;
 pub mod dns_message;
@@ -17,6 +20,6 @@ mod report;
 pub use page::{
     AlignmentReport, AlignmentWord, CheckFailure, CheckInput, CheckReport, Dkim2ReasonWord,
     Dkim2Report, Dkim2StateWord, DkimOutcomeWord, DkimReasonWord, DkimReport, DmarcOutcomeWord,
-    DmarcReasonWord, DmarcReport, FromThreatReport, SpfOutcomeWord, SpfReasonWord, SpfReport, Step,
-    check_message,
+    DmarcReasonWord, DmarcReport, FromThreatReport, Lookup, LookupCheck, SpfOutcomeWord,
+    SpfReasonWord, SpfReport, Step, check_message,
 };
