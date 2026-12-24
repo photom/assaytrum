@@ -3,7 +3,7 @@
 #[cfg(feature = "unstable-dkim2")]
 mod dkim2;
 #[cfg(feature = "unstable-dkim2")]
-mod revision;
+pub(super) mod revision;
 
 #[cfg(doc)]
 use crate::Signing;

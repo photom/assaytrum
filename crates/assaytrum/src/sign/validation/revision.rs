@@ -87,7 +87,7 @@ fn check_values(fields: &[FieldRevision], folds: LineBreak) -> Result<(), Signin
 
 /// Whether each CR and LF of `value` belongs to a fold: the line break `folds` before WSP
 /// (RFC 5322 §2.2.3, STR-008).
-fn breaks_only_in_folds(value: &[u8], folds: LineBreak) -> bool {
+pub(in crate::sign) fn breaks_only_in_folds(value: &[u8], folds: LineBreak) -> bool {
     let mut rest = value;
     while let Some((octet, after)) = rest.split_first() {
         rest = match (folds, octet, after) {
