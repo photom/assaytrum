@@ -96,12 +96,13 @@ These requirements govern the repository, CI, the dependencies or how the code i
 
 ## Third-party test data
 
-assaytrum's tests run this published conformance data (TST-002, [ADR 0039](../adr/0039-the-openspf-test-suite-is-copied-unchanged-into-a-test-crate-that-is-never-published.md)). Each copy matches the listed version byte for byte and sits next to its license file in a crate that is never published: the conformance suites in `crates/assaytrum-conformance`, and the Unicode files in `crates/assaytrum-tables`.
+assaytrum's tests run this published conformance data (TST-002, [ADR 0039](../adr/0039-the-openspf-test-suite-is-copied-unchanged-into-a-test-crate-that-is-never-published.md)). Each copy matches the listed version byte for byte and sits next to its license file in a crate that is never published: the conformance suites in `crates/assaytrum-conformance`, and the Unicode files in `crates/assaytrum-tables`. The test data of the Public Suffix List sits next to the list in `demo/public-suffix-list`, and its first lines are its license notice.
 
 | Data | Source | Version | Files | License |
 |------|--------|---------|-------|---------|
 | The openspf test suite for RFC 7208: 203 cases | The [copy](https://github.com/sdgathman/pyspf/tree/4bf96ea63af4999663809bae9b5530bce25e6f16/test) that the suite's main author keeps in the pyspf repository | Commit `4bf96ea`, 2019-08-31 | `rfc7208-tests.yml`, `rfc7208-tests.LICENSE` | BSD-3-Clause, copyright Stuart D Gathman, Julian Mehnle and Scott Kitterman |
 | The IDNA derived property values of Unicode 12.0.0: 2,869 ranges that cover every code point | The IANA registry [IDNA Rules and Derived Property Values](https://www.iana.org/assignments/idna-tables-12.0.0/idna-tables-12.0.0.xhtml) (RFC 5892 §5.1) | Registry updated 2024-04-26 | `idna-tables-12.0.0/idna-tables-properties.csv`, `idna-tables-12.0.0/idna-tables-properties.LICENSE` | CC0-1.0, by the [joint statement of IANA and the IETF Trust](https://www.iana.org/help/licensing-terms) of 2021-11-10 |
+| The test data of the Public Suffix List: 78 checks, each a domain with its registrable domain | [The repository of the list](https://github.com/publicsuffix/list/blob/fb7b2f6c14cfb03225337305b59adbc9a0fadc1e/tests/test_psl.txt) | Commit `fb7b2f6`, the one of the copy of the list | `test_psl.txt` | CC0-1.0, by its first lines |
 
 The openspf files come into the repository with the first test of the SPF check.
 
