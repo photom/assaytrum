@@ -1,7 +1,7 @@
 // Runs a check in WebAssembly and copies its report into plain data.
 
 import { CheckFailure, CheckInput, checkMessage } from './wasm/assaytrum_wasm.js';
-import type { CheckReport } from './wasm/assaytrum_wasm.js';
+import type { CheckReport, SuffixList } from './wasm/assaytrum_wasm.js';
 import type { Envelope, Result } from './model.ts';
 import { readStep } from './trace.ts';
 
@@ -17,6 +17,8 @@ export interface Request {
   timeChecks: boolean;
   /** Whether DMARC follows RFC 7489 in place of RFC 9989 (DMC-001). */
   rfc7489: boolean;
+  /** The public suffixes of a check by RFC 7489 without a case (DMC-010). */
+  suffixes?: SuffixList;
 }
 
 /** Why a check gave no result, as the bindings report it. */
@@ -47,6 +49,9 @@ export function inputOf(request: Request): CheckInput {
   input.snapshot = request.snapshot;
   input.time_checks = request.timeChecks;
   input.rfc7489 = request.rfc7489;
+  if (request.suffixes !== undefined) {
+    input.useSuffixList(request.suffixes);
+  }
   return input;
 }
 
