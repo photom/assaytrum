@@ -74,7 +74,7 @@ impl CheckInput {
 /// has none. New lookups can follow each answer. When all of them have an answer, the page takes
 /// the report.
 ///
-/// Requirements: DEM-002, DEM-016, CHK-002.
+/// Requirements: DEM-002, DEM-016, DEM-017, CHK-002.
 #[wasm_bindgen]
 pub struct LookupCheck {
     check: lookup::LookupCheck,
@@ -101,15 +101,28 @@ impl LookupCheck {
         self.check.take_lookups()
     }
 
-    /// Takes the DNS message that the server sent back for the lookup `number`.
-    pub fn respond(&mut self, number: usize, message: &[u8]) -> Result<(), CheckFailure> {
-        self.check.respond(number, message)
+    /// Takes the HTTP response to the lookup `number`. `media_type` is the value of its
+    /// Content-Type field, or empty when it has none.
+    pub fn respond(
+        &mut self,
+        number: usize,
+        status: u16,
+        media_type: &str,
+        body: &[u8],
+    ) -> Result<(), CheckFailure> {
+        self.check.respond(number, status, media_type, body)
     }
 
     /// Ends the lookup `number` without a response. The check records `reason` with a temporary
     /// failure (DNS-009).
     pub fn fail(&mut self, number: usize, reason: &str) -> Result<(), CheckFailure> {
         self.check.fail(number, reason)
+    }
+
+    /// The events of the full level so far, each as one JSON text, in the order in which the check
+    /// wrote them. The page reads there which term of an SPF record a lookup comes from.
+    pub fn events(&mut self) -> Result<Vec<String>, CheckFailure> {
+        self.check.events()
     }
 
     /// The report, once each lookup has its answer.

@@ -6,10 +6,12 @@ use super::super::lookup::LookupCheck;
 use super::check_message;
 use super::examples::examples;
 use crate::dns_query::query;
-use crate::page::Lookup;
+use crate::page::{CheckInput, Lookup, SpfOutcomeWord};
 
 /// The server of the tests.
 const SERVER: &str = "https://dns.test/dns-query";
+/// The media type of its responses.
+const DNS_MESSAGE: &str = "application/dns-message";
 
 /// The response to `lookup` from a server that knows `records`, all of which are TXT records.
 fn response(lookup: &Lookup, records: &str) -> Vec<u8> {
@@ -48,13 +50,98 @@ fn demo_046_the_report_is_that_of_pasted_records() {
             assert!(lookup.url.starts_with(start), "{}", lookup.url);
             assert_eq!(lookup.record_type, "TXT");
             let body = response(&lookup, &input.records);
-            check.respond(lookup.number, &body).unwrap();
+            check
+                .respond(lookup.number, 200, DNS_MESSAGE, &body)
+                .unwrap();
             lookups.extend(check.take_lookups().unwrap());
         }
-        let report = check.report().unwrap();
         let expected = check_message(message, &input).unwrap();
+        assert_eq!(check.events().unwrap().len(), expected.all_steps.len());
+        let report = check.report().unwrap();
         assert_eq!(format!("{report:?}"), format!("{expected:?}"));
     }
+}
+
+/// A check of SPF for `a@void.test`, and the lookup of its SPF record.
+fn spf_lookup() -> (LookupCheck, Lookup) {
+    let mut input = CheckInput::new(1_800_000_060);
+    input.client_ip = Some("192.0.2.1".to_owned());
+    input.helo = Some("mail.void.test".to_owned());
+    input.mail_from = Some("a@void.test".to_owned());
+    let message = b"From: a@void.test\r\n\r\n";
+    let mut check = LookupCheck::new(message, &input, SERVER.to_owned()).unwrap();
+    let mut spf = None;
+    for lookup in check.take_lookups().unwrap() {
+        match lookup.name.as_str() {
+            "void.test" => spf = Some(lookup),
+            _ => check.fail(lookup.number, "not part of the test").unwrap(),
+        }
+    }
+    (check, spf.unwrap())
+}
+
+/// The result of SPF, and whether an event of `check` holds `text`.
+fn spf_with(mut check: LookupCheck, text: &str) -> (SpfOutcomeWord, bool) {
+    let mut found = false;
+    assert!(check.take_lookups().unwrap().is_empty());
+    for event in check.events().unwrap() {
+        found |= event.contains(text);
+    }
+    (check.report().unwrap().spf.unwrap().outcome, found)
+}
+
+/// DEMO-053, DNS-009, RFC 8484 §4.2.1 and §6: a response counts with a status of 2xx and the media
+/// type of a DNS message. In place of a response, the page gives a reason.
+#[test]
+fn demo_053_status_media_type_and_reason() {
+    let records = "void.test. TXT \"v=spf1 ip4:192.0.2.1 -all\"";
+    for (status, media_type, outcome, text) in [
+        (
+            503,
+            DNS_MESSAGE,
+            SpfOutcomeWord::Temperror,
+            "the response has the HTTP status 503",
+        ),
+        (
+            304,
+            DNS_MESSAGE,
+            SpfOutcomeWord::Temperror,
+            "the response has the HTTP status 304",
+        ),
+        (
+            200,
+            "",
+            SpfOutcomeWord::Temperror,
+            "the response has no media type",
+        ),
+        (
+            200,
+            "text/html",
+            SpfOutcomeWord::Temperror,
+            "the response has the media type text/html",
+        ),
+        (
+            200,
+            "Application/DNS-Message; x=1",
+            SpfOutcomeWord::Pass,
+            "v=spf1 ip4:192.0.2.1",
+        ),
+    ] {
+        let (mut check, lookup) = spf_lookup();
+        let body = response(&lookup, records);
+        check
+            .respond(lookup.number, status, media_type, &body)
+            .unwrap();
+        assert_eq!(
+            spf_with(check, text),
+            (outcome, true),
+            "{status} {media_type}"
+        );
+    }
+    let (mut check, lookup) = spf_lookup();
+    check.fail(lookup.number, "you skipped the lookup").unwrap();
+    let expected = (SpfOutcomeWord::Temperror, true);
+    assert_eq!(spf_with(check, "you skipped the lookup"), expected);
 }
 
 /// DEMO-054, CHK-002, CHK-004: a call out of turn is an error, and the check goes on.
@@ -73,5 +160,5 @@ fn demo_054_a_call_out_of_turn() {
     }
     assert!(check.take_lookups().unwrap().is_empty());
     let spf = check.report().unwrap().spf.unwrap();
-    assert_eq!(spf.outcome, super::SpfOutcomeWord::Temperror);
+    assert_eq!(spf.outcome, SpfOutcomeWord::Temperror);
 }
