@@ -54,6 +54,31 @@ jobs:
       - run: cargo clippy -p assaytrum -p assaytrum-wasm --target wasm32-unknown-unknown --all-features -- -D warnings
       - run: cargo build -p assaytrum -p assaytrum-wasm --target wasm32-unknown-unknown --all-features
 
+  # The page of the demo, with the bindings that it calls (ADR 0127).
+  demo:
+    name: Demo page
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: demo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: demo/package-lock.json
+      # The tool and the crate have to be the same version, so Cargo.lock names it.
+      - name: Install wasm-bindgen
+        run: cargo install --locked wasm-bindgen-cli --version "$(cargo pkgid wasm-bindgen | cut -d @ -f 2)"
+      - run: npm ci --ignore-scripts
+      - run: npm run wasm
+      - run: npm run typecheck
+      - run: npm test
+
   # The tests run on Rocky Linux 9 and Debian 13, in containers on the hosted
   # runner (TST-007, ADR 0053). The other jobs check tools and run on the
   # runner itself.
