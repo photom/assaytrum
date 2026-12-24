@@ -9,7 +9,10 @@ use std::collections::BTreeSet;
 
 /// Checks the rules of `revision`, whose values fold with `folds`, in the order of the validation
 /// table of [`Signing::new`](crate::Signing::new), and gives the error of the first rule broken.
-pub(super) fn validate(revision: &Revision, folds: LineBreak) -> Result<(), SigningOptionsError> {
+pub(in crate::sign) fn validate(
+    revision: &Revision,
+    folds: LineBreak,
+) -> Result<(), SigningOptionsError> {
     if let Some(BodyRevision::Earlier(runs)) = &revision.body {
         check_unchanged(runs)?;
         check_replaced(runs)?;
