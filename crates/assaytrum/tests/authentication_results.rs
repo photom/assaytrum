@@ -410,3 +410,49 @@ fn arh_054_the_order_of_the_methods() {
     let message = "From: a@void.test\r\n\r\n";
     assert_eq!(written(options(kinds.to_vec(), 0), message, &[]), expected);
 }
+
+/// What a finished DKIM check says about the first line of the header section `header`, when
+/// `count` is its limit of header fields.
+fn first_line_folded(header: &str, count: u32) -> Option<bool> {
+    let mut options = options(vec![Kind::Dkim], 0);
+    options.limits.header_field_count = count;
+    let mut check = Check::new(options).unwrap();
+    check.envelope(Envelope::default()).unwrap();
+    check.header_section(header.as_bytes()).unwrap();
+    check.end_of_message().unwrap();
+    check.take_results().unwrap().first_line_folded
+}
+
+/// AR-007, THR-028, RFC 5322 §2.2.3 and RFC 8601 §4.1: a first line that starts with a space or a
+/// tab would become part of the Authentication-Results field put above it.
+#[test]
+fn arh_064_the_results_say_whether_the_first_line_is_folded() {
+    let from = "From: a@void.test\r\n";
+    for line in [" folded\r\n", " ; dmarc=pass\r\n", "\tfolded\r\n", " \r\n"] {
+        let above = format!("{line}{from}");
+        assert_eq!(first_line_folded(&above, 1_000), Some(true), "{line:?}");
+        let below = format!("{from}{line}");
+        assert_eq!(first_line_folded(&below, 1_000), Some(false), "{line:?}");
+    }
+    assert_eq!(first_line_folded("", 1_000), Some(false));
+    let above = format!(" folded\r\n{from}");
+    assert_eq!(first_line_folded(&above, 1), Some(true));
+
+    let mut check = Check::new(options(vec![Kind::Dkim], 0)).unwrap();
+    check.envelope(Envelope::default()).unwrap();
+    check.header_field(b" folded", b"").unwrap();
+    check.header_field(b"From", b" a@void.test").unwrap();
+    check.end_of_header_fields().unwrap();
+    check.end_of_message().unwrap();
+    let results = check.take_results().unwrap();
+    assert_eq!(results.first_line_folded, Some(true));
+
+    // SPF alone takes no header section.
+    let mut check = Check::new(options(vec![Kind::SpfHelo], 0)).unwrap();
+    let mut envelope = Envelope::default();
+    envelope.client_ip = Some("192.0.2.1".parse().unwrap());
+    envelope.helo = Some(b"[192.0.2.1]".to_vec());
+    check.envelope(envelope).unwrap();
+    let results = check.take_results().unwrap();
+    assert_eq!(results.first_line_folded, None);
+}

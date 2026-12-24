@@ -3,7 +3,7 @@
 
 use crate::dns::codes::Lookup;
 use crate::header::input::{HeaderInput, body_inside, bounded, empty_line};
-use crate::header::section::split_within;
+use crate::header::section::{first_line_folded, split_within};
 use crate::header::steps::{self, Given, Reader};
 use crate::idna::lookup::lookup_form;
 use crate::limits::as_size;
@@ -806,6 +806,10 @@ impl Check {
             return Err(CheckError::ResultsTaken);
         }
         self.taken = true;
+        let first_line_folded = match self.inputs.header() {
+            Some(header) => Some(first_line_folded(header.raw())),
+            None => None,
+        };
         let evaluations = &self.evaluations;
         Ok(CheckResults {
             spf_helo: evaluations.spf_result(SpfIdentity::Helo).cloned(),
@@ -815,6 +819,7 @@ impl Check {
             dkim2: evaluations.dkim2_result().cloned(),
             dmarc: evaluations.dmarc_result().cloned(),
             time_checks: self.options.time_checks,
+            first_line_folded,
         })
     }
 

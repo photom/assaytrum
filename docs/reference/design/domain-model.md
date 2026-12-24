@@ -338,6 +338,7 @@ classDiagram
         +Option~Dkim2Result~ dkim2
         +Option~DmarcResult~ dmarc
         +bool time_checks
+        +Option~bool~ first_line_folded
     }
     class SpfResult {
         +SpfIdentity identity

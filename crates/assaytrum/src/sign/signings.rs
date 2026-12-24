@@ -465,7 +465,7 @@ mod tests {
         }
     }
 
-    /// SIGN-094, SGN-007, ADR 0115 and RFC 5322 §2.2.3: a first line that starts with a space or a
+    /// SIGN-094, SGN-007, ADR 0129 and RFC 5322 §2.2.3: a first line that starts with a space or a
     /// tab would become part of the new field above it, so both kinds of signing stop. A header
     /// limit comes first.
     #[test]

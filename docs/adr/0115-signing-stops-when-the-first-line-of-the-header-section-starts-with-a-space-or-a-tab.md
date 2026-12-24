@@ -1,6 +1,6 @@
 # ADR 0115: Signing stops when the first line of the header section starts with a space or a tab
 
-- Status: Accepted
+- Status: Superseded by ADR 0129
 - Date: 2026-12-23
 - Affects: `SignatureError`, DKIM signing and DKIM2 signing, and what the verifying caller checks before it adds an Authentication-Results field
 

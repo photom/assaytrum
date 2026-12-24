@@ -179,7 +179,7 @@ impl Signing {
 
     /// Ends the header section `input`, split into `section`, which reached the header limit
     /// `limit` if one is given: plans the fields to write, or stops DKIM2 signing, at that limit
-    /// (SAF-002), at a folded first line (SGN-007, ADR 0115) or as [`plan`] says, with the steps
+    /// (SAF-002), at a folded first line (SGN-007, ADR 0129) or as [`plan`] says, with the steps
     /// of its checks.
     pub(crate) fn end_header(
         &mut self,

@@ -160,13 +160,15 @@ impl AuthenticationResults {
     /// check (ARH-008).
     ///
     /// The verifying caller puts the field above the header section (RFC 8601
-    /// §5). If the line below the field starts with a space or a tab, that
+    /// §4.1). If the line below the field starts with a space or a tab, that
     /// line becomes part of the field (RFC 5322 §2.2.3), and a sender can add
     /// a result with it, such as ` ; dmarc=pass`. This function doesn't see
-    /// the message, so the verifying caller looks at that line first
-    /// ([ADR 0115](https://github.com/photom/assaytrum/blob/main/docs/adr/0115-signing-stops-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md)).
-    /// When it starts that way, the caller refuses the message, or puts
-    /// another field between the two.
+    /// the message, so the verifying caller reads
+    /// [`CheckResults::first_line_folded`] first
+    /// ([ADR 0129](https://github.com/photom/assaytrum/blob/main/docs/adr/0129-signing-stops-and-a-check-says-so-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md)).
+    /// When it is `Some(true)`, the caller refuses the message, or puts
+    /// another field between the two. When it is `None`, the check took no
+    /// header section, and the caller looks at the line itself.
     ///
     /// The comment of a `dkim2` result can name a recipient, also one of a
     /// blind copy. A caller that delivers one copy of the message to several
@@ -179,7 +181,7 @@ impl AuthenticationResults {
     /// - `id`: the verifying caller's authserv-id.
     /// - `form`: the form of the value.
     ///
-    /// Requirements: AR-001, AR-002, AR-004, AR-006, TIM-005, STR-009.
+    /// Requirements: AR-001, AR-002, AR-004, AR-006, AR-007, TIM-005, STR-009.
     pub fn generate(results: &CheckResults, id: &AuthservId, form: FieldForm) -> HeaderFieldOut {
         let mut written = Vec::new();
         if let Some(result) = &results.spf_helo {
@@ -840,6 +842,7 @@ mod tests {
             dkim2: Some(dkim2_written(state, &mut expected)),
             dmarc: Some(dmarc_written(state, &mut expected)),
             time_checks: pick(state, 2) == 0,
+            first_line_folded: Some(pick(state, 2) == 0),
         };
         (results, expected)
     }

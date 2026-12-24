@@ -55,7 +55,7 @@ pub enum SigningOutcome {
 /// | `signature.not_verified` | [`NotVerified`](Self::NotVerified) | [`Signing::answer`], with `verify` on in the signing options | VAL-143 | SGN-006 | SIGN-016 |
 /// | `signature.header_limit` | [`HeaderLimit`](Self::HeaderLimit) | The end of the header section | | SAF-002 | SIGN-027 |
 /// | `signature.from_count` | [`FromCount`](Self::FromCount) | The end of the header section, for DKIM signing | | DKS-003, ADR 0105 | SIGN-043 |
-/// | `signature.first_line_folded` | [`FirstLineFolded`](Self::FirstLineFolded) | The end of the header section | | SGN-007, ADR 0115 | SIGN-094 |
+/// | `signature.first_line_folded` | [`FirstLineFolded`](Self::FirstLineFolded) | The end of the header section | | SGN-007, ADR 0129 | SIGN-094 |
 /// | `signature.dkim2_fields_invalid` | [`Dkim2FieldsInvalid`](Self::Dkim2FieldsInvalid) | The end of the header section | | DK2-015, DK2-016, ADR 0125 | SIGN-078, SIGN-095 |
 /// | `signature.custody_broken` | [`CustodyBroken`](Self::CustodyBroken) | The end of the header section | | DK2-015, ADR 0125 | SIGN-080, SIGN-081 |
 /// | `signature.from_not_authentic` | [`FromNotAuthentic`](Self::FromNotAuthentic) | The end of the header section, for DKIM2 signing | | DK2-015, ADR 0125 | SIGN-082, SIGN-084 |
@@ -108,7 +108,7 @@ pub enum SignatureError {
     /// `signature.first_line_folded`: the first line of the header section
     /// starts with a space or a tab, so it would become part of the new field
     /// that the signing caller puts above it (RFC 5322 §2.2.3,
-    /// [ADR 0115](https://github.com/photom/assaytrum/blob/main/docs/adr/0115-signing-stops-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md)).
+    /// [ADR 0129](https://github.com/photom/assaytrum/blob/main/docs/adr/0129-signing-stops-and-a-check-says-so-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md)).
     FirstLineFolded,
     /// `signature.dkim2_fields_invalid`: a DKIM2 field of the message, or
     /// their numbering, breaks a rule of draft-12 §14.2, so the message can't

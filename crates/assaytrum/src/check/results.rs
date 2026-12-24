@@ -31,4 +31,17 @@ pub struct CheckResults {
     pub dmarc: Option<DmarcResult>,
     /// Whether time checks were on (TIM-005).
     pub time_checks: bool,
+    /// Whether the first line of the header section starts with a space or a
+    /// tab (AR-007).
+    ///
+    /// When it is `Some(true)`, a header field that the verifying caller puts
+    /// above the header section continues in that line (RFC 5322 §2.2.3). The
+    /// line can add a result to an Authentication-Results field, such as
+    /// ` ; dmarc=pass`, so the caller refuses the message, or puts another
+    /// field between the two
+    /// ([ADR 0129](https://github.com/photom/assaytrum/blob/main/docs/adr/0129-signing-stops-and-a-check-says-so-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md)).
+    ///
+    /// `None` when the check took no header section: its kinds are all SPF
+    /// kinds. The verifying caller then looks at the line itself.
+    pub first_line_folded: Option<bool>,
 }
