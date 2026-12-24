@@ -4,9 +4,11 @@ use assaytrum::{DocumentLimits, Event};
 
 use super::{CheckFailure, CheckInput, check_message};
 use crate::page::{
-    AlignmentWord, Dkim2ReasonWord, Dkim2StateWord, DkimOutcomeWord, DkimReasonWord,
+    AlignmentWord, CheckReport, Dkim2ReasonWord, Dkim2StateWord, DkimOutcomeWord, DkimReasonWord,
     DmarcOutcomeWord, DmarcReasonWord, SpfOutcomeWord, SpfReasonWord, Step,
 };
+
+mod examples;
 
 /// The position of `step`, whose text is the English form of its event.
 fn position(step: &Step) -> Vec<u64> {
@@ -15,21 +17,21 @@ fn position(step: &Step) -> Vec<u64> {
     event.position.path
 }
 
+/// The report of the example `id`.
+fn example(id: &str) -> CheckReport {
+    for example in examples::examples() {
+        if example.id == id {
+            return check_message(example.message.as_bytes(), &example.input()).unwrap();
+        }
+    }
+    panic!("no example {id}");
+}
+
 /// DEMO-010, DEM-001, DEM-013, TRC-004, TRC-012: the binding gives the results, and the steps of
 /// both levels in the order of their positions. The full level has each step of the summary level.
 #[test]
 fn demo_010_the_report_has_the_results_and_both_levels() {
-    let mut input = CheckInput::new(1_800_000_060);
-    input.client_ip = Some("192.0.2.1".to_owned());
-    input.helo = Some("mail.void.test".to_owned());
-    input.mail_from = Some("a@void.test".to_owned());
-    input.records = "void.test. TXT \"v=spf1 ip4:192.0.2.1 -all\"\n\
-                     _dmarc.void.test. TXT \"v=DMARC1; p=reject\"\n"
-        .to_owned();
-    let message = b"DKIM-Signature: v=1; a=ed25519-sha256; d=void.test; s=lunch; h=from;\r\n \
-        bh=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=; b=AAAA\r\n\
-        From: a@void.test\r\n\r\nHello\r\n";
-    let report = check_message(message, &input).unwrap();
+    let report = example("mailing-list");
     let spf = report.spf.unwrap();
     assert_eq!(
         (spf.outcome, spf.reason),
@@ -37,27 +39,29 @@ fn demo_010_the_report_has_the_results_and_both_levels() {
     );
     assert_eq!(
         (spf.domain.as_str(), spf.position.as_str()),
-        ("void.test", "2")
+        ("lists.test", "2")
     );
+    assert_eq!(report.dkim.len(), 1);
     let dkim = &report.dkim[0];
     assert_eq!(
         (dkim.outcome, dkim.reason),
-        (DkimOutcomeWord::Permfail, DkimReasonWord::Key)
+        (DkimOutcomeWord::Permfail, DkimReasonWord::BodyHash)
     );
     assert_eq!(dkim.domain.as_deref(), Some("void.test"));
     assert_eq!(dkim.selector.as_deref(), Some("lunch"));
     assert_eq!(dkim.position, "3.1");
+    assert_eq!(report.dkim2.unwrap().state, Dkim2StateWord::None);
     let dmarc = report.dmarc.unwrap();
     assert_eq!(
         (dmarc.outcome, dmarc.reason),
-        (DmarcOutcomeWord::Pass, DmarcReasonWord::AlignedPass)
+        (DmarcOutcomeWord::Fail, DmarcReasonWord::NoAlignedPass)
     );
     assert_eq!(dmarc.author_domain.as_deref(), Some("void.test"));
     assert_eq!(
         (dmarc.policy_tag.as_deref(), dmarc.policy.as_deref()),
         (Some("p"), Some("reject"))
     );
-    assert_eq!(dmarc.alignments[0].status, AlignmentWord::Aligned);
+    assert_eq!(dmarc.alignments[0].status, AlignmentWord::NotAligned);
     assert_eq!(dmarc.alignments[0].identifier, spf.position);
 
     let mut all = Vec::new();
@@ -158,6 +162,24 @@ fn demo_014_a_client_ip_address_that_is_none() {
         line: None,
     };
     assert_eq!(failure, expected);
+}
+
+/// DEMO-015, DEM-011: the example that a mailing list changed fails, and the other two show what
+/// their names say.
+#[test]
+fn demo_015_the_result_of_each_example() {
+    let report = example("passes");
+    assert_eq!(report.spf.unwrap().outcome, SpfOutcomeWord::Pass);
+    assert_eq!(report.dkim[0].outcome, DkimOutcomeWord::Success);
+    assert_eq!(report.dkim2.unwrap().state, Dkim2StateWord::Pass);
+    assert_eq!(report.dmarc.unwrap().outcome, DmarcOutcomeWord::Pass);
+
+    let report = example("dkim2-forwarder");
+    assert_eq!(report.spf.unwrap().outcome, SpfOutcomeWord::Pass);
+    assert_eq!(report.dkim[0].outcome, DkimOutcomeWord::Permfail);
+    assert_eq!(report.dkim[0].reason, DkimReasonWord::Signature);
+    assert_eq!(report.dkim2.unwrap().state, Dkim2StateWord::Pass);
+    assert_eq!(report.dmarc.unwrap().outcome, DmarcOutcomeWord::Fail);
 }
 
 /// DEMO-032, DEM-012, DMC-002, RFC 9989 §11.5: a From field that DMARC can't use is a threat, and
