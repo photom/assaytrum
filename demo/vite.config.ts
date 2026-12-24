@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import type { Plugin } from 'vite';
 import { PROVIDERS } from './src/providers.ts';
+import { dayOf } from './suffix-list.ts';
 
 /** The DNS-over-HTTPS servers, which are the only other sites that the page may ask. */
 const SERVERS = Object.values(PROVIDERS).map(({ url }) => new URL(url).origin);
@@ -50,9 +51,15 @@ const licenses: Plugin = {
   },
 };
 
+const suffixList = readFileSync(
+  new URL('public-suffix-list/public_suffix_list.dat', import.meta.url), 'utf8',
+);
+
 export default defineConfig({
   // The site can live below any path, such as /assaytrum/ on GitHub Pages.
   base: './',
+  // The check screen shows the day before it loads the list (DEM-009).
+  define: { SUFFIX_LIST_DAY: JSON.stringify(dayOf(suffixList)) },
   build: {
     target: 'es2024',
     // The policy forbids `data:` addresses.

@@ -3,10 +3,14 @@
 import { readFile } from 'node:fs/promises';
 
 import { expect } from '@playwright/test';
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, Request } from '@playwright/test';
 
 import { EXAMPLES } from '../../src/examples.ts';
 import type { Example } from '../../src/examples.ts';
+import { replyTo } from '../lookup-support.ts';
+
+/** The addresses of both DNS providers. */
+export const PROVIDERS = /^https:\/\/(cloudflare-dns\.com|dns\.google)\//;
 
 export function example(id: string): Example {
   const found = EXAMPLES.find((each) => each.id === id);
@@ -65,6 +69,28 @@ export async function fillRest(page: Page, input: Example): Promise<void> {
   await page.getByLabel('RCPT TO').fill(input.rcptTo);
   await page.locator('#records').fill(input.records);
   await page.getByRole('checkbox', { name: 'Check dates and expiry' }).uncheck();
+}
+
+/** Answers for both providers with `records`, and gives the requests that reach them. */
+export async function serve(page: Page, records: string): Promise<Request[]> {
+  const requests: Request[] = [];
+  await page.route(PROVIDERS, async (route) => {
+    requests.push(route.request());
+    await route.fulfill({
+      contentType: 'application/dns-message',
+      headers: { 'access-control-allow-origin': '*' },
+      body: Buffer.from(replyTo(route.request().url(), records)),
+    });
+  });
+  return requests;
+}
+
+/** Fills in the message of `input` and chooses `provider`. */
+export async function prepare(page: Page, input: Example, provider: string): Promise<void> {
+  await open(page);
+  await fillRest(page, input);
+  await page.getByLabel('Message', { exact: true }).fill(input.message);
+  await page.getByRole('button', { name: provider }).click();
 }
 
 /** The sentence of the result screen. */

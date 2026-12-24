@@ -10,6 +10,10 @@ import { visible } from './message.ts';
 import type { Envelope } from './model.ts';
 import { PROVIDERS, providerOf } from './providers.ts';
 import type { Failure } from './run.ts';
+import { COPY } from './suffixes.ts';
+
+/** The day of the copy of the Public Suffix List, such as `2026-12-23`. The build gives it. */
+declare const SUFFIX_LIST_DAY: string;
 
 interface Props {
   form: Form;
@@ -17,8 +21,8 @@ interface Props {
   /** The names that went out to the DNS provider and have no response yet, or nothing when no
    * check with lookups runs. */
   names: string[] | undefined;
-  /** How the last check with lookups ended, when it gave no result. */
-  ending: string;
+  /** What the running check waits for besides DNS, or how the last one ended without a result. */
+  status: string;
   change: (part: Partial<Form>) => void;
   openCase: (file: File) => void;
   check: () => void;
@@ -37,12 +41,14 @@ const SOURCES: [DnsSource, string][] = [
 /** The control that a failure is about. */
 function placeOf(
   failure: Failure | undefined,
-): 'case' | 'message' | 'clientIp' | 'records' | 'check' {
+): 'case' | 'message' | 'rules' | 'clientIp' | 'records' | 'check' {
   switch (failure?.code) {
     case 'demo.case':
       return 'case';
     case 'demo.empty':
       return 'message';
+    case 'demo.suffix_list':
+      return 'rules';
     case 'demo.client_ip':
       return 'clientIp';
     default:
@@ -59,12 +65,47 @@ function FailureText({ failure, id }: { failure: Failure; id: string }) {
   return <p class="failure" id={id} role="alert">{text}</p>;
 }
 
+/** `day` in words, such as `23 December 2026`. */
+function dayText(day: string): string {
+  return new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeZone: 'UTC' })
+    .format(new Date(day));
+}
+
 /** `time` in words, such as `15 January 2027, 08:01 UTC`. */
 function timeText(time: number): string {
   const text = new Intl.DateTimeFormat('en-GB', {
     dateStyle: 'long', timeStyle: 'short', timeZone: 'UTC',
   }).format(new Date(time * 1000));
   return `${text.replace(' at ', ', ')} UTC`;
+}
+
+/** The specification that DMARC follows, and the list that RFC 7489 needs (DEM-009). */
+function Rules({ form, failure, change }: FormProps) {
+  const failed = failure !== undefined && placeOf(failure) === 'rules';
+  return (
+    <div class="rules">
+      <label for="rules">DMARC rules</label>
+      <select
+        id="rules" value={form.rfc7489 ? '7489' : '9989'} aria-invalid={failed}
+        aria-describedby={failed ? 'rules-failure' : undefined}
+        onChange={(event) => change({ rfc7489: event.currentTarget.value === '7489' })}
+      >
+        <option value="9989">RFC 9989 (current)</option>
+        <option value="7489">RFC 7489 (older)</option>
+      </select>
+      {failed && <FailureText failure={failure} id="rules-failure" />}
+      {form.rfc7489 && form.dns !== 'case' && (
+        <p class="muted">
+          RFC 7489 needs a list of the names below which people register domains, such as co.uk. This
+          page uses its copy of the <a href={COPY}>Public Suffix List</a> of{' '}
+          {dayText(SUFFIX_LIST_DAY)}. The list is under the{' '}
+          <a href="https://www.mozilla.org/MPL/2.0/" target="_blank" rel="noreferrer">
+            Mozilla Public License 2.0
+          </a>.
+        </p>
+      )}
+    </div>
+  );
 }
 
 function MessagePart({ form, failure, change }: FormProps) {
@@ -149,16 +190,7 @@ function MessagePart({ form, failure, change }: FormProps) {
           />
           <span>Check dates and expiry. Turn this off for old messages.</span>
         </label>
-        <div class="rules">
-          <label for="rules">DMARC rules</label>
-          <select
-            id="rules" value={form.dns === 'case' && form.rfc7489 ? '7489' : '9989'}
-            onChange={(event) => change({ rfc7489: event.currentTarget.value === '7489' })}
-          >
-            <option value="9989">RFC 9989 (current)</option>
-            <option value="7489" disabled={form.dns !== 'case'}>RFC 7489 (older)</option>
-          </select>
-        </div>
+        <Rules form={form} failure={failure} change={change} />
       </div>
       <p class="muted time">
         {form.time === undefined
@@ -282,7 +314,7 @@ function Dns({ form, failure, change }: FormProps) {
 
 /** The button that starts a check, and the names that the check looks up. */
 function Submit(
-  { form, names, ending, check, stop }: Omit<Props, 'failure' | 'change' | 'openCase'>,
+  { form, names, status, check, stop }: Omit<Props, 'failure' | 'change' | 'openCase'>,
 ) {
   const provider = providerOf(form.dns)?.name ?? '';
   const isRunning = names !== undefined;
@@ -306,7 +338,7 @@ function Submit(
         </button>
       )}
       <span class="muted">The message never leaves this browser.</span>
-      <p class="progress" role="status">{isAsking ? `Asking ${provider} for:` : ending}</p>
+      <p class="progress" role="status">{isAsking ? `Asking ${provider} for:` : status}</p>
       {isAsking && (
         <ul class="names">{names.map((name) => <li key={name}>{visible(name)}</li>)}</ul>
       )}

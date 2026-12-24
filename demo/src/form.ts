@@ -47,7 +47,7 @@ export interface Form {
    * (DEM-011). */
   time: number | undefined;
   timeChecks: boolean;
-  /** Whether DMARC follows RFC 7489, for a check with the answers of a case. */
+  /** Whether DMARC follows RFC 7489 in place of RFC 9989 (DMC-001). */
   rfc7489: boolean;
 }
 
@@ -93,7 +93,8 @@ export function withFile(form: Form, name: string, bytes: Uint8Array): Form {
     opened: undefined,
     envelope: hasBorrowedEnvelope(form) ? NO_ENVELOPE : form.envelope,
     dns: form.dns === 'case' ? 'pasted' : form.dns,
-    rfc7489: false,
+    // The rules of a case go with it.
+    rfc7489: form.opened === undefined && form.rfc7489,
     records: hasExampleRecords ? '' : form.records,
   };
 }
@@ -115,6 +116,6 @@ export function requestOf(form: Form): Request {
     snapshot: form.dns === 'case' ? form.opened?.snapshot : undefined,
     time: form.time ?? Math.floor(Date.now() / 1000),
     timeChecks: form.timeChecks,
-    rfc7489: form.dns === 'case' && form.rfc7489,
+    rfc7489: form.rfc7489,
   };
 }

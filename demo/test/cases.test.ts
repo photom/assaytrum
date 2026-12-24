@@ -139,7 +139,7 @@ test('DEMO-067: a message that a text area would change shows as a file', () => 
 test('DEMO-068: an example or another message takes a case away', () => {
   const form: Form = { ...open(save(withRecipients(fromExample(LIST)))).form, rfc7489: true };
   assert.equal(requestOf(form).rfc7489, true);
-  assert.equal(requestOf({ ...form, dns: 'pasted' }).rfc7489, false);
+  assert.equal(requestOf({ ...form, dns: 'pasted' }).rfc7489, true);
   assert.equal(requestOf({ ...form, dns: 'pasted' }).snapshot, undefined);
 
   const example = fromExample(LIST);
@@ -147,6 +147,8 @@ test('DEMO-068: an example or another message takes a case away', () => {
   const other = withFile(form, 'b.eml', MAIL);
   assert.deepEqual([other.opened, other.dns, other.rfc7489], [undefined, 'pasted', false]);
   assert.equal(other.time, undefined);
+  // Without a case, the rules are the choice of the user.
+  assert.equal(withFile({ ...example, rfc7489: true }, 'b.eml', MAIL).rfc7489, true);
   assert.deepEqual(other.envelope, { clientIp: '', helo: '', mailFrom: '', rcptTo: '' });
   const envelope = { ...form.envelope, helo: 'other.test' };
   const typed = withFile({ ...form, envelope, dns: 'google' }, 'b.eml', MAIL);

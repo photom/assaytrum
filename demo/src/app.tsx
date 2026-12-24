@@ -19,6 +19,7 @@ import { providerOf } from './providers.ts';
 import type { Provider } from './providers.ts';
 import { runCheck } from './run.ts';
 import type { Failure, Outcome, Request } from './run.ts';
+import { needsSuffixes, withSuffixes } from './suffixes.ts';
 
 interface Shown {
   result: Result;
@@ -53,21 +54,24 @@ function focusFailure(): void {
   });
 }
 
-/** Checks with the answers of a DNS provider, and says what the check is waiting for. */
-function useLookups() {
+/** Runs the checks that load something, and says what they wait for: the list of public suffixes, or
+ * the answers of a DNS provider. */
+function useNetwork() {
   const [names, setNames] = useState<string[] | undefined>();
   const [asked, setAsked] = useState<Asked | undefined>();
-  const [ending, setEnding] = useState('');
+  const [status, setStatus] = useState('');
   const running = useRef<AbortController | undefined>(undefined);
 
-  const look = async (request: Request, provider: Provider): Promise<Outcome | undefined> => {
+  const look = async (
+    request: Request, provider: Provider | undefined,
+  ): Promise<Outcome | undefined> => {
     const controller = new AbortController();
     running.current = controller;
     setNames([]);
-    setEnding('');
+    setStatus(needsSuffixes(request) ? 'Loading the Public Suffix List.' : '');
     const ask = (disclosure: Disclosure): Promise<Decision> => new Promise((resolve) => {
       setAsked({
-        provider: provider.name,
+        provider: provider?.name ?? '',
         disclosure,
         decide: (decision) => {
           setAsked(undefined);
@@ -76,9 +80,22 @@ function useLookups() {
       });
     });
     try {
-      return await checkWithLookups(
-        request, provider, { names: setNames, ask }, controller.signal,
-      );
+      const stopped = new Promise<undefined>((resolve) => {
+        controller.signal.addEventListener('abort', () => resolve(undefined));
+      });
+      const ready = await Promise.race([withSuffixes(request), stopped]);
+      if (ready === undefined) {
+        return undefined;
+      }
+      setStatus('');
+      if ('failure' in ready) {
+        return ready;
+      }
+      return provider === undefined
+        ? runCheck(ready.request)
+        : await checkWithLookups(
+          ready.request, provider, { names: setNames, ask }, controller.signal,
+        );
     } finally {
       running.current = undefined;
       setNames(undefined);
@@ -87,10 +104,10 @@ function useLookups() {
   };
   /** Ends the running check, if there is one, and shows `text` in place of its names. */
   const stop = (text: string): void => {
-    setEnding(running.current === undefined ? '' : text);
+    setStatus(running.current === undefined ? '' : text);
     running.current?.abort();
   };
-  return { names, asked, ending, look, stop };
+  return { names, asked, status, look, stop };
 }
 
 export function App() {
@@ -99,7 +116,7 @@ export function App() {
   const [failure, setFailure] = useState<Failure | undefined>();
   const [notice, setNotice] = useState('');
   const wasShown = useRef(false);
-  const { names, asked, ending, look, stop } = useLookups();
+  const { names, asked, status, look, stop } = useNetwork();
 
   // The back button of the browser goes from the result to the check screen.
   useEffect(() => {
@@ -146,7 +163,8 @@ export function App() {
     }
     const request = requestOf(form);
     const provider = providerOf(form.dns);
-    const outcome = provider === undefined ? runCheck(request) : await look(request, provider);
+    const outcome = provider === undefined && !needsSuffixes(request)
+      ? runCheck(request) : await look(request, provider);
     if (outcome === undefined) {
       return;
     }
@@ -186,7 +204,7 @@ export function App() {
       {shown === undefined
         ? (
           <CheckScreen
-            form={form} failure={failure} names={names} ending={ending} change={change}
+            form={form} failure={failure} names={names} status={status} change={change}
             openCase={(file) => void open(file)} check={() => void check()}
             stop={() => stop('You stopped the check.')}
           />

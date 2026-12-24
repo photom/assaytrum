@@ -2,40 +2,14 @@
 // docs/testing/demo.md.
 
 import { expect, test } from '@playwright/test';
-import type { Page, Request } from '@playwright/test';
 
-import { nameOf, replyTo } from '../lookup-support.ts';
-import {
-  check, example, fillRest, open, openEachStep, sentence,
-} from './support.ts';
+import { nameOf } from '../lookup-support.ts';
+import { PROVIDERS, check, example, openEachStep, prepare, sentence, serve } from './support.ts';
 
 const LIST = example('mailing-list');
 const PASSES = example('passes');
-const PROVIDERS = /^https:\/\/(cloudflare-dns\.com|dns\.google)\//;
 /** Records whose SPF term asks for a name with the part before the @ (RFC 7208 §7.2). */
 const MACRO = 'void.test. TXT "v=spf1 exists:%{l}._spf.void.test -all"';
-
-/** Answers for both providers with `records`, and gives the requests that reach them. */
-async function serve(page: Page, records: string): Promise<Request[]> {
-  const requests: Request[] = [];
-  await page.route(PROVIDERS, async (route) => {
-    requests.push(route.request());
-    await route.fulfill({
-      contentType: 'application/dns-message',
-      headers: { 'access-control-allow-origin': '*' },
-      body: Buffer.from(replyTo(route.request().url(), records)),
-    });
-  });
-  return requests;
-}
-
-/** Fills in the message of `input` and chooses `provider`. */
-async function prepare(page: Page, input: typeof LIST, provider: string): Promise<void> {
-  await open(page);
-  await fillRest(page, input);
-  await page.getByLabel('Message', { exact: true }).fill(input.message);
-  await page.getByRole('button', { name: provider }).click();
-}
 
 // DEMO-048, DEM-003, DEM-015, DEM-016, RFC 8484 §8.2.
 test('DEMO-048: the page looks names up with the provider', async ({ page, context }) => {
