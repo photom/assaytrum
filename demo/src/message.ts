@@ -32,11 +32,6 @@ export interface Message {
 const CR = 13;
 const LF = 10;
 
-/** `text` in UTF-8 with each line break as CRLF. A text area gives each line break as LF (DEM-008). */
-export function fromText(text: string): Uint8Array {
-  return new TextEncoder().encode(text.replace(/\r\n|\r|\n/g, '\r\n'));
-}
-
 /** The count of LF octets without a CR before them. */
 export function countBareLf(bytes: Uint8Array): number {
   let count = 0;

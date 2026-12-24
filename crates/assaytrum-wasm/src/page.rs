@@ -5,9 +5,11 @@
     reason = "wasm-bindgen writes code with closures and items without documentation"
 )]
 
+use assaytrum::{DemoCase, LineEndings};
 use wasm_bindgen::prelude::wasm_bindgen;
 
-use crate::check::{self, lookup};
+use crate::check::{self, cases, lookup};
+use crate::suffix_list;
 
 mod words;
 
@@ -45,15 +47,22 @@ pub struct CheckInput {
     pub rcpt_to: Vec<String>,
     /// DNS records, one per line in the presentation format of RFC 1035 §5.1 (DNS-010).
     pub records: String,
+    /// The answers of a case, as one snapshot (Trace format). The check then ignores `records`.
+    pub snapshot: Option<Vec<u8>>,
     /// The verification time, in seconds since 1970-01-01T00:00:00Z (TIM-001).
     pub time: u64,
     /// Whether the check compares timestamps with the verification time (TIM-002).
     pub time_checks: bool,
+    /// Whether DMARC follows RFC 7489 instead of RFC 9989 (DMC-001).
+    pub rfc7489: bool,
+    /// The list that answers the public suffix questions of RFC 7489 mode, unless `snapshot` does.
+    pub(crate) suffix_list: Option<suffix_list::SuffixList>,
 }
 
 #[wasm_bindgen]
 impl CheckInput {
-    /// Input for a check at `time` with no envelope and no records, and with the time checks on.
+    /// Input for a check at `time` with no envelope and no records, with the time checks on, and with
+    /// DMARC by RFC 9989.
     #[wasm_bindgen(constructor)]
     pub fn new(time: u64) -> CheckInput {
         CheckInput {
@@ -62,9 +71,105 @@ impl CheckInput {
             mail_from: None,
             rcpt_to: Vec::new(),
             records: String::new(),
+            snapshot: None,
             time,
             time_checks: true,
+            rfc7489: false,
+            suffix_list: None,
         }
+    }
+
+    /// Takes the public suffixes of a check in RFC 7489 mode from `list` (DEM-009).
+    #[wasm_bindgen(js_name = useSuffixList)]
+    pub fn use_suffix_list(&mut self, list: &SuffixList) {
+        self.suffix_list = Some(list.list.clone());
+    }
+}
+
+/// A copy of the Public Suffix List (DEM-009, ADR 0132).
+#[wasm_bindgen]
+pub struct SuffixList {
+    list: suffix_list::SuffixList,
+}
+
+#[wasm_bindgen]
+impl SuffixList {
+    /// Reads the file `bytes` of the list.
+    #[wasm_bindgen(constructor)]
+    pub fn new(bytes: &[u8]) -> Result<SuffixList, CheckFailure> {
+        let list = suffix_list::SuffixList::parse(bytes)?;
+        Ok(SuffixList { list })
+    }
+
+    /// The version of the list, which starts with its date, such as `2026-12-23_14-22-00_UTC`.
+    #[wasm_bindgen(getter)]
+    pub fn version(&self) -> String {
+        self.list.version.clone()
+    }
+}
+
+/// The file of a check that the user saves (DEM-004): `message` as the user gave it, the envelope and
+/// the options of `input`, and the DNS answers in `events`, which are the steps of the full level.
+///
+/// `converted` says whether the check got the message with a CR before each LF that had none.
+#[wasm_bindgen(js_name = saveCase)]
+pub fn save_case(
+    message: &[u8],
+    converted: bool,
+    input: &CheckInput,
+    events: Vec<String>,
+) -> Result<Vec<u8>, CheckFailure> {
+    cases::save(message, converted, input, events)
+}
+
+/// A case from a file (DEM-004). It holds all that its check needs, so nothing is sent.
+#[wasm_bindgen]
+pub struct SavedCase {
+    case: DemoCase,
+}
+
+#[wasm_bindgen]
+impl SavedCase {
+    /// Reads the case in the file `bytes`.
+    #[wasm_bindgen(constructor)]
+    pub fn new(bytes: &[u8]) -> Result<SavedCase, CheckFailure> {
+        let case = cases::open(bytes)?;
+        Ok(SavedCase { case })
+    }
+
+    /// The message as the user of the case gave it.
+    #[wasm_bindgen(getter)]
+    pub fn message(&self) -> Vec<u8> {
+        self.case.message.clone()
+    }
+
+    /// Whether the check gets the message with a CR before each LF that has none.
+    #[wasm_bindgen(getter)]
+    pub fn converted(&self) -> bool {
+        self.case.line_endings == LineEndings::Lf
+    }
+
+    /// The message as the check gets it.
+    #[wasm_bindgen(getter, js_name = checkedMessage)]
+    pub fn checked_message(&self) -> Vec<u8> {
+        self.case.checked_message()
+    }
+
+    /// The names of the options that this version of the page doesn't know. The result can differ
+    /// from the one that the user of the case saw.
+    #[wasm_bindgen(getter, js_name = unknownOptions)]
+    pub fn unknown_options(&self) -> Vec<String> {
+        self.case.unknown_options.clone()
+    }
+
+    /// The envelope, the time and the options of the case, with its DNS answers as the snapshot.
+    pub fn input(&self) -> Result<CheckInput, CheckFailure> {
+        cases::input(&self.case)
+    }
+
+    /// Checks the message again with the DNS answers of the case.
+    pub fn check(&self) -> Result<CheckReport, CheckFailure> {
+        cases::replay(&self.case)
     }
 }
 
@@ -74,7 +179,7 @@ impl CheckInput {
 /// has none. New lookups can follow each answer. When all of them have an answer, the page takes
 /// the report.
 ///
-/// Requirements: DEM-002, DEM-016, CHK-002.
+/// Requirements: DEM-002, DEM-016, DEM-017, CHK-002.
 #[wasm_bindgen]
 pub struct LookupCheck {
     check: lookup::LookupCheck,
@@ -101,15 +206,28 @@ impl LookupCheck {
         self.check.take_lookups()
     }
 
-    /// Takes the DNS message that the server sent back for the lookup `number`.
-    pub fn respond(&mut self, number: usize, message: &[u8]) -> Result<(), CheckFailure> {
-        self.check.respond(number, message)
+    /// Takes the HTTP response to the lookup `number`. `media_type` is the value of its
+    /// Content-Type field, or empty when it has none.
+    pub fn respond(
+        &mut self,
+        number: usize,
+        status: u16,
+        media_type: &str,
+        body: &[u8],
+    ) -> Result<(), CheckFailure> {
+        self.check.respond(number, status, media_type, body)
     }
 
     /// Ends the lookup `number` without a response. The check records `reason` with a temporary
     /// failure (DNS-009).
     pub fn fail(&mut self, number: usize, reason: &str) -> Result<(), CheckFailure> {
         self.check.fail(number, reason)
+    }
+
+    /// The events of the full level so far, each as one JSON text, in the order in which the check
+    /// wrote them. The page reads there which term of an SPF record a lookup comes from.
+    pub fn events(&mut self) -> Result<Vec<String>, CheckFailure> {
+        self.check.events()
     }
 
     /// The report, once each lookup has its answer.
@@ -136,8 +254,10 @@ pub struct Lookup {
 #[wasm_bindgen(getter_with_clone)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckFailure {
-    /// The library's error code, `demo.client_ip` for a client IP address that isn't one, or
-    /// `demo.unknown_lookup` for a number that no lookup has.
+    /// The library's error code, `demo.client_ip` for a client IP address that isn't one,
+    /// `demo.unknown_lookup` for a number that no lookup has, `demo.case_kinds` for a case without
+    /// DMARC, `demo.case_text` for a case whose envelope the form can't show, or
+    /// `demo.suffix_list` for a file that is no Public Suffix List.
     pub code: String,
     /// The error in English.
     pub text: String,

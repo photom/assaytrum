@@ -47,6 +47,8 @@ npm run dev
 
 Vite prints the address of the page and reloads it when you save a file. This page has no Content-Security-Policy, because Vite's development server needs inline scripts. Check a new script, style or font in the built site too.
 
+If you choose Cloudflare or Google as the DNS source, the page sends its lookups to that provider, also from your own computer. The browser tests answer in place of both providers.
+
 ## Run the tests
 
 ```sh

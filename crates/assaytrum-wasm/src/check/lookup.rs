@@ -2,13 +2,18 @@
 
 use assaytrum::{
     Answer, Check, DocumentLimits, Level, Question, QuestionId, QuestionType, Request,
+    SuffixAnswer, SuffixQuestion,
 };
 
 use crate::dns_query::{query, url};
 use crate::dns_response;
 use crate::page::{CheckFailure, CheckInput, CheckReport, Lookup};
+use crate::suffix_list::SuffixList;
 
 use super::{read_trace, set_up, start, steps};
+
+/// The media type of a DNS message (RFC 8484 §6).
+const DNS_MESSAGE: &str = "application/dns-message";
 
 /// A question that the page looks up.
 struct Asked {
@@ -24,12 +29,16 @@ struct Asked {
 pub(crate) struct LookupCheck {
     /// The URL of the DNS-over-HTTPS server.
     server: String,
+    /// The list for the public suffix questions.
+    suffixes: Option<SuffixList>,
     /// The check whose trace has the full level.
     all: Check,
     /// The check whose trace has the summary level.
     deciding: Check,
     /// Each question so far. The page knows a question by its place here.
     asked: Vec<Asked>,
+    /// What `all` has written of its trace.
+    trace: Vec<u8>,
 }
 
 impl LookupCheck {
@@ -44,9 +53,11 @@ impl LookupCheck {
         options.trace_level = Level::Full;
         Ok(LookupCheck {
             server,
+            suffixes: input.suffix_list.clone(),
             all: start(message, &envelope, &options)?,
             deciding,
             asked: Vec::new(),
+            trace: Vec::new(),
         })
     }
 
@@ -66,13 +77,21 @@ impl LookupCheck {
         }
     }
 
-    /// The lookup of a question, which each check has as a request of its own. A name that no DNS
-    /// message holds gets its answer here. A check by RFC 9989 has no public suffix question.
+    /// The lookup of a question, which each check has as a request of its own. A public suffix
+    /// question gets its answer here, and so does a name that no DNS message holds.
     fn ask(&mut self, all: Request, deciding: &Request) -> Result<Option<Lookup>, CheckFailure> {
-        let (Request::Question(question), Request::Question(Question { id: deciding, .. })) =
-            (all, deciding)
-        else {
-            return Ok(None);
+        let (question, deciding) = match (all, deciding) {
+            (Request::Question(all), Request::Question(Question { id, .. })) => (all, id),
+            (Request::Suffix(all), Request::Suffix(SuffixQuestion { id, .. })) => {
+                let answer = match &self.suffixes {
+                    Some(list) => list.answer(&all.domain),
+                    None => SuffixAnswer::Unavailable(Some(b"the page has no list".to_vec())),
+                };
+                self.all.answer_suffix(all.id, answer.clone())?;
+                self.deciding.answer_suffix(*id, answer)?;
+                return Ok(None);
+            }
+            _ => return Ok(None),
         };
         let number = self.asked.len();
         let message = query(question.record_type, &question.name);
@@ -94,10 +113,27 @@ impl LookupCheck {
         Ok(Some(lookup))
     }
 
-    /// Takes the DNS message that came back for the lookup `number`.
-    pub(crate) fn respond(&mut self, number: usize, message: &[u8]) -> Result<(), CheckFailure> {
-        let question = &self.asked(number)?.question;
-        let answer = dns_response::answer(question.record_type, &question.name, message);
+    /// Takes the HTTP response to the lookup `number`.
+    pub(crate) fn respond(
+        &mut self,
+        number: usize,
+        status: u16,
+        media_type: &str,
+        body: &[u8],
+    ) -> Result<(), CheckFailure> {
+        let Question {
+            record_type, name, ..
+        } = &self.asked(number)?.question;
+        // RFC 8484 §4.2.1: a response with another status holds no reply to the question.
+        let answer = if !matches!(status, 200..=299) {
+            failure(&format!("the response has the HTTP status {status}"))
+        } else if media_type.is_empty() {
+            failure("the response has no media type")
+        } else if !is_dns_message(media_type) {
+            failure(&format!("the response has the media type {media_type}"))
+        } else {
+            dns_response::answer(*record_type, name, body)
+        };
         self.answer(number, answer)
     }
 
@@ -106,17 +142,28 @@ impl LookupCheck {
         self.answer(number, failure(reason))
     }
 
+    /// The events of the full level so far, in the order in which the check wrote them.
+    pub(crate) fn events(&mut self) -> Result<Vec<String>, CheckFailure> {
+        read_trace(&mut self.all, &mut self.trace)?;
+        let mut events = Vec::new();
+        // The check writes whole records, each as RS, one JSON text and LF (Trace format).
+        for record in String::from_utf8_lossy(&self.trace).lines() {
+            events.push(String::from(record.trim_start_matches('\u{1e}')));
+        }
+        Ok(events)
+    }
+
     /// The report, once each lookup has its answer.
     pub(crate) fn report(&mut self) -> Result<CheckReport, CheckFailure> {
         let results = self.all.take_results()?;
-        let (mut all, mut deciding) = (Vec::new(), Vec::new());
-        read_trace(&mut self.all, &mut all)?;
+        read_trace(&mut self.all, &mut self.trace)?;
+        let mut deciding = Vec::new();
         read_trace(&mut self.deciding, &mut deciding)?;
         let limits = DocumentLimits::default();
         Ok(CheckReport::new(
             &results,
             steps(&deciding, &limits)?,
-            steps(&all, &limits)?,
+            steps(&self.trace, &limits)?,
         ))
     }
 
@@ -143,6 +190,16 @@ impl LookupCheck {
 /// A temporary failure for `reason` (DNS-009).
 fn failure(reason: &str) -> Answer {
     Answer::TemporaryFailure(Some(reason.as_bytes().to_vec()))
+}
+
+/// Whether `media_type` names a DNS message, with any parameters and in any letter case (RFC 9110
+/// §8.3.1).
+fn is_dns_message(media_type: &str) -> bool {
+    let name = match media_type.split_once(';') {
+        Some((name, _)) => name,
+        None => media_type,
+    };
+    name.trim().eq_ignore_ascii_case(DNS_MESSAGE)
 }
 
 /// The name of `record_type` (RFC 1035 §3.2.2, RFC 3596 §2.1).

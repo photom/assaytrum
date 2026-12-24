@@ -4,10 +4,9 @@ import { readFileSync } from 'node:fs';
 
 import { EXAMPLES } from '../src/examples.ts';
 import type { Example } from '../src/examples.ts';
-import { fromText } from '../src/message.ts';
 import type { Envelope, Result } from '../src/model.ts';
 import { runCheck } from '../src/run.ts';
-import type { Outcome } from '../src/run.ts';
+import type { Outcome, Request } from '../src/run.ts';
 import { initSync } from '../src/wasm/assaytrum_wasm.js';
 import messages from './messages.json' with { type: 'json' };
 
@@ -33,11 +32,17 @@ export function envelopeOf({ clientIp, helo, mailFrom, rcptTo }: Case): Envelope
   return { clientIp, helo, mailFrom, rcptTo };
 }
 
+export const octets = (text: string): Uint8Array => new TextEncoder().encode(text);
+
+export function requestOf(input: Case): Request {
+  return {
+    message: octets(input.message), envelope: envelopeOf(input), records: input.records,
+    snapshot: undefined, time: input.time, timeChecks: true, rfc7489: false,
+  };
+}
+
 export function run(input: Case): Outcome {
-  return runCheck({
-    message: fromText(input.message), envelope: envelopeOf(input), records: input.records,
-    time: input.time, timeChecks: true,
-  });
+  return runCheck(requestOf(input));
 }
 
 /** The result of a check that has one. */
