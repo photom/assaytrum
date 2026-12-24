@@ -76,8 +76,8 @@ jobs:
         run: cargo install --locked wasm-bindgen-cli --version "$(cargo pkgid wasm-bindgen | cut -d @ -f 2)"
       - run: npm ci --ignore-scripts
       - run: npm run wasm
-      - run: npm run typecheck
       - run: npm test
+      - run: npm run build
 
   # The tests run on Rocky Linux 9 and Debian 13, in containers on the hosted
   # runner (TST-007, ADR 0053). The other jobs check tools and run on the

@@ -18,6 +18,7 @@ assaytrum has no release yet, and its API can change until the first one. The tu
 |---|---|
 | `crates/assaytrum` | The core library. It does no I/O of its own: its callers supply the message as a stream, the time, DNS answers and signatures. |
 | `crates/assaytrum-wasm` | WebAssembly bindings and a DNS-over-HTTPS resolver for the browser demo. Not published at first. |
+| `demo` | The browser demo: a page in TypeScript that checks a message and explains each step. |
 
 ## Documentation
 
@@ -34,6 +35,7 @@ assaytrum has no release yet, and its API can change until the first one. The tu
 - [Run a check again from its trace](docs/how-to/run-a-check-again.md): what another DNS record would have done for a message
 - [Handle DMARC test modes](docs/how-to/handle-dmarc-test-modes.md): what to do with a DMARC result when the domain is testing
 - [Handle DMARC threats](docs/how-to/handle-dmarc-threats.md): what to do with a message whose From fields give DMARC no single domain
+- [Build and test the demo](docs/how-to/build-the-demo.md): how to run the page on your own computer
 - [Architecture decision records](docs/adr/README.md)
 - [Test scenarios](docs/testing/README.md), written before the tests
 
