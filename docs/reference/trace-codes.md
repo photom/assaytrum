@@ -1315,7 +1315,7 @@ An answer that several steps read sits under each of them (TRC-008). In RFC 9989
 | Parameters | `domain`: data, from the sender, the domain asked about; `labels`: count, the labels of the public suffix, the x of RFC 7489 §3.2 step 3, when the outcome is `suffix`; `list`: data, from the caller, the name of the list, when the verifying caller gave one; `organizational`: data, from the sender, when the outcome is `suffix`, the organizational domain: the last x + 1 labels, or the domain itself when x is its number of labels; `description`: data, from the caller, when the outcome is `unavailable` and the verifying caller described why; `limit`: keyword, `answer_size`, when the description went over that limit and the step leaves it out |
 | Outcomes | `suffix`, `unavailable` |
 | Cites | `RFC 7489 §3.2` |
-| English | "No public suffix is available for {domain}." when the outcome is `unavailable`; "The organizational domain of {domain} is {organizational}. Labels in its public suffix: {labels}."; " The caller describes why: {description}" |
+| English | "No public suffix is available for {domain}." when the outcome is `unavailable`; "The organizational domain of {domain} is {organizational}. Labels in its public suffix: {labels}."; " The name of the list: {list}."; " The caller describes why: {description}" |
 | Requirement | DMC-010, DMC-011, TRC-008, SAF-004 |
 
 A snapshot takes its suffix answers from these steps ([Trace format](trace-format.md#snapshots)).
