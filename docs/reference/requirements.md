@@ -474,7 +474,7 @@ flowchart LR
 
 ## Repository and deliverables
 
-The assaytrum repository is a Cargo workspace ([ADR 0005](../adr/0005-the-demo-lives-in-the-library-workspace.md)):
+The assaytrum repository is a Cargo workspace ([ADR 0127](../adr/0127-the-demo-lives-in-the-library-workspace-and-uses-typescript-preact-and-vite.md)):
 
 | Path | Contents | Published |
 |---|---|---|
@@ -490,7 +490,7 @@ The assaytrum repository is a Cargo workspace ([ADR 0005](../adr/0005-the-demo-l
 |---|---|
 | REP-001 | The core crate's package leaves out `demo/`. |
 | REP-002 | A GitHub Actions workflow builds the demo and publishes it to GitHub Pages, without a `gh-pages` branch. |
-| REP-003 | The demo stays small: plain TypeScript or JavaScript with few npm dependencies. If it grows into a large front-end app with its own contributors, it moves to its own repository. |
+| REP-003 | The demo stays small: TypeScript with Preact, built with Vite. Preact is the only library that the page loads for its interface ([ADR 0127](../adr/0127-the-demo-lives-in-the-library-workspace-and-uses-typescript-preact-and-vite.md)). If it grows into a large front-end app with its own contributors, it moves to its own repository. |
 | REP-004 | A GitHub Actions workflow builds the rustdoc of the workspace from `main` and publishes it to GitHub Pages under `/api/`, in the same site as the demo of REP-002. CI checks every link from the documents to the API reference against the rustdoc that it builds ([ADR 0052](../adr/0052-the-api-reference-is-rustdoc-published-on-github-pages.md)). |
 
 ## Browser demo
@@ -503,10 +503,15 @@ The assaytrum repository is a Cargo workspace ([ADR 0005](../adr/0005-the-demo-l
 | DEM-004 | A user can save a case (message, DNS snapshot, time and options) as one document in the rules of the trace format ([Trace format](trace-format.md#demo-cases), [ADR 0035](../adr/0035-dns-snapshots-and-demo-cases-are-documents-in-the-trace-formats-conventions.md)) and share it. Anyone can replay a shared case offline. A case holds no private key, even after the user signed with a key in the page (DEM-006, SEC-002). |
 | DEM-005 | The user can turn off time checks (TIM-002), so that old messages can still be explained. |
 | DEM-006 | The user can sign a message with a key generated in the page or pasted into it, through the library's signer for keys in memory (SGN-005). The key never leaves the browser, and the page tells users not to paste production keys. |
-| DEM-007 | CI runs browser tests against the demo on every change, so a library change that breaks the demo fails the same pull request. |
+| DEM-007 | CI runs browser tests in Chromium and Firefox against the built demo on every change, so a library change that breaks the demo fails the same pull request. |
 | DEM-008 | The demo hands the core messages with CRLF line endings (STR-011). A browser gives the contents of a text area to scripts with every line break as LF, so the demo converts each LF of a pasted message to CRLF. Before the analysis, it tells the user that pasting doesn't keep the original line endings, so a bare CR or LF in the original can't be checked. The demo passes the bytes of a loaded file unchanged. If the file holds an LF without a CR before it, the demo warns before the analysis and lets the user convert each such LF to CRLF or analyze the bytes as they are ([ADR 0037](../adr/0037-the-core-takes-crlf-line-endings-only-and-a-bare-cr-or-lf-in-the-body-is-an-octet.md)). |
 | DEM-009 | In RFC 7489 mode, the demo answers public suffix questions (DMC-010) from a copy of the Public Suffix List that its build bundles, parsed by its own code in `assaytrum-wasm`, with no third-party crate. The page shows the list's MPL-2.0 notice and the date of the copy, which also names the list in each answer. A replayed case answers from its snapshot ([ADR 0077](../adr/0077-the-caller-answers-public-suffix-questions-in-rfc-7489-mode-and-relaxed-alignment-asks-only-about-identifiers-that-can-align.md)). |
 | DEM-010 | The demo shows every value of a trace, a snapshot or a case as text, never as markup, because senders and DNS publishers control those values (TRC-013). It shows an SPF explanation as text from a third party (RFC 7208 §6.2). |
+| DEM-011 | The check screen has a button for each example: a message that a mailing list changed, a message that passes every check, and a message that a DKIM2 forwarder changed. A button fills in the message, the envelope, pasted records and a verification time, so an example needs no network and gives the same result on any day. The page shows the time that it checks with, and the user can go back to the current time. When the user opens a file, the envelope and the records of an example go, because they say nothing about the message of the file. |
+| DEM-012 | The result screen explains a result in this order: one sentence, the paths from SPF and from each DKIM signature to the domain in the From field, the DKIM2 result, and the steps. The page makes the sentence and the paths from the results of the check and from the codes and parameters of the trace, never from the English text of a step (TRC-011). The sentence tells a pass, a failure, a temporary error, a permanent error, a missing DMARC record and a From field that DMARC can't use apart. The DKIM2 result comes with the chain of signers, which stops where the check found the fault. The page never shows LOCALPASS as a pass. It names the signing domain of each null recipe behind it (DK2-013). |
+| DEM-013 | The user switches the list of steps between the deciding steps, which are those of the summary level, and all steps, which are those of the full level (TRC-004). When the user chooses a step, the page highlights the part of the message or the envelope that the step read. If the trace doesn't say which part that was, the page highlights nothing and says so. The page shows a hint as a possible cause, inside the step that the hint belongs to (TRC-003). |
+| DEM-014 | Everything on the page works with the keyboard alone, and at a width of 390 CSS pixels without horizontal scrolling of the page. An outcome is always written as a word, so no result depends on color. |
+| DEM-015 | The site serves its scripts, styles and fonts itself, and the licenses of the third-party code and fonts in them. Its Content-Security-Policy allows no other origin, apart from the DNS-over-HTTPS providers that the page offers (DEM-003, [ADR 0128](../adr/0128-the-page-of-the-demo-carries-a-content-security-policy-that-allows-only-its-own-site-and-the-dns-providers.md)). |
 
 ## Quality and process
 
@@ -552,5 +557,4 @@ The milter feeds assaytrum from rust-milter's callbacks, which match STR-001, ST
 | Malformed Domain Policy Record | Draft-12 §14.8 gives no outcome for a Domain Policy Record that begins with `v=DKIM1` and then breaks the tag=value rules. [ADR 0027](../adr/0027-a-malformed-dkim2-domain-policy-record-gives-permerror.md) gives PERMERROR (REC-054). Whether to ask the ietf-dkim working group which outcome the draft intends |
 | `s=` default in dns-04 | dns-04 §4.6 gives `_` as the default service type, where its own ABNF and RFC 6376 §3.6.1 use `*`. DKIM keeps `*` (REC-050), and DKIM2 ignores `s=` (DK2-011). Whether to report the difference to the working group |
 | RFC 9989 erratum 8995 | The erratum, Reported, proposes that a DNSSEC compact denial (RFC 9824) also proves that a domain doesn't exist. assaytrum counts only NXDOMAIN, as RFC 9989 §3.2.13 says ([ADR 0076](../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md)). If the erratum is verified, DNS-002 and the resolver rules change ([assaytrum#3](https://github.com/photom/assaytrum/issues/3)) |
-| Options of a demo case | Which options a saved demo case holds, and under which names ([Trace format](trace-format.md#demo-cases)). Decided with the demo |
-| Demo page security | The demo's Content-Security-Policy, and how a user shares a case. Decided with the demo |
+| Options of a demo case | Which options a saved demo case holds, under which names, and how a user shares a case ([Trace format](trace-format.md#demo-cases)). Decided with the demo |

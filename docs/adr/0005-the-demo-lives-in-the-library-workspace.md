@@ -1,6 +1,6 @@
 # ADR 0005: The demo lives in the library's workspace
 
-- Status: Accepted
+- Status: Superseded by ADR 0127
 - Date: 2026-11-12
 - Affects: the repository layout, CI, GitHub Pages, and the assaytrum-milter repository
 
