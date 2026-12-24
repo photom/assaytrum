@@ -69,6 +69,7 @@ flowchart LR
 | DNS publisher | The records of its zone: SPF, DKIM and DKIM2 keys, Domain Policy Records and DMARC records | None |
 | Mediator | Changes to messages in transit, and the header fields it adds | None |
 | Attacker on the DNS path | Forged answers | Outside assaytrum: the verifying caller's resolver handles it |
+| DNS provider of the demo | Each response that the page gets | Trusted for what the DNS holds, as any resolver. The code that reads its responses accepts any octets |
 | Caller | Options, input, the resolver and the signer | Trusted |
 | Demo user | Pasted messages, records and keys, and cases shared by others | Trusted for their own input. A shared case comes from a stranger |
 
@@ -95,6 +96,7 @@ flowchart LR
 | THR-014 | Information disclosure | Traces stored where others can read them | The body never enters a trace, and the documentation says what a trace holds | TRC-006, TRC-010 |
 | THR-030 | Information disclosure | A recipient reads what a system removed from a message, such as a harmful attachment or private text, because the recipes give the earlier lines and field values back | The signing caller can ask for a null body recipe. Doing so is a [risk left to the caller](#risks-left-to-the-caller) | DK2-014, [ADR 0126](../../adr/0126-a-function-compares-the-original-and-the-edited-message-and-describes-the-changes-for-dkim2-signing.md) |
 | THR-015 | Information disclosure | The demo sends a message out of the browser | Only the DNS-over-HTTPS queries that the page names leave the browser | DEM-003 |
+| THR-031 | Information disclosure | An SPF record puts part of an email address into a name, and the DNS provider of the demo and the servers of that name learn it (RFC 7208 §11.6) | The page shows the name first, and the user decides whether it goes out | DEM-017, [ADR 0130](../../adr/0130-the-demo-sends-dns-messages-in-https-get-requests-and-asks-before-a-name-holds-part-of-an-email-address.md) |
 | THR-016 | Denial of service | Input that is too large or nested too deep | Limits with defaults, parsers without recursion, and memory bounded by the limits | SAF-002, PAR-005, SAF-004 |
 | THR-017 | Denial of service | Input that makes assaytrum panic | No panic in library code, enforced by lints | SAF-001 |
 | THR-018 | Denial of service | SPF records that fan out lookups, against the receiver or a third party | The lookup and void lookup limits, and each name asked once | SPF-006, DNS-007 |
