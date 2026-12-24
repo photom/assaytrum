@@ -10,5 +10,12 @@ publish = false
 [lints]
 workspace = true
 
+[lib]
+crate-type = ["cdylib", "rlib"]
+
 [dependencies]
-assaytrum = { path = "../assaytrum" }
+# The demo shows DKIM2, so this crate turns its feature on. A build of the whole workspace then has
+# it on as well, and the builds without it leave this crate out.
+assaytrum = { path = "../assaytrum", features = ["unstable-dkim2"] }
+# The wasm-bindgen tool that writes the JavaScript side has to be the same version (ADR 0127).
+wasm-bindgen = "=0.2.130"
