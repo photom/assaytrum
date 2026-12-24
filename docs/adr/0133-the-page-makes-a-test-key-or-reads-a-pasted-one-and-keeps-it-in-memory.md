@@ -69,10 +69,11 @@ Negative:
 - A script can't erase a string, so copies of the key stay in the memory of the browser until it frees them. The library erases its own copies ([ADR 0122](0122-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-p-384-or-ml-dsa-44-key.md)).
 - Browsers offer the part of the Web Cryptography API that makes keys only on pages from HTTPS and from the user's own computer.
 - An encrypted key gives an error, since the page asks for no password.
+- An ML-DSA-44 key can hold its expanded key beside the seed. RFC 9881 §8.2 recommends a check that the two match. The page leaves it out, because the signer makes its key from the seed alone.
 
 ## References
 
-- [RFC 5915](https://www.rfc-editor.org/rfc/rfc5915.html), [RFC 5958 §2](https://www.rfc-editor.org/rfc/rfc5958.html#section-2), [RFC 7468 §10](https://www.rfc-editor.org/rfc/rfc7468.html#section-10), [RFC 8017 Appendix A.1.2](https://www.rfc-editor.org/rfc/rfc8017.html#appendix-A.1.2), [RFC 8410 §7](https://www.rfc-editor.org/rfc/rfc8410.html#section-7), [RFC 8463 Appendix A.1](https://www.rfc-editor.org/rfc/rfc8463.html#appendix-A.1) and [RFC 9881 §6](https://www.rfc-editor.org/rfc/rfc9881.html#section-6)
+- [RFC 5915](https://www.rfc-editor.org/rfc/rfc5915.html), [RFC 5958 §2](https://www.rfc-editor.org/rfc/rfc5958.html#section-2), [RFC 7468 §10](https://www.rfc-editor.org/rfc/rfc7468.html#section-10), [RFC 8017 Appendix A.1.2](https://www.rfc-editor.org/rfc/rfc8017.html#appendix-A.1.2), [RFC 8410 §7](https://www.rfc-editor.org/rfc/rfc8410.html#section-7), [RFC 8463 Appendix A.1](https://www.rfc-editor.org/rfc/rfc8463.html#appendix-A.1), [RFC 9881 §6](https://www.rfc-editor.org/rfc/rfc9881.html#section-6) and [RFC 9881 §8.2](https://www.rfc-editor.org/rfc/rfc9881.html#section-8.2)
 - [Web Cryptography API](https://www.w3.org/TR/webcrypto-2/)
 - [ADR 0071](0071-signing-goes-through-a-signer-the-caller-supplies-the-caller-can-have-each-signature-verified-and-the-memory-signer-takes-random-values-from-the-caller.md), [ADR 0121](0121-assaytrum-depends-on-cryptography-crates-with-p384-for-dkim2-zeroize-and-thiserror-and-writes-everything-else-itself.md) and [ADR 0122](0122-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-p-384-or-ml-dsa-44-key.md)
 - [Requirements: Browser demo](../reference/requirements.md#browser-demo) and [Private keys](../reference/requirements.md#private-keys)
