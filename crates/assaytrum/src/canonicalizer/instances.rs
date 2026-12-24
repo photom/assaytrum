@@ -305,8 +305,8 @@ pub(super) mod tests {
         assert_eq!(within(1, &instances, &limits), Ok(()));
         instances.push(value(3, None));
         let error = within(1, &instances, &limits).unwrap_err();
-        let text = "canonicalizer.instance_invalid: the list of Message-Instance values breaks \
-                    the rule mi-field at offset 0, where it reached message_instance_count";
+        let text = "canonicalizer.instance_invalid: the list of Message-Instance values broke \
+                    the rule mi-field at offset 0, because of the limit message_instance_count";
         assert_eq!(error.to_string(), text);
     }
 
