@@ -188,5 +188,17 @@ A demo case holds everything that a replay of a check needs (DEM-004). It is one
 | `mail_from` | data | when the user gave one | The MAIL FROM path, without its parameters (ADS-020) |
 | `rcpt_to` | list of data | when the user gave any | The RCPT TO paths |
 | `time` | count | always | The verification time, in seconds since 1970-01-01T00:00:00Z (TIM-001) |
-| `options` | object | open | The options of the call. The demo settles which options a case holds, and under which names ([open item](requirements.md#open-items)) |
+| `options` | object | always | The options that decide the result of the check, in the table below ([ADR 0131](../adr/0131-a-demo-case-holds-the-options-that-decide-its-result-and-goes-from-user-to-user-as-a-file.md)) |
 | `snapshot` | snapshot | always | The DNS answers |
+
+The object `options` has these members, in this order. Each has the name of its field in `CheckOptions`:
+
+| Member | Type | Present | Meaning |
+|---|---|---|---|
+| `kinds` | list of keywords | always | The kinds of check that ran, each once and in this order: `spf_helo`, `spf_mail_from`, `dkim`, `dkim2` and `dmarc` (GEN-001) |
+| `time_checks` | boolean | always | Whether the check compared the times of signatures with `time` (TIM-002) |
+| `dmarc_mode` | keyword | always | The DMARC specification: `rfc9989` or `rfc7489` (DMC-001) |
+
+DMARC gets no SPF identifier when `kinds` lacks `spf_mail_from`, and no DKIM identifier when it lacks `dkim`. A case names no limit and no trace level: a replay runs with the default limits, and its reader chooses the level.
+
+A reader skips an option that it doesn't know, and says so, because the result of the replay can differ then. It refuses a case with a kind or a DMARC specification that it doesn't know. The demo saves a case as a file, and opens a case from a file.
