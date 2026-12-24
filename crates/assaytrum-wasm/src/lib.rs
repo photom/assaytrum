@@ -8,6 +8,8 @@
 //! outcome from English text, and the steps of the trace at two levels.
 
 mod check;
+pub mod dns_message;
+pub mod dns_query;
 mod page;
 mod report;
 
