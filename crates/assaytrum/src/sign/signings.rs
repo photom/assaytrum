@@ -572,6 +572,46 @@ mod tests {
         }
     }
 
+    /// SIGN-116, DK2-015, draft-12 §11.2, §12.1 and ADR 0125: a Reviser that changes the body has to
+    /// change the From field too, unless `d=` matches it, the recipe is null, or it signs first.
+    #[test]
+    fn sign_116_a_changed_body_needs_a_new_from_field() {
+        let first = envelope("<a@void.test>", &["<list@lists.test>", "<b@void.test>"]);
+        let first = header(&[("1", "void.test", first)]);
+        let copied = BodyRevision::Earlier(vec![EarlierLines::Unchanged { first: 1, last: 1 }]);
+        let text = "PERMERROR: Message-Instance m=2 From header field is unchanged".to_owned();
+        let unchanged = Err(SignatureError::FromUnchanged { text });
+        let text = "FAIL: DKIM2-Signature i=2 matching From is not authentic".to_owned();
+        let other = Err(SignatureError::FromNotAuthentic { text });
+        let (list, void) = ("lists.test", "void.test");
+        let (null, unsigned) = (BodyRevision::NullRecipe, section(&[]));
+        let second = plan(2, 2, true);
+        for (raw, from, domain, body, expected) in [
+            (&first, "a@void.test", list, &copied, unchanged),
+            (&first, "a@void.test", list, &null, second.clone()),
+            (&first, "list@lists.test", list, &copied, second.clone()),
+            (&first, "a@other.test", list, &copied, other),
+            (&first, "a@void.test", void, &copied, second.clone()),
+            (&first, "a@void.test", "mail.void.test", &copied, second),
+            (&unsigned, "a@void.test", void, &copied, plan(1, 1, true)),
+        ] {
+            let mail_from = match domain == list {
+                true => "<list@lists.test>".to_owned(),
+                false => format!("<b@{domain}>"),
+            };
+            let mut signing = signing(domain, &mail_from);
+            let mut revision = Revision::default();
+            if from != "a@void.test" {
+                revision = earlier("From", " a@void.test").unwrap();
+            }
+            revision.body = Some(body.clone());
+            signing.revision = Some(revision);
+            let raw = raw.replace("From: a@void.test", &format!("From: {from}"));
+            let ended = ended(signing, &raw, &Limits::default());
+            assert_eq!(ended, expected, "{from} {domain} {body:?}");
+        }
+    }
+
     /// SIGN-096, DK2-014 and draft-12 §9.1, §12.1: a revision gives the message a Message-Instance
     /// with the next number, which is `m=1` on a message that has none.
     #[test]
@@ -721,7 +761,7 @@ mod tests {
         EarlierLines::Unchanged { first, last }
     }
 
-    /// SIGN-020, SIGN-023, DK2-014 and draft-09 §5.2, §12.1: a body recipe that gives the earlier
+    /// SIGN-020, SIGN-023, DK2-014 and draft-12 §5.2, §12.1: a body recipe that gives the earlier
     /// body back, and one that copies a line of the footer too.
     #[test]
     fn sign_020_a_footer_below_unchanged_lines() {

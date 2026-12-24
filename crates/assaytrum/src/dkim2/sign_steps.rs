@@ -70,7 +70,8 @@ pub(crate) fn record_sign(
                 | SignatureError::RevisionMismatch
                 | SignatureError::Dkim2FieldsInvalid { .. }
                 | SignatureError::CustodyBroken { .. }
-                | SignatureError::FromNotAuthentic { .. } => {}
+                | SignatureError::FromNotAuthentic { .. }
+                | SignatureError::FromUnchanged { .. } => {}
             }
             "stopped"
         }
@@ -494,8 +495,8 @@ mod tests {
         assert!(at(&events, &[7, 2, 3]).is_none());
     }
 
-    /// STEP-273, TRC-002, DK2-015, draft-09 §11, §12.4, ADR 0110: the From fields that the new
-    /// signature covers, and a `d=` below the From domain.
+    /// STEP-273, TRC-002, DK2-015, draft-12 §11, §11.2, §12.4, ADR 0125: the From fields that the
+    /// new signature covers, and a `d=` below the From domain.
     #[test]
     fn step_273_the_from_check() {
         let limits = Limits::default();
@@ -526,16 +527,56 @@ mod tests {
         let raw = first();
         let (_, events) = signed(later(), &raw, mode, &answered());
         assert!(at(&events, &[7, 3]).is_none());
-        let mut revised = later();
-        revised.revision = Some(Revision {
+        let subject = FieldRevision {
+            name: "Subject".to_owned(),
+            earlier_values: Vec::new(),
+        };
+        let subject = Revision {
+            body: None,
+            header_fields: vec![subject],
+        };
+        let null = Revision {
             body: Some(BodyRevision::NullRecipe),
-            ..Revision::default()
-        });
-        let (outcome, events) = signed(revised, &raw, mode, &answered());
+            header_fields: Vec::new(),
+        };
+        let added = raw.replace(FROM, &[FROM, "Subject: New\r\n"].concat());
+        for (revision, raw, body) in [(null, &raw, "null_recipe"), (subject, &added, "unchanged")] {
+            let mut revised = later();
+            revised.revision = Some(revision);
+            let (outcome, events) = signed(revised, raw, mode, &answered());
+            assert!(matches!(outcome, SigningOutcome::Written(_)));
+            has(&events, &[7, 3], (from, "passed"), "{}");
+            assert!(at(&events, &[7, 3, 1]).is_none());
+            let params = format!(r#"{{"body":"{body}"}}"#);
+            has(&events, &[7, 3, 2], (version, "unchanged"), &params);
+        }
+    }
+
+    /// STEP-287, TRC-004, DK2-015, draft-12 §11.2, §14.8, ADR 0124, ADR 0125: a revision that changes
+    /// the body and keeps the From field, for a `d=` that matches it and for one that doesn't.
+    #[test]
+    fn step_287_a_changed_body_under_the_same_from_field() {
+        let limits = Limits::default();
+        let mode = (&limits, Level::Full);
+        let (raw, _, _) = first_of(WITH_BODY, mode);
+        let (from, version) = ("dkim2.from", "dkim2.from_version");
+        let copied = EarlierLines::Unchanged { first: 1, last: 2 };
+        let copied = BodyRevision::Earlier(vec![copied]);
+        let (outcome, events) = signed(revised(copied.clone()), &raw, mode, &answered());
         assert!(matches!(outcome, SigningOutcome::Written(_)));
         has(&events, &[7, 3], (from, "passed"), "{}");
-        assert!(at(&events, &[7, 3, 1]).is_none());
-        has(&events, &[7, 3, 2], (version, "unchanged"), "{}");
+        let changed = r#""body":"changed","number":"2""#;
+        let parts = [version, "authentic", changed, "§11.2"];
+        holds(&events, &[7, 3, 2], &parts, &[]);
+        let mut list = later();
+        list.revision = revised(copied).revision;
+        let (_, events) = signed(list, &raw, (&limits, Level::Summary), &answered());
+        let error = r#"{"signers":1,"error":"signature.from_unchanged"}"#;
+        has(&events, &[7], ("dkim2.sign", "stopped"), error);
+        has(&events, &[7, 3], (from, "permerror"), r#"{"version":2}"#);
+        let text = "PERMERROR: Message-Instance m=2 From header field is unchanged";
+        let parts = [version, "permerror", changed, "no_match", text, "§11.2"];
+        holds(&events, &[7, 3, 2], &parts, &[]);
     }
 
     /// STEP-274, TRC-004, DK2-015, draft-12 §5.1, §14.2, §14.8, ADR 0096: a From domain that `d=`
@@ -567,18 +608,25 @@ mod tests {
         }
     }
 
-    /// The message of [`first`] with the Subject `Old` and the body `Hi`, CRLF, CRLF.
+    /// The first DKIM2 signing, whose message also goes to `<b@void.test>`.
+    fn first_signing() -> Dkim2Signing {
+        let mut signing = signing("void.test", "<a@void.test>", "<list@lists.test>");
+        signing.rcpt_to.push(b"<b@void.test>".to_vec());
+        signing
+    }
+
+    /// The message of [`first_signing`] with the Subject `Old` and the body `Hi`, CRLF, CRLF.
     fn first_with_body() -> String {
         let raw = format!("{FROM}Subject: Old\r\n\r\nHi\r\n");
-        let signing = signing("void.test", "<a@void.test>", "<list@lists.test>");
         let mode = (&Limits::default(), Level::Off);
-        let (outcome, _) = signed(signing, &raw, mode, &answered());
+        let (outcome, _) = signed(first_signing(), &raw, mode, &answered());
         with_fields(&outcome, &raw)
     }
 
-    /// DKIM2 signing as [`later`] with a revision that describes the body as `body`.
+    /// DKIM2 signing for `<b@void.test>` with a revision that describes the body as `body`. The From
+    /// field is already Authentic for `void.test`, so it can stay (draft-12 §11.2).
     fn revised(body: BodyRevision) -> Dkim2Signing {
-        let mut signing = later();
+        let mut signing = signing("void.test", "<b@void.test>", "<c@next.test>");
         signing.revision = Some(Revision {
             body: Some(body),
             ..Revision::default()
@@ -586,14 +634,13 @@ mod tests {
         signing
     }
 
-    /// STEP-275, TRC-002, TRC-010, DK2-014, draft-09 §12.1, §14.7: the hashes of the highest
+    /// STEP-275, TRC-002, TRC-010, DK2-014, draft-12 §12.1, §14.7: the hashes of the highest
     /// Message-Instance, with the body and below a null body recipe.
     #[test]
     fn step_275_the_highest_message_instance() {
         let limits = Limits::default();
         let mode = (&limits, Level::Full);
-        let first_signing = signing("void.test", "<a@void.test>", "<list@lists.test>");
-        let (_, events) = signed(first_signing, FROM, mode, &answered());
+        let (_, events) = signed(first_signing(), FROM, mode, &answered());
         assert!(at(&events, &[7, 4]).is_none());
         let raw = first_with_body();
         let (_, events) = signed(later(), &raw, mode, &answered());
@@ -690,11 +737,10 @@ mod tests {
     /// The From field, and the body `Hi`, CRLF, CRLF with the CRLF that [`signed`] adds.
     const WITH_BODY: &str = "From: a@void.test\r\n\r\nHi\r\n";
 
-    /// The message `raw` as DKIM2 signing for `void.test` signed it for `<list@lists.test>`, with
-    /// the new Message-Instance field and the steps.
+    /// The message `raw` as [`first_signing`] signed it, with the new Message-Instance field and the
+    /// steps.
     fn first_of(raw: &str, mode: (&Limits, Level)) -> (String, String, Events) {
-        let signing = signing("void.test", "<a@void.test>", "<list@lists.test>");
-        let (outcome, events) = signed(signing, raw, mode, &answered());
+        let (outcome, events) = signed(first_signing(), raw, mode, &answered());
         (with_fields(&outcome, raw), new_instance(&outcome), events)
     }
 
@@ -766,7 +812,7 @@ mod tests {
         }
     }
 
-    /// STEP-278, TRC-012, DK2-014, draft-09 §5.1, §5.2, ADR 0008: the recipes that a revision
+    /// STEP-278, TRC-012, DK2-014, draft-12 §5.1, §5.2, ADR 0008: the recipes that a revision
     /// describes, a line that the field gives in a `d` step, and a null body recipe.
     #[test]
     fn step_278_the_recipes_of_a_revision() {

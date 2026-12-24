@@ -166,7 +166,10 @@ pub struct Revision {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BodyRevision {
     /// The earlier body, from its first line to its last (DK2-014, draft-12
-    /// §5.2).
+    /// §5.2). The Reviser also has to change the From field, unless it signs
+    /// with a domain that matches the field, or its signature is the first one
+    /// (draft-12 §11.2). DKIM2 signing stops with
+    /// [`SignatureError::FromUnchanged`](crate::SignatureError) otherwise.
     Earlier(Vec<EarlierLines>),
     /// The earlier body can't be rebuilt, and assaytrum writes a null body
     /// recipe (DK2-007, draft-12 §5.2). A check of the message then gives

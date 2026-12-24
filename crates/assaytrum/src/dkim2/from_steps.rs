@@ -87,8 +87,8 @@ enum Read<'c> {
     Checked(&'c FromCheck),
     /// DKIM2 signing checked the version, which the new signature covers.
     ToSign(&'c VersionCheck),
-    /// The version has the From fields of the version before, with the value of `body` in a check.
-    Unchanged(Option<&'static str>),
+    /// The version has the From fields of the version before, with the value of `body`.
+    Unchanged(&'static str),
     /// The version comes before the one that the `m=` of `i=1` names.
     Unsigned,
 }
@@ -124,7 +124,7 @@ pub(crate) fn record_from(
         let what = match read.get(&version) {
             Some(check) => Read::Checked(check),
             None if version < first => Read::Unsigned,
-            None => Read::Unchanged(Some(kept_body(fields, version))),
+            None => Read::Unchanged(kept_body(fields, version)),
         };
         let on_path = deciding && decided == Some(version);
         if let Some(asked) = policies.get(&version) {
@@ -162,13 +162,18 @@ pub(crate) fn record_new(
     }
     let mut params = Vec::new();
     let (what, outcome, decided) = match check {
-        None => (Read::Unchanged(None), "passed", false),
+        None => {
+            // The new Message-Instance is the highest.
+            let body = kept_body(source.1, source.1.instance_order.len());
+            (Read::Unchanged(body), "passed", false)
+        }
         Some(check) => match &check.matched {
             Ok(Matched::Authentic { .. }) => (Read::ToSign(check), "passed", false),
             Ok(Matched::Subdomain { .. }) => (Read::ToSign(check), UNDECIDED, false),
-            Err(_) => {
+            Err(reason) => {
                 params.push(("version", Value::Count(version)));
-                (Read::ToSign(check), "fail", true)
+                let state = Unauthentic::Fields(reason.clone()).state(check.relevant.change);
+                (Read::ToSign(check), state_outcome(state), true)
             }
         },
     };
@@ -220,9 +225,7 @@ fn record_version(
         Read::Checked(check) => checked(&mut params, source, check),
         Read::ToSign(check) => to_sign(&mut params, source, check),
         Read::Unchanged(body) => {
-            if let Some(body) = body {
-                params.push(("body", keyword(body)));
-            }
+            params.push(("body", keyword(body)));
             ("unchanged", VERSION_CITES.as_slice())
         }
         Read::Unsigned => ("unsigned", VERSION_CITES.as_slice()),
@@ -281,14 +284,17 @@ fn checked(
 
 /// Adds the parameters of the version that the new signature of DKIM2 signing covers, which `check`
 /// read, and gives its outcome and cites. A `d=` that is a subdomain of the From domain leaves the
-/// version undecided, because signing doesn't ask for the Domain Policy Record (ADR 0110).
+/// version undecided, because signing doesn't ask for the Domain Policy Record (ADR 0125).
 fn to_sign(
     params: &mut Params,
     (raw, fields): Source<'_>,
     check: &VersionCheck,
 ) -> (&'static str, &'static [&'static str]) {
-    let at = check.relevant.at;
-    push_signature(params, (raw, fields), at, FROM_CALLER);
+    let change = check.relevant.change;
+    if change == Change::Body {
+        params.push(("body", keyword("changed")));
+    }
+    push_signature(params, (raw, fields), check.relevant.at, FROM_CALLER);
     match &check.matched {
         Ok(Matched::Authentic { removed, domain }) => {
             let cites = push_match(params, (Direction::FromDomain, *removed, domain));
@@ -300,10 +306,11 @@ fn to_sign(
         }
         Err(reason) => {
             let cites = push_problem(params, reason);
-            if let Some(text) = reason.draft_text(raw, fields, at) {
+            let why = Unauthentic::Fields(reason.clone());
+            if let Some(text) = why.draft_text(raw, fields, check.relevant) {
                 params.push(("draft_text", sender_data(text.as_bytes())));
             }
-            ("fail", cites)
+            (state_outcome(why.state(change)), cites)
         }
     }
 }

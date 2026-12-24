@@ -114,7 +114,7 @@ If you can't give the earlier body, use `BodyRevision::NullRecipe`. A check then
 The signature records the MAIL FROM and RCPT TO of your SMTP transaction. If you send the message in several transactions, sign a copy for each.
 
 - `mail_from`: its domain is the one that the message arrived for, `lists.test`, or a subdomain of it.
-- `domain`: the domain of `mail_from`, or a parent of it. If you changed the From field, as `edit` does, or yours is the first signature, it also has to be the From domain or a parent of it (§12.4). A subdomain of the From domain is allowed too, unless the Domain Policy Record of the From domain has the `strict` flag. Signing doesn't look that record up (§3.9).
+- `domain`: the domain of `mail_from`, or a parent of it. If you changed the From field or the body, as `edit` does, or yours is the first signature, it also has to be the From domain or a parent of it (§11.2, §12.4). A subdomain of the From domain is allowed too, unless the Domain Policy Record of the From domain has the `strict` flag. Signing doesn't look that record up (§3.9).
 - `rcpt_to`: each RCPT TO of the transaction. Everyone who gets this copy can read the addresses, so sign a copy for each subscriber when the subscribers shouldn't see each other.
 - `flags.exploded`: true when you send the message to more than one address, also in several transactions (§12.5).
 
@@ -194,6 +194,7 @@ When DKIM2 signing stops, this code adds no field and gives a `SignatureError`:
 | `RevisionMismatch` | The message didn't have the hashes that its last signer signed, so the check gave `Fail`. Or the revision leaves out a change |
 | `CustodyBroken` | The domain of `mail_from` isn't the one that the message arrived for, or a subdomain of it. After a signature with `next_domain`, `domain` isn't the one that it names |
 | `FromNotAuthentic` | You changed the From field, or the message had no DKIM2 signature, and `domain` doesn't match the From domain |
+| `FromUnchanged` | You changed the body and kept the From field, and `domain` doesn't match the From domain. Change the From field too, or sign with a domain that matches it. A null body recipe is the last choice, because receivers that don't know your domain may refuse `Localpass` |
 | `ExplodedFirstSignature` | `flags.exploded` is true for a message that had no DKIM2 signature |
 | `Limit` | A new field goes over one of the `Limits`, for example because the revision replaces a long body |
 

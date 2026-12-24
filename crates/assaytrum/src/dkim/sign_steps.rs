@@ -183,6 +183,7 @@ fn record_answer(
             | SignatureError::Dkim2FieldsInvalid { .. }
             | SignatureError::CustodyBroken { .. }
             | SignatureError::FromNotAuthentic { .. }
+            | SignatureError::FromUnchanged { .. }
             | SignatureError::Limit(_),
         ) => ("passed", Some(true), false),
     };

@@ -83,7 +83,7 @@ pub(crate) enum Chained<'a> {
     },
     /// That of a message to sign, with the new signature at the place `new` of
     /// [`Fields::signatures`]. It records the outgoing envelope, so there is no
-    /// `dkim2.envelope` (ADR 0110).
+    /// `dkim2.envelope` (ADR 0125).
     ToSign { new: usize },
 }
 

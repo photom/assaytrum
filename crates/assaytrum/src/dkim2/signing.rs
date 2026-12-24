@@ -1,12 +1,12 @@
 //! DKIM2 signing: the values that the options fix (DK2-003), the plan of the fields to write, which
 //! has to pass a verifier's checks
-//! ([ADR 0110](https://github.com/photom/assaytrum/blob/main/docs/adr/0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md)),
+//! ([ADR 0125](https://github.com/photom/assaytrum/blob/main/docs/adr/0125-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-the-from-field-or-a-body-change-breaks-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md)),
 //! and in [`fields`] the fields themselves.
 
 pub(crate) mod fields;
 pub(crate) mod open_line;
 
-use super::authentic::Change;
+use super::authentic::{Change, Unauthentic};
 use super::bodies::{Bodies, OUTGOING, Reading};
 use super::codes::FROM_CALLER;
 use super::custody::{Broken, links};
@@ -73,7 +73,7 @@ pub(crate) enum State {
     /// The message ended, a new Message-Instance gets these contents, and each signer has its
     /// request for the signing input with this SHA-256 hash.
     Asked(Plan, Contents, [u8; 32]),
-    /// DKIM2 signing writes no field (SGN-004, ADR 0110).
+    /// DKIM2 signing writes no field (SGN-004, ADR 0125).
     Stopped(SignatureError),
 }
 
@@ -99,7 +99,7 @@ pub(crate) struct Versions {
     highest: Option<Placed<MessageInstance>>,
 }
 
-/// The hashes of a new Message-Instance, both `sha256` (ADR 0110).
+/// The hashes of a new Message-Instance, both `sha256` (ADR 0125).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Hashes {
     /// The header hash (draft-12 §6.2).
@@ -689,11 +689,11 @@ fn asks(
 }
 
 /// Checks that the new signature makes the From fields Authentic where it has to: on `i=1`, and on
-/// a version whose From fields the revision changes (draft-12 §12.4, ADR 0124). `fields` are the
-/// DKIM2 fields of the outgoing header section `raw`, split into `lines`, with the new ones of
-/// `plan`. A `d=` that is a subdomain of the From domain passes, because the Domain Policy Record
-/// decides then (ADR 0110). The recorder gets the step of the check when the new signature covers a
-/// new version, or when the check can't read the versions.
+/// a version whose From fields or body the revision changes (draft-12 §11.2, §12.4, ADR 0124).
+/// `fields` are the DKIM2 fields of the outgoing header section `raw`, split into `lines`, with the
+/// new ones of `plan`. A `d=` that is a subdomain of the From domain passes, because the Domain
+/// Policy Record decides then (ADR 0125). The recorder gets the step of the check when the new
+/// signature covers a new version, or when the check can't read the versions.
 fn from_authentic(
     plan: &Plan,
     (raw, lines): (&[u8], &[HeaderLine]),
@@ -713,7 +713,7 @@ fn from_authentic(
     };
     let mut new = None;
     for check in &checks {
-        if check.relevant.at == NEW && check.relevant.change == Change::From {
+        if check.relevant.at == NEW {
             new = Some(check);
         }
     }
@@ -721,14 +721,19 @@ fn from_authentic(
         record_new(recorder, &FROM, (raw, fields), (plan.numbers.instance, new));
     }
     let Some(VersionCheck {
-        matched: Err(why), ..
+        relevant,
+        matched: Err(why),
     }) = new
     else {
         return Ok(());
     };
-    Err(match why.draft_text(raw, fields, NEW) {
-        Some(text) => SignatureError::FromNotAuthentic { text },
-        None => UNREACHED,
+    let why = Unauthentic::Fields(why.clone());
+    let Some(text) = why.draft_text(raw, fields, *relevant) else {
+        return Err(UNREACHED);
+    };
+    Err(match relevant.change {
+        Change::From => SignatureError::FromNotAuthentic { text },
+        Change::Body => SignatureError::FromUnchanged { text },
     })
 }
 
@@ -793,7 +798,7 @@ fn outgoing(checked: &Checked, (plan, contents): (&Plan, &Contents), input: &[u8
 
 /// The fields of `plan` in `form`, in the order they stand above the header section: the
 /// DKIM2-Signature with the signatures `groups`, then the new Message-Instance with `contents`, if
-/// the plan has one (ADR 0110).
+/// the plan has one (ADR 0125).
 fn new_fields(
     checked: &Checked,
     (plan, contents): (&Plan, &Contents),

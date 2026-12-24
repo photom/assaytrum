@@ -175,7 +175,7 @@ pub(crate) fn check(fields: &Fields, sent: &Sent<'_>, signs_as: &[Domain]) -> Wa
 }
 
 /// Checks the chain of custody of `fields` but for the envelope, which DKIM2 signing records and
-/// so has nothing to compare with (ADR 0110).
+/// so has nothing to compare with (ADR 0125).
 pub(crate) fn links(fields: &Fields) -> Walk {
     let mut passed = Vec::new();
     let chain = match across(&ascending(fields), &mut passed) {
