@@ -3,6 +3,7 @@
 
 import { useState } from 'preact/hooks';
 import type { CaseFile } from './cases.ts';
+import { download } from './download.ts';
 import type { OpenedCase } from './form.ts';
 import { visible } from './message.ts';
 
@@ -31,17 +32,6 @@ export function Replayed({ opened }: { opened: OpenedCase }) {
   );
 }
 
-/** Hands `bytes` to the browser as a download. */
-function download(bytes: Uint8Array): void {
-  const url = URL.createObjectURL(new Blob([Uint8Array.from(bytes)], { type: 'application/json' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = FILE_NAME;
-  link.click();
-  // The browser has started to read the address by then.
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-}
-
 export function SaveCase({ save }: { save: () => CaseFile }) {
   const [said, setSaid] = useState('');
   const start = (): void => {
@@ -50,7 +40,7 @@ export function SaveCase({ save }: { save: () => CaseFile }) {
       setSaid(`This check can't be saved. ${file.failure.text}`);
       return;
     }
-    download(file.bytes);
+    download(file.bytes, FILE_NAME, 'application/json');
     setSaid(`Your browser downloads the case as ${FILE_NAME}.`);
   };
   return (

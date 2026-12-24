@@ -2,13 +2,16 @@
 
 import { Logo } from './icons.tsx';
 
-export function Header({ later }: { later: (part: string) => void }) {
+export type Screen = 'check' | 'sign' | 'result';
+
+/** `screen` is the one that the page shows. A result belongs to the check. */
+export function Header({ screen }: { screen: Screen }) {
   return (
     <header class="top">
       <div class="brand"><Logo /><span>assaytrum</span></div>
       <nav aria-label="Tools">
-        <a href="#check" aria-current="page">Check</a>
-        <button type="button" onClick={() => later('Signing')}>Sign</button>
+        <a href="#check" aria-current={screen === 'sign' ? undefined : 'page'}>Check</a>
+        <a href="#sign" aria-current={screen === 'sign' ? 'page' : undefined}>Sign</a>
       </nav>
       <a class="source-link" href="https://github.com/photom/assaytrum">Source on GitHub</a>
     </header>

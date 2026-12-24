@@ -5,6 +5,7 @@ import type { Example } from './examples.ts';
 import { convertBareLf, countBareLf } from './message.ts';
 import type { Envelope } from './model.ts';
 import type { Request } from './run.ts';
+import type { Signed } from './sign.ts';
 
 /** An opened file. The page hands its octets over unchanged unless the user converts them. */
 export interface OpenedFile {
@@ -53,6 +54,11 @@ export interface Form {
 
 export const NO_ENVELOPE: Envelope = { clientIp: '', helo: '', mailFrom: '', rcptTo: '' };
 
+export const EMPTY_FORM: Form = {
+  example: undefined, text: '', file: undefined, opened: undefined, envelope: NO_ENVELOPE,
+  dns: 'pasted', records: '', time: undefined, timeChecks: true, rfc7489: false,
+};
+
 export function fromExample(example: Example): Form {
   return {
     example: example.id,
@@ -69,6 +75,12 @@ export function fromExample(example: Example): Form {
     timeChecks: true,
     rfc7489: false,
   };
+}
+
+/** The form that checks a signed message with the record of its key, and no other (DEM-019). */
+export function fromSigned({ message, record, envelope }: Signed): Form {
+  const text = new TextDecoder().decode(message).replaceAll('\r\n', '\n');
+  return { ...EMPTY_FORM, text, envelope, records: record };
 }
 
 /** Whether the form still has the envelope of an example or of the opened case. */
