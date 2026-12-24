@@ -95,7 +95,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0089](0089-a-dkim2-key-name-with-no-lookup-form-asks-no-question-and-its-key-does-not-exist.md) | A DKIM2 key name with no lookup form asks no question, and its key does not exist | Accepted |
 | [0090](0090-a-dkim2-signature-string-names-the-set-that-decides-and-an-rsa-key-under-1024-bits-is-too-short.md) | A DKIM2 signature string names the set that decides, and an RSA key under 1,024 bits is too short | Accepted |
 | [0091](0091-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-and-combine-their-checks-as-sig-all.md) | DKIM2 From fields change when their hash form changes, need exactly one address, and combine their checks as sig-all | Superseded by ADR 0092 |
-| [0092](0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) | DKIM2 From fields change when their hash form changes, need exactly one address with a domain, and combine their checks as sig-all | Accepted |
+| [0092](0092-dkim2-from-fields-change-when-their-hash-form-changes-need-exactly-one-address-with-a-domain-and-combine-their-checks-as-sig-all.md) | DKIM2 From fields change when their hash form changes, need exactly one address with a domain, and combine their checks as sig-all | Superseded by ADR 0124 |
 | [0093](0093-a-dkim2-result-other-than-pass-carries-a-text-in-the-drafts-words-where-it-has-them-and-in-assaytrums-own-otherwise.md) | A DKIM2 result other than PASS carries a text, in the draft's words where it has them and in assaytrum's own otherwise | Superseded by ADR 0103 |
 | [0094](0094-a-dkim2-policy-name-with-no-lookup-form-asks-no-question-and-its-domain-has-no-domain-policy-record.md) | A DKIM2 policy name with no lookup form asks no question, and its domain has no Domain Policy Record | Accepted |
 | [0095](0095-dkim2-signatures-combine-as-sig-all-and-the-lowest-i-with-the-combined-state-gives-the-string.md) | DKIM2 signatures combine as sig-all, and the lowest i= with the combined state gives the string | Accepted |
@@ -127,6 +127,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0121](0121-assaytrum-depends-on-cryptography-crates-with-p384-for-dkim2-zeroize-and-thiserror-and-writes-everything-else-itself.md) | assaytrum depends on cryptography crates, with `p384` for DKIM2, `zeroize` and `thiserror`, and writes everything else itself | Accepted |
 | [0122](0122-assaytrum-zeroes-the-stack-after-a-cryptography-crate-has-worked-with-an-ed25519-p-384-or-ml-dsa-44-key.md) | assaytrum zeroes the stack after a cryptography crate has worked with an Ed25519, P-384 or ML-DSA-44 key | Accepted |
 | [0123](0123-the-memory-signer-makes-the-secret-number-of-a-p-384-signature-from-the-key-and-the-hash.md) | The memory signer makes the secret number of a P-384 signature from the key and the hash | Accepted |
+| [0124](0124-the-dkim2-from-check-reads-each-version-whose-from-fields-or-body-changed-needs-exactly-one-address-with-a-domain-and-combines-as-sig-all.md) | The DKIM2 From check reads each version whose From fields or body changed, needs exactly one address with a domain, and combines as sig-all | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

@@ -688,7 +688,7 @@ fn asks(
 }
 
 /// Checks that the new signature makes the From fields Authentic where it has to: on `i=1`, and on
-/// a version whose From fields the revision changes (draft-12 §12.4, ADR 0092). `fields` are the
+/// a version whose From fields the revision changes (draft-12 §12.4, ADR 0124). `fields` are the
 /// DKIM2 fields of the outgoing header section `raw`, split into `lines`, with the new ones of
 /// `plan`. A `d=` that is a subdomain of the From domain passes, because the Domain Policy Record
 /// decides then (ADR 0110). The recorder gets the step of the check when the new signature covers a

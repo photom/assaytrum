@@ -1,5 +1,5 @@
 //! The trace steps of the From check of draft-09 §11 and §14.8: `dkim2.from`, and a
-//! `dkim2.from_version` for each version (ADR 0092), or in DKIM2 signing for the version that the
+//! `dkim2.from_version` for each version (ADR 0124), or in DKIM2 signing for the version that the
 //! new signature covers (ADR 0118).
 
 use std::collections::BTreeMap;
@@ -226,8 +226,7 @@ fn checked(
     (raw, fields): Source<'_>,
     check: &FromCheck,
 ) -> (&'static str, &'static [&'static str]) {
-    let at = check.relevant.at;
-    push_signature(params, (raw, fields), at, FROM_SENDER);
+    push_signature(params, (raw, fields), check.relevant.at, FROM_SENDER);
     let why = match &check.result {
         Ok(Matched::Authentic { removed, domain }) => {
             let cites = push_match(params, (Direction::FromDomain, *removed, domain));
@@ -245,10 +244,10 @@ fn checked(
             removed, domain, ..
         } => push_match(params, (Direction::Subdomain, *removed, domain)),
     };
-    if let Some(text) = why.draft_text(raw, fields, at) {
+    if let Some(text) = why.draft_text(raw, fields, check.relevant) {
         params.push(("draft_text", sender_data(text.as_bytes())));
     }
-    (state_outcome(why.state()), cites)
+    (state_outcome(why.state(check.relevant.change)), cites)
 }
 
 /// Adds the parameters of the version that the new signature of DKIM2 signing covers, which `check`
@@ -359,7 +358,7 @@ mod tests {
     use super::record_from;
     use crate::address::header::{AddressError, Rule};
     use crate::dkim2::authentic::{
-        FromCheck, Matched, NotAuthentic, Relevant, Unauthentic, combine,
+        Change, FromCheck, Matched, NotAuthentic, Relevant, Unauthentic, combine,
     };
     use crate::dkim2::codes::{Dkim2Code, step};
     use crate::dkim2::field_steps::tests::{Events, events, has, holds};
@@ -413,7 +412,12 @@ mod tests {
         let mut checks = Vec::new();
         for (version, sequence, result) in versions {
             let at = fields.signature_order[sequence - 1];
-            let relevant = Relevant { version, at };
+            let change = Change::From;
+            let relevant = Relevant {
+                version,
+                at,
+                change,
+            };
             checks.push(FromCheck { relevant, result });
         }
         let mut checks = checks.into_iter();
@@ -467,7 +471,7 @@ mod tests {
     /// The one signature `i=1` with `m=2` and `d=mail.void.test`.
     const LATE: &[(u64, u64, &str)] = &[(1, 2, "mail.void.test")];
 
-    /// DK2-012, draft-12 §11, §14.8, ADR 0092: every version, read or not (STEP-236).
+    /// DK2-012, draft-12 §11, §14.8, ADR 0124: every version, read or not (STEP-236).
     #[test]
     fn step_236_every_version() {
         let versions = vec![
@@ -487,7 +491,7 @@ mod tests {
         has(&events, &[4, 6, 3], (code, "authentic"), &third);
     }
 
-    /// DK2-012, draft-12 §11.1, ADR 0092: a version below the first signature, and a match of a
+    /// DK2-012, draft-12 §11.1, ADR 0124: a version below the first signature, and a match of a
     /// subdomain (STEP-237).
     #[test]
     fn step_237_unsigned_and_a_subdomain() {
@@ -521,7 +525,7 @@ mod tests {
         vec![(1, 1, Err(several)), (3, 2, Err(other))]
     }
 
-    /// DK2-012, draft-12 §14.8, ADR 0092: failures, and the lowest version that decides
+    /// DK2-012, draft-12 §14.8, ADR 0124: failures, and the lowest version that decides
     /// (STEP-238).
     #[test]
     fn step_238_the_version_that_decides() {
@@ -566,7 +570,7 @@ mod tests {
         positions
     }
 
-    /// TRC-004, draft-12 §14.1, ADR 0092: the version that decided is on the path (STEP-239).
+    /// TRC-004, draft-12 §14.1, ADR 0124: the version that decided is on the path (STEP-239).
     #[test]
     fn step_239_the_decided_path() {
         assert_eq!(path(true), [vec![4, 6], vec![4, 6, 1]]);
@@ -582,7 +586,7 @@ mod tests {
         from(raw, versions, (Level::Full, true))
     }
 
-    /// DK2-012, draft-12 §11, §14.8, ADR 0092: each problem of the From fields (STEP-240).
+    /// DK2-012, draft-12 §11, §14.8, ADR 0124: each problem of the From fields (STEP-240).
     #[test]
     fn step_240_each_problem() {
         let not_authentic = "FAIL: DKIM2-Signature i=1 matching From is not authentic";
@@ -631,7 +635,7 @@ mod tests {
         has(&events, &[4, 6, 1], (code, "fail"), &expected);
     }
 
-    /// PAR-001, SAF-002, RFC 5322 §3.6.2, ADR 0092: the rule or the limit of a From field that
+    /// PAR-001, SAF-002, RFC 5322 §3.6.2, ADR 0124: the rule or the limit of a From field that
     /// doesn't parse (STEP-241).
     #[test]
     fn step_241_unparsable() {
@@ -690,7 +694,7 @@ mod tests {
         vec![(1, 1, forbidden()), (3, 2, forbidden())]
     }
 
-    /// TRC-004, DK2-012, draft-12 §11.1, ADR 0092: the policy question of each version, and the
+    /// TRC-004, DK2-012, draft-12 §11.1, ADR 0124: the policy question of each version, and the
     /// path through the version that decides (STEP-245).
     #[test]
     fn step_245_the_policy_of_each_version() {

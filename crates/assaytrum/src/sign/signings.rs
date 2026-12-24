@@ -553,7 +553,7 @@ mod tests {
         Some(revision)
     }
 
-    /// SIGN-084, DK2-015, draft-12 §12.4 and ADR 0092: the signature of a Reviser that changed the
+    /// SIGN-084, DK2-015, draft-12 §12.4 and ADR 0124: the signature of a Reviser that changed the
     /// From field has to make it Authentic.
     #[test]
     fn sign_084_a_changed_from_field_has_to_be_authentic() {
