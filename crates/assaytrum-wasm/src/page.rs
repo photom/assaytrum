@@ -12,7 +12,8 @@ use crate::check;
 mod words;
 
 pub use words::{
-    Dkim2ReasonWord, Dkim2StateWord, DkimOutcomeWord, DkimReasonWord, SpfOutcomeWord, SpfReasonWord,
+    AlignmentWord, Dkim2ReasonWord, Dkim2StateWord, DkimOutcomeWord, DkimReasonWord,
+    DmarcOutcomeWord, DmarcReasonWord, SpfOutcomeWord, SpfReasonWord,
 };
 
 /// Checks `message` with the envelope, the records and the time of `input`.
@@ -93,6 +94,8 @@ pub struct CheckReport {
     pub dkim_stopped: bool,
     /// DKIM2, or nothing when the input lacked a part that DKIM2 needs.
     pub dkim2: Option<Dkim2Report>,
+    /// DMARC.
+    pub dmarc: Option<DmarcReport>,
     /// The steps of the summary level, in the order of their positions (TRC-004).
     pub deciding_steps: Vec<Step>,
     /// The steps of the full level, in the order of their positions (TRC-004).
@@ -162,4 +165,64 @@ pub struct Dkim2Report {
     pub null_recipe_domains: Vec<String>,
     /// The position of the result in the trace.
     pub position: String,
+}
+
+/// The result of DMARC.
+#[wasm_bindgen(getter_with_clone)]
+#[derive(Debug, Clone)]
+pub struct DmarcReport {
+    /// The domain in the From field, when the field has one.
+    pub author_domain: Option<String>,
+    /// The result.
+    pub outcome: DmarcOutcomeWord,
+    /// Why DMARC gave it.
+    pub reason: DmarcReasonWord,
+    /// The name of the question that failed, or of the domain without a public suffix.
+    pub reason_name: Option<String>,
+    /// The limit that DMARC reached, when one is behind the result.
+    pub limit: Option<String>,
+    /// The cases of a threat, when the result is one.
+    pub threat: Option<FromThreatReport>,
+    /// The tag that names the policy, `p`, `sp` or `np`, when one applied.
+    pub policy_tag: Option<String>,
+    /// The value of that tag, as the domain published it.
+    pub policy: Option<String>,
+    /// Whether the domain owner tests the policy, with `t=y` (RFC 9989 §4.7).
+    pub test_mode: bool,
+    /// Whether the pass rests only on DKIM keys in testing mode (DMC-008).
+    pub rests_on_testing_keys: bool,
+    /// The identifiers that DMARC compared with the domain in From.
+    pub alignments: Vec<AlignmentReport>,
+    /// The position of the result in the trace.
+    pub position: String,
+}
+
+/// The cases of a threat, one or more of which apply (DMC-002, RFC 9989 §11.5).
+#[wasm_bindgen]
+#[derive(Debug, Clone, Copy)]
+pub struct FromThreatReport {
+    /// The mailboxes have several domains.
+    pub several_domains: bool,
+    /// The message has several From fields.
+    pub several_from_fields: bool,
+    /// A mailbox has an address literal in place of a domain.
+    pub domain_literal: bool,
+    /// A domain has no lookup form.
+    pub no_lookup_form: bool,
+    /// The field doesn't parse.
+    pub from_unparsable: bool,
+    /// The header section reached a limit.
+    pub header_limit: bool,
+}
+
+/// One identifier that DMARC compared with the domain in From.
+#[wasm_bindgen(getter_with_clone)]
+#[derive(Debug, Clone)]
+pub struct AlignmentReport {
+    /// The position of the SPF or DKIM result that gave the identifier.
+    pub identifier: String,
+    /// The identifier's domain.
+    pub domain: String,
+    /// Whether the domains align.
+    pub status: AlignmentWord,
 }
