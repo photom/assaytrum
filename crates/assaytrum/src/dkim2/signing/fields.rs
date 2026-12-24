@@ -1,6 +1,6 @@
 //! The Message-Instance and DKIM2-Signature fields that DKIM2 signing writes: their tags in a
 //! fixed order, folded at 78 characters where draft-12 allows FWS
-//! ([ADR 0110](https://github.com/photom/assaytrum/blob/main/docs/adr/0110-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-or-the-from-field-break-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md)).
+//! ([ADR 0125](https://github.com/photom/assaytrum/blob/main/docs/adr/0125-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-the-from-field-or-a-body-change-breaks-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md)).
 
 use crate::FieldForm;
 use crate::base64::encode;

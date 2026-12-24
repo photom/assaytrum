@@ -56,9 +56,10 @@ pub enum SigningOutcome {
 /// | `signature.header_limit` | [`HeaderLimit`](Self::HeaderLimit) | The end of the header section | | SAF-002 | SIGN-027 |
 /// | `signature.from_count` | [`FromCount`](Self::FromCount) | The end of the header section, for DKIM signing | | DKS-003, ADR 0105 | SIGN-043 |
 /// | `signature.first_line_folded` | [`FirstLineFolded`](Self::FirstLineFolded) | The end of the header section | | SGN-007, ADR 0115 | SIGN-094 |
-/// | `signature.dkim2_fields_invalid` | [`Dkim2FieldsInvalid`](Self::Dkim2FieldsInvalid) | The end of the header section | | DK2-015, DK2-016, ADR 0110 | SIGN-078, SIGN-095 |
-/// | `signature.custody_broken` | [`CustodyBroken`](Self::CustodyBroken) | The end of the header section | | DK2-015, ADR 0110 | SIGN-080, SIGN-081 |
-/// | `signature.from_not_authentic` | [`FromNotAuthentic`](Self::FromNotAuthentic) | The end of the header section, for DKIM2 signing | | DK2-015, ADR 0110 | SIGN-082, SIGN-084 |
+/// | `signature.dkim2_fields_invalid` | [`Dkim2FieldsInvalid`](Self::Dkim2FieldsInvalid) | The end of the header section | | DK2-015, DK2-016, ADR 0125 | SIGN-078, SIGN-095 |
+/// | `signature.custody_broken` | [`CustodyBroken`](Self::CustodyBroken) | The end of the header section | | DK2-015, ADR 0125 | SIGN-080, SIGN-081 |
+/// | `signature.from_not_authentic` | [`FromNotAuthentic`](Self::FromNotAuthentic) | The end of the header section, for DKIM2 signing | | DK2-015, ADR 0125 | SIGN-082, SIGN-084 |
+/// | `signature.from_unchanged` | [`FromUnchanged`](Self::FromUnchanged) | The end of the header section, for DKIM2 signing | | DK2-015, ADR 0125 | SIGN-116 |
 /// | `signature.limit` | [`Limit`](Self::Limit) | The end of the header section or of the message, for DKIM2 signing | | DK2-016 | SIGN-087, SIGN-104 |
 /// | `signature.exploded_first_signature` | [`ExplodedFirstSignature`](Self::ExplodedFirstSignature) | The end of the header section | | draft-12 §12.5 | SIGN-026 |
 /// | `signature.revision_mismatch` | [`RevisionMismatch`](Self::RevisionMismatch) | The end of the message, for DKIM2 signing | | DK2-014 | SIGN-022, SIGN-023, SIGN-097 to SIGN-099 |
@@ -137,6 +138,30 @@ pub enum SignatureError {
         /// `FAIL: DKIM2-Signature i=1 matching From is not authentic`.
         text: String,
     },
+    /// `signature.from_unchanged`: the revision changes the body and keeps the
+    /// From field, which can't be Authentic under the signing domain (draft-12
+    /// §11.2, §12.1). Each `BodyRevision::Earlier` counts as a change, also one
+    /// that describes the same body. A signing domain that is a subdomain of
+    /// the From domain doesn't give this error, because the Domain Policy
+    /// Record decides then.
+    ///
+    /// The signing caller has these ways to sign the message:
+    ///
+    /// 1. Put an address of its own domain in the From field, and give the
+    ///    earlier value in `Revision::header_fields`.
+    /// 2. Sign with a domain that matches the From field, if it has a private
+    ///    key for that domain.
+    /// 3. Ask for a null body recipe with `BodyRevision::NullRecipe`. A check
+    ///    then gives LOCALPASS, which isn't a pass, and a receiver that doesn't
+    ///    know the signing domain may refuse the message. This suits only a
+    ///    next recipient that trusts the system of the signing caller with the
+    ///    whole body.
+    FromUnchanged {
+        /// The text that a check gives for the message with the new
+        /// signature, such as `PERMERROR: Message-Instance m=2 From header
+        /// field is unchanged`.
+        text: String,
+    },
     /// `signature.limit`: a field that DKIM2 signing would write goes over
     /// this limit, so a check with the same limits would refuse the message.
     Limit(Limit),
@@ -163,6 +188,7 @@ impl SignatureError {
             SignatureError::Dkim2FieldsInvalid { .. } => "signature.dkim2_fields_invalid",
             SignatureError::CustodyBroken { .. } => "signature.custody_broken",
             SignatureError::FromNotAuthentic { .. } => "signature.from_not_authentic",
+            SignatureError::FromUnchanged { .. } => "signature.from_unchanged",
             SignatureError::Limit(_) => "signature.limit",
             SignatureError::ExplodedFirstSignature => "signature.exploded_first_signature",
             SignatureError::RevisionMismatch => "signature.revision_mismatch",
@@ -221,6 +247,9 @@ impl core::fmt::Display for SignatureError {
             }
             SignatureError::FromNotAuthentic { text } => {
                 write!(f, "the From field can't be Authentic: {text}")
+            }
+            SignatureError::FromUnchanged { text } => {
+                write!(f, "the body changed and the From field didn't: {text}")
             }
             SignatureError::Limit(limit) => {
                 write!(f, "a field to write goes over {}", limit.name())
@@ -348,6 +377,14 @@ mod tests {
                 },
                 "signature.from_not_authentic",
                 "the From field can't be Authentic: FAIL: DKIM2-Signature i=1 From uses a domain literal",
+            ),
+            (
+                SignatureError::FromUnchanged {
+                    text: "PERMERROR: Message-Instance m=2 From header field is unchanged"
+                        .to_owned(),
+                },
+                "signature.from_unchanged",
+                "the body changed and the From field didn't: PERMERROR: Message-Instance m=2 From header field is unchanged",
             ),
             (
                 SignatureError::Limit(Limit::RecipeSize),

@@ -1,6 +1,6 @@
 # ADR 0110: DKIM2 signing stops when the earlier fields, the chain of custody or the From field break a rule, hashes with SHA-256, and writes its tags in a fixed order
 
-- Status: Accepted
+- Status: Superseded by ADR 0125
 - Date: 2026-12-23
 - Affects: `SignatureError`, what the signing caller has to do before DKIM2 signing, and the Message-Instance and DKIM2-Signature fields that a signing writes
 
