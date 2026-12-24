@@ -118,7 +118,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0112](0112-each-context-owns-its-trace-codes-and-a-table-of-their-english-texts-and-the-english-renderer-sits-in-the-application-layer.md) | Each context owns its trace codes and a table of their English texts, and the English renderer sits in the application layer | Accepted |
 | [0113](0113-the-english-text-of-a-trace-event-shows-each-value-from-outside-in-quotes-with-escapes.md) | The English text of a trace event shows each value from outside in quotes, with escapes | Accepted |
 | [0114](0114-a-generated-authentication-results-field-has-one-result-for-the-dkim-signatures-past-the-limit-and-no-value-over-320-octets.md) | A generated Authentication-Results field has one result for the DKIM signatures past the limit and no value over 320 octets | Accepted |
-| [0115](0115-signing-stops-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md) | Signing stops when the first line of the header section starts with a space or a tab | Accepted |
+| [0115](0115-signing-stops-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md) | Signing stops when the first line of the header section starts with a space or a tab | Superseded by ADR 0129 |
 | [0116](0116-an-authentication-results-field-carries-an-authserv-id-that-is-equal-without-regard-to-ascii-case-and-a-labels.md) | An Authentication-Results field carries an authserv-id that is equal without regard to ASCII case and A-labels | Accepted |
 | [0117](0117-a-dkim2-result-other-than-pass-carries-a-text-and-its-authentication-results-comment-shows-it-in-ascii-up-to-400-characters.md) | A DKIM2 result other than PASS carries a text, and its Authentication-Results comment shows it in ASCII, up to 400 characters | Accepted |
 | [0118](0118-dkim2-signing-records-the-checks-it-shares-with-verification-under-the-trace-codes-of-verification.md) | DKIM2 signing records the checks it shares with verification under the trace codes of verification | Accepted |
@@ -132,6 +132,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0126](0126-a-function-compares-the-original-and-the-edited-message-and-describes-the-changes-for-dkim2-signing.md) | A function compares the original and the edited message and describes the changes for DKIM2 signing | Accepted |
 | [0127](0127-the-demo-lives-in-the-library-workspace-and-uses-typescript-preact-and-vite.md) | The demo lives in the library's workspace and uses TypeScript, Preact and Vite | Accepted |
 | [0128](0128-the-page-of-the-demo-carries-a-content-security-policy-that-allows-only-its-own-site-and-the-dns-providers.md) | The page of the demo carries a Content-Security-Policy that allows only its own site and the DNS providers | Accepted |
+| [0129](0129-signing-stops-and-a-check-says-so-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md) | Signing stops, and a check says so, when the first line of the header section starts with a space or a tab | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

@@ -190,7 +190,7 @@ A timestamp failure of draft-12 §14.3 names the signature that its draft string
 
 No value holds CR or LF, and a value that a sender controls can't end the field or a comment (THR-023).
 
-The verifying caller puts the field above the header section. If the line below it starts with a space or a tab, that line becomes part of the field (RFC 5322 §2.2.3), and a sender can add a result with it, such as ` ; dmarc=pass`. assaytrum writes the field without the message, so the verifying caller looks at that line first (THR-028).
+The verifying caller puts the field above the header section. If the line below it starts with a space or a tab, that line becomes part of the field (RFC 5322 §2.2.3), and a sender can add a result with it, such as ` ; dmarc=pass`. `AuthenticationResults::generate` writes the field without the message, and `CheckResults::first_line_folded` tells the verifying caller about the line (AR-007, THR-028, [ADR 0129](../../adr/0129-signing-stops-and-a-check-says-so-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md)).
 
 ## Comments
 

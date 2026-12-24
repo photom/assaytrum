@@ -44,7 +44,7 @@ pub(crate) struct Signing {
 pub(crate) enum Stop {
     /// The header section reached this header limit (SAF-002).
     HeaderLimit(HeaderLimit),
-    /// The first line of the header section would become part of the new field (SGN-007, ADR 0115).
+    /// The first line of the header section would become part of the new field (SGN-007, ADR 0129).
     FirstLineFolded,
     /// The header section holds this many From fields, not one (RFC 5322 §3.6, ADR 0105).
     FromCount(usize),

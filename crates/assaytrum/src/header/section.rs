@@ -93,7 +93,7 @@ pub(crate) fn split_within(input: &[u8], limits: &Limits) -> (HeaderSection, Opt
 }
 
 /// Whether the first line of the header section `input` starts with a space or a tab, so that it
-/// would become part of a field put above it (RFC 5322 §2.2.3, SGN-007).
+/// would become part of a field put above it (RFC 5322 §2.2.3, SGN-007, AR-007).
 pub(crate) fn first_line_folded(input: &[u8]) -> bool {
     matches!(input.first(), Some(b' ' | b'\t'))
 }
