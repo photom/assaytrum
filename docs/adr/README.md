@@ -8,7 +8,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0002](0002-the-code-that-decides-writes-the-trace.md) | The code that decides writes the trace | Superseded by ADR 0031 |
 | [0003](0003-rust-code-is-written-in-a-procedural-style.md) | Rust code is written in a procedural style | Superseded by ADR 0064 |
 | [0004](0004-no-input-makes-assaytrum-panic.md) | No input makes assaytrum panic | Accepted |
-| [0005](0005-the-demo-lives-in-the-library-workspace.md) | The demo lives in the library's workspace | Accepted |
+| [0005](0005-the-demo-lives-in-the-library-workspace.md) | The demo lives in the library's workspace | Superseded by ADR 0127 |
 | [0006](0006-dkim2-targets-draft-09-behind-an-unstable-feature.md) | DKIM2 targets draft-09 behind an unstable feature | Superseded by ADR 0119 |
 | [0007](0007-dmarc-supports-rfc-7489-and-dmarcbis-with-dmarcbis-the-default.md) | DMARC supports RFC 7489 and DMARCbis, with DMARCbis the default | Superseded by ADR 0019 |
 | [0008](0008-dkim2-recipe-line-numbers-count-the-raw-body.md) | DKIM2 recipe line numbers count the raw body | Accepted |
@@ -130,6 +130,8 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0124](0124-the-dkim2-from-check-reads-each-version-whose-from-fields-or-body-changed-needs-exactly-one-address-with-a-domain-and-combines-as-sig-all.md) | The DKIM2 From check reads each version whose From fields or body changed, needs exactly one address with a domain, and combines as sig-all | Accepted |
 | [0125](0125-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-the-from-field-or-a-body-change-breaks-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md) | DKIM2 signing stops when the earlier fields, the chain of custody, the From field or a body change breaks a rule, hashes with SHA-256, and writes its tags in a fixed order | Accepted |
 | [0126](0126-a-function-compares-the-original-and-the-edited-message-and-describes-the-changes-for-dkim2-signing.md) | A function compares the original and the edited message and describes the changes for DKIM2 signing | Accepted |
+| [0127](0127-the-demo-lives-in-the-library-workspace-and-uses-typescript-preact-and-vite.md) | The demo lives in the library's workspace and uses TypeScript, Preact and Vite | Accepted |
+| [0128](0128-the-page-of-the-demo-carries-a-content-security-policy-that-allows-only-its-own-site-and-the-dns-providers.md) | The page of the demo carries a Content-Security-Policy that allows only its own site and the DNS providers | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.
