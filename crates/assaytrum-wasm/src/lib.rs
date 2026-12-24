@@ -10,6 +10,7 @@
 mod check;
 pub mod dns_message;
 pub mod dns_query;
+pub mod dns_response;
 mod page;
 mod report;
 
