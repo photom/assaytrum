@@ -61,7 +61,7 @@ In the TDD cycle, run only `cargo test` in Red and Green. Run the commands below
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo clippy --workspace --all-targets --no-default-features -- -D warnings
+cargo clippy --workspace --exclude assaytrum-wasm --all-targets --no-default-features -- -D warnings
 cargo clippy -p assaytrum -p assaytrum-wasm --target wasm32-unknown-unknown --all-features -- -D warnings
 cargo test --workspace --all-features
 ```

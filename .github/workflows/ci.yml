@@ -38,7 +38,9 @@ jobs:
       # -D warnings turns the disallowed methods of clippy.toml and the panic
       # lints of Cargo.toml into errors.
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
-      - run: cargo clippy --workspace --all-targets --no-default-features -- -D warnings
+      # assaytrum-wasm turns on the unstable-dkim2 feature of the library, so
+      # the runs without features leave it out here and in the jobs below.
+      - run: cargo clippy --workspace --exclude assaytrum-wasm --all-targets --no-default-features -- -D warnings
 
   wasm:
     name: WebAssembly build
@@ -99,7 +101,7 @@ jobs:
         with:
           key: ${{ matrix.image }}
       - run: cargo test --workspace --all-features
-      - run: cargo test --workspace --no-default-features
+      - run: cargo test --workspace --exclude assaytrum-wasm --no-default-features
 
   msrv:
     name: MSRV (Rust 1.88, library only)
@@ -130,7 +132,7 @@ jobs:
       # The declarations under #[cfg(doc)] compile only here (ADR 0052), so
       # the job builds them without features too. The build with every
       # feature runs last, because the link check reads its output.
-      - run: cargo doc --workspace --no-deps --no-default-features
+      - run: cargo doc --workspace --exclude assaytrum-wasm --no-deps --no-default-features
       - run: cargo doc --workspace --no-deps --all-features
       # Relative links in the Markdown documents, links from doc comments to
       # the documents, and links to the API reference checked against the
