@@ -4,19 +4,31 @@ import { useRef, useState } from 'preact/hooks';
 import { EXAMPLES } from './examples.ts';
 import { fromExample, withFile } from './form.ts';
 import type { DnsSource, Form } from './form.ts';
+import { visible } from './message.ts';
 import type { Envelope } from './model.ts';
+import { PROVIDERS } from './providers.ts';
 import type { Failure } from './run.ts';
 
 interface Props {
   form: Form;
   failure: Failure | undefined;
+  /** The names that went out to the DNS provider and have no response yet, or nothing when no
+   * check with lookups runs. */
+  names: string[] | undefined;
+  /** How the last check with lookups ended, when it gave no result. */
+  ending: string;
   change: (part: Partial<Form>) => void;
   check: () => void;
+  stop: () => void;
   later: (part: string) => void;
 }
 
+/** What the parts of the form need. */
+type FormProps = Pick<Props, 'form' | 'failure' | 'change'>;
+
 const SOURCES: [DnsSource, string][] = [
-  ['pasted', 'Pasted records'], ['cloudflare', 'Cloudflare'], ['google', 'Google'],
+  ['pasted', 'Pasted records'], ['cloudflare', PROVIDERS.cloudflare.name],
+  ['google', PROVIDERS.google.name],
 ];
 
 /** The control that a failure is about. */
@@ -48,7 +60,7 @@ function timeText(time: number): string {
   return `${text.replace(' at ', ', ')} UTC`;
 }
 
-function MessagePart({ form, failure, change }: Omit<Props, 'check' | 'later'>) {
+function MessagePart({ form, failure, change }: FormProps) {
   const picker = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const { file } = form;
@@ -160,7 +172,7 @@ function MessagePart({ form, failure, change }: Omit<Props, 'check' | 'later'>) 
   );
 }
 
-function Arrival({ form, failure, change }: Omit<Props, 'check' | 'later'>) {
+function Arrival({ form, failure, change }: FormProps) {
   const failed = failure !== undefined && placeOf(failure) === 'clientIp';
   const input = (part: keyof Envelope, label: string, wide: boolean) => (
     <div class={wide ? 'field wide' : 'field'}>
@@ -190,9 +202,9 @@ function Arrival({ form, failure, change }: Omit<Props, 'check' | 'later'>) {
   );
 }
 
-function Dns({ form, failure, change }: Omit<Props, 'check' | 'later'>) {
+function Dns({ form, failure, change }: FormProps) {
   const failed = failure !== undefined && placeOf(failure) === 'records';
-  const provider = SOURCES.find(([source]) => source === form.dns)?.[1];
+  const provider = form.dns === 'pasted' ? undefined : PROVIDERS[form.dns].name;
   return (
     <fieldset class="dns">
       <legend>Where DNS answers come from</legend>
@@ -206,7 +218,7 @@ function Dns({ form, failure, change }: Omit<Props, 'check' | 'later'>) {
           </button>
         ))}
       </div>
-      {form.dns === 'pasted'
+      {provider === undefined
         ? (
           <>
             <label for="records" class="muted">
@@ -228,15 +240,52 @@ function Dns({ form, failure, change }: Omit<Props, 'check' | 'later'>) {
               <strong>{provider}</strong> will see the domain names that this check looks up, and your
               own IP address. If a name would hold part of an email address, you decide first.
             </p>
-            <p class="failure">Lookups aren't built yet. Paste the records for now.</p>
+            {form.example !== undefined && (
+              <p class="muted">
+                The names of this example end in .test, so {provider} doesn't know them. The pasted
+                records do.
+              </p>
+            )}
           </>
         )}
     </fieldset>
   );
 }
 
+/** The button that starts a check, and the names that the check looks up. */
+function Submit({ form, names, ending, check, stop }: Omit<Props, 'failure' | 'change' | 'later'>) {
+  const provider = form.dns === 'pasted' ? '' : PROVIDERS[form.dns].name;
+  const isRunning = names !== undefined;
+  const isAsking = names !== undefined && names.length > 0;
+  const start = useRef<HTMLButtonElement>(null);
+  return (
+    <div class="submit">
+      <button type="button" class="go" ref={start} aria-disabled={isRunning} onClick={check}>
+        Check message
+      </button>
+      {isRunning && (
+        <button
+          type="button" class="quiet"
+          onClick={() => {
+            stop();
+            // This button goes away with the check, so the focus goes back to the first one.
+            start.current?.focus();
+          }}
+        >
+          Stop the check
+        </button>
+      )}
+      <span class="muted">The message never leaves this browser.</span>
+      <p class="progress" role="status">{isAsking ? `Asking ${provider} for:` : ending}</p>
+      {isAsking && (
+        <ul class="names">{names.map((name) => <li key={name}>{visible(name)}</li>)}</ul>
+      )}
+    </div>
+  );
+}
+
 export function CheckScreen(props: Props) {
-  const { form, failure, change, check, later } = props;
+  const { form, failure, change, later } = props;
   return (
     <>
       <div class="band">
@@ -265,14 +314,7 @@ export function CheckScreen(props: Props) {
         <section class="side">
           <Arrival form={form} failure={failure} change={change} />
           <Dns form={form} failure={failure} change={change} />
-          <div class="submit">
-            <button
-              type="button" class="go" disabled={form.dns !== 'pasted'} onClick={check}
-            >
-              Check message
-            </button>
-            <span class="muted">The message never leaves this browser.</span>
-          </div>
+          <Submit {...props} />
           {failure !== undefined && placeOf(failure) === 'check' && (
             <FailureText failure={failure} id="check-failure" />
           )}

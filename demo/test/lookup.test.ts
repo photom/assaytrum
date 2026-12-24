@@ -7,9 +7,11 @@ import { afterEach, mock, test } from 'node:test';
 import { SKIPPED } from '../src/disclosure.ts';
 import { checkWithLookups } from '../src/lookup.ts';
 import type { Decision, Listener } from '../src/lookup.ts';
+import { headline } from '../src/headline.ts';
 import { fromText } from '../src/message.ts';
 import type { Result } from '../src/model.ts';
 import { PROVIDERS } from '../src/providers.ts';
+import { routes } from '../src/routes.ts';
 import type { Request } from '../src/run.ts';
 import { textOf } from '../src/trace.ts';
 import { nameOf, replyTo } from './lookup-support.ts';
@@ -148,8 +150,11 @@ test('DEMO-050: a lookup ends after 10 seconds', async () => {
   assert.deepEqual(reasonsOf(result), ['no response in 10 seconds']);
 });
 
-const RECORDS = 'void.test. TXT "v=spf1 exists:%{l}._spf.void.test exists:%{l}.b.test '
-  + 'include:%{l}._spf.void.test -all"\nalice._spf.void.test. TXT "v=spf1 -all"\n';
+const RECORDS = `void.test. TXT "v=spf1 exists:%{l}._spf.void.test exists:%{l}.b.test \
+include:%{l}._spf.void.test -all"
+alice._spf.void.test. TXT "v=spf1 -all"
+_dmarc.void.test. TXT "v=DMARC1; p=reject"
+`;
 
 // DEMO-057, DEM-017.
 test('DEMO-057: the user decides about each name, or once for the rest', async () => {
@@ -170,6 +175,29 @@ test('DEMO-057: the user decides about each name, or once for the rest', async (
     assert.equal(listener.shown.includes('alice._spf.void.test'), decision.send);
     assert.equal(result.spf?.outcome, decision.send ? 'fail' : 'temperror');
     assert.deepEqual(reasonsOf(result), decision.send ? [] : [SKIPPED]);
+    mock.restoreAll();
+  }
+});
+
+// DEMO-061, DEM-012, DEM-017.
+test('DEMO-061: the result says that the user skipped a lookup', async () => {
+  const unsigned = { ...passes, message: passes.message.replace(/^DKIM-Signature:(.|\r\n )*\r\n/m, '') };
+  const skip = deciding({ send: false, forRest: false });
+  const cases: [(url: string) => Response, title: string, detail: string, lead: RegExp][] = [
+    [(url) => new Response(replyTo(url, RECORDS), { headers: DNS_MESSAGE }), 'SPF not completed',
+      'because a lookup was skipped', /A lookup that SPF needs was skipped/],
+    [(url) => (nameOf(url) === 'void.test'
+      ? new Response('busy', { status: 503 })
+      : new Response(replyTo(url, RECORDS), { headers: DNS_MESSAGE })),
+    'DNS didn\'t answer', 'so SPF for void.test is unknown', /DNS left a question open/],
+  ];
+  for (const [answer, title, detail, lead] of cases) {
+    serve(answer);
+    const request = requestOf(unsigned);
+    const result = await check(request, skip);
+    const station = routes(result, request.envelope)[0]?.stations.at(-1);
+    assert.deepEqual([station?.tone, station?.title, station?.detail], ['wait', title, detail]);
+    assert.match(headline(result).lead, lead);
     mock.restoreAll();
   }
 });
