@@ -1780,8 +1780,9 @@ mod tests {
             let error = refused(with(signing(statement.clone())));
             assert_eq!(error, SigningOptionsError::AlgorithmNotAllowed { index: 0 });
             assert_eq!(error.code(), "signing_options.algorithm_not_allowed");
-            let message = "signing_options.algorithm_not_allowed: dkim[0] ";
-            assert!(error.to_string().starts_with(message));
+            let message = "signing_options.algorithm_not_allowed: \
+                           dkim[0] states an algorithm that assaytrum uses for DKIM2 alone";
+            assert_eq!(error.to_string(), message);
             let not_der = SignerStatement::new(Algorithm::RsaSha256, vec![1, 2]);
             let mut options = with(signing(not_der));
             options.dkim.push(signing(statement));
