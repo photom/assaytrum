@@ -184,6 +184,7 @@ pub(crate) const DMARC_TEXTS: &[Text] = &[
     Text("dmarc.discovery", &[], "Policy discovery: {outcome}."),
     Text("dmarc.suffix", &[("outcome", "unavailable")], "No public suffix is available for {domain}."),
     Text("dmarc.suffix", &[], "The organizational domain of {domain} is {organizational}. Labels in its public suffix: {labels}."),
+    Text("dmarc.suffix", &[], " The name of the list: {list}."),
     Text("dmarc.suffix", &[], " The caller describes why: {description}"),
     Text("dmarc.query", &[], "DMARC records at {name}: {outcome}."),
     Text("dmarc.txt_record", &[], "The TXT record {record}: {outcome}."),
