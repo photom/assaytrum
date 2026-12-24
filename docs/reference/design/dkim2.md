@@ -604,7 +604,7 @@ flowchart TB
 | The time grows as n log n with the size of the messages, and the memory with their size | SAF-004 |
 | A changed field or a replaced line that no recipe can hold gives an error. The function never asks for a null body recipe on its own | DK2-014, draft-12 §5, §5.1, API-260, API-261 |
 
-Signing checks the result as it checks any revision, so a wrong original stops signing when the message has a Message-Instance.
+Signing checks the result as it checks any revision, so a wrong original stops signing when the message has a Message-Instance. The guide [Forward a changed message with DKIM2](../../how-to/forward-a-changed-message.md#compare-two-versions-of-the-message) shows the steps for the signing caller.
 
 ## Trace
 

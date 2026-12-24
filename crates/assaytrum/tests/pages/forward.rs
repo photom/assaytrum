@@ -3,8 +3,9 @@
 use std::error::Error;
 
 use assaytrum::{
-    BodyRevision, Dkim2Signer, Dkim2Signing, EarlierLines, FieldRevision, Revision, Signer,
-    Signing, SigningOptions, SigningOutcome, VerificationTime, drive_signing,
+    BodyRevision, Dkim2Signer, Dkim2Signing, EarlierBody, EarlierLines, FieldForm, FieldRevision,
+    Revision, RevisionError, Signer, Signing, SigningOptions, SigningOutcome, VerificationTime,
+    drive_signing,
 };
 
 /// A message, in the parts that a milter gets.
@@ -60,6 +61,26 @@ pub fn edit(message: &mut Message) -> Revision {
     revision.body = Some(BodyRevision::Earlier(earlier_lines));
     body.extend_from_slice(FOOTER);
     revision
+}
+
+/// The message as one piece: the header section, the empty line and the body.
+pub fn raw(message: &Message) -> Vec<u8> {
+    let mut raw = Vec::new();
+    for (name, value) in &message.fields {
+        raw.extend_from_slice(name.as_bytes());
+        raw.push(b':');
+        raw.extend_from_slice(value);
+        raw.extend_from_slice(b"\r\n");
+    }
+    raw.extend_from_slice(b"\r\n");
+    raw.extend_from_slice(&message.body);
+    raw
+}
+
+/// Describes the changes from `original`, the message as it arrived, to `message`.
+pub fn describe(original: &[u8], message: &Message) -> Result<Revision, RevisionError> {
+    let form = FieldForm::default();
+    Revision::between(original, &raw(message), EarlierBody::Lines, form)
 }
 
 /// The signature of `domain` for one SMTP transaction to the paths in `rcpt_to`.
