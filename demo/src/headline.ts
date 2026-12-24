@@ -1,5 +1,6 @@
 // The sentence at the top of the result screen, made from the results alone (DEM-012).
 
+import { hasSkipped } from './disclosure.ts';
 import { visible } from './message.ts';
 import type { Dmarc, FromThreat, Result } from './model.ts';
 
@@ -41,10 +42,13 @@ export function policyText(dmarc: Dmarc, domain: string): string {
   return testMode ? `${request}, but is still testing that policy` : request;
 }
 
-/** Whether DNS left a question open that could change a DMARC result of `fail`. */
-function isOpen(result: Result): boolean {
-  return result.spf?.outcome === 'temperror'
-    || result.dkim.some((each) => each.reason === 'key_temporary_failure');
+/** A sentence about a question without an answer that could change a DMARC result of `fail`. */
+function openText({ spf, dkim, all }: Result): string {
+  if (spf?.outcome === 'temperror' && hasSkipped(all, spf.position)) {
+    return ' A lookup that SPF needs was skipped, so a check with it can give another result.';
+  }
+  return spf?.outcome === 'temperror' || dkim.some((each) => each.reason === 'key_temporary_failure')
+    ? ' DNS left a question open, so a later check can give another result.' : '';
 }
 
 /** Why neither SPF nor DKIM reaches the domain in From. */
@@ -97,8 +101,7 @@ export function headline(result: Result): Headline {
     }
     case 'fail': {
       const policy = policyText(dmarc, domain);
-      const open = isOpen(result)
-        ? ' DNS left a question open, so a later check can give another result.' : '';
+      const open = openText(result);
       if (result.dkim2?.state === 'pass') {
         return {
           title: `DMARC fails, but DKIM2 leads back to ${domain}`,

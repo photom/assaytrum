@@ -1,5 +1,6 @@
 // The paths from SPF and from each DKIM signature to the domain in From (DEM-012).
 
+import { hasSkipped } from './disclosure.ts';
 import { visible } from './message.ts';
 import type { Alignment, Dkim, Dmarc, Envelope, Result, Spf } from './model.ts';
 import { stepAt, textOf } from './trace.ts';
@@ -75,7 +76,7 @@ function alignmentStation(
   }
 }
 
-function spfStation(spf: Spf): Station {
+function spfStation(spf: Spf, all: Step[]): Station {
   const domain = visible(spf.domain);
   const step = spf.reasonStep ?? spf.position;
   switch (spf.outcome) {
@@ -98,9 +99,11 @@ function spfStation(spf: Spf): Station {
         ? { tone: 'stop', title: 'No domain to check', detail: `${domain} isn't a full domain name`, step }
         : { tone: 'stop', title: 'No SPF record', detail: `${domain} publishes none`, step };
     case 'temperror':
-      return {
-        tone: 'wait', title: 'DNS didn\'t answer', detail: `so SPF for ${domain} is unknown`, step,
-      };
+      return hasSkipped(all, spf.position)
+        ? { tone: 'wait', title: 'SPF not completed', detail: 'because a lookup was skipped', step }
+        : {
+          tone: 'wait', title: 'DNS didn\'t answer', detail: `so SPF for ${domain} is unknown`, step,
+        };
     case 'permerror':
       return {
         tone: 'stop', title: 'The SPF record can\'t be used', detail: spfErrorText(spf, domain), step,
@@ -143,7 +146,7 @@ function spfRoute(result: Result, envelope: Envelope): Route {
       ? `by ${visible(envelope.helo)}, with an empty MAIL FROM`
       : `for ${visible(envelope.mailFrom)}`,
     step: spf.position,
-  }, spfStation(spf)];
+  }, spfStation(spf, all)];
   if (spf.outcome === 'pass') {
     stations.push(alignmentStation('SPF', visible(spf.domain), spf.position, dmarc, all));
   }

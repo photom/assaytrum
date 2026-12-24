@@ -1,20 +1,33 @@
 // The page: the check screen, and the result screen after a check.
 
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { AskDialog } from './ask-dialog.tsx';
 import { CheckScreen } from './check-screen.tsx';
+import type { Disclosure } from './disclosure.ts';
 import { EXAMPLES } from './examples.ts';
 import { NO_ENVELOPE, fromExample, messageOf, timeOf } from './form.ts';
 import type { Form } from './form.ts';
 import { Header } from './header.tsx';
+import { checkWithLookups } from './lookup.ts';
+import type { Decision } from './lookup.ts';
 import type { Envelope, Result } from './model.ts';
 import { ResultScreen } from './result-screen.tsx';
+import { PROVIDERS } from './providers.ts';
+import type { Provider } from './providers.ts';
 import { runCheck } from './run.ts';
-import type { Failure } from './run.ts';
+import type { Failure, Outcome, Request } from './run.ts';
 
 interface Shown {
   result: Result;
   message: Uint8Array;
   envelope: Envelope;
+}
+
+/** A name that waits for the decision of the user. */
+interface Asked {
+  provider: string;
+  disclosure: Disclosure;
+  decide: (decision: Decision) => void;
 }
 
 const EMPTY: Form = {
@@ -34,12 +47,53 @@ function focusFailure(): void {
   });
 }
 
+/** Checks with the answers of a DNS provider, and says what the check is waiting for. */
+function useLookups() {
+  const [names, setNames] = useState<string[] | undefined>();
+  const [asked, setAsked] = useState<Asked | undefined>();
+  const [ending, setEnding] = useState('');
+  const running = useRef<AbortController | undefined>(undefined);
+
+  const look = async (request: Request, provider: Provider): Promise<Outcome | undefined> => {
+    const controller = new AbortController();
+    running.current = controller;
+    setNames([]);
+    setEnding('');
+    const ask = (disclosure: Disclosure): Promise<Decision> => new Promise((resolve) => {
+      setAsked({
+        provider: provider.name,
+        disclosure,
+        decide: (decision) => {
+          setAsked(undefined);
+          resolve(decision);
+        },
+      });
+    });
+    try {
+      return await checkWithLookups(
+        request, provider, { names: setNames, ask }, controller.signal,
+      );
+    } finally {
+      running.current = undefined;
+      setNames(undefined);
+      setAsked(undefined);
+    }
+  };
+  /** Ends the running check, if there is one, and shows `text` in place of its names. */
+  const stop = (text: string): void => {
+    setEnding(running.current === undefined ? '' : text);
+    running.current?.abort();
+  };
+  return { names, asked, ending, look, stop };
+}
+
 export function App() {
   const [form, setForm] = useState(firstForm);
   const [shown, setShown] = useState<Shown | undefined>();
   const [failure, setFailure] = useState<Failure | undefined>();
   const [notice, setNotice] = useState('');
   const wasShown = useRef(false);
+  const { names, asked, ending, look, stop } = useLookups();
 
   // The back button of the browser goes from the result to the check screen.
   useEffect(() => {
@@ -64,8 +118,12 @@ export function App() {
     setForm({ ...form, ...part, ...(edited ? { example: undefined } : {}) });
     setFailure(undefined);
     setNotice('');
+    stop('The check stopped, because the form changed.');
   };
-  const check = (): void => {
+  const check = async (): Promise<void> => {
+    if (names !== undefined) {
+      return;
+    }
     const message = messageOf(form);
     if (message.length === 0) {
       setFailure({
@@ -75,7 +133,12 @@ export function App() {
       return;
     }
     const { envelope, records, timeChecks } = form;
-    const outcome = runCheck({ message, envelope, records, time: timeOf(form), timeChecks });
+    const request = { message, envelope, records, time: timeOf(form), timeChecks };
+    const outcome = form.dns === 'pasted'
+      ? runCheck(request) : await look(request, PROVIDERS[form.dns]);
+    if (outcome === undefined) {
+      return;
+    }
     if ('failure' in outcome) {
       setFailure(outcome.failure);
       focusFailure();
@@ -95,8 +158,16 @@ export function App() {
         <p class="notice" role="status">{notice}</p>
       </div>
       {shown === undefined
-        ? <CheckScreen form={form} failure={failure} change={change} check={check} later={later} />
+        ? (
+          <CheckScreen
+            form={form} failure={failure} names={names} ending={ending} change={change}
+            check={() => void check()} stop={() => stop('You stopped the check.')} later={later}
+          />
+        )
         : <ResultScreen {...shown} edit={() => history.back()} later={later} />}
+      {asked !== undefined && (
+        <AskDialog key={asked.disclosure.name.map(({ text }) => text).join('')} {...asked} />
+      )}
       <footer>
         The fonts are Atkinson Hyperlegible Next and Mono, under the SIL Open Font License 1.1 (
         <a href="licenses/atkinson-hyperlegible-next.txt">Next</a>,{' '}

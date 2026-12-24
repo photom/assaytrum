@@ -1,7 +1,7 @@
 // Whether a lookup sends part of an email address to a DNS provider, from the trace of a check that
 // waits for it (DEM-017).
 
-import { childNumber, childrenOf, parentOf, stepAt, textOf } from './trace.ts';
+import { childNumber, childrenOf, isWithin, parentOf, stepAt, textOf } from './trace.ts';
 import type { Step } from './trace.ts';
 
 /** The reason of the temporary failure for a lookup that the user skipped. It is the only sign of a
@@ -184,4 +184,10 @@ export function disclosureOf(
     }
   }
   return undefined;
+}
+
+/** Whether the user skipped a lookup in the part of the trace below `position`. */
+export function hasSkipped(steps: Step[], position: string): boolean {
+  return steps.some((step) => step.code.startsWith('dns.')
+    && textOf(step, 'description') === SKIPPED && isWithin(step.position, position));
 }

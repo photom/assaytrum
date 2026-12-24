@@ -1,6 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import type { Plugin } from 'vite';
+import { PROVIDERS } from './src/providers.ts';
+
+/** The DNS-over-HTTPS servers, which are the only other sites that the page may ask. */
+const SERVERS = Object.values(PROVIDERS).map(({ url }) => new URL(url).origin);
 
 /** What the built page may load. The page has no inline script and no inline style (DEM-015). */
 const POLICY = [
@@ -8,7 +12,7 @@ const POLICY = [
   "script-src 'self' 'wasm-unsafe-eval'",
   "style-src 'self'",
   "font-src 'self'",
-  "connect-src 'self'",
+  `connect-src 'self' ${SERVERS.join(' ')}`,
   "img-src 'self'",
   "base-uri 'none'",
   "form-action 'none'",
