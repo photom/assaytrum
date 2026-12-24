@@ -190,6 +190,30 @@ test('DEMO-036: the page knows the part behind each code of the reference', () =
   }
 });
 
+// DEMO-055, DEM-013, DK2-012, draft-12 §7.1.
+test('DEMO-055: a policy step highlights the From field of its own version', () => {
+  const forwarder = named('dkim2-forwarder');
+  const source = sourceOf(forwarder);
+  const versions = source.all.filter((step) => step.code === 'dkim2.from_version');
+  assert.equal(versions.length, 2);
+  // The first version gets its From field from a recipe here, as after a list that changed it.
+  const all = source.all.map((step) => {
+    const isFrom = step.code === 'dkim2.taken_field' && step.position.startsWith('4.5.1.')
+      && source.message.fields[Number(step.params['line']) - 1]?.name === 'from';
+    return isFrom ? { ...step, params: { source: 'recipe' } } : step;
+  });
+  const notes = versions.map((version) => {
+    const read = { ...version, outcome: 'authentic' };
+    const policy: Step = { ...read, position: `${version.position}.1`, code: 'dkim2.policy' };
+    const steps = [...all.filter((step) => step !== version), read, policy];
+    const found = highlight(policy, { ...source, all: steps });
+    assert.deepEqual(found, highlight(read, { ...source, all: steps }));
+    return found.note;
+  });
+  assert.match(notes[0] ?? '', /comes from a recipe/);
+  assert.match(notes[1] ?? '', /^Highlighted: the From field/);
+});
+
 // DEMO-037, DEM-013, HDR-004, RFC 5322 §2.2.
 test('DEMO-037: a header line that is no field is found by its line in the message', () => {
   const passes = named('passes');

@@ -273,8 +273,11 @@ function dkim2(step: Step, source: Source): Highlight {
       return mark(linesOf(message, fieldsNamed(message, 'from')), `the ${fromText(message)}.`);
     case 'dkim2.from_version':
       return fromVersion(step, source);
-    case 'dkim2.policy':
-      return mark(linesOf(message, fieldsNamed(message, 'from')), `the ${fromText(message)}.`);
+    case 'dkim2.policy': {
+      // The policy is that of the From domain in one version, whose step stands above.
+      const version = stepAt(all, parentOf(step.position));
+      return version === undefined ? mark([], '') : fromVersion(version, source);
+    }
     case 'dkim2.null_recipe':
       return mark(
         dkim2Tags(source, 'message_instance', number, ['r']),
