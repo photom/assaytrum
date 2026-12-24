@@ -102,7 +102,7 @@ impl Revision {
         } else {
             match earlier_body {
                 EarlierBody::Lines => {
-                    let runs = body::earlier_lines(&original)?;
+                    let runs = body::earlier_lines(&original, &edited)?;
                     Some(BodyRevision::Earlier(runs))
                 }
                 EarlierBody::Null => Some(BodyRevision::NullRecipe),
@@ -269,6 +269,7 @@ impl core::error::Error for RevisionError {}
 
 #[cfg(test)]
 mod tests {
+    use super::super::validation::revision::validate;
     use super::EarlierBody;
     use super::EarlierBody::{Lines, Null};
     use crate::{
@@ -418,9 +419,19 @@ mod tests {
     #[test]
     fn sign_120_the_runs_of_a_changed_body() {
         for (original, edited, expected) in [
+            ("A/B/", "A/B/-- /list/", "1-2"),
+            ("A/B", "A/B//C", "1-2"),
+            ("A/B/C/", "A/B/", "1-2 -C"),
             ("A/B/", "C/D/", "-A/B"),
             ("", "A/", ""),
             ("A/B/", "", "-A/B"),
+            ("a/L/b/c/d/M/e/", "a/l/b/c/d/m/e/", "1-1 -L 3-5 -M 7-7"),
+            ("P/x/Q/y/R/", "p/x/q/y/r/", "-P 2-2 -Q 4-4 -R"),
+            ("x/P/x/Q/", "x/p/x/q/", "1-1 -P 3-3 -Q"),
+            ("A/B/C/D/", "A/C/B/D/", "1-1 3-3 -C 4-4"),
+            ("P//x//Q/", "p//x//q/", "-P 2-4 -Q"),
+            ("P/x/y/x/y/Q/", "p/y/x/y/x/q/", "-P/x/y/x/y/Q"),
+            ("a\nb/C/", "a\nb/D/", "1-1 -C"),
         ] {
             assert_eq!(runs(original, edited), expected, "{original:?} {edited:?}");
         }
@@ -438,7 +449,78 @@ mod tests {
             assert_eq!(compared(&original, &edited, Lines), Err(error.to_owned()));
         }
         let original = format!("{head}A\r\nB\nC\r\nD\r\n");
+        assert_eq!(runs("A/B\nC/D/", "B\nC/D/"), "-A 1-2");
         let null = compared(&original, &edited, Null).unwrap();
         assert_eq!(null.body, Some(BodyRevision::NullRecipe));
+    }
+
+    /// Each body of at most four lines, each line empty, `A`, `B` or `C`.
+    fn small_bodies() -> Vec<Vec<&'static str>> {
+        let mut bodies = vec![Vec::new()];
+        let mut index = 0;
+        while bodies[index].len() < 4 {
+            for line in ["", "A", "B", "C"] {
+                let mut longer = bodies[index].clone();
+                longer.push(line);
+                bodies.push(longer);
+            }
+            index += 1;
+        }
+        bodies
+    }
+
+    /// The lines that `change` describes in terms of the lines `edited`.
+    fn earlier<'e>(change: &'e BodyRevision, edited: &[&'e str]) -> Vec<&'e str> {
+        let BodyRevision::Earlier(runs) = change else {
+            panic!("{change:?}");
+        };
+        let mut lines = Vec::new();
+        for run in runs {
+            let replaced = match run {
+                EarlierLines::Unchanged { first, last } => {
+                    let last = usize::try_from(*last).unwrap();
+                    lines.extend_from_slice(&edited[usize::try_from(*first).unwrap() - 1..last]);
+                    continue;
+                }
+                EarlierLines::Replaced(replaced) => replaced,
+            };
+            for line in replaced {
+                lines.push(std::str::from_utf8(line).unwrap());
+            }
+        }
+        lines
+    }
+
+    /// `lines` without the empty ones at the end.
+    fn trimmed<'l>(lines: &[&'l str]) -> Vec<&'l str> {
+        let mut lines = lines.to_vec();
+        while let Some(&"") = lines.last() {
+            lines.pop();
+        }
+        lines
+    }
+
+    /// SIGN-121, DK2-014, DK2-006, ADR 0126, draft-12 §5.2, §6.1: the runs give the original back,
+    /// and DKIM2 signing accepts them (VAL-242, VAL-243).
+    #[test]
+    fn sign_121_the_runs_give_the_original_back() {
+        let bodies = small_bodies();
+        assert_eq!(bodies.len(), 341);
+        for original in &bodies {
+            let expected = trimmed(original);
+            for edited in &bodies {
+                let (before, after) = (original.join("\r\n"), edited.join("\r\n"));
+                let (before, after) = (format!("\r\n{before}"), format!("\r\n{after}"));
+                let form = FieldForm::default();
+                let revision =
+                    Revision::between(before.as_bytes(), after.as_bytes(), Lines, form).unwrap();
+                assert_eq!(validate(&revision, LineBreak::Crlf), Ok(()));
+                let lines = match &revision.body {
+                    Some(change) => earlier(change, edited),
+                    None => trimmed(edited),
+                };
+                assert_eq!(lines, expected, "{original:?} {edited:?}");
+            }
+        }
     }
 }
