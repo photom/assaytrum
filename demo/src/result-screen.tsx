@@ -1,6 +1,9 @@
 // The result screen: one sentence, the paths to the domain in From, then the steps (DEM-012).
 
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { Replayed, SaveCase } from './case-view.tsx';
+import type { CaseFile } from './cases.ts';
+import type { OpenedCase } from './form.ts';
 import { headline } from './headline.ts';
 import { highlight } from './highlight.ts';
 import { splitMessage } from './message.ts';
@@ -15,8 +18,10 @@ interface Props {
   result: Result;
   message: Uint8Array;
   envelope: Envelope;
+  /** The case that the result comes from, if it comes from one. */
+  replayed: OpenedCase | undefined;
+  save: () => CaseFile;
   edit: () => void;
-  later: (part: string) => void;
 }
 
 /** `position` and every position above it. */
@@ -28,7 +33,7 @@ function lineage(position: string): string[] {
   return list;
 }
 
-export function ResultScreen({ result, message, envelope, edit, later }: Props) {
+export function ResultScreen({ result, message, envelope, replayed, save, edit }: Props) {
   const first = useMemo(() => firstChoice(result, envelope), [result, envelope]);
   const [chosen, setChosen] = useState(first);
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(lineage(first)));
@@ -65,13 +70,11 @@ export function ResultScreen({ result, message, envelope, edit, later }: Props) 
         <p class="lead">{lead}</p>
         <Routes result={result} envelope={envelope} choose={choose} />
         <Dkim2 result={result} choose={choose} />
+        {replayed !== undefined && <Replayed opened={replayed} />}
       </div>
       <div class="actions">
         <button type="button" class="quiet" onClick={edit}>Edit and check again</button>
-        <button type="button" class="quiet" onClick={() => later('Saving a case file')}>
-          Save as a case file
-        </button>
-        <span>A case file holds the whole message and the DNS answers. Anyone who opens it can read them.</span>
+        <SaveCase save={save} />
       </div>
       <main class="panes">
         <MessageView message={split} envelope={envelope} highlight={marked} />

@@ -8,14 +8,13 @@ import { SKIPPED } from '../src/disclosure.ts';
 import { checkWithLookups } from '../src/lookup.ts';
 import type { Decision, Listener } from '../src/lookup.ts';
 import { headline } from '../src/headline.ts';
-import { fromText } from '../src/message.ts';
 import type { Result } from '../src/model.ts';
 import { PROVIDERS } from '../src/providers.ts';
 import { routes } from '../src/routes.ts';
 import type { Request } from '../src/run.ts';
 import { textOf } from '../src/trace.ts';
 import { nameOf, replyTo } from './lookup-support.ts';
-import { envelopeOf, named, resultOf } from './support.ts';
+import { named, requestOf, resultOf } from './support.ts';
 
 const DNS_MESSAGE = { 'content-type': 'application/dns-message' };
 const list = named('mailing-list');
@@ -40,13 +39,6 @@ function serve(
     return answer(url, init);
   });
   return urls;
-}
-
-function requestOf(input: typeof list, records = ''): Request {
-  return {
-    message: fromText(input.message), envelope: envelopeOf(input), records, time: input.time,
-    timeChecks: true,
-  };
 }
 
 /** A listener that answers each question with `decision` and writes it down. */

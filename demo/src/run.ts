@@ -10,9 +10,13 @@ export interface Request {
   envelope: Envelope;
   /** DNS records, one per line (DNS-010). */
   records: string;
+  /** The DNS answers of a case, which take the place of the records (DNS-004). */
+  snapshot: Uint8Array | undefined;
   /** The verification time, in seconds since 1970. */
   time: number;
   timeChecks: boolean;
+  /** Whether DMARC follows RFC 7489 in place of RFC 9989 (DMC-001). */
+  rfc7489: boolean;
 }
 
 /** Why a check gave no result, as the bindings report it. */
@@ -40,7 +44,9 @@ export function inputOf(request: Request): CheckInput {
   input.mail_from = envelope.mailFrom.trim() || undefined;
   input.rcpt_to = splitAddresses(envelope.rcptTo);
   input.records = request.records;
+  input.snapshot = request.snapshot;
   input.time_checks = request.timeChecks;
+  input.rfc7489 = request.rfc7489;
   return input;
 }
 
@@ -71,7 +77,7 @@ export function takeResult(report: CheckReport): Result {
 }
 
 function fromReport(report: CheckReport): Result {
-  const { spf, dkim2, dmarc } = report;
+  const { spf, dkim2, dmarc, all_steps: steps } = report;
   if (dmarc === undefined) {
     throw new Error('The check gave no DMARC result.');
   }
@@ -108,6 +114,7 @@ function fromReport(report: CheckReport): Result {
       position: dmarc.position,
     },
     deciding: report.deciding_steps.map((step) => readStep(step.event, step.text)),
-    all: report.all_steps.map((step) => readStep(step.event, step.text)),
+    all: steps.map((step) => readStep(step.event, step.text)),
+    events: steps.map((step) => step.event),
   };
 }

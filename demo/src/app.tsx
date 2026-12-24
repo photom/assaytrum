@@ -2,17 +2,20 @@
 
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { AskDialog } from './ask-dialog.tsx';
+import { caseOf, openCase } from './cases.ts';
+import type { CaseFile } from './cases.ts';
 import { CheckScreen } from './check-screen.tsx';
 import type { Disclosure } from './disclosure.ts';
 import { EXAMPLES } from './examples.ts';
-import { NO_ENVELOPE, fromExample, messageOf, timeOf } from './form.ts';
-import type { Form } from './form.ts';
+import { NO_ENVELOPE, fromExample, givenMessage, requestOf } from './form.ts';
+import type { Form, OpenedCase } from './form.ts';
 import { Header } from './header.tsx';
 import { checkWithLookups } from './lookup.ts';
 import type { Decision } from './lookup.ts';
+import { visible } from './message.ts';
 import type { Envelope, Result } from './model.ts';
 import { ResultScreen } from './result-screen.tsx';
-import { PROVIDERS } from './providers.ts';
+import { providerOf } from './providers.ts';
 import type { Provider } from './providers.ts';
 import { runCheck } from './run.ts';
 import type { Failure, Outcome, Request } from './run.ts';
@@ -21,6 +24,9 @@ interface Shown {
   result: Result;
   message: Uint8Array;
   envelope: Envelope;
+  /** The case that the result comes from, if it comes from one. */
+  replayed: OpenedCase | undefined;
+  save: () => CaseFile;
 }
 
 /** A name that waits for the decision of the user. */
@@ -31,8 +37,8 @@ interface Asked {
 }
 
 const EMPTY: Form = {
-  example: undefined, text: '', file: undefined, envelope: NO_ENVELOPE, dns: 'pasted', records: '',
-  time: undefined, timeChecks: true,
+  example: undefined, text: '', file: undefined, opened: undefined, envelope: NO_ENVELOPE,
+  dns: 'pasted', records: '', time: undefined, timeChecks: true, rfc7489: false,
 };
 
 function firstForm(): Form {
@@ -120,22 +126,27 @@ export function App() {
     setNotice('');
     stop('The check stopped, because the form changed.');
   };
+  const show = (next: Shown): void => {
+    setFailure(undefined);
+    setNotice('');
+    setShown(next);
+    history.pushState(null, '', '#result');
+  };
   const check = async (): Promise<void> => {
     if (names !== undefined) {
       return;
     }
-    const message = messageOf(form);
-    if (message.length === 0) {
+    const given = givenMessage(form);
+    if (given.bytes.length === 0) {
       setFailure({
         code: 'demo.empty', text: 'Paste a message, or open an .eml file.', line: undefined,
       });
       focusFailure();
       return;
     }
-    const { envelope, records, timeChecks } = form;
-    const request = { message, envelope, records, time: timeOf(form), timeChecks };
-    const outcome = form.dns === 'pasted'
-      ? runCheck(request) : await look(request, PROVIDERS[form.dns]);
+    const request = requestOf(form);
+    const provider = providerOf(form.dns);
+    const outcome = provider === undefined ? runCheck(request) : await look(request, provider);
     if (outcome === undefined) {
       return;
     }
@@ -144,10 +155,25 @@ export function App() {
       focusFailure();
       return;
     }
-    setFailure(undefined);
-    setNotice('');
-    setShown({ result: outcome.result, message, envelope });
-    history.pushState(null, '', '#result');
+    const { result } = outcome;
+    const { message, envelope } = request;
+    const save = (): CaseFile => caseOf(given, request, result);
+    show({ result, message, envelope, replayed: undefined, save });
+  };
+  const open = async (file: File): Promise<void> => {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const replay = openCase(file.name, bytes);
+    if ('failure' in replay) {
+      const text = `This page can't open ${visible(file.name)} as a case. ${replay.failure.text}`;
+      setFailure({ code: 'demo.case', text, line: undefined });
+      return;
+    }
+    stop('The check stopped, because the form changed.');
+    const { form: next, message, result } = replay;
+    setForm(next);
+    show({
+      result, message, envelope: next.envelope, replayed: next.opened, save: () => ({ bytes }),
+    });
   };
   const later = (part: string): void => setNotice(`${part} isn't built yet.`);
 
@@ -161,10 +187,11 @@ export function App() {
         ? (
           <CheckScreen
             form={form} failure={failure} names={names} ending={ending} change={change}
-            check={() => void check()} stop={() => stop('You stopped the check.')} later={later}
+            openCase={(file) => void open(file)} check={() => void check()}
+            stop={() => stop('You stopped the check.')}
           />
         )
-        : <ResultScreen {...shown} edit={() => history.back()} later={later} />}
+        : <ResultScreen {...shown} edit={() => history.back()} />}
       {asked !== undefined && (
         <AskDialog key={asked.disclosure.name.map(({ text }) => text).join('')} {...asked} />
       )}

@@ -1,5 +1,7 @@
 // What the browser tests share.
 
+import { readFile } from 'node:fs/promises';
+
 import { expect } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 
@@ -31,10 +33,27 @@ export async function check(page: Page): Promise<void> {
 }
 
 /** Opens `bytes` as a file, with the button that a user chooses. */
-export async function openFile(page: Page, name: string, bytes: string): Promise<void> {
+export async function openFile(
+  page: Page, name: string, bytes: string, button = 'Open an .eml file',
+): Promise<void> {
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Open an .eml file' }).click();
-  await (await chooser).setFiles({ name, mimeType: 'message/rfc822', buffer: Buffer.from(bytes) });
+  await page.getByRole('button', { name: button }).click();
+  await (await chooser).setFiles({ name, mimeType: '', buffer: Buffer.from(bytes) });
+}
+
+export async function openCase(page: Page, name: string, bytes: string): Promise<void> {
+  await openFile(page, name, bytes, 'Open a saved case');
+}
+
+/** Saves the case of the result, and gives the text of the file. */
+export async function saveCase(page: Page): Promise<string> {
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save as a case file' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('assaytrum-case.json');
+  await expect(page.getByText('Your browser downloads the case as assaytrum-case.json.'))
+    .toBeVisible();
+  return readFile(await file.path(), 'utf8');
 }
 
 /** Fills in the envelope and the records of `input`, and turns the time checks off, since the

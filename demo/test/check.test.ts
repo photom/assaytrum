@@ -4,12 +4,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { EXAMPLES } from '../src/examples.ts';
-import { fromExample, messageOf, withFile } from '../src/form.ts';
-import { convertBareLf, countBareLf, fromText, visible } from '../src/message.ts';
+import { fromExample, requestOf, withFile } from '../src/form.ts';
+import { convertBareLf, countBareLf, visible } from '../src/message.ts';
 import { splitAddresses } from '../src/run.ts';
-import { named, resultOf, run } from './support.ts';
-
-const octets = (text: string): Uint8Array => new TextEncoder().encode(text);
+import { named, octets, resultOf, run } from './support.ts';
 
 // DEMO-013, DEM-002, DNS-010.
 test('DEMO-013: a line that is no record gives its number', () => {
@@ -50,7 +48,7 @@ test('DEMO-031: a file takes the envelope and the records of an example away', (
   assert.deepEqual(opened.envelope, { clientIp: '', helo: '', mailFrom: '', rcptTo: '' });
   assert.equal(opened.records, '');
   assert.equal(opened.time, undefined);
-  assert.equal(messageOf(opened), file);
+  assert.equal(requestOf(opened).message, file);
 
   const typed = { ...form, envelope: { ...form.envelope, clientIp: '203.0.113.9' } };
   const kept = withFile(typed, 'a.eml', file);
@@ -61,7 +59,8 @@ test('DEMO-031: a file takes the envelope and the records of an example away', (
 
 // DEMO-033, DEM-008, STR-011.
 test('DEMO-033: each line break becomes CRLF, and a bare CR of a file stays', () => {
-  assert.deepEqual(fromText('a\nb\r\n\nc'), octets('a\r\nb\r\n\r\nc'));
+  const pasted = { ...fromExample({ ...named('passes'), label: '' }), text: 'a\nb\n\nc' };
+  assert.deepEqual(requestOf(pasted).message, octets('a\r\nb\r\n\r\nc'));
 
   const file = octets('\na\nb\r\nA\r\r\n');
   assert.equal(countBareLf(file), 2);
