@@ -1,0 +1,32 @@
+[
+  {
+    "id": "mailing-list",
+    "message": "DKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/relaxed; d=void.test;\r\n\ts=lunch; t=1800000000; h=from:from:reply-to:subject:subject:date:to:to:cc;\r\n\tbh=TjKZT04mnAOMz6zeirMp9SIBYuN0X0AfX3RUOWqXMOU=; b=iYEE+qJLXsxXrLoPQs8B1q/2sL\r\n\tM/WcvAA5O2MfND0XMhx8IMbEkxN0vYAvMzxMUXL1AlybBkZ8pcrGffRjWaCg==\r\nFrom: Alice <alice@void.test>\r\nTo: lunch@lists.test\r\nSubject: Lunch on Friday\r\nDate: Fri, 15 Jan 2027 08:00:00 +0000\r\nMessage-ID: <1@void.test>\r\n\r\nSee you at noon.\r\n-- \r\nLunch list, lists.test\r\n",
+    "clientIp": "198.51.100.7",
+    "helo": "mx.lists.test",
+    "mailFrom": "lunch-bounces@lists.test",
+    "rcptTo": "bob@next.test",
+    "records": "lists.test. TXT \"v=spf1 ip4:198.51.100.7 -all\"\nlunch._domainkey.void.test. TXT \"k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\"\n_dmarc.void.test. TXT \"v=DMARC1; p=reject\"\n",
+    "time": 1800000060
+  },
+  {
+    "id": "passes",
+    "message": "DKIM2-Signature: i=1; m=1; t=1800000000; d=void.test;\r\n\tmf=PGFsaWNlQHZvaWQudGVzdD4=; rt=PGJvYkBuZXh0LnRlc3Q+;\r\n\ts=lunch:ed25519-sha256:HCkPzesBPtFYNBmyPYAP953Hd4Ff2FTy4f1dCq0OMEwC9ys0MhQBMK\r\n\toOugf8w8iv8tgblQQPVgj8S398NlH4Bw==\r\nMessage-Instance: m=1;\r\n\th=sha256:o01G+Lg9cFAdbJA+OthTMhziL39aMYCEJtgFwBtLS2k=:TjKZT04mnAOMz6zeirMp9SI\r\n\tBYuN0X0AfX3RUOWqXMOU=\r\nDKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/relaxed; d=void.test;\r\n\ts=lunch; t=1800000000; h=from:from:reply-to:subject:subject:date:to:to:cc;\r\n\tbh=TjKZT04mnAOMz6zeirMp9SIBYuN0X0AfX3RUOWqXMOU=; b=NpRaguNj9CshNgWaDcPD7unPco\r\n\tghfrQUUuM8q96b6nRCousGk7phlTwnvFFlrch/CjRN9sgn5qiTcGQnYgRrDw==\r\nFrom: Alice <alice@void.test>\r\nTo: Bob <bob@next.test>\r\nSubject: Lunch on Friday\r\nDate: Fri, 15 Jan 2027 08:00:00 +0000\r\nMessage-ID: <1@void.test>\r\n\r\nSee you at noon.\r\n",
+    "clientIp": "192.0.2.1",
+    "helo": "mail.void.test",
+    "mailFrom": "alice@void.test",
+    "rcptTo": "bob@next.test",
+    "records": "void.test. TXT \"v=spf1 ip4:192.0.2.1 -all\"\nlunch._domainkey.void.test. TXT \"k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\"\n_dmarc.void.test. TXT \"v=DMARC1; p=reject\"\n",
+    "time": 1800000060
+  },
+  {
+    "id": "dkim2-forwarder",
+    "message": "DKIM2-Signature: i=2; m=2; t=1800000000; d=lists.test;\r\n\tmf=PGx1bmNoLWJvdW5jZXNAbGlzdHMudGVzdD4=; rt=PGJvYkBuZXh0LnRlc3Q+;\r\n\ts=list:ed25519-sha256:JJwHIhm4JdlkFZKJI8ECB5gXOtK576nqgf1lV6YPe+XGg3rEvPU7vH6\r\n\tpmO3clQKUOPKELkUfyYB4+zVxjsMaDg==\r\nMessage-Instance: m=2;\r\n\th=sha256:f8FtWO/k3QvpYJQMp9yf/0YVRFKT6vhVf9l23ZtW5Ng=:TjKZT04mnAOMz6zeirMp9SI\r\n\tBYuN0X0AfX3RUOWqXMOU=;\r\n\tr=eyJoIjp7InN1YmplY3QiOlt7ImQiOlsiIEx1bmNoIG9uIEZyaWRheSJdfV19fQ==\r\nDKIM2-Signature: i=1; m=1; t=1800000000; d=void.test;\r\n\tmf=PGFsaWNlQHZvaWQudGVzdD4=; rt=PGx1bmNoQGxpc3RzLnRlc3Q+;\r\n\ts=lunch:ed25519-sha256:B5MRIFH1gtpioQOEzIvInhp0/oPoUYvSRFr9MsDxl958UAGSVUA9gz\r\n\tTM2nthIOdEapDpL8nWCTOJMBuF/1dADg==\r\nMessage-Instance: m=1;\r\n\th=sha256:h8vRPIcOiXHYGjG0oEgECkGE0TQY1djGKEegtaMuOjk=:TjKZT04mnAOMz6zeirMp9SI\r\n\tBYuN0X0AfX3RUOWqXMOU=\r\nDKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/relaxed; d=void.test;\r\n\ts=lunch; t=1800000000; h=from:from:reply-to:subject:subject:date:to:to:cc;\r\n\tbh=TjKZT04mnAOMz6zeirMp9SIBYuN0X0AfX3RUOWqXMOU=; b=iYEE+qJLXsxXrLoPQs8B1q/2sL\r\n\tM/WcvAA5O2MfND0XMhx8IMbEkxN0vYAvMzxMUXL1AlybBkZ8pcrGffRjWaCg==\r\nFrom: Alice <alice@void.test>\r\nTo: lunch@lists.test\r\nSubject: [Lunch] Lunch on Friday\r\nDate: Fri, 15 Jan 2027 08:00:00 +0000\r\nMessage-ID: <1@void.test>\r\n\r\nSee you at noon.\r\n",
+    "clientIp": "198.51.100.7",
+    "helo": "mx.lists.test",
+    "mailFrom": "lunch-bounces@lists.test",
+    "rcptTo": "bob@next.test",
+    "records": "lists.test. TXT \"v=spf1 ip4:198.51.100.7 -all\"\nlist._domainkey.lists.test. TXT \"k=ed25519; p=PUAXw+hDiVqStwqnTRt+vJyYLM8uxJaMwM1V8Sr0Zgw=\"\nlunch._domainkey.void.test. TXT \"k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\"\n_dmarc.void.test. TXT \"v=DMARC1; p=reject\"\n",
+    "time": 1800000060
+  }
+]

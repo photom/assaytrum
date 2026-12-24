@@ -1,0 +1,22 @@
+[
+  {
+    "id": "three-signatures",
+    "message": "DKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/relaxed; d=lists.test;\r\n\ts=list; t=1800000000; h=from:from:reply-to:subject:subject:date:to:to:cc;\r\n\tbh=s/cHAcs3SvhSQGidb+rE4fx3M+ljeACuh/ysVbsFtxU=; b=K5di+/+ql0Nl6lNS/2bt5/8Sua\r\n\tmadd+zoNhlGvPBYVSweSPLl//aiMHsUP6s+3DIfvnwUYAH9UDVTCcQBW5KAA==\r\nDKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/relaxed; d=void.test;\r\n\ts=lunch; t=1800000000; h=from:from:reply-to:subject:subject:date:to:to:cc;\r\n\tbh=TjKZT04mnAOMz6zeirMp9SIBYuN0X0AfX3RUOWqXMOU=; b=iYEE+qJLXsxXrLoPQs8B1q/2sL\r\n\tM/WcvAA5O2MfND0XMhx8IMbEkxN0vYAvMzxMUXL1AlybBkZ8pcrGffRjWaCg==\r\nDKIM-Signature: v=1; a=ed25519-sha256; c=relaxed/relaxed; d=news.void.test;\r\n\ts=lunch; t=1800000000; h=from:from:reply-to:subject:subject:date:to:to:cc;\r\n\tbh=s/cHAcs3SvhSQGidb+rE4fx3M+ljeACuh/ysVbsFtxU=; b=w5eHdH+EivSzgloChM+GN9s1WY\r\n\tqaERZ768HHyqXNTIL93t0M8EyfP7ewHiOQqdDNzDVgHC+E6k81UGcRg2dTDA==\r\nFrom: Alice <alice@void.test>\r\nTo: lunch@lists.test\r\nSubject: Lunch on Friday\r\nDate: Fri, 15 Jan 2027 08:00:00 +0000\r\nMessage-ID: <1@void.test>\r\n\r\nSee you at noon.\r\n-- \r\nLunch list, lists.test\r\n",
+    "clientIp": "198.51.100.7",
+    "helo": "mx.lists.test",
+    "mailFrom": "lunch-bounces@lists.test",
+    "rcptTo": "bob@next.test",
+    "records": "lists.test. TXT \"v=spf1 ip4:198.51.100.7 -all\"\nlist._domainkey.lists.test. TXT \"k=ed25519; p=PUAXw+hDiVqStwqnTRt+vJyYLM8uxJaMwM1V8Sr0Zgw=\"\nlunch._domainkey.void.test. TXT \"k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\"\n_dmarc.void.test. TXT \"v=DMARC1; p=reject\"\nlunch._domainkey.one.test. TXT \"k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\"\nlunch._domainkey.news.void.test. TXT \"k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\"\n",
+    "time": 1800000060
+  },
+  {
+    "id": "two-null-recipes",
+    "message": "DKIM2-Signature: i=3; m=3; t=1800000000; d=one.test; mf=PHRlYW1Ab25lLnRlc3Q+;\r\n\trt=PGJvYkBuZXh0LnRlc3Q+;\r\n\ts=lunch:ed25519-sha256:4tPushkwaaqntBNGpv3VGIP9jpwG69esfpK3VgL5JroLRfrlx4BsqQ\r\n\tT8OWpJr+QVqjLgyfOM1C/12pmQAuUkCA==\r\nMessage-Instance: m=3;\r\n\th=sha256:h8vRPIcOiXHYGjG0oEgECkGE0TQY1djGKEegtaMuOjk=:AiT1U96sObO+SNcQg28aBa2\r\n\tnLNS01KgXPQqK3SjutwY=; r=eyJiIjpudWxsfQ==\r\nDKIM2-Signature: i=2; m=2; t=1800000000; d=lists.test;\r\n\tmf=PGx1bmNoQGxpc3RzLnRlc3Q+; rt=PHRlYW1Ab25lLnRlc3Q+;\r\n\ts=list:ed25519-sha256:CpZljS1xcK/NbPs68v7j3LE6JzvrcFKK6RJ0bP4hDnQgJVOB9XeVdcg\r\n\tzGwCnJKoYgUh8btsPVzBEMd3Re3R6BA==\r\nMessage-Instance: m=2;\r\n\th=sha256:h8vRPIcOiXHYGjG0oEgECkGE0TQY1djGKEegtaMuOjk=:AiT1U96sObO+SNcQg28aBa2\r\n\tnLNS01KgXPQqK3SjutwY=; r=eyJiIjpudWxsfQ==\r\nDKIM2-Signature: i=1; m=1; t=1800000000; d=void.test;\r\n\tmf=PGFsaWNlQHZvaWQudGVzdD4=; rt=PGx1bmNoQGxpc3RzLnRlc3Q+;\r\n\ts=lunch:ed25519-sha256:B5MRIFH1gtpioQOEzIvInhp0/oPoUYvSRFr9MsDxl958UAGSVUA9gz\r\n\tTM2nthIOdEapDpL8nWCTOJMBuF/1dADg==\r\nMessage-Instance: m=1;\r\n\th=sha256:h8vRPIcOiXHYGjG0oEgECkGE0TQY1djGKEegtaMuOjk=:TjKZT04mnAOMz6zeirMp9SI\r\n\tBYuN0X0AfX3RUOWqXMOU=\r\nFrom: Alice <alice@void.test>\r\nTo: lunch@lists.test\r\nSubject: Lunch on Friday\r\nDate: Fri, 15 Jan 2027 08:00:00 +0000\r\nMessage-ID: <1@void.test>\r\n\r\nPlease pay for lunch.\r\n",
+    "clientIp": "198.51.100.7",
+    "helo": "mx.lists.test",
+    "mailFrom": "team@one.test",
+    "rcptTo": "bob@next.test",
+    "records": "lists.test. TXT \"v=spf1 ip4:198.51.100.7 -all\"\nlist._domainkey.lists.test. TXT \"k=ed25519; p=PUAXw+hDiVqStwqnTRt+vJyYLM8uxJaMwM1V8Sr0Zgw=\"\nlunch._domainkey.void.test. TXT \"k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\"\n_dmarc.void.test. TXT \"v=DMARC1; p=reject\"\nlunch._domainkey.one.test. TXT \"k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\"\nlunch._domainkey.news.void.test. TXT \"k=ed25519; p=11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\"\n",
+    "time": 1800000060
+  }
+]
