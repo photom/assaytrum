@@ -134,6 +134,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0128](0128-the-page-of-the-demo-carries-a-content-security-policy-that-allows-only-its-own-site-and-the-dns-providers.md) | The page of the demo carries a Content-Security-Policy that allows only its own site and the DNS providers | Accepted |
 | [0129](0129-signing-stops-and-a-check-says-so-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md) | Signing stops, and a check says so, when the first line of the header section starts with a space or a tab | Accepted |
 | [0130](0130-the-demo-sends-dns-messages-in-https-get-requests-and-asks-before-a-name-holds-part-of-an-email-address.md) | The demo sends DNS messages in HTTPS GET requests, and asks before a name holds part of an email address | Accepted |
+| [0131](0131-a-demo-case-holds-the-options-that-decide-its-result-and-goes-from-user-to-user-as-a-file.md) | A demo case holds the options that decide its result, and goes from user to user as a file | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

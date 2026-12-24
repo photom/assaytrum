@@ -505,6 +505,7 @@ This table gives each term's type, role and context. [Glossary](../glossary.md) 
 | Position | `Position` | Value | Trace | TRC-012 |
 | Data value | `Data` | Value: bytes and the parties that control them | Trace | TRC-013 |
 | Snapshot | `Snapshot` | Value | Exchange | DNS-004 |
+| Demo case | `DemoCase` | Value | Exchange | DEM-004 |
 
 ## Invariants
 
