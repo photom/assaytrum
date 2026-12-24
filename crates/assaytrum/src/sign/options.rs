@@ -407,10 +407,8 @@ impl core::fmt::Display for SigningOptionsError {
             }
             #[cfg(feature = "unstable-dkim2")]
             SigningOptionsError::AlgorithmNotAllowed { index } => {
-                write!(
-                    f,
-                    "{code}: dkim[{index}] states mldsa44, which DKIM doesn't allow"
-                )
+                let text = "states an algorithm that assaytrum uses for DKIM2 alone";
+                write!(f, "{code}: dkim[{index}] {text}")
             }
             #[cfg(feature = "unstable-dkim2")]
             SigningOptionsError::SelectorRepeated { group, signer } => {
