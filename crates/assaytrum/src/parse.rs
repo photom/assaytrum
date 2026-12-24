@@ -33,7 +33,8 @@ pub struct ParseError {
     pub limit: Option<Limit>,
 }
 
-/// Writes the rule, the offset and the input of a parse error (PAR-001).
+/// Writes the rule, the offset and the input of a parse error (PAR-001). The sentence fits an
+/// input of one thing, such as a header field, and of several, such as pasted records.
 pub(crate) fn write_parse_error(
     formatter: &mut core::fmt::Formatter<'_>,
     error: &ParseError,
@@ -46,10 +47,10 @@ pub(crate) fn write_parse_error(
     } = error;
     write!(
         formatter,
-        "the {input} breaks the rule {rule} at offset {offset}"
+        "the {input} broke the rule {rule} at offset {offset}"
     )?;
     match limit {
-        Some(limit) => write!(formatter, ", where it reached {}", limit.name()),
+        Some(limit) => write!(formatter, ", because of the limit {}", limit.name()),
         None => Ok(()),
     }
 }

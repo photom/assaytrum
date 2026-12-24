@@ -147,7 +147,8 @@ fn demo_013_a_line_that_is_no_record() {
         (failure.code.as_str(), failure.line),
         ("document.line_invalid", Some(2))
     );
-    assert!(failure.text.ends_with("at offset 0"), "{}", failure.text);
+    let text = "the pasted records broke the rule domain-name at offset 0";
+    assert!(failure.text.ends_with(text), "{}", failure.text);
 }
 
 /// DEMO-014, DEM-001: a client IP address that isn't one.
