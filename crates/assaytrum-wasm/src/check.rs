@@ -140,7 +140,7 @@ fn envelope(input: &CheckInput) -> Result<Envelope, CheckFailure> {
 }
 
 /// `text` as a path, which RFC 5321 §4.1.2 writes between angle brackets.
-fn path(text: &str) -> Vec<u8> {
+pub(crate) fn path(text: &str) -> Vec<u8> {
     match text.starts_with('<') {
         true => text.as_bytes().to_vec(),
         false => format!("<{text}>").into_bytes(),

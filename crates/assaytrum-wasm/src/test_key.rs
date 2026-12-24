@@ -12,7 +12,7 @@ use sec1::EcPrivateKey;
 use crate::page::CheckFailure;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// `rsaEncryption` (RFC 8017 Appendix A.1).
 const RSA: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.1");
@@ -190,7 +190,7 @@ fn seed(key: &[u8]) -> Result<&[u8; 32], CheckFailure> {
 }
 
 /// 32 octets of `source`.
-fn draw(source: &dyn RandomSource) -> Result<Zeroizing<[u8; 32]>, CheckFailure> {
+pub(crate) fn draw(source: &dyn RandomSource) -> Result<Zeroizing<[u8; 32]>, CheckFailure> {
     let mut octets = Zeroizing::new([0; 32]);
     match source.fill(&mut octets) {
         Ok(()) => Ok(octets),
@@ -213,7 +213,7 @@ fn unknown_form() -> CheckFailure {
 }
 
 /// The failure for a key that no signature of the page uses.
-fn unknown_algorithm() -> CheckFailure {
+pub(crate) fn unknown_algorithm() -> CheckFailure {
     failure(
         "demo.key_algorithm",
         "the page signs with RSA, Ed25519, P-384 and ML-DSA-44 keys, and this one is of another \

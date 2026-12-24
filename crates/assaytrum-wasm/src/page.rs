@@ -11,8 +11,10 @@ use wasm_bindgen::prelude::wasm_bindgen;
 use crate::check::{self, cases, lookup};
 use crate::suffix_list;
 
+mod signing;
 mod words;
 
+pub use signing::{SignInput, SignedMessage, SigningKey};
 pub use words::{
     AlignmentWord, Dkim2ReasonWord, Dkim2StateWord, DkimOutcomeWord, DkimReasonWord,
     DmarcOutcomeWord, DmarcReasonWord, SpfOutcomeWord, SpfReasonWord,
@@ -256,8 +258,10 @@ pub struct Lookup {
 pub struct CheckFailure {
     /// The library's error code, `demo.client_ip` for a client IP address that isn't one,
     /// `demo.unknown_lookup` for a number that no lookup has, `demo.case_kinds` for a case without
-    /// DMARC, `demo.case_text` for a case whose envelope the form can't show, or
-    /// `demo.suffix_list` for a file that is no Public Suffix List.
+    /// DMARC, `demo.case_text` for a case whose envelope the form can't show, `demo.suffix_list` for
+    /// a file that is no Public Suffix List, or `demo.no_random` for a browser without random octets.
+    /// `demo.key_form`, `demo.key_algorithm` and `demo.key_seed` are for a key that the page can't
+    /// use (ADR 0133).
     pub code: String,
     /// The error in English.
     pub text: String,
