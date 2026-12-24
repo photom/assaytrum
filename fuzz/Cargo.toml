@@ -150,3 +150,10 @@ path = "fuzz_targets/header_versions.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "compared_messages"
+path = "fuzz_targets/compared_messages.rs"
+test = false
+doc = false
+bench = false
