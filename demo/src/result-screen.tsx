@@ -1,6 +1,6 @@
 // The result screen: one sentence, the paths to the domain in From, then the steps (DEM-012).
 
-import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
 import { Replayed, SaveCase } from './case-view.tsx';
 import type { CaseFile } from './cases.ts';
 import type { OpenedCase } from './form.ts';
@@ -39,8 +39,6 @@ export function ResultScreen({ result, message, envelope, replayed, save, edit }
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set(lineage(first)));
   const [all, setAll] = useState(() => stepAt(result.deciding, first) === undefined);
   const split = useMemo(() => splitMessage(message), [message]);
-  const heading = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => heading.current?.focus(), []);
 
   const choose = (position: string): void => {
     setChosen(position);
@@ -66,7 +64,7 @@ export function ResultScreen({ result, message, envelope, replayed, save, edit }
   return (
     <>
       <div class="band result">
-        <h1 ref={heading} tabIndex={-1}>{title}</h1>
+        <h1 tabIndex={-1}>{title}</h1>
         <p class="lead">{lead}</p>
         <Routes result={result} envelope={envelope} choose={choose} />
         <Dkim2 result={result} choose={choose} />

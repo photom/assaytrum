@@ -1,4 +1,4 @@
-// The page: the check screen, and the result screen after a check.
+// The page: the check screen, the result screen after a check, and the sign screen.
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { AskDialog } from './ask-dialog.tsx';
@@ -7,9 +7,10 @@ import type { CaseFile } from './cases.ts';
 import { CheckScreen } from './check-screen.tsx';
 import type { Disclosure } from './disclosure.ts';
 import { EXAMPLES } from './examples.ts';
-import { NO_ENVELOPE, fromExample, givenMessage, requestOf } from './form.ts';
+import { EMPTY_FORM, fromExample, fromSigned, givenMessage, requestOf } from './form.ts';
 import type { Form, OpenedCase } from './form.ts';
 import { Header } from './header.tsx';
+import type { Screen } from './header.tsx';
 import { checkWithLookups } from './lookup.ts';
 import type { Decision } from './lookup.ts';
 import { visible } from './message.ts';
@@ -19,6 +20,9 @@ import { providerOf } from './providers.ts';
 import type { Provider } from './providers.ts';
 import { runCheck } from './run.ts';
 import type { Failure, Outcome, Request } from './run.ts';
+import { SignScreen } from './sign-screen.tsx';
+import { FIRST_SIGNING } from './sign.ts';
+import type { Signed } from './sign.ts';
 import { needsSuffixes, withSuffixes } from './suffixes.ts';
 
 interface Shown {
@@ -37,14 +41,21 @@ interface Asked {
   decide: (decision: Decision) => void;
 }
 
-const EMPTY: Form = {
-  example: undefined, text: '', file: undefined, opened: undefined, envelope: NO_ENVELOPE,
-  dns: 'pasted', records: '', time: undefined, timeChecks: true, rfc7489: false,
+const TITLES: Record<Screen, string> = {
+  check: 'Check a message - assaytrum',
+  result: 'Result - assaytrum',
+  sign: 'Sign a message - assaytrum',
 };
+
+/** The screen that the address names. */
+function addressed(): Screen {
+  const name = location.hash.slice(1);
+  return name === 'sign' || name === 'result' ? name : 'check';
+}
 
 function firstForm(): Form {
   const [example] = EXAMPLES;
-  return example === undefined ? EMPTY : fromExample(example);
+  return example === undefined ? EMPTY_FORM : fromExample(example);
 }
 
 /** Puts the focus on the control that a failure is about, once the page shows it. */
@@ -114,26 +125,31 @@ export function App() {
   const [form, setForm] = useState(firstForm);
   const [shown, setShown] = useState<Shown | undefined>();
   const [failure, setFailure] = useState<Failure | undefined>();
-  const [notice, setNotice] = useState('');
-  const wasShown = useRef(false);
+  const [signing, setSigning] = useState(FIRST_SIGNING);
+  const [address, setAddress] = useState(addressed);
+  const last = useRef<Screen | undefined>(undefined);
   const { names, asked, status, look, stop } = useNetwork();
+  const screen = address === 'result' && shown === undefined ? 'check' : address;
 
-  // The back button of the browser goes from the result to the check screen.
+  // The links at the top and the buttons of the browser change the address.
   useEffect(() => {
-    const back = (): void => setShown(undefined);
-    addEventListener('popstate', back);
-    return () => removeEventListener('popstate', back);
+    const follow = (): void => setAddress(addressed());
+    addEventListener('hashchange', follow);
+    return () => removeEventListener('hashchange', follow);
   }, []);
   // The focus moves before the browser draws the new screen, so no key press can come in between.
   useLayoutEffect(() => {
-    document.title = shown === undefined ? 'Check a message - assaytrum' : 'Result - assaytrum';
+    document.title = TITLES[screen];
     scrollTo(0, 0);
-    // Back on the check screen, the focus goes to its heading. The first load leaves it alone.
-    if (shown === undefined && wasShown.current) {
+    // The first load leaves the focus alone.
+    if (last.current !== undefined) {
       document.querySelector<HTMLElement>('h1')?.focus({ preventScroll: true });
     }
-    wasShown.current = shown !== undefined;
-  }, [shown]);
+    if (last.current === 'check') {
+      stop('The check stopped, because you left this screen.');
+    }
+    last.current = screen;
+  }, [screen]);
 
   const change = (part: Partial<Form>): void => {
     // A changed example isn't the example any more, but it keeps the time that the page shows.
@@ -141,20 +157,22 @@ export function App() {
       && (part.text ?? part.envelope ?? part.records) !== undefined;
     setForm({ ...form, ...part, ...(edited ? { example: undefined } : {}) });
     setFailure(undefined);
-    setNotice('');
     stop('The check stopped, because the form changed.');
+  };
+  const go = (next: Screen): void => {
+    history.pushState(null, '', `#${next}`);
+    setAddress(next);
   };
   const show = (next: Shown): void => {
     setFailure(undefined);
-    setNotice('');
     setShown(next);
-    history.pushState(null, '', '#result');
+    go('result');
   };
-  const check = async (): Promise<void> => {
+  const check = async (checked: Form): Promise<void> => {
     if (names !== undefined) {
       return;
     }
-    const given = givenMessage(form);
+    const given = givenMessage(checked);
     if (given.bytes.length === 0) {
       setFailure({
         code: 'demo.empty', text: 'Paste a message, or open an .eml file.', line: undefined,
@@ -162,8 +180,8 @@ export function App() {
       focusFailure();
       return;
     }
-    const request = requestOf(form);
-    const provider = providerOf(form.dns);
+    const request = requestOf(checked);
+    const provider = providerOf(checked.dns);
     const outcome = provider === undefined && !needsSuffixes(request)
       ? runCheck(request) : await look(request, provider);
     if (outcome === undefined) {
@@ -194,23 +212,32 @@ export function App() {
       result, message, envelope: next.envelope, replayed: next.opened, save: () => ({ bytes }),
     });
   };
-  const later = (part: string): void => setNotice(`${part} isn't built yet.`);
+  // The browser's back button leads from the result to this form, then to the sign screen.
+  const checkSigned = (signed: Signed): void => {
+    const next = fromSigned(signed);
+    setForm(next);
+    go('check');
+    void check(next);
+  };
 
   return (
     <div class="page">
       <div class="band head">
-        <Header later={later} />
-        <p class="notice" role="status">{notice}</p>
+        <Header screen={screen} />
       </div>
-      {shown === undefined
-        ? (
-          <CheckScreen
-            form={form} failure={failure} names={names} status={status} change={change}
-            openCase={(file) => void open(file)} check={() => void check()}
-            stop={() => stop('You stopped the check.')}
-          />
-        )
-        : <ResultScreen {...shown} edit={() => history.back()} />}
+      {screen === 'check' && (
+        <CheckScreen
+          form={form} failure={failure} names={names} status={status} change={change}
+          openCase={(file) => void open(file)} check={() => void check(form)}
+          stop={() => stop('You stopped the check.')}
+        />
+      )}
+      {screen === 'result' && shown !== undefined && (
+        <ResultScreen {...shown} edit={() => history.back()} />
+      )}
+      {screen === 'sign' && (
+        <SignScreen signing={signing} update={setSigning} check={checkSigned} />
+      )}
       {asked !== undefined && (
         <AskDialog key={asked.disclosure.name.map(({ text }) => text).join('')} {...asked} />
       )}

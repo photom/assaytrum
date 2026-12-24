@@ -107,6 +107,17 @@ test.describe('in a narrow window', () => {
       expect(await width()).toBe(390);
     });
   }
+  test('DEMO-028: the sign screen doesn\'t scroll sideways', async ({ page }) => {
+    const width = (): Promise<number> => page.evaluate(() => document.documentElement.scrollWidth);
+    await open(page);
+    await page.getByRole('link', { name: 'Sign' }).click();
+    await page.getByRole('button', { name: 'DKIM2' }).click();
+    expect(await width()).toBe(390);
+    await page.getByRole('radio', { name: 'ML-DSA-44' }).check();
+    await page.getByRole('button', { name: 'Generate a key and sign' }).click();
+    await expect(page.locator('.signed mark')).toBeVisible();
+    expect(await width()).toBe(390);
+  });
 });
 
 // DEMO-029, DEM-015.

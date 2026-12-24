@@ -7,7 +7,7 @@ import type { Message } from './message.ts';
 import type { Envelope } from './model.ts';
 
 /** The lines that the page draws before the user asks for all of them. */
-const FIRST_LINES = 500;
+export const FIRST_LINES = 500;
 
 const ENVELOPE: [keyof Envelope, string][] = [
   ['clientIp', 'Client IP'], ['helo', 'HELO'], ['mailFrom', 'MAIL FROM'], ['rcptTo', 'RCPT TO'],
@@ -15,6 +15,10 @@ const ENVELOPE: [keyof Envelope, string][] = [
 
 /** A line with a long run of base64, such as a hash, breaks anywhere. Other lines keep words whole. */
 const LONG_RUN = /[A-Za-z0-9+/=]{24}/;
+
+export function LineText({ text }: { text: string }) {
+  return <span class={LONG_RUN.test(text) ? 'text long' : 'text'}>{visible(text)}</span>;
+}
 
 interface Props {
   message: Message;
@@ -59,7 +63,7 @@ export function MessageView({ message, envelope, highlight }: Props) {
         {lines.map((line) => (
           <div key={line.number} class={classOf(line.number)}>
             <span class="number">{line.number}</span>
-            <span class={LONG_RUN.test(line.text) ? 'text long' : 'text'}>{visible(line.text)}</span>
+            <LineText text={line.text} />
           </div>
         ))}
       </div>
