@@ -55,6 +55,16 @@ npm test
 
 The tests run in Node against the bindings that you built. They cover the message handling, the examples, the sentence, the paths and the highlights. Each test names a scenario of [demo.md](../testing/demo.md).
 
+The browser tests run against the built site, in Chromium and Firefox. Playwright downloads both browsers once:
+
+```sh
+npx playwright install --with-deps chromium firefox
+npm run build
+npm run test:browser
+```
+
+Add `-- --project=firefox` to the last command to run them in one browser. If something else already listens on port 4173, Playwright takes it for the site. Stop it first.
+
 ## Build the site
 
 ```sh

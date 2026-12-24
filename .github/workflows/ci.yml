@@ -78,6 +78,9 @@ jobs:
       - run: npm run wasm
       - run: npm test
       - run: npm run build
+      # The browser tests run against the built page (DEM-007).
+      - run: npx playwright install --with-deps chromium firefox
+      - run: npm run test:browser
 
   # The tests run on Rocky Linux 9 and Debian 13, in containers on the hosted
   # runner (TST-007, ADR 0053). The other jobs check tools and run on the
