@@ -31,7 +31,8 @@ export function splitAddresses(text: string): string[] {
   return parts.map((part) => part.trim()).filter((part) => part !== '');
 }
 
-export function runCheck(request: Request): Outcome {
+/** What the bindings need besides the message. The caller frees it. */
+export function inputOf(request: Request): CheckInput {
   const { envelope } = request;
   const input = new CheckInput(BigInt(request.time));
   input.client_ip = envelope.clientIp.trim() || undefined;
@@ -40,19 +41,33 @@ export function runCheck(request: Request): Outcome {
   input.rcpt_to = splitAddresses(envelope.rcptTo);
   input.records = request.records;
   input.time_checks = request.timeChecks;
+  return input;
+}
+
+/** The failure that the bindings threw. Any other error goes on, since it is a fault of the page. */
+export function failureFrom(error: unknown): { failure: Failure } {
+  if (error instanceof CheckFailure) {
+    return { failure: { code: error.code, text: error.text, line: error.line } };
+  }
+  throw error;
+}
+
+export function runCheck(request: Request): Outcome {
+  const input = inputOf(request);
   try {
-    const report = checkMessage(request.message, input);
-    const result = fromReport(report);
-    report.free();
-    return { result };
+    return { result: takeResult(checkMessage(request.message, input)) };
   } catch (error) {
-    if (error instanceof CheckFailure) {
-      return { failure: { code: error.code, text: error.text, line: error.line } };
-    }
-    throw error;
+    return failureFrom(error);
   } finally {
     input.free();
   }
+}
+
+/** Copies `report` and frees it. */
+export function takeResult(report: CheckReport): Result {
+  const result = fromReport(report);
+  report.free();
+  return result;
 }
 
 function fromReport(report: CheckReport): Result {
