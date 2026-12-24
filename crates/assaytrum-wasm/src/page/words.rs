@@ -1,7 +1,7 @@
 //! The outcomes and reasons of a check as words.
 //!
-//! Each enum turns into a union of string literals in TypeScript, so the page can't compile while
-//! it leaves one out.
+//! Each enum turns into a union of string literals in TypeScript, so the compiler rejects a word
+//! that isn't in the enum.
 
 use wasm_bindgen::prelude::wasm_bindgen;
 
@@ -53,6 +53,92 @@ pub enum SpfReasonWord {
     CheckLimit = "check_limit",
     /// An `include` or `redirect` gave the result.
     Nested = "nested",
+    /// A reason that this crate has no word for.
+    Other = "other",
+}
+
+/// The result of one DKIM signature, as RFC 6376 §3.9 names it.
+#[wasm_bindgen]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DkimOutcomeWord {
+    /// The signature verified.
+    Success = "success",
+    /// The signature can't verify.
+    Permfail = "permfail",
+    /// The key couldn't be fetched.
+    Tempfail = "tempfail",
+}
+
+/// Why a DKIM signature gave its result. The variants are those of [`DkimReason`](assaytrum::DkimReason).
+#[wasm_bindgen]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DkimReasonWord {
+    /// The signature verified.
+    Verified = "verified",
+    /// The DKIM-Signature field can't be used.
+    Field = "field",
+    /// No key record can be used.
+    Key = "key",
+    /// The body hash didn't match.
+    BodyHash = "body_hash",
+    /// The signature didn't match the header fields.
+    Signature = "signature",
+    /// The signature reached a limit.
+    Limit = "limit",
+    /// The key question failed.
+    KeyTemporaryFailure = "key_temporary_failure",
+    /// A reason that this crate has no word for.
+    Other = "other",
+}
+
+/// The state of DKIM2, as draft-12 §14.1 names it. `localpass` isn't a pass.
+#[wasm_bindgen]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dkim2StateWord {
+    /// The message has no DKIM2 fields.
+    None = "none",
+    /// Every check passed.
+    Pass = "pass",
+    /// Every check passed, and nobody can rebuild an earlier body.
+    Localpass = "localpass",
+    /// A check failed.
+    Fail = "fail",
+    /// The fields or the keys can't be used.
+    Permerror = "permerror",
+    /// A DNS question failed.
+    Temperror = "temperror",
+}
+
+/// Why DKIM2 gave its state. The variants are those of [`Dkim2Reason`](assaytrum::Dkim2Reason).
+#[wasm_bindgen]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dkim2ReasonWord {
+    /// The message has no DKIM2 fields.
+    NoFields = "no_fields",
+    /// Every check passed.
+    Verified = "verified",
+    /// A system replaced the body and gave no way back.
+    NullRecipe = "null_recipe",
+    /// The DKIM2 fields aren't valid.
+    Fields = "fields",
+    /// A timestamp check failed.
+    Timestamps = "timestamps",
+    /// The chain of custody is broken.
+    ChainOfCustody = "chain_of_custody",
+    /// The message awaits the next signature.
+    AwaitingSignature = "awaiting_signature",
+    /// A key can't be used.
+    Keys = "keys",
+    /// A signature didn't verify.
+    Signatures = "signatures",
+    /// A hash didn't match.
+    Hashes = "hashes",
+    /// The From field isn't authentic.
+    AuthenticFrom = "authentic_from",
+    /// A system changed the body and kept the From field.
+    FromUnchanged = "from_unchanged",
+    /// The message reached a limit.
+    Limit = "limit",
     /// A reason that this crate has no word for.
     Other = "other",
 }

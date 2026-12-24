@@ -12,6 +12,7 @@ mod page;
 mod report;
 
 pub use page::{
-    CheckFailure, CheckInput, CheckReport, SpfOutcomeWord, SpfReasonWord, SpfReport, Step,
+    CheckFailure, CheckInput, CheckReport, Dkim2ReasonWord, Dkim2Report, Dkim2StateWord,
+    DkimOutcomeWord, DkimReasonWord, DkimReport, SpfOutcomeWord, SpfReasonWord, SpfReport, Step,
     check_message,
 };

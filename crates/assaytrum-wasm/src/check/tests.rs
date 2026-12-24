@@ -3,26 +3,16 @@
 use assaytrum::{DocumentLimits, Event};
 
 use super::{CheckFailure, CheckInput, check_message};
-use crate::page::{SpfOutcomeWord, SpfReasonWord, Step};
+use crate::page::{
+    Dkim2ReasonWord, Dkim2StateWord, DkimOutcomeWord, DkimReasonWord, SpfOutcomeWord,
+    SpfReasonWord, Step,
+};
 
 /// The position of `step`, whose text is the English form of its event.
 fn position(step: &Step) -> Vec<u64> {
     let event = Event::parse(step.event.as_bytes(), &DocumentLimits::default()).unwrap();
     assert_eq!(event.render_english(), step.text);
     event.position.path
-}
-
-/// The slot under the root of each step in `steps`, without repeats (Trace codes).
-fn slots(steps: &[Step]) -> Vec<u64> {
-    let mut slots = Vec::new();
-    for step in steps {
-        if let Some(slot) = position(step).first()
-            && !slots.contains(slot)
-        {
-            slots.push(*slot);
-        }
-    }
-    slots
 }
 
 /// DEMO-010, DEM-001, DEM-013, TRC-004, TRC-012: the binding gives the results, and the steps of
@@ -36,7 +26,10 @@ fn demo_010_the_report_has_the_results_and_both_levels() {
     input.records = "void.test. TXT \"v=spf1 ip4:192.0.2.1 -all\"\n\
                      _dmarc.void.test. TXT \"v=DMARC1; p=reject\"\n"
         .to_owned();
-    let report = check_message(b"From: a@void.test\r\n\r\nHello\r\n", &input).unwrap();
+    let message = b"DKIM-Signature: v=1; a=ed25519-sha256; d=void.test; s=lunch; h=from;\r\n \
+        bh=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=; b=AAAA\r\n\
+        From: a@void.test\r\n\r\nHello\r\n";
+    let report = check_message(message, &input).unwrap();
     let spf = report.spf.unwrap();
     assert_eq!(
         (spf.outcome, spf.reason),
@@ -46,6 +39,14 @@ fn demo_010_the_report_has_the_results_and_both_levels() {
         (spf.domain.as_str(), spf.position.as_str()),
         ("void.test", "2")
     );
+    let dkim = &report.dkim[0];
+    assert_eq!(
+        (dkim.outcome, dkim.reason),
+        (DkimOutcomeWord::Permfail, DkimReasonWord::Key)
+    );
+    assert_eq!(dkim.domain.as_deref(), Some("void.test"));
+    assert_eq!(dkim.selector.as_deref(), Some("lunch"));
+    assert_eq!(dkim.position, "3.1");
 
     let mut all = Vec::new();
     for step in &report.all_steps {
@@ -58,36 +59,39 @@ fn demo_010_the_report_has_the_results_and_both_levels() {
     }
     assert!(all.is_sorted() && deciding.is_sorted());
     assert!(deciding.len() < all.len());
-    let mut reason_step = Vec::new();
-    for count in spf.reason_step.unwrap().split('.') {
-        reason_step.push(count.parse::<u64>().unwrap());
+    for reason_step in [spf.reason_step, dkim.reason_step.clone()] {
+        let mut path = Vec::new();
+        for count in reason_step.unwrap().split('.') {
+            path.push(count.parse::<u64>().unwrap());
+        }
+        assert!(deciding.contains(&path), "{path:?}");
     }
-    assert!(deciding.contains(&reason_step), "{reason_step:?}");
 }
 
-/// DEMO-011, DEM-001: a mechanism without its parts of the envelope doesn't run. The slot of DKIM2
-/// is 4.
+/// DEMO-011, DEM-001: a mechanism without its parts of the envelope doesn't run.
 #[test]
 fn demo_011_a_mechanism_runs_when_the_envelope_has_its_parts() {
     let message = b"From: a@void.test\r\n\r\nHello\r\n";
     let mut input = CheckInput::new(1_800_000_060);
     let report = check_message(message, &input).unwrap();
-    let ran = slots(&report.all_steps);
-    assert!(report.spf.is_none() && !ran.contains(&4), "{ran:?}");
+    assert!(report.spf.is_none() && report.dkim2.is_none());
 
     input.client_ip = Some("192.0.2.1".to_owned());
     input.helo = Some("mail.void.test".to_owned());
     input.mail_from = Some("a@void.test".to_owned());
     let report = check_message(message, &input).unwrap();
-    let ran = slots(&report.all_steps);
-    assert!(!ran.contains(&4), "{ran:?}");
     assert_eq!(report.spf.unwrap().outcome, SpfOutcomeWord::None);
+    assert!(report.dkim2.is_none());
 
     input.client_ip = None;
     input.rcpt_to = vec!["b@next.test".to_owned()];
     let report = check_message(message, &input).unwrap();
-    let ran = slots(&report.all_steps);
-    assert!(report.spf.is_none() && ran.contains(&4), "{ran:?}");
+    assert!(report.spf.is_none());
+    let dkim2 = report.dkim2.unwrap();
+    assert_eq!(
+        (dkim2.state, dkim2.reason, dkim2.position.as_str()),
+        (Dkim2StateWord::None, Dkim2ReasonWord::NoFields, "4.7")
+    );
 }
 
 /// DEMO-012, DEM-001, ADS-020, RFC 7208 §2.4: MAIL FROM needs no brackets, and `<>` is the null

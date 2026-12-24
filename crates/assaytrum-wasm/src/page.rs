@@ -11,7 +11,9 @@ use crate::check;
 
 mod words;
 
-pub use words::{SpfOutcomeWord, SpfReasonWord};
+pub use words::{
+    Dkim2ReasonWord, Dkim2StateWord, DkimOutcomeWord, DkimReasonWord, SpfOutcomeWord, SpfReasonWord,
+};
 
 /// Checks `message` with the envelope, the records and the time of `input`.
 ///
@@ -85,6 +87,12 @@ pub struct CheckFailure {
 pub struct CheckReport {
     /// SPF for the MAIL FROM identity, or nothing when the input lacked a part that SPF needs.
     pub spf: Option<SpfReport>,
+    /// The DKIM signatures, in the order of their fields from the top.
+    pub dkim: Vec<DkimReport>,
+    /// Whether a limit of the header section kept DKIM from reading the signatures.
+    pub dkim_stopped: bool,
+    /// DKIM2, or nothing when the input lacked a part that DKIM2 needs.
+    pub dkim2: Option<Dkim2Report>,
     /// The steps of the summary level, in the order of their positions (TRC-004).
     pub deciding_steps: Vec<Step>,
     /// The steps of the full level, in the order of their positions (TRC-004).
@@ -113,6 +121,45 @@ pub struct SpfReport {
     pub reason: SpfReasonWord,
     /// The position of the term behind the reason, when one is.
     pub reason_step: Option<String>,
+    /// The position of the result in the trace.
+    pub position: String,
+}
+
+/// The result of one DKIM signature.
+#[wasm_bindgen(getter_with_clone)]
+#[derive(Debug, Clone)]
+pub struct DkimReport {
+    /// The domain in `d=`, when the field has one.
+    pub domain: Option<String>,
+    /// The selector in `s=`, when the field has one.
+    pub selector: Option<String>,
+    /// The result.
+    pub outcome: DkimOutcomeWord,
+    /// Why the signature gave it.
+    pub reason: DkimReasonWord,
+    /// The position of the step behind the reason, when one is.
+    pub reason_step: Option<String>,
+    /// The limit that the signature reached, when one is behind the result.
+    pub limit: Option<String>,
+    /// The position of the result in the trace.
+    pub position: String,
+}
+
+/// The result of DKIM2.
+#[wasm_bindgen(getter_with_clone)]
+#[derive(Debug, Clone)]
+pub struct Dkim2Report {
+    /// The state.
+    pub state: Dkim2StateWord,
+    /// Why DKIM2 gave it.
+    pub reason: Dkim2ReasonWord,
+    /// The position of the step behind the reason, when one is.
+    pub reason_step: Option<String>,
+    /// The limit that the message reached, when one is behind the state.
+    pub limit: Option<String>,
+    /// The signing domain of each null recipe behind `localpass`: the domains that the user has to
+    /// trust to accept the message (DK2-013).
+    pub null_recipe_domains: Vec<String>,
     /// The position of the result in the trace.
     pub position: String,
 }
