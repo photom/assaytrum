@@ -77,7 +77,7 @@ These requirements govern the repository, CI, the dependencies or how the code i
 | [REP-003](../reference/requirements.md#repository-and-deliverables) | Review of the demo's `package.json` and `package-lock.json` |
 | [REP-004](../reference/requirements.md#repository-and-deliverables) | The Pages workflow, and the link check in it and in the Rustdoc job |
 | [STB-001](../reference/requirements.md#stability-and-licensing) | Review of the changes before each release |
-| [STB-002](../reference/requirements.md#stability-and-licensing) | Review of the workspace manifest, and the cargo-deny job for the licenses of dependencies |
+| [STB-002](../reference/requirements.md#stability-and-licensing) | Review of the workspace manifest, and the cargo-deny job for the licenses of the crates. DEMO-098 tests the licenses of the npm packages of the demo |
 | [STB-003](../reference/requirements.md#stability-and-licensing) | The MSRV job |
 | [TST-001](../reference/requirements.md#quality-and-process) | Review of each scenario and each test |
 | [TST-002](../reference/requirements.md#quality-and-process) | Review, and the table in [Third-party test data](#third-party-test-data) |
