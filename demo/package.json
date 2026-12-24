@@ -20,7 +20,7 @@
     "@fontsource/atkinson-hyperlegible-mono": "5.3.1",
     "@fontsource/atkinson-hyperlegible-next": "5.3.1",
     "@playwright/test": "1.66.1",
-    "@types/node": "26.1.1",
+    "@types/node": "26.6.12",
     "typescript": "7.1.2",
     "vite": "8.4.6"
   }
