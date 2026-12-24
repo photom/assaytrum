@@ -1,4 +1,4 @@
-//! The From check of draft-09 §11 and §14.8 as the evaluation runs it: the From fields of each
+//! The From check of draft-12 §11 and §14.8 as the evaluation runs it: the From fields of each
 //! version, read and checked against `d=` when the header section ends, the policy names of the
 //! versions whose `d=` matches the From domain as its subdomain, and the check of each version
 //! once those names have their answers (ADR 0124, ADR 0094).
@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use super::authentic::{
     Change, FromCheck, Matched, NotAuthentic, Relevant, Unauthentic, check, relevant,
 };
+use super::bodies::BodyHashes;
 use super::fields::set::Fields;
 use super::header_sets::HeaderSet;
 use super::policy::{PolicyQuestion, authorized, policy_question};
@@ -74,10 +75,6 @@ pub(crate) fn versions(
     let first = version_check(relevant.first, fields, &values, &limits)?;
     let mut rest = Vec::with_capacity(relevant.rest.len());
     for found in relevant.rest {
-        // The rule of §11.2 needs the body hashes, which the From check doesn't get yet.
-        if found.change == Change::Body {
-            continue;
-        }
         rest.push(version_check(found, fields, &values, &limits)?);
     }
     Ok(OneOrMore { first, rest })
@@ -158,18 +155,36 @@ pub(crate) fn policy_names(checks: &OneOrMore<VersionCheck>) -> Vec<String> {
 
 /// The From checks of `versions` with the answers to their policy names in `answers` (draft-12
 /// §11.1, §14.8): a version whose `d=` matches the From domain as its subdomain is Authentic when
-/// the answer authorizes the subdomains. `None` when a policy name has no answer.
+/// the answer authorizes the subdomains. `bodies` holds the body hashes of each version by `m=`
+/// from 1, and a version read for its body has no check when they show the body of the version
+/// before (§11.2). `None` when a policy name has no answer.
 pub(crate) fn checked<'a>(
     versions: OneOrMore<VersionCheck>,
     answers: &Answers<'a>,
+    bodies: &[Option<BodyHashes>],
 ) -> Option<Checked<'a>> {
     let mut policies = BTreeMap::new();
     let first = from_check(versions.first, answers, &mut policies)?;
     let mut rest = Vec::with_capacity(versions.rest.len());
     for version in versions.rest {
+        if version.relevant.change == Change::Body && same_body(version.relevant.version, bodies) {
+            continue;
+        }
         rest.push(from_check(version, answers, &mut policies)?);
     }
     Some((OneOrMore { first, rest }, policies))
+}
+
+/// Whether `bodies`, the body hashes of each version, show that `version` has the body of the
+/// version before. Below a null body recipe they hold neither (draft-12 §5.2), and the body counts
+/// as changed (ADR 0124).
+fn same_body(version: usize, bodies: &[Option<BodyHashes>]) -> bool {
+    // The versions count from 1, and the one before `version` stands two places below it.
+    let before = version.wrapping_sub(2);
+    match (bodies.get(before), bodies.get(version.wrapping_sub(1))) {
+        (Some(Some(before)), Some(Some(now))) => before == now,
+        _ => false,
+    }
 }
 
 /// The From check of `version` with the answer to its policy name in `answers`, which goes into
@@ -214,10 +229,13 @@ pub(crate) mod tests {
 
     use super::{NotBuilt, VersionCheck, checked, policy_names, versions};
     use crate::base64;
+    use crate::crypto::HashAlgorithm;
     use crate::dkim2::State;
-    use crate::dkim2::authentic::{Change, FromCheck, Matched, Relevant, Unauthentic};
+    use crate::dkim2::authentic::{Change, FromCheck, Matched, Relevant, Unauthentic, combine};
+    use crate::dkim2::bodies::BodyHashes;
     use crate::dkim2::custody::tests::{envelope, null};
     use crate::dkim2::fields::set::{Fields, read};
+    use crate::dkim2::hashes::tests::{body, hash};
     use crate::dkim2::policy::PolicyFailure;
     use crate::dkim2::policy_steps::Asked;
     use crate::dkim2::questions::asked;
@@ -381,7 +399,7 @@ pub(crate) mod tests {
             Lookup::Answer(&absent),
             Lookup::Answer(&strict),
         ];
-        let (from, policies) = checked(checks.clone(), &questions.answers(&lookups)).unwrap();
+        let (from, policies) = checked(checks.clone(), &questions.answers(&lookups), &[]).unwrap();
         let first = FromCheck {
             relevant: Relevant {
                 version: 1,
@@ -416,7 +434,7 @@ pub(crate) mod tests {
             Lookup::Answer(&absent),
             Lookup::Limited(Limit::DnsQuestionCount),
         ];
-        let (from, _) = checked(checks.clone(), &questions.answers(&refused)).unwrap();
+        let (from, _) = checked(checks.clone(), &questions.answers(&refused), &[]).unwrap();
         let domain = String::from("void.test");
         let failure = PolicyFailure::Refused;
         let why = Unauthentic::Policy {
@@ -427,16 +445,74 @@ pub(crate) mod tests {
         assert_eq!(why.state(Change::From), State::Permanent);
         assert_eq!(from.rest[0].result, Err(why));
         let unanswered = questions.answers(&lookups[..3]);
-        assert!(checked(checks, &unanswered).is_none());
+        assert!(checked(checks, &unanswered, &[]).is_none());
         let raw = two_versions(&long(), NEWS, (low, &format!("x.{}", long())));
         let (fields, checks) = read_versions(&raw);
         let checks = checks.unwrap();
         let mut questions = asked(raw.as_bytes(), &fields);
         questions.ask_policies(policy_names(&checks));
-        let (from, policies) = checked(checks, &questions.answers(&lookups[1..])).unwrap();
+        let (from, policies) = checked(checks, &questions.answers(&lookups[1..]), &[]).unwrap();
         assert_eq!(from.rest[0].result, Ok(subdomain(&long())));
         // The key name of `i=2` has no lookup form, so the policy name is the second question.
         let news = Some((String::from("_domainkey.News.void.test"), 1));
         assert_eq!(shown(&policies, &lookups[1..]), [(1, news), (2, None)]);
+    }
+
+    /// The string of the From check, or `None` when it passes, of a message whose version 2 has a
+    /// body recipe and the From field of version 1, and whose signature `i=2` has `d=<high>`.
+    /// `bodies` are the body hashes of both versions, and `policy` answers for `void.test`.
+    fn kept(high: &str, bodies: [Option<BodyHashes>; 2], policy: &Answer) -> Option<String> {
+        let raw = two_versions("void.test", r#"{"b":[{"c":[1,1]}]}"#, ("void.test", high));
+        let (fields, checks) = read_versions(&raw);
+        let checks = checks.unwrap();
+        let mut questions = asked(raw.as_bytes(), &fields);
+        questions.ask_policies(policy_names(&checks));
+        let mut lookups = Vec::new();
+        for _ in questions.names() {
+            lookups.push(Lookup::Answer(policy));
+        }
+        let answers = questions.answers(&lookups);
+        let (from, _) = checked(checks, &answers, &bodies).unwrap();
+        let failed = combine(&from).err()?;
+        assert_eq!(failed.relevant.version, 2);
+        failed.draft_text(raw.as_bytes(), &fields)
+    }
+
+    /// DV2-078, DK2-012, DNS-005, REC-054, draft-12 §11.2, §14.8, ADR 0124: the From field of
+    /// version 1 under the body of version 2.
+    #[test]
+    fn dv2_078_the_body_of_the_version_before() {
+        let (lists, mail) = ("lists.test", "mail.void.test");
+        let changed = BodyHashes {
+            sha256: hash(HashAlgorithm::Sha256, b"changed"),
+            sha512: hash(HashAlgorithm::Sha512, b"changed"),
+            octets: 4,
+        };
+        let (same, other) = ([Some(body(4)); 2], [Some(body(4)), Some(changed)]);
+        let absent = Answer::NameNotFound;
+        let unchanged = "PERMERROR: Message-Instance m=2 From header field is unchanged";
+        let strict = Record::Txt(vec![b"v=DKIM1; f=strict".to_vec()]);
+        let strict = Answer::Records(vec![strict]);
+        let plain = Record::Txt(vec![b"v=DKIM1".to_vec()]);
+        let several = Answer::Records(vec![plain.clone(), plain]);
+        let unavailable = "TEMPERROR: DKIM2-Signature i=2 policy for void.test unavailable";
+        let multiple = "PERMERROR: DKIM2-Signature i=2 multiple records for void.test policy";
+        for (high, bodies, policy, expected) in [
+            (lists, same, &absent, None),
+            (lists, other, &absent, Some(unchanged)),
+            (lists, [None, None], &absent, Some(unchanged)),
+            (mail, other, &absent, None),
+            (mail, other, &strict, Some(unchanged)),
+            (mail, same, &strict, None),
+            (
+                mail,
+                other,
+                &Answer::TemporaryFailure(None),
+                Some(unavailable),
+            ),
+            (mail, other, &several, Some(multiple)),
+        ] {
+            assert_eq!(kept(high, bodies, policy).as_deref(), expected, "{high}");
+        }
     }
 }

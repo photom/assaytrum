@@ -34,6 +34,7 @@ use crate::header::section::HeaderSection;
 use crate::tags::groups::OneOrMore;
 use crate::tags::number::Number;
 use crate::trace::recorder::Recorder;
+use crate::trace::wide;
 use crate::{Data, HeaderLimit, Limits, Position, VerificationTime};
 
 /// The string of draft-12 §14.2 for a message with no DKIM2 field, which ADR 0117 gives as both
@@ -540,7 +541,7 @@ impl Checking {
         }
     }
 
-    /// Runs the From check of draft-09 §14.8 with `lookups`, under `limits`, once the hashes
+    /// Runs the From check of draft-12 §14.8 with `lookups`, under `limits`, once the hashes
     /// passed, and records its steps on the decided path. A result other than PASS decides at
     /// once, since every check before it passed (§14.1). The evaluation stays as it was without
     /// the checks of the versions or with an answer missing. Its steps and strings read
@@ -556,11 +557,15 @@ impl Checking {
         if !answers.complete() {
             return Evaluation::Checking(self);
         }
+        // The hashes passed, so the body ended.
+        let Body::Ended(bodies) = &self.body else {
+            return Evaluation::Checking(self);
+        };
         // The answers are complete, and the versions asked every policy name they look up.
         let Some(versions) = self.from.take() else {
             return Evaluation::Checking(self);
         };
-        let Some((checks, policies)) = checked(versions, &answers) else {
+        let Some((checks, policies)) = checked(versions, &answers, &bodies.versions) else {
             return Evaluation::Checking(self);
         };
         let combined = combine(&checks);
@@ -723,27 +728,38 @@ fn signature_decision(
 /// The decision of the From check that `failed` decides, run on `fields`, read from the header
 /// section `raw`, with `policies`, the policy question of each version whose `d=` matched the
 /// From domain as its subdomain, under `limits`: the reason `Limit` for a refused policy
-/// question (ADR 0098), and otherwise `AuthenticFrom` with the step that decided, and the `i=`
-/// of the signature that the deciding version is checked against as `header.i`.
+/// question (ADR 0098), `FromUnchanged` for From fields that had to change with the body (ADR
+/// 0124), and otherwise `AuthenticFrom`, each with the step that decided. `header.i` is the `i=`
+/// of the signature that the deciding version is checked against, or with `FromUnchanged` the one
+/// whose `m=` names the version (ADR 0099).
 fn from_decision(
     (raw, fields): (&[u8], &Fields),
     (failed, policies): (&FromFailed, &BTreeMap<usize, Asked<'_>>),
     limits: &Limits,
 ) -> Decision {
-    let reason = match failed.why.limit() {
-        Some(limit) => Dkim2Reason::Limit(limit),
-        None => Dkim2Reason::AuthenticFrom {
-            step: Position {
-                path: from_step(failed, policies),
-            },
-        },
+    let path = from_step(failed, policies);
+    let step = Position { path };
+    let version = Number::Finite(wide(failed.relevant.version));
+    let (reason, header_i) = match (failed.why.limit(), failed.unchanged()) {
+        (Some(limit), _) => (
+            Dkim2Reason::Limit(limit),
+            named(raw, fields, failed.relevant.at),
+        ),
+        (None, true) => (
+            Dkim2Reason::FromUnchanged { step },
+            instance_named(raw, fields, version),
+        ),
+        (None, false) => (
+            Dkim2Reason::AuthenticFrom { step },
+            named(raw, fields, failed.relevant.at),
+        ),
     };
     Decision {
         state: dkim2_state(failed.state()),
         reason,
         draft_text: failed.draft_text(raw, fields),
         text: failed.text(raw, fields, limits),
-        header_i: named(raw, fields, failed.relevant.at),
+        header_i,
     }
 }
 
@@ -853,7 +869,8 @@ fn conclude(
         | Dkim2Reason::Keys { .. }
         | Dkim2Reason::Signatures { .. }
         | Dkim2Reason::Hashes { .. }
-        | Dkim2Reason::AuthenticFrom { .. } => None,
+        | Dkim2Reason::AuthenticFrom { .. }
+        | Dkim2Reason::FromUnchanged { .. } => None,
     };
     let draft_text = decision.draft_text.clone();
     let output = match decision.state {
@@ -897,7 +914,9 @@ pub(crate) mod tests {
     use crate::address::Domain;
     use crate::crypto::HashAlgorithm;
     use crate::dkim2::custody::Envelope;
-    use crate::dkim2::custody::tests::{header as custodied, null, paths};
+    use crate::dkim2::custody::tests::{
+        envelope as custody_tags, header as custodied, null, paths,
+    };
     use crate::dkim2::field_steps::tests::{Events, at, events, has, holds};
     use crate::dkim2::fields::set::tests::{header, instance, limited, section, signature};
     use crate::dkim2::from_check::tests::{NEWS, PAST, two_versions};
@@ -1795,6 +1814,69 @@ pub(crate) mod tests {
         let text = some("FAIL: DKIM2-Signature i=1 awaits the signature of next.test");
         let strings = [None, text, domain, some("1")];
         assert_eq!(waits, (Dkim2State::Fail, reason, strings));
+    }
+
+    /// A hash set of `algorithm`, whose hash-name is `name`, for a message with the From field
+    /// `from` and the body `body`.
+    fn hash_set((name, algorithm): (&str, HashAlgorithm), from: &str, body: &str) -> String {
+        let input = current_input(&format!("From: {from}\r\n"));
+        let mut set = format!("{name}:").into_bytes();
+        base64::encode(hash(algorithm, &input).as_bytes(), &mut set);
+        set.push(b':');
+        base64::encode(hash(algorithm, body.as_bytes()).as_bytes(), &mut set);
+        String::from_utf8(set).unwrap()
+    }
+
+    /// The body that `lists.test` sends in DV2-079: the one it got, and a line of its own.
+    const LISTED: &str = "Hi\r\nBye\r\n";
+
+    /// The result of the message of DV2-079 that `lists.test` sends with the From field `from`, the
+    /// recipes `recipes` in `m=2`, and `hashes` as its `h=`.
+    fn listed(from: &str, recipes: &str, hashes: &str) -> Parts {
+        let before = hash_set(("sha256", HashAlgorithm::Sha256), "a@void.test", "Hi\r\n");
+        let mut encoded = Vec::new();
+        base64::encode(recipes.as_bytes(), &mut encoded);
+        let recipes = String::from_utf8(encoded).unwrap();
+        let (low, high) = (custody_tags("<>", &["<b@lists.test>"]), null());
+        let raw = format!(
+            "From: {from}\r\nMessage-Instance: m=2; h={hashes}; r={recipes}\r\n\
+             Message-Instance: m=1; h={before}\r\n\
+             DKIM2-Signature: i=2; m=2; t=1700000000; s=two:ed25519-sha256:S2S2; d=lists.test; {high}\r\n\
+             DKIM2-Signature: i=1; m=1; t=1700000000; s=one:ed25519-sha256:S1S1; d=void.test; {low}\r\n"
+        );
+        let raw = signed(&raw, &[("S1S1", 1, ONE, true), ("S2S2", 0, TWO, true)]);
+        let (one, two) = (record(ONE), record(TWO));
+        let lookups = [Lookup::Answer(&one), Lookup::Answer(&two)];
+        let (decided, _) = checked(&raw, &lookups, (LISTED, false), Level::Off);
+        parts(decided.result().unwrap())
+    }
+
+    /// DV2-079, DK2-012, DK2-013, draft-12 §9.3, §11.2, §14.7, §14.8, authres-03 §3.2.2, ADR 0124:
+    /// a list that changes the body and keeps the From field, also one that hides the change in a
+    /// hash set of `h=`.
+    #[test]
+    fn dv2_079_a_changed_body_under_the_same_from_field() {
+        let (author, list) = ("a@void.test", "list@lists.test");
+        let sha256 = ("sha256", HashAlgorithm::Sha256);
+        let old = hash_set(sha256, author, "Hi\r\n");
+        let new = hash_set(("sha512", HashAlgorithm::Sha512), author, LISTED);
+        let right = hash_set(sha256, author, LISTED);
+        let lines = r#"{"b":[{"c":[1,1]}]}"#;
+        let text = some("PERMERROR: Message-Instance m=2 From header field is unchanged");
+        let domain = some("void.test");
+        for hashes in [&format!("{old}|{new}"), &right] {
+            let reason = Dkim2Reason::FromUnchanged {
+                step: step(&[4, 6, 2]),
+            };
+            let strings = [text.clone(), text.clone(), domain.clone(), some("2")];
+            let expected = (Dkim2State::Permerror, reason, strings);
+            assert_eq!(listed(author, lines, hashes), expected);
+        }
+        let recipes = r#"{"h":{"from":[{"d":[" a@void.test"]}]},"b":[{"c":[1,1]}]}"#;
+        let (state, _, _) = listed(list, recipes, &hash_set(sha256, list, LISTED));
+        assert_eq!(state, Dkim2State::Pass);
+        let (state, _, _) = listed(author, r#"{"b":null}"#, &right);
+        assert_eq!(state, Dkim2State::Localpass);
     }
 
     /// STEP-254, TRC-002, DK2-013, draft-12 §14.1: the steps of a whole message that passes.

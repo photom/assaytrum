@@ -140,8 +140,8 @@ fn signing(
     signing
 }
 
-/// SIGN-106, DK2-003, DK2-014, DK2-016 and draft-09 §12, §14: a check passes the message of a
-/// first signer, and that of a Reviser that changed a field and the body.
+/// SIGN-106, DK2-003, DK2-012, DK2-014, DK2-016 and draft-12 §11.2, §12, §14: a check passes the
+/// message of a first signer, and that of a Reviser that changed two fields and the body.
 #[test]
 fn sign_106_a_check_verifies_what_two_signers_signed() {
     let mut keys = MemorySigner::new();
@@ -163,13 +163,15 @@ fn sign_106_a_check_verifies_what_two_signers_signed() {
     let hop = ("<bounce@lists.test>", "<b@next.test>");
     let mut revision = Revision::default();
     let subject = FieldRevision::new("Subject".to_owned(), vec![b" Hi".to_vec()]);
-    revision.header_fields = vec![subject];
+    let from = FieldRevision::new("From".to_owned(), vec![b" a@void.test".to_vec()]);
+    revision.header_fields = vec![from, subject];
     let unchanged = EarlierLines::Unchanged { first: 1, last: 2 };
     revision.body = Some(BodyRevision::Earlier(vec![unchanged]));
     let mut reviser = signing("lists.test", vec![vec![list]], hop);
     reviser.revision = Some(revision);
     let text = String::from_utf8(sent).unwrap();
-    let edited = text.replace("Subject: Hi", "Subject: [list] Hi") + "-- \r\nlist";
+    let edited = text.replace("From: a@void.test", "From: list@lists.test");
+    let edited = edited.replace("Subject: Hi", "Subject: [list] Hi") + "-- \r\nlist";
     let sent = signed(reviser, &keys, edited.as_bytes());
     assert_eq!(state(&sent, hop, &records), Dkim2State::Pass);
     let changed = [sent.as_slice(), b"\r\nmore"].concat();

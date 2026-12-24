@@ -251,6 +251,13 @@ pub enum Dkim2Reason {
         /// The trace step that decided the state.
         step: Position,
     },
+    /// A system changed the body and kept the From header field, which isn't
+    /// Authentic for that system, for `Permerror` (draft-12 §11.2, §14.8,
+    /// ADR 0124). The author of the From field didn't write this body.
+    FromUnchanged {
+        /// The trace step that decided the state.
+        step: Position,
+    },
     /// The message reached a limit, for `Permerror` (SAF-002, ADR 0098):
     /// every PERMERROR that a limit of [`Limits`] decided, also one whose
     /// case has a draft string, such as `recipe_size`, which stays in
