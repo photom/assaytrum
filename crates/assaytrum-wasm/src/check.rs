@@ -1,14 +1,15 @@
-//! One check of a message, driven with pasted DNS records.
+//! One check of a message, driven with pasted DNS records or with the answers of a demo case.
 
 use core::net::IpAddr;
 
 use crate::page::{CheckFailure, CheckInput, CheckReport, Step};
 use assaytrum::{
-    Check, CheckError, CheckOptions, CheckOptionsError, CheckResults, DocumentError,
-    DocumentLimits, Envelope, Event, Kind, Level, PastedRecords, Request, SnapshotResolver,
-    SpfSource, TimeError, TraceError, VerificationTime, sort_trace,
+    Check, CheckError, CheckOptions, CheckOptionsError, CheckResults, DmarcMode, DocumentError,
+    DocumentLimits, Envelope, Event, Kind, Level, PastedRecords, Request, Snapshot,
+    SnapshotResolver, SpfSource, TimeError, TraceError, VerificationTime, sort_trace,
 };
 
+pub(crate) mod cases;
 pub(crate) mod lookup;
 #[cfg(test)]
 mod tests;
@@ -62,12 +63,26 @@ pub(crate) fn check_message(
     message: &[u8],
     input: &CheckInput,
 ) -> Result<CheckReport, CheckFailure> {
-    let (envelope, mut options) = set_up(input)?;
+    let (envelope, options) = set_up(input)?;
     let limits = DocumentLimits::default();
-    let resolver = SnapshotResolver::new(PastedRecords::parse(&input.records, &limits)?);
-    let (results, deciding_steps) = run(message, &envelope, &options, &resolver, &limits)?;
+    let answers = match &input.snapshot {
+        Some(snapshot) => Snapshot::parse(snapshot, &limits)?,
+        None => PastedRecords::parse(&input.records, &limits)?,
+    };
+    report(message, &envelope, options, &SnapshotResolver::new(answers))
+}
+
+/// Checks `message` with the answers of `resolver`, once for each level of the trace.
+fn report(
+    message: &[u8],
+    envelope: &Envelope,
+    mut options: CheckOptions,
+    resolver: &SnapshotResolver,
+) -> Result<CheckReport, CheckFailure> {
+    let limits = DocumentLimits::default();
+    let (results, deciding_steps) = run(message, envelope, &options, resolver, &limits)?;
     options.trace_level = Level::Full;
-    let (_, all_steps) = run(message, &envelope, &options, &resolver, &limits)?;
+    let (_, all_steps) = run(message, envelope, &options, resolver, &limits)?;
     Ok(CheckReport::new(&results, deciding_steps, all_steps))
 }
 
@@ -77,6 +92,9 @@ fn set_up(input: &CheckInput) -> Result<(Envelope, CheckOptions), CheckFailure> 
     let envelope = envelope(input)?;
     let mut options = CheckOptions::new(kinds(&envelope), time);
     options.time_checks = input.time_checks;
+    if input.rfc7489 {
+        options.dmarc_mode = DmarcMode::Rfc7489;
+    }
     if !options.kinds.contains(&Kind::SpfMailFrom) {
         options.dmarc_spf = SpfSource::Absent;
     }

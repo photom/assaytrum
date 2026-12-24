@@ -8,6 +8,7 @@ use crate::page::{
     DmarcOutcomeWord, DmarcReasonWord, SpfOutcomeWord, SpfReasonWord, Step,
 };
 
+mod cases;
 mod examples;
 mod lookup;
 
