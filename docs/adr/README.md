@@ -133,6 +133,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0127](0127-the-demo-lives-in-the-library-workspace-and-uses-typescript-preact-and-vite.md) | The demo lives in the library's workspace and uses TypeScript, Preact and Vite | Accepted |
 | [0128](0128-the-page-of-the-demo-carries-a-content-security-policy-that-allows-only-its-own-site-and-the-dns-providers.md) | The page of the demo carries a Content-Security-Policy that allows only its own site and the DNS providers | Accepted |
 | [0129](0129-signing-stops-and-a-check-says-so-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md) | Signing stops, and a check says so, when the first line of the header section starts with a space or a tab | Accepted |
+| [0130](0130-the-demo-sends-dns-messages-in-https-get-requests-and-asks-before-a-name-holds-part-of-an-email-address.md) | The demo sends DNS messages in HTTPS GET requests, and asks before a name holds part of an email address | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.
