@@ -6,7 +6,7 @@ use assaytrum::{
     SignatureError, SnapshotResolver, VerificationTime, drive_check,
 };
 
-use super::forward::{Message, edit, outgoing, sign};
+use super::forward::{Message, describe, edit, outgoing, raw, sign};
 use super::{PRIVATE_KEY, blocks, ready};
 
 /// The public key of RFC 8463 Appendix A.2 for the selector `s` of each domain.
@@ -88,6 +88,15 @@ fn checked(message: &Message, mail_from: &str, rcpt_to: &[&str]) -> Dkim2Result 
     check.take_results().unwrap().dkim2.unwrap()
 }
 
+/// The messages of RUN-044, as they arrive.
+fn arrivals() -> [Message; 3] {
+    [
+        arrived(&[("Subject", " Hi")], "Hello\r\n"),
+        arrived(&[("SUBJECT", "\r\n Hi"), ("Subject", "")], "Hello"),
+        arrived(&[], ""),
+    ]
+}
+
 /// DK2-003, DK2-014, draft-12 §10.10, §12.1 to §12.4 and §13.1: the guide shows the code of
 /// `pages/forward.rs`, and a check passes each message that it changes and signs.
 #[test]
@@ -95,17 +104,12 @@ fn run_044_the_guide_to_a_changed_message() {
     let page = include_str!("../../../../docs/how-to/forward-a-changed-message.md");
     let code = include_str!("forward.rs");
     let shown = blocks(page, "rust");
-    assert_eq!(shown.len(), 3);
+    assert_eq!(shown.len(), 4);
     for block in shown {
         assert!(code.contains(&block), "{block}");
     }
     let passed = (Dkim2State::Pass, Dkim2Reason::Verified);
-    let messages = [
-        arrived(&[("Subject", " Hi")], "Hello\r\n"),
-        arrived(&[("SUBJECT", "\r\n Hi"), ("Subject", "")], "Hello"),
-        arrived(&[], ""),
-    ];
-    for mut message in messages {
+    for mut message in arrivals() {
         assert_eq!(
             state(&message, "<a@void.test>", &["<news@lists.test>"]),
             passed
@@ -227,4 +231,37 @@ fn run_049_the_guide_to_a_null_body_recipe() {
     };
     assert_eq!((recipe.instance, recipe.signature), (2, 2));
     assert_eq!(recipe.domain.lookup.as_deref(), Some("lists.test"));
+}
+
+/// DK2-014, ADR 0126, draft-12 §12.1: the guide compares a message as it arrived with the one that
+/// goes out, and a copy of another message stops the signing.
+#[test]
+fn run_050_the_guide_to_a_comparison() {
+    let mut links = arrived(
+        &[],
+        "Hello\r\nhttp://a.test\r\n\r\nhttp://b.test\r\nBye\r\n",
+    );
+    let original = raw(&links);
+    edit(&mut links);
+    let body = String::from_utf8(links.body).unwrap();
+    links.body = body.replace("http:", "https:").into();
+    let mut edited = vec![(original, links)];
+    for mut message in arrivals() {
+        let original = raw(&message);
+        edit(&mut message);
+        edited.push((original, message));
+    }
+    for (original, mut message) in edited {
+        let mut dkim2 = outgoing("lists.test", signer().0, octets(&SUBSCRIBERS));
+        let other = raw(&arrived(&[], "Other\r\n"));
+        dkim2.revision = Some(describe(&other, &message).unwrap());
+        let error = signed(&mut message, dkim2.clone()).unwrap_err();
+        assert_eq!(error, SignatureError::RevisionMismatch);
+        dkim2.revision = Some(describe(&original, &message).unwrap());
+        signed(&mut message, dkim2).unwrap();
+        for subscriber in SUBSCRIBERS {
+            let sent = state(&message, "<news-bounces@lists.test>", &[subscriber]);
+            assert_eq!(sent, (Dkim2State::Pass, Dkim2Reason::Verified));
+        }
+    }
 }

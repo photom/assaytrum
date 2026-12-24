@@ -10,6 +10,7 @@ In the examples, `void.test` sent a message to `news@lists.test`, and the list s
 
 - [Check the message as it arrived](#check-the-message-as-it-arrived)
 - [Describe your changes](#describe-your-changes)
+- [Compare two versions of the message](#compare-two-versions-of-the-message)
 - [Choose the domain and the envelope](#choose-the-domain-and-the-envelope)
 - [Sign the message](#sign-the-message)
 - [Sign outgoing mail at a gateway](#sign-outgoing-mail-at-a-gateway)
@@ -43,8 +44,9 @@ This function puts the address of the list in the From field, and adds a prefix 
 use std::error::Error;
 
 use assaytrum::{
-    BodyRevision, Dkim2Signer, Dkim2Signing, EarlierLines, FieldRevision, Revision, Signer,
-    Signing, SigningOptions, SigningOutcome, VerificationTime, drive_signing,
+    BodyRevision, Dkim2Signer, Dkim2Signing, EarlierBody, EarlierLines, FieldForm, FieldRevision,
+    Revision, RevisionError, Signer, Signing, SigningOptions, SigningOutcome, VerificationTime,
+    drive_signing,
 };
 
 /// A message, in the parts that a milter gets.
@@ -109,6 +111,45 @@ The footer suits a body of plain text. In a multipart or base64 body, it has to 
 
 If you can't give the earlier body, use `BodyRevision::NullRecipe`. A check then gives `Localpass` instead of `Pass` and names your domain, and a receiver that doesn't trust you with the whole body refuses the message (§13.1). Agree on it with your receivers first. Another system may refuse the message even then, when one of your receivers forwards it (§20).
 
+## Compare two versions of the message
+
+You can also let assaytrum describe the changes. This suits a system in which one program edits the message and another one signs it, or changes that are hard to describe in your code. Keep a copy of the message as it arrived, and let [`Revision::between`](https://photom.github.io/assaytrum/api/assaytrum/struct.Revision.html#method.between) compare it with the message that goes out:
+
+```rust
+/// The message as one piece: the header section, the empty line and the body.
+pub fn raw(message: &Message) -> Vec<u8> {
+    let mut raw = Vec::new();
+    for (name, value) in &message.fields {
+        raw.extend_from_slice(name.as_bytes());
+        raw.push(b':');
+        raw.extend_from_slice(value);
+        raw.extend_from_slice(b"\r\n");
+    }
+    raw.extend_from_slice(b"\r\n");
+    raw.extend_from_slice(&message.body);
+    raw
+}
+
+/// Describes the changes from `original`, the message as it arrived, to `message`.
+pub fn describe(original: &[u8], message: &Message) -> Result<Revision, RevisionError> {
+    let form = FieldForm::default();
+    Revision::between(original, &raw(message), EarlierBody::Lines, form)
+}
+```
+
+1. Call `raw` when the message arrives, before any change. A milter can also append the header fields, the empty line and the body chunks to one buffer as they arrive, and needs no second copy then.
+2. Change the message. Give it a new From field too, as `edit` does: `describe` only records your changes, and the rule of §11.2 still applies.
+3. Call `describe` after the last change, and use its result as the `revision` in the next section.
+
+The recipes put each line that you removed back into the message, and everyone who gets the message can read them. If you removed a harmful attachment or private text from the body, pass `EarlierBody::Null` instead of `EarlierBody::Lines`. The message then gets a null body recipe, so a check gives `Localpass` instead of `Pass`. The earlier value of a header field that you changed always goes out again.
+
+`describe` gives an error when no recipe can hold an earlier line or value, because it has a CR or an LF that isn't part of a CRLF:
+
+| Error | What to do |
+|---|---|
+| `BodyLineBreak` | Keep the line that the error names, or pass `EarlierBody::Null` |
+| `HeaderFieldBreak` | Keep the fields of that name as they arrived, or send the message without a DKIM2 signature |
+
 ## Choose the domain and the envelope
 
 The signature records the MAIL FROM and RCPT TO of your SMTP transaction. If you send the message in several transactions, sign a copy for each.
@@ -129,7 +170,7 @@ pub fn outgoing(domain: &str, signer: Dkim2Signer, rcpt_to: Vec<Vec<u8>>) -> Dki
 }
 ```
 
-Then set `revision` to the value that `edit` gave.
+Then set `revision` to the value that `edit` or `describe` gave.
 
 If you send from another domain, such as `mail.test`, sign the message twice. The first signature is for `lists.test`. It has the revision and `next_domain` with the value `mail.test`, and no `mail_from` and `rcpt_to`. The second one is for `mail.test`, with an envelope and no revision. You need a private key for each domain (§12.3).
 
@@ -174,7 +215,7 @@ pub async fn sign(
 
 Pass the current time as `time`. The `signer` can be a `MemorySigner`, or one that [signs with a key in a key service](sign-with-a-key-service.md).
 
-The code expects header values with the space after the colon, and with CRLF in folded lines. If your milter library gives them in another form, set `options.field_form` to that form, and change `FROM` and ` [news]` to match.
+The code expects header values with the space after the colon, and with CRLF in folded lines. If your milter library gives them in another form, set `options.field_form` to that form, and change `FROM` and ` [news]` to match. In `describe`, `form` is that form too, but `raw` still has to write the values with the space after the colon and with CRLF.
 
 ## Sign outgoing mail at a gateway
 
@@ -191,7 +232,7 @@ When DKIM2 signing stops, this code adds no field and gives a `SignatureError`:
 | Error | Cause |
 |---|---|
 | `Dkim2FieldsInvalid` | The DKIM2 fields of the message break a rule. The check gave `Permerror` |
-| `RevisionMismatch` | The message didn't have the hashes that its last signer signed, so the check gave `Fail`. Or the revision leaves out a change |
+| `RevisionMismatch` | The message didn't have the hashes that its last signer signed, so the check gave `Fail`. Or the revision leaves out a change, or comes from a copy that isn't the message as it arrived |
 | `CustodyBroken` | The domain of `mail_from` isn't the one that the message arrived for, or a subdomain of it. After a signature with `next_domain`, `domain` isn't the one that it names |
 | `FromNotAuthentic` | You changed the From field, or the message had no DKIM2 signature, and `domain` doesn't match the From domain |
 | `FromUnchanged` | You changed the body and kept the From field, and `domain` doesn't match the From domain. Change the From field too, or sign with a domain that matches it. A null body recipe is the last choice, because receivers that don't know your domain may refuse `Localpass` |
