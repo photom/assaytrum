@@ -8,6 +8,8 @@ mod addresses;
 mod body;
 #[cfg(feature = "unstable-dkim2")]
 mod body_versions;
+#[cfg(feature = "unstable-dkim2")]
+mod compared_messages;
 mod header;
 #[cfg(feature = "unstable-dkim2")]
 mod header_versions;
@@ -43,6 +45,8 @@ pub use addresses::{domain_name, envelope_addresses, header_addresses};
 pub use body::body;
 #[cfg(feature = "unstable-dkim2")]
 pub use body_versions::body_versions;
+#[cfg(feature = "unstable-dkim2")]
+pub use compared_messages::compared_messages;
 pub use header::header_section;
 #[cfg(feature = "unstable-dkim2")]
 pub use header_versions::header_versions;
