@@ -132,16 +132,22 @@ impl Snapshot {
     /// Requirements: DNS-004.
     pub fn parse(bytes: &[u8], limits: &DocumentLimits) -> Result<Snapshot, DocumentError> {
         let members = read_document(bytes, limits, "snapshot")?;
+        Snapshot::read(&members)
+    }
+
+    /// Reads the snapshot that `members` hold, whose `v` and `type` the caller has checked
+    /// (VAL-906 to VAL-908, VAL-915).
+    fn read(members: &[(String, Json)]) -> Result<Snapshot, DocumentError> {
         let mut answers = Vec::new();
-        for item in list(&members, "answers")? {
+        for item in list(members, "answers")? {
             answers.push(read_answer(item)?);
         }
         let mut suffixes = Vec::new();
-        for item in list(&members, "suffixes")? {
+        for item in list(members, "suffixes")? {
             suffixes.push(read_suffix(item)?);
         }
         // ADR 0070: `false` means the same as no member.
-        let zone = match member(&members, "zone") {
+        let zone = match member(members, "zone") {
             None | Some(Json::Bool(false)) => false,
             Some(Json::Bool(true)) => true,
             Some(_) => return Err(invalid("zone")),
@@ -485,14 +491,14 @@ impl PastedRecords {
 ///
 /// | Code | Variant | Given by | Rules | Requirements |
 /// |---|---|---|---|---|
-/// | `document.limits_invalid` | [`LimitsInvalid`](Self::LimitsInvalid) | [`Snapshot::parse`], [`Snapshot::from_trace`], [`PastedRecords::parse`] | VAL-900, VAL-909, VAL-919 | PAR-004 |
-/// | `document.too_large` | [`TooLarge`](Self::TooLarge) | [`Snapshot::parse`], [`PastedRecords::parse`] | VAL-901, VAL-920 | SAF-004 |
-/// | `document.syntax` | [`Syntax`](Self::Syntax) | [`Snapshot::parse`] | VAL-902 | PAR-001 |
-/// | `document.too_deep` | [`TooDeep`](Self::TooDeep) | [`Snapshot::parse`] | VAL-903 | PAR-005 |
-/// | `document.version_unknown` | [`VersionUnknown`](Self::VersionUnknown) | [`Snapshot::parse`] | VAL-904 | TRC-007 |
-/// | `document.type_mismatch` | [`TypeMismatch`](Self::TypeMismatch) | [`Snapshot::parse`] | VAL-905 | DNS-004 |
-/// | `document.member_invalid` | [`MemberInvalid`](Self::MemberInvalid) | [`Snapshot::parse`] | VAL-906, VAL-908, VAL-913 | DNS-004 |
-/// | `document.order` | [`Order`](Self::Order) | [`Snapshot::parse`] | VAL-907 | DNS-004 |
+/// | `document.limits_invalid` | [`LimitsInvalid`](Self::LimitsInvalid) | [`Snapshot::parse`], [`Snapshot::from_trace`], [`PastedRecords::parse`], [`DemoCase::parse`] | VAL-900, VAL-909, VAL-919, VAL-924 | PAR-004 |
+/// | `document.too_large` | [`TooLarge`](Self::TooLarge) | [`Snapshot::parse`], [`PastedRecords::parse`], [`DemoCase::parse`] | VAL-901, VAL-920, VAL-924 | SAF-004 |
+/// | `document.syntax` | [`Syntax`](Self::Syntax) | [`Snapshot::parse`], [`DemoCase::parse`] | VAL-902, VAL-924 | PAR-001 |
+/// | `document.too_deep` | [`TooDeep`](Self::TooDeep) | [`Snapshot::parse`], [`DemoCase::parse`] | VAL-903, VAL-924 | PAR-005 |
+/// | `document.version_unknown` | [`VersionUnknown`](Self::VersionUnknown) | [`Snapshot::parse`], [`DemoCase::parse`] | VAL-904, VAL-924, VAL-929 | TRC-007 |
+/// | `document.type_mismatch` | [`TypeMismatch`](Self::TypeMismatch) | [`Snapshot::parse`], [`DemoCase::parse`] | VAL-905, VAL-925, VAL-929 | DNS-004 |
+/// | `document.member_invalid` | [`MemberInvalid`](Self::MemberInvalid) | [`Snapshot::parse`], [`DemoCase::parse`] | VAL-906, VAL-908, VAL-913, VAL-924, VAL-926, VAL-927, VAL-929 | DNS-004 |
+/// | `document.order` | [`Order`](Self::Order) | [`Snapshot::parse`], [`DemoCase::parse`] | VAL-907, VAL-929 | DNS-004 |
 /// | `document.trace_invalid` | [`TraceInvalid`](Self::TraceInvalid) | [`Snapshot::from_trace`] | VAL-910, VAL-914 | TRC-007, DNS-006 |
 /// | `document.trace_incomplete` | [`TraceIncomplete`](Self::TraceIncomplete) | [`Snapshot::from_trace`] | VAL-911 | TRC-008 |
 /// | `document.trace_inconsistent` | [`TraceInconsistent`](Self::TraceInconsistent) | [`Snapshot::from_trace`] | VAL-912 | DNS-007 |
@@ -676,9 +682,16 @@ pub(crate) fn read_document(
         }
         Err(json::JsonError::TooDeep { .. }) => return Err(DocumentError::TooDeep),
     };
+    check_head(&members, kind)?;
+    Ok(members)
+}
+
+/// Checks the first two members of a document: major version 1 (VAL-904), `v` and `type` of their
+/// shapes (VAL-913) and the `type` keyword `kind` (VAL-905).
+fn check_head(members: &[(String, Json)], kind: &str) -> Result<(), DocumentError> {
     // Trace format, Versions: the major version alone decides whether this version of the
     // library reads the document.
-    let Some(Json::Array(version)) = member(&members, "v") else {
+    let Some(Json::Array(version)) = member(members, "v") else {
         return Err(invalid("v"));
     };
     // A later major version may change the rest of `v`, so the major comes first.
@@ -696,8 +709,8 @@ pub(crate) fn read_document(
     if count(minor).is_none() {
         return Err(invalid("v"));
     }
-    match member(&members, "type") {
-        Some(Json::String(name)) if name == kind => Ok(members),
+    match member(members, "type") {
+        Some(Json::String(name)) if name == kind => Ok(()),
         Some(Json::String(_)) => Err(DocumentError::TypeMismatch),
         _ => Err(invalid("type")),
     }

@@ -1,6 +1,7 @@
 //! Checks of whole messages from the envelope to the results, for the scenarios in which a message
 //! is verified. A signing of this crate writes the DKIM2 messages.
 
+mod cases;
 mod dkim;
 #[cfg(feature = "unstable-dkim2")]
 mod dkim2;

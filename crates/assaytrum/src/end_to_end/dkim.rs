@@ -7,11 +7,11 @@ use crate::{
 };
 
 /// The key name of the signatures of [`signed`].
-const KEY_NAME: &str = "sel._domainkey.void.test";
+pub(super) const KEY_NAME: &str = "sel._domainkey.void.test";
 
 /// `message` below the DKIM-Signature field of a signing for `void.test` with the selector `sel`,
 /// and the record of its Ed25519 key, which has `tags` before `p=`.
-fn signed(message: &str, tags: &str) -> (String, Answer) {
+pub(super) fn signed(message: &str, tags: &str) -> (String, Answer) {
     let mut keys = MemorySigner::with_random(Box::new(Fixed));
     let statement = keys.add_ed25519_key(&[1; 32]).unwrap();
     let key = encoded(&statement.public_key);

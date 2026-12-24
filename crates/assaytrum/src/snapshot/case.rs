@@ -1,9 +1,14 @@
 //! Demo cases: what a replay of a check from the demo needs, as one document (DEM-004, ADR 0131).
 
-use super::Snapshot;
-use crate::json;
+use super::{
+    DocumentError, Snapshot, bytes_of, check_head, data, data_value, invalid, keyword, list,
+    optional_data, read_document,
+};
+use crate::json::{self, Json};
+use crate::trace::{count, member};
 use crate::{
-    CheckOptions, Data, DkimSource, DmarcMode, Envelope, Kind, Parties, SpfSource, VerificationTime,
+    CheckOptions, Data, DkimSource, DmarcMode, DocumentLimits, Envelope, Kind, Parties, SpfSource,
+    VerificationTime,
 };
 
 /// The keyword of each kind of check, in the order in which a case lists them.
@@ -24,8 +29,9 @@ const KINDS: [(&str, Kind); if cfg!(feature = "unstable-dkim2") {
 /// message, the envelope, the options that decide the result, and the DNS
 /// answers.
 ///
-/// [`DemoCase::new`] makes a case from a check, and [`DemoCase::to_bytes`]
-/// writes it out. A case has no member for a private key (SEC-002).
+/// [`DemoCase::new`] makes a case from a check, [`DemoCase::to_bytes`] writes
+/// it out, and [`DemoCase::parse`] reads it back. A case has no member for a
+/// private key (SEC-002).
 /// [Trace format](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-format.md#demo-cases)
 /// defines its bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +54,10 @@ pub struct DemoCase {
     pub dmarc_mode: DmarcMode,
     /// The DNS answers of the check (DNS-004).
     pub snapshot: Snapshot,
+    /// The names of the options that [`DemoCase::parse`] doesn't know. It
+    /// leaves them out of the case, so the result of a replay can differ
+    /// ([ADR 0131](https://github.com/photom/assaytrum/blob/main/docs/adr/0131-a-demo-case-holds-the-options-that-decide-its-result-and-goes-from-user-to-user-as-a-file.md)).
+    pub unknown_options: Vec<String>,
 }
 
 /// What the demo did to the line endings of a message before the check
@@ -96,12 +106,86 @@ impl DemoCase {
             time_checks: options.time_checks,
             dmarc_mode: options.dmarc_mode,
             snapshot,
+            unknown_options: Vec::new(),
         }
     }
 
-    /// Writes the case in the fixed form of its bytes.
+    /// Reads one demo case.
     ///
-    /// The method takes no input, so it has no rule to check (RES-052).
+    /// # Parameters
+    ///
+    /// - `bytes`: one case in the form of
+    ///   [Trace format](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-format.md#demo-cases).
+    /// - `limits`: the size and depth limits of
+    ///   [Limits](https://github.com/photom/assaytrum/blob/main/docs/reference/design/limits.md#limits-outside-a-check-or-a-signing).
+    ///
+    /// # Validation
+    ///
+    /// | ID | Input | Rule | Error code | Requirement | Scenario |
+    /// |---|---|---|---|---|---|
+    /// | VAL-924 | `limits`, `bytes` | The rules VAL-900 to VAL-904 and VAL-913 of [`Snapshot::parse`] | The codes of those rules | PAR-004, SAF-004, PAR-001, PAR-005, TRC-007 | API-924 |
+    /// | VAL-925 | `type` | `case` | [`document.type_mismatch`](DocumentError::TypeMismatch) | DEM-004 | API-925 |
+    /// | VAL-926 | Each member but `options` and `snapshot` | Present when the format says so, and in the shape of [Trace format](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-format.md#demo-cases) | [`document.member_invalid`](DocumentError::MemberInvalid), with the member | DEM-004 | API-926 |
+    /// | VAL-927 | `options` | An object with `kinds`, `time_checks` and `dmarc_mode`. Each kind is one that this build of the library knows, each comes once, and they are in the order of the format | [`document.member_invalid`](DocumentError::MemberInvalid), with the member | DEM-004, GEN-001 | API-927 |
+    /// | VAL-928 | `options` | No other member | Not an error: `unknown_options` lists the name | DEM-004, TRC-007 | API-928 |
+    /// | VAL-929 | `snapshot` | A snapshot by the rules VAL-904 to VAL-908, VAL-913 and VAL-915 of [`Snapshot::parse`] | The codes of those rules, or [`document.member_invalid`](DocumentError::MemberInvalid) when there is no object | DNS-004 | API-929 |
+    ///
+    /// Requirements: DEM-004.
+    pub fn parse(bytes: &[u8], limits: &DocumentLimits) -> Result<DemoCase, DocumentError> {
+        let members = read_document(bytes, limits, "case")?;
+        let message = data(&members, "message")?.bytes;
+        let line_endings = match keyword(&members, "line_endings")? {
+            "crlf" => LineEndings::Crlf,
+            "lf" => LineEndings::Lf,
+            _ => return Err(invalid("line_endings")),
+        };
+        let envelope = read_envelope(&members)?;
+        let time = if let Some(seconds) = member(&members, "time")
+            && let Some(seconds) = count(seconds)
+            && let Ok(time) = VerificationTime::from_unix_seconds(seconds)
+        {
+            time
+        } else {
+            return Err(invalid("time"));
+        };
+        let Some(Json::Object(options)) = member(&members, "options") else {
+            return Err(invalid("options"));
+        };
+        let kinds = read_kinds(options)?;
+        let Some(Json::Bool(time_checks)) = member(options, "time_checks") else {
+            return Err(invalid("time_checks"));
+        };
+        let dmarc_mode = match keyword(options, "dmarc_mode")? {
+            "rfc9989" => DmarcMode::Rfc9989,
+            "rfc7489" => DmarcMode::Rfc7489,
+            _ => return Err(invalid("dmarc_mode")),
+        };
+        let mut unknown_options = Vec::new();
+        for (name, _) in options {
+            if !matches!(name.as_str(), "kinds" | "time_checks" | "dmarc_mode") {
+                unknown_options.push(name.clone());
+            }
+        }
+        let Some(Json::Object(snapshot)) = member(&members, "snapshot") else {
+            return Err(invalid("snapshot"));
+        };
+        check_head(snapshot, "snapshot")?;
+        Ok(DemoCase {
+            message,
+            line_endings,
+            envelope,
+            kinds,
+            time,
+            time_checks: *time_checks,
+            dmarc_mode,
+            snapshot: Snapshot::read(snapshot)?,
+            unknown_options,
+        })
+    }
+
+    /// Writes the case in the fixed form of its bytes, without `unknown_options`.
+    ///
+    /// The method takes no input, so it has no rule to check (RES-028, RES-052).
     ///
     /// Requirements: DEM-004, TRC-007.
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -179,6 +263,49 @@ impl DemoCase {
     }
 }
 
+/// Reads the envelope of a case. A case can leave out each of its members.
+fn read_envelope(members: &[(String, Json)]) -> Result<Envelope, DocumentError> {
+    let client_ip = match member(members, "client_ip") {
+        None => None,
+        Some(Json::String(text)) => match text.parse() {
+            Ok(address) => Some(address),
+            Err(_) => return Err(invalid("client_ip")),
+        },
+        Some(_) => return Err(invalid("client_ip")),
+    };
+    let mut rcpt_to = Vec::new();
+    for path in list(members, "rcpt_to")? {
+        rcpt_to.push(data_value(path, "rcpt_to")?.bytes);
+    }
+    Ok(Envelope {
+        client_ip,
+        helo: bytes_of(optional_data(members, "helo")?),
+        mail_from: bytes_of(optional_data(members, "mail_from")?),
+        rcpt_to,
+    })
+}
+
+/// Reads the kinds of check, each once and in the order of [`KINDS`].
+fn read_kinds(options: &[(String, Json)]) -> Result<Vec<Kind>, DocumentError> {
+    let Some(Json::Array(names)) = member(options, "kinds") else {
+        return Err(invalid("kinds"));
+    };
+    let mut names = names.iter().peekable();
+    let mut kinds = Vec::new();
+    for (name, kind) in KINDS {
+        if let Some(Json::String(next)) = names.peek()
+            && next == name
+        {
+            kinds.push(kind);
+            names.next();
+        }
+    }
+    match names.next() {
+        None => Ok(kinds),
+        Some(_) => Err(invalid("kinds")),
+    }
+}
+
 /// Appends the members of the envelope that have a value.
 fn write_envelope(envelope: &Envelope, out: &mut Vec<u8>) {
     if let Some(address) = envelope.client_ip {
@@ -220,8 +347,8 @@ mod tests {
     use super::{DemoCase, LineEndings};
     use crate::snapshot::tests::FIXED;
     use crate::{
-        CheckOptions, DkimSource, DmarcMode, DocumentLimits, Envelope, Kind, Snapshot, SpfSource,
-        VerificationTime,
+        CheckOptions, DkimSource, DmarcMode, DocumentError, DocumentLimits, Envelope, Kind,
+        Snapshot, SpfSource, VerificationTime,
     };
 
     /// The default options of a check of `kinds` at the time 1,000.
@@ -311,5 +438,145 @@ mod tests {
             r#""snapshot":{"v":[1,0],"type":"snapshot"}}"#,
         );
         assert_eq!(String::from_utf8(least.to_bytes()).unwrap(), expected);
+    }
+
+    /// A case with every member that a check without DKIM2 can give.
+    const WHOLE: &str = concat!(
+        r#"{"v":[1,0],"type":"case","message":{"text":"A: b\n","from":["sender"]},"#,
+        r#""line_endings":"lf","client_ip":"192.0.2.1","#,
+        r#""helo":{"text":"mx.void.test","from":["sender"]},"#,
+        r#""mail_from":{"text":"<>","from":["sender"]},"#,
+        r#""rcpt_to":[{"text":"<b@next.test>","from":["sender"]}],"time":1000,"#,
+        r#""options":{"kinds":["spf_helo","spf_mail_from","dkim","dmarc"],"#,
+        r#""time_checks":true,"dmarc_mode":"rfc9989"},"#,
+        r#""snapshot":{"v":[1,0],"type":"snapshot"}}"#,
+    );
+
+    /// Reads `text` as a case with the default document limits.
+    fn read(text: &str) -> Result<DemoCase, DocumentError> {
+        DemoCase::parse(text.as_bytes(), &DocumentLimits::default())
+    }
+
+    /// The error of the case that has `to` in the place of `from` in [`WHOLE`].
+    fn error(from: &str, to: &str) -> DocumentError {
+        assert_eq!(WHOLE.matches(from).count(), 1, "{from}");
+        read(&WHOLE.replacen(from, to, 1)).unwrap_err()
+    }
+
+    /// The error for a member that is missing or has another shape than its own.
+    fn invalid(member: &str) -> DocumentError {
+        DocumentError::MemberInvalid {
+            member: member.to_owned(),
+        }
+    }
+
+    /// PAR-004, SAF-004, PAR-001, PAR-005 and TRC-007: a case is a document as a snapshot is
+    /// (API-924).
+    #[test]
+    fn api_924_the_rules_of_a_document() {
+        let mut limits = DocumentLimits::default();
+        for (size, depth, code) in [
+            (0, 16, "document.limits_invalid"),
+            (100, 16, "document.too_large"),
+            (1_000, 2, "document.too_deep"),
+        ] {
+            (limits.document_size, limits.document_depth) = (size, depth);
+            let error = DemoCase::parse(WHOLE.as_bytes(), &limits).unwrap_err();
+            assert_eq!(error.code(), code);
+        }
+        let DocumentError::Syntax(syntax) = read(r#"{"v":[1,0],"#).unwrap_err() else {
+            panic!("no syntax error");
+        };
+        assert_eq!((syntax.offset, syntax.input.as_str()), (11, "case"));
+        let version = error(r#"{"v":[1,0],"type":"case""#, r#"{"v":[2,0],"type":"case""#);
+        assert_eq!(version, DocumentError::VersionUnknown { major: 2 });
+        let version = error(r#"{"v":[1,0],"type":"case""#, r#"{"type":"case""#);
+        assert_eq!(version, invalid("v"));
+    }
+
+    /// DEM-004: a document of another type (API-925).
+    #[test]
+    fn api_925_a_document_of_another_type_is_refused() {
+        assert_eq!(read(FIXED), Err(DocumentError::TypeMismatch));
+    }
+
+    /// DEM-004: a member that is missing or has another shape (API-926).
+    #[test]
+    fn api_926_members_have_the_shapes_of_the_format() {
+        for (from, to, member) in [
+            (r#""message":{"#, r#""text":{"#, "message"),
+            (r#"{"text":"A: b\n""#, r#"{"base64url":"=""#, "message"),
+            (r#""line_endings":"lf","#, "", "line_endings"),
+            (r#""lf""#, r#""cr""#, "line_endings"),
+            (r#""192.0.2.1""#, r#""192.0.2""#, "client_ip"),
+            (r#""192.0.2.1""#, "1", "client_ip"),
+            (r#""helo":{"#, r#""helo":7,"later":{"#, "helo"),
+            (
+                r#""mail_from":{"#,
+                r#""mail_from":[],"later":{"#,
+                "mail_from",
+            ),
+            (
+                r#""rcpt_to":[{"#,
+                r#""rcpt_to":["<b@next.test>",{"#,
+                "rcpt_to",
+            ),
+            (r#""time":1000,"#, "", "time"),
+            ("1000", "-1", "time"),
+            ("1000", "1000000000000", "time"),
+        ] {
+            assert_eq!(error(from, to), invalid(member), "{to}");
+        }
+    }
+
+    /// DEM-004 and GEN-001: the options that decide the result (API-927).
+    #[test]
+    fn api_927_a_case_names_its_options() {
+        for (from, to, member) in [
+            (r#""options":{"#, r#""later":{"#, "options"),
+            (r#""kinds":["#, r#""later":["#, "kinds"),
+            (r#""dkim","#, r#""arc","#, "kinds"),
+            (r#""dkim","#, r#""dkim","dkim","#, "kinds"),
+            (r#""dkim","dmarc""#, r#""dmarc","dkim""#, "kinds"),
+            (r#""dkim","#, "1,", "kinds"),
+            (r#""time_checks":true,"#, "", "time_checks"),
+            ("true", "1", "time_checks"),
+            (r#""rfc9989""#, r#""rfc9091""#, "dmarc_mode"),
+            (r#","dmarc_mode":"rfc9989""#, "", "dmarc_mode"),
+        ] {
+            assert_eq!(error(from, to), invalid(member), "{to}");
+        }
+    }
+
+    /// DEM-004 and TRC-007: a reader names an option that it doesn't know, and skips it and every
+    /// other unknown member (API-928).
+    #[test]
+    fn api_928_unknown_options_are_named() {
+        let known = read(WHOLE).unwrap();
+        assert!(known.unknown_options.is_empty());
+        let later = WHOLE
+            .replacen(r#""options":{"#, r#""later":1,"options":{"limits":{},"#, 1)
+            .replacen(r#""rfc9989"}"#, r#""rfc9989","trace_level":"full"}"#, 1);
+        let mut read_again = read(&later).unwrap();
+        assert_eq!(read_again.unknown_options, ["limits", "trace_level"]);
+        assert_eq!(String::from_utf8(read_again.to_bytes()).unwrap(), WHOLE);
+        read_again.unknown_options.clear();
+        assert_eq!(read_again, known);
+    }
+
+    /// DNS-004: the snapshot inside a case keeps the rules of a snapshot (API-929).
+    #[test]
+    fn api_929_the_rules_of_a_snapshot() {
+        let given = r#"{"v":[1,0],"type":"snapshot"}"#;
+        for (to, expected) in [
+            (r#"{"v":[2,0]}"#, DocumentError::VersionUnknown { major: 2 }),
+            (r#"{"v":[1,0],"type":"case"}"#, DocumentError::TypeMismatch),
+            ("[]", invalid("snapshot")),
+            (r#"{"v":[1,0],"type":"snapshot","zone":1}"#, invalid("zone")),
+        ] {
+            assert_eq!(error(given, to), expected, "{to}");
+        }
+        let whole = read(&WHOLE.replacen(given, FIXED, 1)).unwrap();
+        assert_eq!(whole.snapshot.to_bytes(), FIXED.as_bytes());
     }
 }

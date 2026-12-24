@@ -154,7 +154,7 @@
 //! | [`AuthResError`] | [`AuthservId::new`], [`AuthenticationResults::parse`], [`AuthenticationResults::carries_authserv_id`] | `authres.` |
 //! | [`DriveError`] | [`drive_check`], [`drive_signing`] | `driver.` |
 //! | [`io::StreamError`] | [`io::read_message`], [`io::read_message_to_sign`], [`io::write_trace`], [`io::write_signing_trace`] | `stream.` |
-//! | [`DocumentError`] | [`Snapshot::parse`], [`Snapshot::from_trace`], [`PastedRecords::parse`] | `document.` |
+//! | [`DocumentError`] | [`Snapshot::parse`], [`Snapshot::from_trace`], [`PastedRecords::parse`], [`DemoCase::parse`] | `document.` |
 //!
 //! [`SignerFailure`] is a struct. [`MemorySigner`] puts the code of a broken
 //! rule, a `signer.` code, in its description.
