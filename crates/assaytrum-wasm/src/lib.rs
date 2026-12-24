@@ -14,7 +14,7 @@
 //!
 //! In RFC 7489 mode, a check takes its public suffixes from a [`SuffixList`] (DEM-009).
 //!
-//! A [`SigningKey`] signs a message with DKIM2 and gives the DNS record of the key (DEM-019).
+//! A [`SigningKey`] signs a message with DKIM or DKIM2 and gives the DNS record of the key (DEM-019).
 
 mod check;
 pub mod dns_message;

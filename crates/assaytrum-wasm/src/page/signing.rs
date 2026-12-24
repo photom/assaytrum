@@ -67,6 +67,17 @@ impl SigningKey {
         Ok(SigningKey { key })
     }
 
+    /// Adds a DKIM signature to `message`, which has CRLF line endings. DKIM uses no MAIL FROM and
+    /// no RCPT TO.
+    #[wasm_bindgen(js_name = signDkim)]
+    pub fn sign_dkim(
+        &self,
+        message: &[u8],
+        input: &SignInput,
+    ) -> Result<SignedMessage, CheckFailure> {
+        sign::dkim(&self.key, message, input, &Browser)
+    }
+
     /// Adds a DKIM2 signature to `message`, which has CRLF line endings.
     #[wasm_bindgen(js_name = signDkim2)]
     pub fn sign_dkim2(

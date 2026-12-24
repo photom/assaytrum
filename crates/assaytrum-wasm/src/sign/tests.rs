@@ -1,8 +1,10 @@
 //! Tests of the signing binding. The scenarios are in docs/testing/demo.md.
 
-use super::dkim2;
+use super::{dkim, dkim2};
 use crate::check::check_message;
-use crate::page::{CheckInput, CheckReport, Dkim2StateWord, SignInput, SignedMessage};
+use crate::page::{
+    CheckInput, CheckReport, Dkim2StateWord, DkimOutcomeWord, SignInput, SignedMessage,
+};
 use crate::test_key::TestKey;
 use crate::test_key::tests::{Given, printed};
 
@@ -66,6 +68,21 @@ fn assert_record(signed: &SignedMessage, key_type: &str) {
     }
 }
 
+/// DEMO-086, DEM-019, DKS-001, RFC 6376 §3.6.1, RFC 1035 §3.3: DKIM with each key type.
+#[test]
+fn demo_086_a_message_signed_with_dkim_passes_with_its_record() {
+    for (name, key_type) in [("RFC 8463, Ed25519", "ed25519"), ("RFC 8463, RSA", "rsa")] {
+        let signed = dkim(&pasted(name), MESSAGE.as_bytes(), &input(), &*source()).unwrap();
+        assert_eq!(added(&signed), ["DKIM-Signature"]);
+        assert_record(&signed, key_type);
+        let report = checked(&signed);
+        assert_eq!(report.dkim.len(), 1);
+        let dkim = &report.dkim[0];
+        assert_eq!(dkim.outcome, DkimOutcomeWord::Success, "{name}");
+        assert_eq!(dkim.domain.as_deref(), Some("void.test"));
+    }
+}
+
 /// DEMO-087, DEM-019, DK2-009, draft-12 §10.5, §10.6: DKIM2 with each key type.
 #[test]
 fn demo_087_a_message_signed_with_dkim2_passes_with_its_record() {
@@ -87,17 +104,30 @@ fn demo_087_a_message_signed_with_dkim2_passes_with_its_record() {
 #[test]
 fn demo_088_a_signing_that_stops_gives_its_code() {
     let key = pasted("RFC 8463, Ed25519");
+    let p384 = pasted("RFC 9500, P-384");
     let mldsa44 = TestKey::mldsa44(&*source()).unwrap();
     let message = MESSAGE.as_bytes();
+    let two_from = format!("From: bob@void.test\r\n{MESSAGE}");
     let mut late = input();
     late.time = u64::MAX;
+    let mut no_domain = input();
+    no_domain.domain = "void..test".to_owned();
     let mut other_sender = input();
     other_sender.mail_from = Some("alice@next.test".to_owned());
     let mut no_sender = input();
     no_sender.mail_from = None;
     let empty = Given::new(&[]);
     for (result, code) in [
+        (dkim(&key, message, &late, &*empty), "time.out_of_range"),
         (dkim2(&key, message, &late, &*empty), "time.out_of_range"),
+        (
+            dkim(&p384, message, &input(), &*empty),
+            "signing_options.algorithm_not_allowed",
+        ),
+        (
+            dkim(&key, message, &no_domain, &*empty),
+            "signing_options.signing_domain_invalid",
+        ),
         (
             dkim2(&key, message, &no_sender, &*empty),
             "signing_options.dkim2_envelope_invalid",
@@ -105,6 +135,10 @@ fn demo_088_a_signing_that_stops_gives_its_code() {
         (
             dkim2(&key, message, &other_sender, &*empty),
             "signing_options.mail_from_mismatch",
+        ),
+        (
+            dkim(&key, two_from.as_bytes(), &input(), &*empty),
+            "signature.from_count",
         ),
         (
             dkim2(&mldsa44, message, &input(), &*empty),
