@@ -1,0 +1,16 @@
+{
+  "name": "assaytrum-demo",
+  "private": true,
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "wasm": "./build-wasm.sh",
+    "typecheck": "tsc",
+    "test": "node --test test/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "26.1.1",
+    "typescript": "7.1.2"
+  }
+}

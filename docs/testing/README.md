@@ -57,7 +57,7 @@ Byte strings in the tables use `\r`, `\n`, and `\t` for CR, LF, and HTAB. Hashes
 ## Rules
 
 1. Every requirement in `docs/reference/requirements.md` has at least one scenario before its code is written, except those in [Requirements checked outside tests](#requirements-checked-outside-tests).
-2. A test's function name starts with its scenario ID in lowercase, such as `can_001_simple_empty_body_is_one_crlf`, so each scenario can be traced to its test and selected with `cargo test can_001`.
+2. A test's function name starts with its scenario ID in lowercase, such as `can_001_simple_empty_body_is_one_crlf`, so each scenario can be traced to its test and selected with `cargo test can_001`. The tests of the demo's page are in `demo/test/`, and their names start with the ID as written, such as `DEMO-031: a file takes the envelope and the records of an example away`.
 3. A test is written from its scenario before the code that makes it pass.
 4. A case found during implementation is added here first, with a new ID, then tested.
 5. When a requirement changes, the scenarios that link to it are updated in the same change.
