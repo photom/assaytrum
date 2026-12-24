@@ -1,8 +1,11 @@
 //! Tests of saved cases. The scenarios are in docs/testing/demo.md.
 
 use super::examples::examples;
+use super::lookup::relaxed;
 use super::{CheckInput, check_message};
-use crate::page::{CheckReport, DmarcOutcomeWord, SavedCase, SpfOutcomeWord, save_case};
+use crate::page::{
+    CheckReport, DmarcOutcomeWord, SavedCase, SpfOutcomeWord, SuffixList, save_case,
+};
 
 /// The file of the check of `message` with `input`, whose report is `report`.
 fn saved(message: &[u8], converted: bool, input: &CheckInput, report: &CheckReport) -> Vec<u8> {
@@ -93,4 +96,22 @@ fn demo_064_cases_of_another_program() {
     assert_eq!(case.input().unwrap_err().code, "demo.case_text");
     let failure = SavedCase::new(message).err().unwrap();
     assert_eq!(failure.code, "document.syntax");
+}
+
+/// DEMO-078, DEM-009, DNS-004, ADR 0077: a case has its public suffixes, and they come before those
+/// of the list that the page has.
+#[test]
+fn demo_078_a_case_keeps_its_public_suffixes() {
+    let (message, mut input) = relaxed();
+    input.use_suffix_list(&SuffixList::new(b"// VERSION: 7\nco.test\n").unwrap());
+    let report = check_message(message, &input).unwrap();
+    let case = SavedCase::new(&saved(message, false, &input, &report)).unwrap();
+    let mut again = case.input().unwrap();
+    again.use_suffix_list(&SuffixList::new(b"// VERSION: 8\ntest\n").unwrap());
+    for replay in [
+        case.check().unwrap(),
+        check_message(message, &again).unwrap(),
+    ] {
+        assert_eq!(format!("{replay:?}"), format!("{report:?}"));
+    }
 }

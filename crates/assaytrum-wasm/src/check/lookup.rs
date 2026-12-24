@@ -2,11 +2,13 @@
 
 use assaytrum::{
     Answer, Check, DocumentLimits, Level, Question, QuestionId, QuestionType, Request,
+    SuffixAnswer, SuffixQuestion,
 };
 
 use crate::dns_query::{query, url};
 use crate::dns_response;
 use crate::page::{CheckFailure, CheckInput, CheckReport, Lookup};
+use crate::suffix_list::SuffixList;
 
 use super::{read_trace, set_up, start, steps};
 
@@ -27,6 +29,8 @@ struct Asked {
 pub(crate) struct LookupCheck {
     /// The URL of the DNS-over-HTTPS server.
     server: String,
+    /// The list for the public suffix questions.
+    suffixes: Option<SuffixList>,
     /// The check whose trace has the full level.
     all: Check,
     /// The check whose trace has the summary level.
@@ -49,6 +53,7 @@ impl LookupCheck {
         options.trace_level = Level::Full;
         Ok(LookupCheck {
             server,
+            suffixes: input.suffix_list.clone(),
             all: start(message, &envelope, &options)?,
             deciding,
             asked: Vec::new(),
@@ -72,13 +77,21 @@ impl LookupCheck {
         }
     }
 
-    /// The lookup of a question, which each check has as a request of its own. A name that no DNS
-    /// message holds gets its answer here. A check by RFC 9989 has no public suffix question.
+    /// The lookup of a question, which each check has as a request of its own. A public suffix
+    /// question gets its answer here, and so does a name that no DNS message holds.
     fn ask(&mut self, all: Request, deciding: &Request) -> Result<Option<Lookup>, CheckFailure> {
-        let (Request::Question(question), Request::Question(Question { id: deciding, .. })) =
-            (all, deciding)
-        else {
-            return Ok(None);
+        let (question, deciding) = match (all, deciding) {
+            (Request::Question(all), Request::Question(Question { id, .. })) => (all, id),
+            (Request::Suffix(all), Request::Suffix(SuffixQuestion { id, .. })) => {
+                let answer = match &self.suffixes {
+                    Some(list) => list.answer(&all.domain),
+                    None => SuffixAnswer::Unavailable(Some(b"the page has no list".to_vec())),
+                };
+                self.all.answer_suffix(all.id, answer.clone())?;
+                self.deciding.answer_suffix(*id, answer)?;
+                return Ok(None);
+            }
+            _ => return Ok(None),
         };
         let number = self.asked.len();
         let message = query(question.record_type, &question.name);
