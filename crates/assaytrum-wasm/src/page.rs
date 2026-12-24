@@ -1,12 +1,17 @@
 //! What the page sees: the types and the function that cross from Rust to JavaScript.
 #![expect(
     clippy::disallowed_methods,
-    reason = "wasm-bindgen writes code with closures"
+    missing_docs,
+    reason = "wasm-bindgen writes code with closures and items without documentation"
 )]
 
 use wasm_bindgen::prelude::wasm_bindgen;
 
 use crate::check;
+
+mod words;
+
+pub use words::{SpfOutcomeWord, SpfReasonWord};
 
 /// Checks `message` with the envelope, the records and the time of `input`.
 ///
@@ -72,10 +77,14 @@ pub struct CheckFailure {
     pub line: Option<u32>,
 }
 
-/// The steps of a check.
+/// The results of a check and the steps behind them.
+///
+/// Each position comes as its counts with a dot between them, such as `3.1.7`.
 #[wasm_bindgen(getter_with_clone)]
 #[derive(Debug, Clone)]
 pub struct CheckReport {
+    /// SPF for the MAIL FROM identity, or nothing when the input lacked a part that SPF needs.
+    pub spf: Option<SpfReport>,
     /// The steps of the summary level, in the order of their positions (TRC-004).
     pub deciding_steps: Vec<Step>,
     /// The steps of the full level, in the order of their positions (TRC-004).
@@ -90,4 +99,20 @@ pub struct Step {
     pub event: String,
     /// The event in English (TRC-011).
     pub text: String,
+}
+
+/// The result of SPF.
+#[wasm_bindgen(getter_with_clone)]
+#[derive(Debug, Clone)]
+pub struct SpfReport {
+    /// The domain that SPF checked, as the envelope wrote it.
+    pub domain: String,
+    /// The result.
+    pub outcome: SpfOutcomeWord,
+    /// Why SPF gave it.
+    pub reason: SpfReasonWord,
+    /// The position of the term behind the reason, when one is.
+    pub reason_step: Option<String>,
+    /// The position of the result in the trace.
+    pub position: String,
 }
