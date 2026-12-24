@@ -56,6 +56,7 @@ fn dkim2_reason(reason: &Dkim2Reason, state: Dkim2State) -> &'static str {
         Dkim2Reason::AuthenticFrom { .. } if state == temporary => "domain policy unavailable",
         Dkim2Reason::AuthenticFrom { .. } if state == permanent => "domain policy not usable",
         Dkim2Reason::AuthenticFrom { .. } => "From field not authentic",
+        Dkim2Reason::FromUnchanged { .. } => "From field unchanged under a changed body",
         Dkim2Reason::Limit(_) => "limit reached",
     }
 }
@@ -106,6 +107,8 @@ pub(super) mod tests {
         let signatures = Dkim2Reason::Signatures { step: step.clone() };
         let hashes = Dkim2Reason::Hashes { step: step.clone() };
         let from = Dkim2Reason::AuthenticFrom { step: step.clone() };
+        let unchanged = Dkim2Reason::FromUnchanged { step: step.clone() };
+        let kept = "From field unchanged under a changed body";
         let null = Dkim2Reason::NullRecipe { step: step.clone() };
         let hidden = "null recipe hides an earlier body";
         let fields = Dkim2Reason::Fields { step: step.clone() };
@@ -167,6 +170,7 @@ pub(super) mod tests {
                 "domain policy unavailable",
             ),
             (permerror, from, "permerror", "domain policy not usable"),
+            (permerror, unchanged, "permerror", kept),
             (permerror, limit, "permerror", "limit reached"),
         ] {
             let comment = match value {

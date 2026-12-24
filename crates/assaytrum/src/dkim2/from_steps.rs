@@ -1,10 +1,12 @@
-//! The trace steps of the From check of draft-09 §11 and §14.8: `dkim2.from`, and a
+//! The trace steps of the From check of draft-12 §11 and §14.8: `dkim2.from`, and a
 //! `dkim2.from_version` for each version (ADR 0124), or in DKIM2 signing for the version that the
 //! new signature covers (ADR 0118).
 
 use std::collections::BTreeMap;
 
-use super::authentic::{FromCheck, FromFailed, Matched, NotAuthentic, Unauthentic};
+use super::authentic::{
+    Change, FromCheck, FromFailed, Matched, NotAuthentic, Unauthentic, body_recipe,
+};
 use super::codes::{
     Dkim2Code, FROM_CALLER, FROM_SENDER, SLOT, count, data, keyword, sender_data, step,
 };
@@ -12,6 +14,7 @@ use super::custody::digits;
 use super::fields::set::Fields;
 use super::from_check::VersionCheck;
 use super::policy_steps::{Asked, failed_step as policy_step, record_policy};
+use super::recipe::Body;
 use super::signature_steps::state_outcome;
 use crate::address::header::AddressError;
 use crate::tags::groups::OneOrMore;
@@ -23,10 +26,14 @@ use crate::{Limit, Parties, Value};
 const FROM: u64 = 6;
 
 /// The cites of `dkim2.from`.
-const FROM_CITES: [&str; 2] = [
-    "draft-ietf-dkim-dkim2-spec-09 §11",
-    "draft-ietf-dkim-dkim2-spec-09 §14.8",
+const FROM_CITES: [&str; 3] = [
+    "draft-ietf-dkim-dkim2-spec-12 §11",
+    BODY_CITE,
+    "draft-ietf-dkim-dkim2-spec-12 §14.8",
 ];
+
+/// The cite for a version whose body decides whether the check reads it.
+const BODY_CITE: &str = "draft-ietf-dkim-dkim2-spec-12 §11.2";
 
 /// The cites of `dkim2.from_version`, then with a match of a subdomain.
 const VERSION_CITES: [&str; 3] = [
@@ -51,8 +58,8 @@ const PARSE_CITES: [&str; 4] = [
 
 /// The cites of `dkim2.from` when a header recipe copies past the end.
 const UNBUILT_CITES: [&str; 2] = [
-    "draft-ietf-dkim-dkim2-spec-09 §11",
-    "draft-ietf-dkim-dkim2-spec-09 §14.2",
+    "draft-ietf-dkim-dkim2-spec-12 §11",
+    "draft-ietf-dkim-dkim2-spec-12 §14.2",
 ];
 
 /// The outcome in DKIM2 signing when the Domain Policy Record of the From domain decides.
@@ -80,8 +87,8 @@ enum Read<'c> {
     Checked(&'c FromCheck),
     /// DKIM2 signing checked the version, which the new signature covers.
     ToSign(&'c VersionCheck),
-    /// The version has the From fields of the version before.
-    Unchanged,
+    /// The version has the From fields of the version before, with the value of `body` in a check.
+    Unchanged(Option<&'static str>),
     /// The version comes before the one that the `m=` of `i=1` names.
     Unsigned,
 }
@@ -117,7 +124,7 @@ pub(crate) fn record_from(
         let what = match read.get(&version) {
             Some(check) => Read::Checked(check),
             None if version < first => Read::Unsigned,
-            None => Read::Unchanged,
+            None => Read::Unchanged(Some(kept_body(fields, version))),
         };
         let on_path = deciding && decided == Some(version);
         if let Some(asked) = policies.get(&version) {
@@ -155,7 +162,7 @@ pub(crate) fn record_new(
     }
     let mut params = Vec::new();
     let (what, outcome, decided) = match check {
-        None => (Read::Unchanged, "passed", false),
+        None => (Read::Unchanged(None), "passed", false),
         Some(check) => match &check.matched {
             Ok(Matched::Authentic { .. }) => (Read::ToSign(check), "passed", false),
             Ok(Matched::Subdomain { .. }) => (Read::ToSign(check), UNDECIDED, false),
@@ -212,12 +219,30 @@ fn record_version(
     let (outcome, cites) = match what {
         Read::Checked(check) => checked(&mut params, source, check),
         Read::ToSign(check) => to_sign(&mut params, source, check),
-        Read::Unchanged => ("unchanged", VERSION_CITES.as_slice()),
+        Read::Unchanged(body) => {
+            if let Some(body) = body {
+                params.push(("body", keyword(body)));
+            }
+            ("unchanged", VERSION_CITES.as_slice())
+        }
         Read::Unsigned => ("unsigned", VERSION_CITES.as_slice()),
     };
+    let mut cites = cites.to_vec();
+    if let Some(("body", _)) = params.first() {
+        cites.push(BODY_CITE);
+    }
     let code = &Dkim2Code::FromVersion;
-    let step = step(position, code, Some(outcome), &params, cites, decided);
+    let step = step(position, code, Some(outcome), &params, &cites, decided);
     recorder.record(&step);
+}
+
+/// The value of `body` for `version` of `fields`, which has the From fields and the body of the
+/// version before, or a null body recipe (draft-12 §11.2).
+fn kept_body(fields: &Fields, version: usize) -> &'static str {
+    match body_recipe(fields, version) {
+        Some(Body::Null) => "null_recipe",
+        Some(Body::Steps(_)) | None => "unchanged",
+    }
 }
 
 /// Adds the parameters of the version that `check` read, and gives its outcome and cites.
@@ -226,6 +251,10 @@ fn checked(
     (raw, fields): Source<'_>,
     check: &FromCheck,
 ) -> (&'static str, &'static [&'static str]) {
+    let change = check.relevant.change;
+    if change == Change::Body {
+        params.push(("body", keyword("changed")));
+    }
     push_signature(params, (raw, fields), check.relevant.at, FROM_SENDER);
     let why = match &check.result {
         Ok(Matched::Authentic { removed, domain }) => {
@@ -247,7 +276,7 @@ fn checked(
     if let Some(text) = why.draft_text(raw, fields, check.relevant) {
         params.push(("draft_text", sender_data(text.as_bytes())));
     }
-    (state_outcome(why.state(check.relevant.change)), cites)
+    (state_outcome(why.state(change)), cites)
 }
 
 /// Adds the parameters of the version that the new signature of DKIM2 signing covers, which `check`
@@ -357,8 +386,9 @@ fn push_unparsable(params: &mut Params, error: AddressError) {
 mod tests {
     use super::record_from;
     use crate::address::header::{AddressError, Rule};
+    use crate::base64;
     use crate::dkim2::authentic::{
-        Change, FromCheck, Matched, NotAuthentic, Relevant, Unauthentic, combine,
+        Change, FromCheck, Matched, NotAuthentic, Relevant, Unauthentic, body_recipe, combine,
     };
     use crate::dkim2::codes::{Dkim2Code, step};
     use crate::dkim2::field_steps::tests::{Events, events, has, holds};
@@ -412,7 +442,10 @@ mod tests {
         let mut checks = Vec::new();
         for (version, sequence, result) in versions {
             let at = fields.signature_order[sequence - 1];
-            let change = Change::From;
+            let change = match body_recipe(&fields, version) {
+                Some(_) => Change::Body,
+                None => Change::From,
+            };
             let relevant = Relevant {
                 version,
                 at,
@@ -485,7 +518,12 @@ mod tests {
         let first = version("1", "void.test", &exact);
         has(&events, &[4, 6, 1], (code, "authentic"), &first);
         holds(&events, &[4, 6, 1], &["§7.1", "§11", "§14.8"], &["§11.1"]);
-        has(&events, &[4, 6, 2], (code, "unchanged"), "{}");
+        has(
+            &events,
+            &[4, 6, 2],
+            (code, "unchanged"),
+            r#"{"body":"unchanged"}"#,
+        );
         let parent = matched("mail.void.test", "from_domain", 1);
         let third = version("2", "void.test", &parent);
         has(&events, &[4, 6, 3], (code, "authentic"), &third);
@@ -503,6 +541,65 @@ mod tests {
         let second = version("1", "mail.void.test", &up);
         has(&events, &[4, 6, 2], (code, "authentic"), &second);
         holds(&events, &[4, 6, 2], &["§11.1"], &[]);
+    }
+
+    /// `raw` with the recipes `recipes` in the Message-Instance `m=<number>`.
+    fn with_recipes(raw: &str, number: u64, recipes: &str) -> String {
+        let mut encoded = Vec::new();
+        base64::encode(recipes.as_bytes(), &mut encoded);
+        let field = format!("Message-Instance: m={number};");
+        let recipes = format!("{field} r={};", String::from_utf8(encoded).unwrap());
+        raw.replacen(&field, &recipes, 1)
+    }
+
+    /// STEP-286, DK2-012, draft-12 §11.2, §14.8, ADR 0124: the body of a version that keeps the
+    /// From fields.
+    #[test]
+    fn step_286_the_body_under_the_same_from_fields() {
+        let lines = r#"{"b":[{"c":[1,1]}]}"#;
+        let code = "dkim2.from_version";
+        let first = (1, 1, authentic(0, "void.test"));
+        let raw = header(3, &[(1, 1, "void.test"), (2, 3, "lists.test")]);
+        let raw = with_recipes(&with_recipes(&raw, 3, lines), 2, r#"{"b":null}"#);
+        let domain = String::from("void.test");
+        let other = Unauthentic::Fields(NotAuthentic::NoMatch { domain });
+        let events = from(
+            &raw,
+            vec![first.clone(), (3, 2, Err(other))],
+            (Level::Full, true),
+        );
+        has(
+            &events,
+            &[4, 6, 2],
+            (code, "unchanged"),
+            r#"{"body":"null_recipe"}"#,
+        );
+        holds(&events, &[4, 6, 2], &["§11.2"], &[]);
+        let draft = "PERMERROR: Message-Instance m=3 From header field is unchanged";
+        let unmatched = problem("no_match", "", draft);
+        let domain = format!(r#","domain":{}"#, data("void.test"));
+        let third = version("2", "lists.test", &format!("{domain}{unmatched}"));
+        let third = third.replacen('{', r#"{"body":"changed","#, 1);
+        has(&events, &[4, 6, 3], (code, "permerror"), &third);
+        holds(&events, &[4, 6, 3], &["§11.2"], &[]);
+        has(
+            &events,
+            &[4, 6],
+            ("dkim2.from", "permerror"),
+            r#"{"version":3}"#,
+        );
+        let raw = with_recipes(&header(3, THREE), 3, lines);
+        let versions = vec![first, (3, 2, authentic(0, "void.test"))];
+        let events = from(&raw, versions, (Level::Full, true));
+        has(
+            &events,
+            &[4, 6, 2],
+            (code, "unchanged"),
+            r#"{"body":"unchanged"}"#,
+        );
+        let third = version("2", "void.test", &matched("void.test", "from_domain", 0));
+        let third = third.replacen('{', r#"{"body":"changed","#, 1);
+        has(&events, &[4, 6, 3], (code, "authentic"), &third);
     }
 
     /// The member `draft_text` with `text`.

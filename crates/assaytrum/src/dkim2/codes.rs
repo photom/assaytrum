@@ -66,7 +66,7 @@ pub(crate) enum Dkim2Code {
     RawLine,
     /// `dkim2.added_line_ending`: a `c` step copied a last line with no CRLF (ADR 0087).
     AddedLineEnding,
-    /// `dkim2.from`: the From check of draft-09 §14.8.
+    /// `dkim2.from`: the From check of draft-12 §14.8.
     From,
     /// `dkim2.from_version`: the From fields of one version.
     FromVersion,
@@ -311,6 +311,7 @@ pub(crate) const DKIM2_CODES: &[CodeEntry] = &[
     CodeEntry {
         code: "dkim2.from_version",
         params: &[
+            ("body", ParamType::Keyword),
             ("number", ParamType::Number),
             ("signing_domain", ParamType::Data),
             ("domain", ParamType::Data),
@@ -468,8 +469,10 @@ pub(crate) const DKIM2_TEXTS: &[Text] = &[
     Text("dkim2.from", &[], " Child {version} decided."),
     Text("dkim2.from", &[], " The draft gives {draft_text}."),
     Text("dkim2.from_version", &[("outcome", "unchanged")], "The version has the From fields of the version before, so the check doesn't read it."),
+    Text("dkim2.from_version", &[("body", "null_recipe")], " Its body recipe is null, which needs no new From field."),
     Text("dkim2.from_version", &[("outcome", "unsigned")], "No DKIM2-Signature field covers the version, so the check doesn't read it."),
     Text("dkim2.from_version", &[], "The From fields against d={signing_domain} of the DKIM2-Signature field {number}: {outcome}."),
+    Text("dkim2.from_version", &[("body", "changed")], " The body changed, and the From fields are those of the version before."),
     Text("dkim2.from_version", &[("outcome", "undecided")], " The Domain Policy Record of {domain} decides, and signing doesn't ask for it."),
     Text("dkim2.from_version", &[], " The problem is {problem}."),
     Text("dkim2.from_version", &[], " The From field breaks {rule} at byte {offset}."),

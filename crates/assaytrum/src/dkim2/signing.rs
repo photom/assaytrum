@@ -6,6 +6,7 @@
 pub(crate) mod fields;
 pub(crate) mod open_line;
 
+use super::authentic::Change;
 use super::bodies::{Bodies, OUTGOING, Reading};
 use super::codes::FROM_CALLER;
 use super::custody::{Broken, links};
@@ -712,7 +713,7 @@ fn from_authentic(
     };
     let mut new = None;
     for check in &checks {
-        if check.relevant.at == NEW {
+        if check.relevant.at == NEW && check.relevant.change == Change::From {
             new = Some(check);
         }
     }

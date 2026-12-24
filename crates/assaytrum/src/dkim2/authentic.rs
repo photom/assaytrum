@@ -98,7 +98,7 @@ fn instance(fields: &Fields, version: usize) -> Option<&Placed<MessageInstance>>
 }
 
 /// The body recipe in the Message-Instance of `version` in `fields`.
-fn body_recipe(fields: &Fields, version: usize) -> Option<&Body> {
+pub(crate) fn body_recipe(fields: &Fields, version: usize) -> Option<&Body> {
     let recipes = instance(fields, version)?.field.recipes.as_ref()?;
     recipes.body.as_ref()
 }
@@ -325,7 +325,7 @@ impl Unauthentic {
 
     /// Whether `d=` doesn't match From fields that had to change with the body: `change` is the
     /// body, and the From fields or a `strict` policy fail the check (draft-12 §11.2).
-    fn unchanged(&self, change: Change) -> bool {
+    pub(crate) fn unchanged(&self, change: Change) -> bool {
         let unmatched = matches!(
             self,
             Unauthentic::Fields(_)
@@ -407,6 +407,11 @@ impl FromFailed {
     /// The state of the check that decides, which is the combined state.
     pub(crate) fn state(&self) -> State {
         self.why.state(self.relevant.change)
+    }
+
+    /// Whether the check decides because the From fields had to change with the body (§11.2).
+    pub(crate) fn unchanged(&self) -> bool {
+        self.why.unchanged(self.relevant.change)
     }
 
     /// The string of draft-12 §14.8 for the check that decides, as [`Unauthentic::draft_text`]

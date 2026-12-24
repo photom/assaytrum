@@ -153,6 +153,7 @@ The `dkim2` result follows AR-004: one result, the values of authres-03 §3.1, a
 | `AuthenticFrom` | `fail` | `From field not authentic` |
 | `AuthenticFrom` | `temperror` | `domain policy unavailable` |
 | `AuthenticFrom` | `permerror` | `domain policy not usable` |
+| `FromUnchanged` | `permerror` | `From field unchanged under a changed body` |
 | `Limit` | `permerror` | `limit reached` |
 
 The result value is the state (authres-03 §3.1). A verifying caller that refuses a message with LOCALPASS still gets `localpass` in the field ([ADR 0120](../../adr/0120-a-null-body-recipe-gives-localpass-and-the-result-names-each-one-with-its-signing-domain.md)). Four reasons occur with more than one state, and there the state selects the phrase too. With `temperror` or `permerror`, a key, a hash algorithm, a recipe or a policy record kept the check from finishing.
@@ -173,7 +174,7 @@ A failure of draft-12 §14.2 names a signature as follows. Each DKIM2-Signature 
 | A Message-Instance field fails its own checks with an `m=` that keeps its rule, is missing, or is duplicated | The one DKIM2-Signature field whose `m=` has that value, if its `i=` keeps its rule. None when two fields or none have it, or when the `m=` is too large to hold |
 | More fields of a kind than its count limit, a missing `i=`, or a Message-Instance field that no signature covers | None |
 
-A timestamp failure of draft-12 §14.3 names the signature that its draft string names, the lowest `i=` whose `t=` fails. A failure of the chain of custody of draft-12 §14.4 names the signature that follows `DKIM2-Signature` in its draft string: the highest signature for the envelope, the signature whose `d=` doesn't match its `mf=`, the signature with `nd=` for an `nd=` that the signature above doesn't match, and the upper signature of the other links. A message that awaits the verifying caller's signature names the highest signature. The checks of draft-12 §14.5 to §14.8 name their signature with their steps. A failure of the hashes of §14.7 names the one DKIM2-Signature whose `m=` has the value of the Message-Instance that decides, and none when two or none have it. A failure of the From check of §14.8 names the signature that the deciding version is checked against, which its draft string names.
+A timestamp failure of draft-12 §14.3 names the signature that its draft string names, the lowest `i=` whose `t=` fails. A failure of the chain of custody of draft-12 §14.4 names the signature that follows `DKIM2-Signature` in its draft string: the highest signature for the envelope, the signature whose `d=` doesn't match its `mf=`, the signature with `nd=` for an `nd=` that the signature above doesn't match, and the upper signature of the other links. A message that awaits the verifying caller's signature names the highest signature. The checks of draft-12 §14.5 to §14.8 name their signature with their steps. A failure of the hashes of §14.7 names the one DKIM2-Signature whose `m=` has the value of the Message-Instance that decides, and none when two or none have it. A failure of the From check of §14.8 names the signature that the deciding version is checked against, which its draft string names. When its draft string names a Message-Instance, because the body changed and the From field didn't, it names a signature as a failure of the hashes does.
 
 ## Values
 
