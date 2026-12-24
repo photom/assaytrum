@@ -1,8 +1,9 @@
 //! Signing a message with a test key, and the DNS record of that key (DEM-019).
 
 use assaytrum::{
-    Algorithm, Dkim2Signer, Dkim2Signing, RandomSource, SignatureError, Signing, SigningError,
-    SigningOptions, SigningOptionsError, SigningOutcome, SigningRequest, VerificationTime,
+    Algorithm, Dkim2Signer, Dkim2Signing, DkimSigning, RandomSource, SignatureError, Signing,
+    SigningError, SigningOptions, SigningOptionsError, SigningOutcome, SigningRequest,
+    VerificationTime,
 };
 use base64ct::{Base64, Encoding as _};
 
@@ -15,6 +16,20 @@ mod tests;
 
 /// The octets that one string of a TXT record holds at most (RFC 1035 §3.3).
 const STRING_SIZE: usize = 255;
+
+/// Adds a DKIM signature of `key` to `message`.
+pub(crate) fn dkim(
+    key: &TestKey,
+    message: &[u8],
+    input: &SignInput,
+    source: &dyn RandomSource,
+) -> Result<SignedMessage, CheckFailure> {
+    let selector = input.selector.clone().into_bytes();
+    let signing = DkimSigning::new(input.domain.clone(), selector, key.statement.clone());
+    let mut options = SigningOptions::new(VerificationTime::from_unix_seconds(input.time)?);
+    options.dkim = vec![signing];
+    sign(key, message, options, source)
+}
 
 /// Adds a DKIM2 signature of `key` to `message`, for the transaction with MAIL FROM and RCPT TO of
 /// `input` (draft-12 §10.5, §10.6).
@@ -38,7 +53,7 @@ pub(crate) fn dkim2(
     sign(key, message, options, source)
 }
 
-/// Signs `message` with `key`, and puts the new fields above it.
+/// Signs `message` with `key`, and puts the new fields above it, as RFC 6376 §3.5 asks.
 ///
 /// An ML-DSA-44 signature takes 32 octets of `source` (draft-12 §3.5).
 fn sign(
@@ -60,17 +75,19 @@ fn sign(
     }
     let results = signing.take_results()?;
     let mut signed = Vec::new();
-    match results.dkim2 {
-        Some(SigningOutcome::Written(fields)) => {
-            for field in fields {
-                signed.extend_from_slice(field.name().as_bytes());
-                signed.push(b':');
-                signed.extend_from_slice(field.value());
-                signed.extend_from_slice(b"\r\n");
+    for outcome in [results.dkim, results.dkim2] {
+        match outcome {
+            Some(SigningOutcome::Written(fields)) => {
+                for field in fields {
+                    signed.extend_from_slice(field.name().as_bytes());
+                    signed.push(b':');
+                    signed.extend_from_slice(field.value());
+                    signed.extend_from_slice(b"\r\n");
+                }
             }
+            Some(SigningOutcome::Stopped(error)) => return Err(error.into()),
+            None => {}
         }
-        Some(SigningOutcome::Stopped(error)) => return Err(error.into()),
-        None => {}
     }
     let added = signed.len();
     signed.extend_from_slice(message);
