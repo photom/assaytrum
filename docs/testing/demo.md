@@ -10,6 +10,7 @@ Scenarios for the browser demo. CI runs those of the level `browser` in Chromium
 - [Examples](#examples)
 - [Result screen](#result-screen)
 - [DNS over HTTPS](#dns-over-https)
+- [Saved cases](#saved-cases)
 
 ## Line endings
 
@@ -101,6 +102,14 @@ Scenarios for the browser demo. CI runs those of the level `browser` in Chromium
 | DEMO-059 | browser | An SPF record with a term whose name holds the part before the @, and the stand-in of DEMO-048 | the user presses the Escape key when the page asks about the name | no request holds the part, SPF says that a lookup was skipped, and the steps give the same reason | [DEM-014](../reference/requirements.md#browser-demo), [DEM-017](../reference/requirements.md#browser-demo), [ADR 0130](../adr/0130-the-demo-sends-dns-messages-in-https-get-requests-and-asks-before-a-name-holds-part-of-an-email-address.md) |
 | DEMO-060 | browser | A provider that never answers | the user checks a message, stops the check, starts it again, and edits the form | while a check runs, the page shows the names that went out. A stopped check gives no result, the page says why it stopped, and the focus is on the button that starts a check | [DEM-014](../reference/requirements.md#browser-demo), [DEM-016](../reference/requirements.md#browser-demo), [ADR 0130](../adr/0130-the-demo-sends-dns-messages-in-https-get-requests-and-asks-before-a-name-holds-part-of-an-email-address.md) |
 | DEMO-061 | unit | An SPF result `temperror`, once because the user skipped a lookup and once because the provider was busy, and a message without a DKIM signature | the page explains the result | for the skipped lookup, the path from SPF and the text below the sentence say so. For the busy provider, they say that DNS didn't answer | [DEM-012](../reference/requirements.md#browser-demo), [DEM-017](../reference/requirements.md#browser-demo), [ADR 0130](../adr/0130-the-demo-sends-dns-messages-in-https-get-requests-and-asks-before-a-name-holds-part-of-an-email-address.md) |
+
+## Saved cases
+
+| ID | Level | Given | When | Then | Spec |
+|----|-------|-------|------|------|------|
+| DEMO-062 | unit | The three examples of the page, each as pasted text and checked with the time checks off, more than a year after the signing | the binding saves the check as a case and opens the case | the case gives the same report, with the steps of both levels. It has the message as the text gave it, and the envelope, the time and the options of the check. Its answers are a snapshot | [DEM-004](../reference/requirements.md#browser-demo), [DNS-004](../reference/requirements.md#dns), [Trace format](../reference/trace-format.md#demo-cases) |
+| DEMO-063 | unit | The case of a message that a mailing list changed | the binding checks the message with another client IP address and the answers of the case, then with a HELO name that the case has no answer for and `<>` for MAIL FROM | SPF gives `fail`, then `temperror` | [DEM-004](../reference/requirements.md#browser-demo), [DNS-009](../reference/requirements.md#dns) |
+| DEMO-064 | unit | A case in RFC 7489 mode with an option that the page doesn't know, one without DMARC among its kinds, one with a HELO name that isn't UTF-8, and a message in place of a case | the binding opens each | the name of the option, `<>` for MAIL FROM with its brackets, and DMARC in RFC 7489 mode. Then errors with the codes `demo.case_kinds`, `demo.case_text` and `document.syntax` | [DEM-004](../reference/requirements.md#browser-demo), [ADR 0131](../adr/0131-a-demo-case-holds-the-options-that-decide-its-result-and-goes-from-user-to-user-as-a-file.md) |
 
 ## Public suffixes
 

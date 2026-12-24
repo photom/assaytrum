@@ -7,6 +7,8 @@
 //! [`CheckReport`] that comes back has the results as typed values, so the page never reads an
 //! outcome from English text, and the steps of the trace at two levels.
 //!
+//! [`save_case`] writes a check as a file, and a [`SavedCase`] checks its message again (DEM-004).
+//!
 //! A [`LookupCheck`] gives the same report without pasted records. It names the DNS lookups that the
 //! check needs, and takes one response of a DNS-over-HTTPS server at a time.
 
@@ -21,6 +23,6 @@ pub mod suffix_list;
 pub use page::{
     AlignmentReport, AlignmentWord, CheckFailure, CheckInput, CheckReport, Dkim2ReasonWord,
     Dkim2Report, Dkim2StateWord, DkimOutcomeWord, DkimReasonWord, DkimReport, DmarcOutcomeWord,
-    DmarcReasonWord, DmarcReport, FromThreatReport, Lookup, LookupCheck, SpfOutcomeWord,
-    SpfReasonWord, SpfReport, Step, check_message,
+    DmarcReasonWord, DmarcReport, FromThreatReport, Lookup, LookupCheck, SavedCase, SpfOutcomeWord,
+    SpfReasonWord, SpfReport, Step, check_message, save_case,
 };
