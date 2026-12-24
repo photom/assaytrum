@@ -550,7 +550,7 @@ sequenceDiagram
 
 | Rule | Requirements |
 |---|---|
-| A Reviser describes its changes, and assaytrum writes the recipes from that description without comparing two bodies | DK2-014 |
+| A Reviser describes its changes, and assaytrum writes the recipes from that description. Signing compares no bodies. A signing caller that has the message as it arrived and as it goes out can get the description from [a comparison of the two](#comparing-two-messages) | DK2-014 |
 | The recipe of a changed field gives all of its earlier values, unfolded, and copies no field of the message. The values and lines that are UTF-8 go into `d` steps, and only the others into `u` steps | DK2-014, draft-12 §5, §5.1, SIGN-074 |
 | assaytrum rebuilds the earlier version from the recipes it wrote, in the same pass that hashes the new body. Signing stops if the hashes of that version differ from the ones in the highest Message-Instance, or if a recipe copies a line that the new body doesn't have. With no revision, the message itself needs the hashes of the highest Message-Instance | DK2-014, draft-12 §12.1, SIGN-020 to SIGN-023, SIGN-025, SIGN-099 |
 | A null body recipe leaves the earlier body unknown, so signing compares only the header hashes | DK2-014, draft-12 §12.1, SIGN-097 |
@@ -576,6 +576,35 @@ sequenceDiagram
 | Each signer of each group gets its own signing request: the SHA-256 hash of the signing input for `rsa-sha256` and `ed25519-sha256`, its SHA-384 hash for `nistp384-sha384`, and the input itself for `mldsa44` | SGN-002, DK2-009, SIGN-100, SIGN-112 |
 | When every request has its answer, DKIM2 signing checks the size of each signature: the octets of the RSA modulus for `rsa-sha256`, 64 octets for `ed25519-sha256`, 96 octets for `nistp384-sha384` and 2,420 octets for `mldsa44`. With `Dkim2Signing.verify` on, it then checks that the signature verifies with the stated public key over the data of its request. A signer failure, a signature of the wrong size or one that doesn't verify stops DKIM2 signing, and the error names the first such signer in the order of `s=`, whatever the order of the answers | SGN-004, SGN-006, CHK-003, SIGN-101, SIGN-102, SIGN-113 |
 | The results hold the DKIM2-Signature first, then the new Message-Instance, both in the form of `SigningOptions.field_form` | DK2-003, STR-009, SIGN-085, SIGN-086 |
+
+### Comparing two messages
+
+`Revision::between` takes the message as it arrived and the message as it goes out, each as one piece, and gives the `Revision` for DKIM2 signing ([ADR 0126](../../adr/0126-a-function-compares-the-original-and-the-edited-message-and-describes-the-changes-for-dkim2-signing.md)). It is a function of its own, because `Signing` takes the body as a stream and holds no earlier body (STR-001).
+
+```mermaid
+flowchart TB
+    start(["Both messages"]) --> fields["Group the signed fields of each by name, in the form of §6.2"]
+    fields --> field{"The fields of a name differ, and an earlier value has a bare CR or LF"}
+    field -->|"yes"| fieldError["revision.header_field_break"]
+    field -->|"no"| body{"The bodies differ in the form of §6.1"}
+    body -->|"no"| none["No body change"]
+    body -->|"yes, and the signing caller asks for Null"| null["A null body recipe"]
+    body -->|"yes, and it asks for Lines"| lines["Find the unchanged lines"]
+    lines --> line{"A replaced line has a bare CR or LF"}
+    line -->|"yes"| lineError["revision.body_line_break"]
+    line -->|"no"| runs["The earlier lines, unchanged and replaced"]
+```
+
+| Rule | Requirements |
+|---|---|
+| A name whose fields differ gets all its earlier values, from the bottom of the header section up. The names go in ascending order, in lowercase. A name that DKIM2 doesn't sign gets no entry, and a line that isn't a header field counts for nothing | DK2-014, HCN-005, HCN-006, draft-12 §5.1, §6.2, SIGN-117 |
+| The earlier values have the form that the signing caller names, as in `SigningOptions.field_form` | DK2-014, STR-008, SIGN-118 |
+| The bodies are the same when they differ only in the empty lines at the end and in the CRLF of the last line. The result then has no body change, also when the signing caller asks for a null body recipe | DK2-014, draft-12 §6.1, SIGN-119 |
+| The unchanged lines are the equal ones at the start and at the end, then the ones that occur once in each of the parts between them, as far as they keep their order, and the equal lines next to those. Every other line of the original is replaced | DK2-014, draft-12 §5.2, SIGN-120 |
+| The time grows as n log n with the size of the messages, and the memory with their size | SAF-004 |
+| A changed field or a replaced line that no recipe can hold gives an error. The function never asks for a null body recipe on its own | DK2-014, draft-12 §5, §5.1, API-260, API-261 |
+
+Signing checks the result as it checks any revision, so a wrong original stops signing when the message has a Message-Instance.
 
 ## Trace
 

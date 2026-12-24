@@ -129,6 +129,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0123](0123-the-memory-signer-makes-the-secret-number-of-a-p-384-signature-from-the-key-and-the-hash.md) | The memory signer makes the secret number of a P-384 signature from the key and the hash | Accepted |
 | [0124](0124-the-dkim2-from-check-reads-each-version-whose-from-fields-or-body-changed-needs-exactly-one-address-with-a-domain-and-combines-as-sig-all.md) | The DKIM2 From check reads each version whose From fields or body changed, needs exactly one address with a domain, and combines as sig-all | Accepted |
 | [0125](0125-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-the-from-field-or-a-body-change-breaks-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md) | DKIM2 signing stops when the earlier fields, the chain of custody, the From field or a body change breaks a rule, hashes with SHA-256, and writes its tags in a fixed order | Accepted |
+| [0126](0126-a-function-compares-the-original-and-the-edited-message-and-describes-the-changes-for-dkim2-signing.md) | A function compares the original and the edited message and describes the changes for DKIM2 signing | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

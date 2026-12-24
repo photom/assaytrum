@@ -147,9 +147,10 @@ pub struct Dkim2Flags {
 /// `unstable-dkim2` feature.
 ///
 /// assaytrum writes the Message-Instance and its recipes from this description
-/// (draft-12 §5, §12.1). It never compares two versions of the body, which
-/// would need both in memory (STR-001). The default holds no body change and
-/// no field change.
+/// (draft-12 §5, §12.1). [`Signing`] compares no versions of the body, which
+/// would need both in memory (STR-001). A signing caller that has the message
+/// as it arrived and as it goes out can let [`Revision::between`] describe the
+/// changes. The default holds no body change and no field change.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct Revision {
