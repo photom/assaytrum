@@ -11,7 +11,7 @@ use super::TestKey;
 const KEYS: &str = include_str!("rfc_keys.txt");
 
 /// The key called `name`, as the RFC prints it.
-fn printed(name: &str) -> &'static str {
+pub(crate) fn printed(name: &str) -> &'static str {
     let (_, rest) = KEYS.split_once(&format!("\n{name} (")).unwrap();
     let (_, rest) = rest.split_once(")\n").unwrap();
     rest.split_once("\n\n").unwrap().0
@@ -32,10 +32,10 @@ fn octets(name: &str) -> Vec<u8> {
 const EC: [u8; 9] = [6, 7, 0x2a, 0x86, 0x48, 0xce, 0x3d, 2, 1];
 
 /// A source that gives its values in turn, the last one first, and then fails.
-struct Given(Mutex<Vec<[u8; 32]>>);
+pub(crate) struct Given(Mutex<Vec<[u8; 32]>>);
 
 impl Given {
-    fn new(values: &[u8]) -> Box<Given> {
+    pub(crate) fn new(values: &[u8]) -> Box<Given> {
         Box::new(Given(Mutex::new(values.as_chunks().0.to_vec())))
     }
 }

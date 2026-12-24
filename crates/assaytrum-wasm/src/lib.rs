@@ -13,6 +13,8 @@
 //! check needs, and takes one response of a DNS-over-HTTPS server at a time.
 //!
 //! In RFC 7489 mode, a check takes its public suffixes from a [`SuffixList`] (DEM-009).
+//!
+//! A [`SigningKey`] signs a message with DKIM2 and gives the DNS record of the key (DEM-019).
 
 mod check;
 pub mod dns_message;
@@ -20,12 +22,14 @@ pub mod dns_query;
 pub mod dns_response;
 mod page;
 mod report;
+mod sign;
 pub mod suffix_list;
 pub mod test_key;
 
 pub use page::{
     AlignmentReport, AlignmentWord, CheckFailure, CheckInput, CheckReport, Dkim2ReasonWord,
     Dkim2Report, Dkim2StateWord, DkimOutcomeWord, DkimReasonWord, DkimReport, DmarcOutcomeWord,
-    DmarcReasonWord, DmarcReport, FromThreatReport, Lookup, LookupCheck, SavedCase, SpfOutcomeWord,
-    SpfReasonWord, SpfReport, Step, SuffixList, check_message, save_case,
+    DmarcReasonWord, DmarcReport, FromThreatReport, Lookup, LookupCheck, SavedCase, SignInput,
+    SignedMessage, SigningKey, SpfOutcomeWord, SpfReasonWord, SpfReport, Step, SuffixList,
+    check_message, save_case,
 };
