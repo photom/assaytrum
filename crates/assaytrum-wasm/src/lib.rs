@@ -4,9 +4,14 @@
 //! no browser crate.
 //!
 //! The demo calls [`check_message`] with a message, its envelope and pasted DNS records. The
-//! [`CheckReport`] that comes back has the steps of the trace at two levels.
+//! [`CheckReport`] that comes back has the results as typed values, so the page never reads an
+//! outcome from English text, and the steps of the trace at two levels.
 
 mod check;
 mod page;
+mod report;
 
-pub use page::{CheckFailure, CheckInput, CheckReport, Step, check_message};
+pub use page::{
+    CheckFailure, CheckInput, CheckReport, SpfOutcomeWord, SpfReasonWord, SpfReport, Step,
+    check_message,
+};

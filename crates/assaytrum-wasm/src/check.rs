@@ -4,9 +4,9 @@ use core::net::IpAddr;
 
 use crate::page::{CheckFailure, CheckInput, CheckReport, Step};
 use assaytrum::{
-    Check, CheckError, CheckOptions, CheckOptionsError, DocumentError, DocumentLimits, Envelope,
-    Event, Kind, Level, PastedRecords, Request, SnapshotResolver, SpfSource, TimeError, TraceError,
-    VerificationTime, sort_trace,
+    Check, CheckError, CheckOptions, CheckOptionsError, CheckResults, DocumentError,
+    DocumentLimits, Envelope, Event, Kind, Level, PastedRecords, Request, SnapshotResolver,
+    SpfSource, TimeError, TraceError, VerificationTime, sort_trace,
 };
 
 #[cfg(test)]
@@ -70,13 +70,10 @@ pub(crate) fn check_message(
     if !options.kinds.contains(&Kind::SpfMailFrom) {
         options.dmarc_spf = SpfSource::Absent;
     }
-    let deciding_steps = run(message, &envelope, &options, &resolver, &limits)?;
+    let (results, deciding_steps) = run(message, &envelope, &options, &resolver, &limits)?;
     options.trace_level = Level::Full;
-    let all_steps = run(message, &envelope, &options, &resolver, &limits)?;
-    Ok(CheckReport {
-        deciding_steps,
-        all_steps,
-    })
+    let (_, all_steps) = run(message, &envelope, &options, &resolver, &limits)?;
+    Ok(CheckReport::new(&results, deciding_steps, all_steps))
 }
 
 /// The envelope of `input`.
@@ -125,15 +122,15 @@ fn kinds(envelope: &Envelope) -> Vec<Kind> {
     kinds
 }
 
-/// Runs one check with the answers of `resolver`, and gives its steps in the order of their
-/// positions.
+/// Runs one check with the answers of `resolver`, and gives its results and its steps in the order
+/// of their positions.
 fn run(
     message: &[u8],
     envelope: &Envelope,
     options: &CheckOptions,
     resolver: &SnapshotResolver,
     limits: &DocumentLimits,
-) -> Result<Vec<Step>, CheckFailure> {
+) -> Result<(CheckResults, Vec<Step>), CheckFailure> {
     let mut check = Check::new(options.clone())?;
     check.envelope(envelope.clone())?;
     check.whole_message(message)?;
@@ -154,9 +151,9 @@ fn run(
             }
         }
     }
-    // This gives an error for a check that still waits for an answer, whose trace would never end.
-    check.take_results()?;
-    steps(&mut check, limits)
+    let results = check.take_results()?;
+    let steps = steps(&mut check, limits)?;
+    Ok((results, steps))
 }
 
 /// The steps in the trace of `check`, which has finished.
