@@ -17,5 +17,10 @@ crate-type = ["cdylib", "rlib"]
 # The demo shows DKIM2, so this crate turns its feature on. A build of the whole workspace then has
 # it on as well, and the builds without it leave this crate out.
 assaytrum = { path = "../assaytrum", features = ["unstable-dkim2"] }
+# These three read a key that the user pastes (ADR 0133). The library's rsa and p384 bring them, so
+# they add no crate to the build, and their versions follow those two.
+base64ct = { version = "1.8.3", default-features = false, features = ["alloc"] }
+pkcs8 = { version = "0.11.0", default-features = false, features = ["alloc"] }
+sec1 = { version = "0.8.1", default-features = false, features = ["der"] }
 # The wasm-bindgen tool that writes the JavaScript side has to be the same version (ADR 0127).
 wasm-bindgen = "=0.2.130"

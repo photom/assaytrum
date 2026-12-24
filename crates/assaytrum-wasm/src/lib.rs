@@ -21,6 +21,7 @@ pub mod dns_response;
 mod page;
 mod report;
 pub mod suffix_list;
+pub mod test_key;
 
 pub use page::{
     AlignmentReport, AlignmentWord, CheckFailure, CheckInput, CheckReport, Dkim2ReasonWord,
