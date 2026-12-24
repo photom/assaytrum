@@ -157,3 +157,10 @@ path = "fuzz_targets/compared_messages.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "demo_case"
+path = "fuzz_targets/demo_case.rs"
+test = false
+doc = false
+bench = false
