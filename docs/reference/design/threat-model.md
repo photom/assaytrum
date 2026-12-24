@@ -107,7 +107,7 @@ flowchart LR
 | THR-023 | Injection | A value from the input breaks out of a header field that assaytrum generates | Design rule: a generated field holds no CR or LF except its folds, and no input value that its grammar doesn't allow | AR-001, STR-009 |
 | THR-028 | Injection | The first line of the header section starts with a space or a tab, so it becomes part of a field that a caller puts above it, for example as one more result in an Authentication-Results field | Signing stops. The results of a check say it, and what to do about an Authentication-Results field is a [choice left to the caller](#risks-left-to-the-caller) | SGN-007, AR-007, [ADR 0129](../../adr/0129-signing-stops-and-a-check-says-so-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md) |
 | THR-024 | Injection | An SPF explanation that poses as the receiver's own text | The trace marks it as text from a third party | REC-016, TRC-013 |
-| THR-025 | Supply chain | A dependency with a vulnerability or a hostile release | Few dependencies, cargo-deny for advisories, licenses and sources, CodeQL, and pinned CI actions | STB-002, ADR 0121 |
+| THR-025 | Supply chain | A dependency with a vulnerability or a hostile release | Few dependencies, cargo-deny for the advisories, licenses and sources of the crates, `npm audit` for the advisories of the npm packages of the demo, a lockfile with a hash for each package, CodeQL, and pinned CI actions | STB-002, ADR 0121, ADR 0127 |
 
 ## Risks left to the caller
 

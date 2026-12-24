@@ -1,8 +1,8 @@
 name: Advisories
 
-# The dependency check of ci.yml runs only on a push or a pull request. A
-# new RustSec advisory against a locked dependency appears without either,
-# so this workflow checks the advisories every day.
+# The dependency checks of ci.yml run only on a push or a pull request. A
+# new advisory against a locked dependency appears without either, so this
+# workflow checks the advisories every day.
 on:
   schedule:
     - cron: "23 5 * * *"
@@ -24,3 +24,16 @@ jobs:
           command: check
           arguments: --all-features
           command-arguments: advisories
+
+  npm:
+    name: Advisories (npm audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: npm audit
+        working-directory: demo
