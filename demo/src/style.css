@@ -141,7 +141,11 @@ h1:focus-visible { outline: 3px solid #2C8DB8; outline-offset: 6px; }
 }
 .top nav > *:hover, .source-link:hover { color: #FFFFFF; }
 .source-link { margin-left: auto; color: var(--band-muted); }
-.notice { color: var(--gold); }
+.notice, .band .caution { color: var(--gold); }
+.caution, .replayed { overflow-wrap: anywhere; }
+.caution code { font-family: var(--mono); }
+.replayed { display: grid; gap: 8px; max-width: 46em; margin-top: 20px; color: var(--band-lead); }
+.replayed strong { color: var(--band-ink); }
 .notice:not(:empty) { padding: 8px 0; }
 
 /* The check screen. */
@@ -161,6 +165,7 @@ h1:focus-visible { outline: 3px solid #2C8DB8; outline-offset: 6px; }
   background: #2C3D40;
   color: #FFFFFF;
 }
+.examples .failure { flex: 1 0 100%; color: var(--stop-ink); }
 .examples .saved { padding: 0 8px; border: 0; text-decoration: underline; text-underline-offset: 4px; }
 
 .form {
@@ -229,8 +234,9 @@ h1:focus-visible { outline: 3px solid #2C8DB8; outline-offset: 6px; }
 .switch button:last-child { border-radius: 0 3px 3px 0; }
 .switch button:hover { background: var(--hover); }
 .switch button[aria-pressed='true'] { background: var(--band); color: #FFFFFF; }
-.switch.thirds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 10px; }
-.switch.thirds button { padding: 0 6px; }
+.switch.parts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 10px; }
+.switch.parts.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.switch.parts button { padding: 0 6px; }
 .dns .muted { display: block; margin: 12px 0 4px; }
 .dns strong { color: var(--ink); }
 .submit { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
@@ -357,6 +363,8 @@ button.station:hover .words { text-decoration: underline; text-underline-offset:
   border-bottom: 1px solid var(--rule);
 }
 .actions span { flex: 1 1 300px; color: var(--muted); }
+.actions p { flex: 1 0 100%; }
+.actions p:empty { display: none; }
 
 /* The message and the steps. */
 .panes {

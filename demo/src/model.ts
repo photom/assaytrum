@@ -73,6 +73,9 @@ export interface Result {
   deciding: Step[];
   /** The steps of the full level (TRC-004). */
   all: Step[];
+  /** The events of the full level as the trace writes them, from which a case takes its DNS answers
+   * (TRC-008). */
+  events: string[];
 }
 
 /** The envelope as the user typed it. An empty text means that the user gave none. */

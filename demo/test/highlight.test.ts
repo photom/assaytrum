@@ -8,15 +8,14 @@ import { test } from 'node:test';
 import { EXAMPLES } from '../src/examples.ts';
 import { highlight } from '../src/highlight.ts';
 import type { Highlight, Part, Source } from '../src/highlight.ts';
-import { fromText, splitMessage } from '../src/message.ts';
-import { runCheck } from '../src/run.ts';
+import { splitMessage } from '../src/message.ts';
 import { stepAt } from '../src/trace.ts';
 import type { Step } from '../src/trace.ts';
-import { envelopeOf, named, resultOf } from './support.ts';
+import { envelopeOf, named, octets, resultOf } from './support.ts';
 import type { Case } from './support.ts';
 
 function sourceOf(input: Case, all = resultOf(input).all): Source {
-  return { message: splitMessage(fromText(input.message)), envelope: envelopeOf(input), all };
+  return { message: splitMessage(octets(input.message)), envelope: envelopeOf(input), all };
 }
 
 function at(source: Source, position: string): Step {
@@ -163,14 +162,8 @@ const NO_RULE = 'This step read no part of the message.';
 test('DEMO-036: the page knows the part behind each code of the reference', () => {
   const reached = new Set<string>();
   for (const input of variants()) {
-    const message = new TextEncoder().encode(input.message);
-    const envelope = envelopeOf(input);
-    const outcome = runCheck({
-      message, envelope, records: input.records, time: input.time, timeChecks: true,
-    });
-    assert('result' in outcome);
-    const { all } = outcome.result;
-    const source = { message: splitMessage(message), envelope, all };
+    const { all } = resultOf(input);
+    const source = sourceOf(input, all);
     for (const step of all) {
       reached.add(step.code);
       const { note } = highlight(step, source);

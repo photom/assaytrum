@@ -2,7 +2,9 @@
 
 import { expect, test } from '@playwright/test';
 
-import { check, example, fillRest, open, openEachStep, openFile, sentence } from './support.ts';
+import {
+  check, example, fillRest, open, openEachStep, openFile, saveCase, sentence,
+} from './support.ts';
 
 const PASSES = example('passes');
 const FROM_VOID = 'DMARC passes: this is from void.test';
@@ -41,6 +43,7 @@ test('DEMO-004, DEMO-005: the page offers to convert the line breaks of a file',
   await fillRest(page, PASSES);
   await check(page);
   await expect(sentence(page)).toHaveText(FROM_VOID);
+  expect(JSON.parse(await saveCase(page))).toHaveProperty('line_endings', 'lf');
 });
 
 // DEMO-006, DEM-008, HDR-012. Without a CRLF, the whole file is one line of the header section.
@@ -54,6 +57,7 @@ test('DEMO-006: the page checks the bytes of a file as they are', async ({ page 
   await openEachStep(page);
   await expect(page.getByText(`CR: 0, LF: ${message.split('\n').length - 1}.`)).toBeVisible();
   await expect(page.locator('.source .number')).toHaveCount(1);
+  expect(JSON.parse(await saveCase(page))).toHaveProperty('line_endings', 'crlf');
 });
 
 // DEMO-007, DEM-008, STR-011.
