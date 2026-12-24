@@ -26,16 +26,22 @@ const policy: Plugin = {
   }],
 };
 
-/** Copies the license of the fonts into the site (DEM-015). */
+/** The license files that the site serves, and where the build finds each (DEM-015). */
+const LICENSES: [string, string][] = [
+  ['atkinson-hyperlegible-next.txt', 'node_modules/@fontsource/atkinson-hyperlegible-next/LICENSE'],
+  ['atkinson-hyperlegible-mono.txt', 'node_modules/@fontsource/atkinson-hyperlegible-mono/LICENSE'],
+  ['rust-crates.txt', 'src/wasm/rust-crates.txt'],
+  ['rust-library.html', 'src/wasm/rust-library.html'],
+];
+
+/** Copies the license files into the site. Vite writes the one of the npm packages itself. */
 const licenses: Plugin = {
   name: 'assaytrum-licenses',
   apply: 'build',
   generateBundle() {
-    for (const font of ['atkinson-hyperlegible-next', 'atkinson-hyperlegible-mono']) {
-      const source = readFileSync(
-        new URL(`node_modules/@fontsource/${font}/LICENSE`, import.meta.url), 'utf8',
-      );
-      this.emitFile({ type: 'asset', fileName: `licenses/${font}.txt`, source });
+    for (const [name, path] of LICENSES) {
+      const source = readFileSync(new URL(path, import.meta.url), 'utf8');
+      this.emitFile({ type: 'asset', fileName: `licenses/${name}`, source });
     }
   },
 };
@@ -43,6 +49,12 @@ const licenses: Plugin = {
 export default defineConfig({
   // The site can live below any path, such as /assaytrum/ on GitHub Pages.
   base: './',
-  build: { target: 'es2024', assetsInlineLimit: 0, modulePreload: { polyfill: false } },
+  build: {
+    target: 'es2024',
+    // The policy forbids `data:` addresses.
+    assetsInlineLimit: 0,
+    modulePreload: { polyfill: false },
+    license: { fileName: 'licenses/npm-packages.txt' },
+  },
   plugins: [policy, licenses],
 });

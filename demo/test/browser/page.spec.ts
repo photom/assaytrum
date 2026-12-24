@@ -119,7 +119,8 @@ test('DEMO-029: the site serves all that the page loads', async ({ page, baseURL
 
   const links = page.getByRole('contentinfo').getByRole('link');
   const count = await links.count();
-  expect(count).toBeGreaterThan(0);
+  // Two fonts, the npm packages, the Rust crates and Rust's standard library.
+  expect(count).toBe(5);
   for (let index = 0; index < count; index += 1) {
     const address = await links.nth(index).getAttribute('href');
     const response = await page.request.get(address ?? '');

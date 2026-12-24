@@ -36,7 +36,7 @@ Run the commands of the next sections in `demo/` too.
 npm run wasm
 ```
 
-This compiles `crates/assaytrum-wasm` and writes the module, its JavaScript and its TypeScript declarations to `demo/src/wasm/`. Run it again after each change to a Rust file. Git ignores the directory.
+This compiles `crates/assaytrum-wasm` and writes the module, its JavaScript and its TypeScript declarations to `demo/src/wasm/`. The licenses of the crates in the module go there too, and the site serves them. Run it again after each change to a Rust file. Git ignores the directory.
 
 ## Work on the page
 
