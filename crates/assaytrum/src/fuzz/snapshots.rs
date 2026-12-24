@@ -29,16 +29,22 @@ pub fn snapshot(input: &[u8]) -> bool {
             contained(&Json::Object(written), &Json::Object(given))
                 && reads_back(&snapshot, &limits)
         }
-        Err(DocumentError::Syntax(error)) => error.offset <= wide(input.len()),
-        Err(DocumentError::VersionUnknown { major }) => major != 1,
-        Err(
-            DocumentError::TooLarge { .. }
-            | DocumentError::TooDeep
-            | DocumentError::TypeMismatch
-            | DocumentError::MemberInvalid { .. }
-            | DocumentError::Order,
-        ) => true,
-        Err(_) => false,
+        Err(error) => explained(&error, input),
+    }
+}
+
+/// Whether `error` is one that a reader of documents gives for `input`: an offset lies within
+/// `input`, and an unknown major version is other than 1.
+pub(super) fn explained(error: &DocumentError, input: &[u8]) -> bool {
+    match error {
+        DocumentError::Syntax(error) => error.offset <= wide(input.len()),
+        DocumentError::VersionUnknown { major } => *major != 1,
+        DocumentError::TooLarge { .. }
+        | DocumentError::TooDeep
+        | DocumentError::TypeMismatch
+        | DocumentError::MemberInvalid { .. }
+        | DocumentError::Order => true,
+        _ => false,
     }
 }
 
