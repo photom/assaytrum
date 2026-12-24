@@ -264,11 +264,9 @@ pub use trace::{TraceError, Value, Version, sort_trace};
 
 #[cfg(feature = "unstable-dkim2")]
 pub use sign::{
-    BodyRevision, Dkim2Flags, Dkim2Signer, Dkim2Signing, EarlierLines, FieldRevision, Revision,
+    BodyRevision, Dkim2Flags, Dkim2Signer, Dkim2Signing, EarlierBody, EarlierLines, FieldRevision,
+    Revision, RevisionError,
 };
-
-#[cfg(all(doc, feature = "unstable-dkim2"))]
-pub use sign::{EarlierBody, RevisionError};
 
 #[cfg(feature = "unstable-dkim2")]
 pub use dkim2::{Dkim2NullRecipe, Dkim2Reason, Dkim2Result, Dkim2State};
