@@ -100,7 +100,10 @@ export function App() {
       <footer>
         The fonts are Atkinson Hyperlegible Next and Mono, under the SIL Open Font License 1.1 (
         <a href="licenses/atkinson-hyperlegible-next.txt">Next</a>,{' '}
-        <a href="licenses/atkinson-hyperlegible-mono.txt">Mono</a>).
+        <a href="licenses/atkinson-hyperlegible-mono.txt">Mono</a>). The licenses of the code are in
+        three lists: <a href="licenses/npm-packages.txt">npm packages</a>,{' '}
+        <a href="licenses/rust-crates.txt">Rust crates</a> and{' '}
+        <a href="licenses/rust-library.html">Rust's standard library</a>.
       </footer>
     </div>
   );
