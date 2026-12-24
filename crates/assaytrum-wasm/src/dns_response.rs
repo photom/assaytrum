@@ -16,6 +16,8 @@ const RESPONSE: u16 = 0x8000;
 const TRUNCATED: u16 = 0x0200;
 /// The bits of the RCODE in the flags.
 const RCODE: u16 = 0x000f;
+/// The type of a CNAME record (RFC 1035 §3.2.2).
+const CNAME: u16 = 5;
 
 /// Why a response gives no answer.
 enum Unusable {
@@ -29,6 +31,8 @@ enum Unusable {
     OtherQuestion,
     /// An RCODE other than 0 and 3.
     Failed(u16),
+    /// Its CNAME records lead back to a name before.
+    Loop,
 }
 
 impl From<Malformed> for Unusable {
@@ -50,6 +54,7 @@ impl Unusable {
             Unusable::Failed(4) => "RCODE 4 (NOTIMP)",
             Unusable::Failed(5) => "RCODE 5 (REFUSED)",
             Unusable::Failed(rcode) => return format!("RCODE {rcode}"),
+            Unusable::Loop => "the CNAME records form a loop",
         };
         text.to_owned()
     }
@@ -127,19 +132,52 @@ fn read(record_type: QuestionType, name: &[u8], response: &[u8]) -> Result<Answe
             });
         }
     }
-    let mut found = Vec::new();
-    for entry in entries {
-        if entry.owner.eq_ignore_ascii_case(name) && entry.number == number(record_type) {
-            found.push(entry.record(record_type)?);
+    follow(record_type, name.to_vec(), &entries)
+}
+
+/// The records of `record_type` among `entries`, at `name` or at the end of the CNAME records that
+/// start there (RFC 1034 §3.6.2). Each CNAME record leads to one more name, so more names than
+/// records mean a loop.
+fn follow(
+    record_type: QuestionType,
+    mut name: Vec<u8>,
+    entries: &[Entry<'_>],
+) -> Result<Answer, Unusable> {
+    for _ in 0..=entries.len() {
+        let mut records = Vec::new();
+        let mut target = None;
+        for entry in entries {
+            if !entry.owner.eq_ignore_ascii_case(&name) {
+                continue;
+            }
+            if entry.number == number(record_type) {
+                records.push(entry.record(record_type)?);
+            } else if entry.number == CNAME {
+                target = Some(entry.target()?);
+            }
+        }
+        if !records.is_empty() {
+            return Ok(Answer::Records(records));
+        }
+        match target {
+            Some(target) => name = target,
+            None => return Ok(Answer::NoRecords),
         }
     }
-    match found.is_empty() {
-        true => Ok(Answer::NoRecords),
-        false => Ok(Answer::Records(found)),
-    }
+    Err(Unusable::Loop)
 }
 
 impl Entry<'_> {
+    /// The name that a CNAME record leads to (RFC 1035 §3.3.1).
+    fn target(&self) -> Result<Vec<u8>, Malformed> {
+        let mut data = self.data.clone();
+        let target = data.name()?;
+        match data.at == self.end {
+            true => Ok(target),
+            false => Err(Malformed),
+        }
+    }
+
     /// The record, whose type is `record_type` (RFC 1035 §3.3 and §3.4.1, RFC 3596 §2.2). The data
     /// has to fill the size that the record states.
     fn record(&self, record_type: QuestionType) -> Result<Record, Unusable> {
