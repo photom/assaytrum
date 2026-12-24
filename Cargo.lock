@@ -36,6 +36,9 @@ name = "assaytrum-wasm"
 version = "0.1.0"
 dependencies = [
  "assaytrum",
+ "base64ct",
+ "pkcs8",
+ "sec1",
  "wasm-bindgen",
 ]
 
