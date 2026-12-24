@@ -69,7 +69,8 @@ pub enum DkimOutcomeWord {
     Tempfail = "tempfail",
 }
 
-/// Why a DKIM signature gave its result. The variants are those of [`DkimReason`](assaytrum::DkimReason).
+/// Why a DKIM signature gave its result. The variants are those of
+/// [`DkimReason`](assaytrum::DkimReason).
 #[wasm_bindgen]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DkimReasonWord {
@@ -139,6 +140,73 @@ pub enum Dkim2ReasonWord {
     FromUnchanged = "from_unchanged",
     /// The message reached a limit.
     Limit = "limit",
+    /// A reason that this crate has no word for.
+    Other = "other",
+}
+
+/// The result of DMARC. The variants are those of [`DmarcOutcome`](assaytrum::DmarcOutcome).
+#[wasm_bindgen]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DmarcOutcomeWord {
+    /// An aligned identifier passed.
+    Pass = "pass",
+    /// No aligned identifier passed.
+    Fail = "fail",
+    /// The domain publishes no DMARC record.
+    None = "none",
+    /// A DNS question failed.
+    Temperror = "temperror",
+    /// DMARC reached a limit.
+    Permerror = "permerror",
+    /// DMARC can't tell which domain the message claims.
+    Threat = "threat",
+    /// DMARC doesn't apply.
+    NotApplied = "not_applied",
+}
+
+/// Whether an identifier aligns with the domain in From.
+#[wasm_bindgen]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlignmentWord {
+    /// The domains align.
+    Aligned = "aligned",
+    /// The domains don't align.
+    NotAligned = "not_aligned",
+    /// The organizational domain is unknown.
+    Unknown = "unknown",
+    /// A status that this crate has no word for.
+    Other = "other",
+}
+
+/// Why DMARC gave its result: the variants of [`DmarcReason`](assaytrum::DmarcReason), with those
+/// of [`NotApplied`](assaytrum::NotApplied) in place of its own variant for them.
+#[wasm_bindgen]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DmarcReasonWord {
+    /// An aligned identifier passed.
+    AlignedPass = "aligned_pass",
+    /// No aligned identifier passed.
+    NoAlignedPass = "no_aligned_pass",
+    /// The domain publishes no DMARC record.
+    NoRecord = "no_record",
+    /// A DNS question failed.
+    TemporaryFailure = "temporary_failure",
+    /// The public suffix of a domain is unknown.
+    SuffixUnavailable = "suffix_unavailable",
+    /// DMARC reached a limit.
+    Limit = "limit",
+    /// The From field is a threat (RFC 9989 §11.5).
+    Threat = "threat",
+    /// The message has no From field.
+    NoFrom = "no_from",
+    /// The From field names no mailbox.
+    NoMailbox = "no_mailbox",
+    /// The From field has an address literal.
+    DomainLiteral = "domain_literal",
+    /// The domain publishes several DMARC records.
+    SeveralRecords = "several_records",
+    /// The record has no valid policy.
+    NoValidPolicy = "no_valid_policy",
     /// A reason that this crate has no word for.
     Other = "other",
 }

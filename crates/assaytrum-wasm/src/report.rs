@@ -1,13 +1,15 @@
 //! The results of a check in the form that the page reads.
 
 use assaytrum::{
-    CheckResults, Dkim2Reason, Dkim2Result, Dkim2State, DkimOutcome, DkimReason, DkimResult,
-    Domain, Limit, Position, SpfOutcome, SpfReason, SpfResult,
+    AlignmentStatus, CheckResults, Dkim2Reason, Dkim2Result, Dkim2State, DkimOutcome, DkimReason,
+    DkimResult, DmarcOutcome, DmarcReason, DmarcResult, Domain, FromThreat, Limit, NotApplied,
+    PolicyTag, PolicyTagName, Position, SpfOutcome, SpfReason, SpfResult,
 };
 
 use crate::page::{
-    CheckReport, Dkim2ReasonWord, Dkim2Report, Dkim2StateWord, DkimOutcomeWord, DkimReasonWord,
-    DkimReport, SpfOutcomeWord, SpfReasonWord, SpfReport, Step,
+    AlignmentReport, AlignmentWord, CheckReport, Dkim2ReasonWord, Dkim2Report, Dkim2StateWord,
+    DkimOutcomeWord, DkimReasonWord, DkimReport, DmarcOutcomeWord, DmarcReasonWord, DmarcReport,
+    FromThreatReport, SpfOutcomeWord, SpfReasonWord, SpfReport, Step,
 };
 
 impl CheckReport {
@@ -34,6 +36,10 @@ impl CheckReport {
             dkim_stopped,
             dkim2: match &results.dkim2 {
                 Some(result) => Some(Dkim2Report::new(result)),
+                None => None,
+            },
+            dmarc: match &results.dmarc {
+                Some(result) => Some(DmarcReport::new(result)),
                 None => None,
             },
             deciding_steps,
@@ -124,6 +130,62 @@ impl Dkim2Report {
     }
 }
 
+impl DmarcReport {
+    fn new(result: &DmarcResult) -> DmarcReport {
+        let (reason_name, limit) = match &result.reason {
+            DmarcReason::TemporaryFailure { name, .. } => (Some(text(name)), None),
+            DmarcReason::SuffixUnavailable { domain, .. } => (Some(written(domain)), None),
+            DmarcReason::Limit(limit) => (None, Some(limit_name(*limit))),
+            _ => (None, None),
+        };
+        let (policy_tag, policy) = match &result.policy_tag {
+            PolicyTag::Applied { tag, value } => (Some(tag_name(*tag)), Some(text(&value.bytes))),
+            _ => (None, None),
+        };
+        let mut alignments = Vec::new();
+        for alignment in &result.alignments {
+            alignments.push(AlignmentReport {
+                identifier: position(&alignment.identifier),
+                domain: written(&alignment.domain),
+                status: AlignmentWord::from(&alignment.status),
+            });
+        }
+        DmarcReport {
+            author_domain: match &result.author_domain {
+                Some(domain) => Some(written(domain)),
+                None => None,
+            },
+            outcome: DmarcOutcomeWord::from(&result.outcome),
+            reason: DmarcReasonWord::from(&result.reason),
+            reason_name,
+            limit,
+            threat: match &result.reason {
+                DmarcReason::Threat(threat) => Some(FromThreatReport::new(threat)),
+                _ => None,
+            },
+            policy_tag,
+            policy,
+            test_mode: result.test_mode.is_some(),
+            rests_on_testing_keys: result.rests_on_testing_keys,
+            alignments,
+            position: position(&result.position),
+        }
+    }
+}
+
+impl FromThreatReport {
+    fn new(threat: &FromThreat) -> FromThreatReport {
+        FromThreatReport {
+            several_domains: threat.several_domains,
+            several_from_fields: threat.several_from_fields,
+            domain_literal: threat.domain_literal,
+            no_lookup_form: threat.no_lookup_form,
+            from_unparsable: threat.from_unparsable,
+            header_limit: threat.header_limit.is_some(),
+        }
+    }
+}
+
 /// The counts of `position` with a dot between them.
 fn position(position: &Position) -> String {
     let mut text = String::new();
@@ -149,6 +211,15 @@ fn text(bytes: &[u8]) -> String {
 /// The name of `limit` in the reference page on limits.
 fn limit_name(limit: Limit) -> String {
     String::from(limit.name())
+}
+
+/// `tag` as a record writes it.
+fn tag_name(tag: PolicyTagName) -> String {
+    String::from(match tag {
+        PolicyTagName::P => "p",
+        PolicyTagName::Sp => "sp",
+        PolicyTagName::Np => "np",
+    })
 }
 
 impl From<&SpfOutcome> for SpfOutcomeWord {
@@ -240,6 +311,51 @@ impl From<&Dkim2Reason> for Dkim2ReasonWord {
             Dkim2Reason::FromUnchanged { .. } => Dkim2ReasonWord::FromUnchanged,
             Dkim2Reason::Limit(_) => Dkim2ReasonWord::Limit,
             _ => Dkim2ReasonWord::Other,
+        }
+    }
+}
+
+impl From<&DmarcOutcome> for DmarcOutcomeWord {
+    fn from(value: &DmarcOutcome) -> DmarcOutcomeWord {
+        match value {
+            DmarcOutcome::Pass => DmarcOutcomeWord::Pass,
+            DmarcOutcome::Fail => DmarcOutcomeWord::Fail,
+            DmarcOutcome::None => DmarcOutcomeWord::None,
+            DmarcOutcome::Temperror => DmarcOutcomeWord::Temperror,
+            DmarcOutcome::Permerror => DmarcOutcomeWord::Permerror,
+            DmarcOutcome::Threat => DmarcOutcomeWord::Threat,
+            DmarcOutcome::NotApplied => DmarcOutcomeWord::NotApplied,
+        }
+    }
+}
+
+impl From<&AlignmentStatus> for AlignmentWord {
+    fn from(value: &AlignmentStatus) -> AlignmentWord {
+        match value {
+            AlignmentStatus::Aligned => AlignmentWord::Aligned,
+            AlignmentStatus::NotAligned => AlignmentWord::NotAligned,
+            AlignmentStatus::Unknown => AlignmentWord::Unknown,
+            _ => AlignmentWord::Other,
+        }
+    }
+}
+
+impl From<&DmarcReason> for DmarcReasonWord {
+    fn from(value: &DmarcReason) -> DmarcReasonWord {
+        match value {
+            DmarcReason::AlignedPass { .. } => DmarcReasonWord::AlignedPass,
+            DmarcReason::NoAlignedPass => DmarcReasonWord::NoAlignedPass,
+            DmarcReason::NoRecord => DmarcReasonWord::NoRecord,
+            DmarcReason::TemporaryFailure { .. } => DmarcReasonWord::TemporaryFailure,
+            DmarcReason::SuffixUnavailable { .. } => DmarcReasonWord::SuffixUnavailable,
+            DmarcReason::Limit(_) => DmarcReasonWord::Limit,
+            DmarcReason::Threat(_) => DmarcReasonWord::Threat,
+            DmarcReason::NotApplied(NotApplied::NoFrom) => DmarcReasonWord::NoFrom,
+            DmarcReason::NotApplied(NotApplied::NoMailbox) => DmarcReasonWord::NoMailbox,
+            DmarcReason::NotApplied(NotApplied::DomainLiteral) => DmarcReasonWord::DomainLiteral,
+            DmarcReason::NotApplied(NotApplied::SeveralRecords) => DmarcReasonWord::SeveralRecords,
+            DmarcReason::NotApplied(NotApplied::NoValidPolicy) => DmarcReasonWord::NoValidPolicy,
+            _ => DmarcReasonWord::Other,
         }
     }
 }

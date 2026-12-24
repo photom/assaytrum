@@ -4,8 +4,8 @@ use assaytrum::{DocumentLimits, Event};
 
 use super::{CheckFailure, CheckInput, check_message};
 use crate::page::{
-    Dkim2ReasonWord, Dkim2StateWord, DkimOutcomeWord, DkimReasonWord, SpfOutcomeWord,
-    SpfReasonWord, Step,
+    AlignmentWord, Dkim2ReasonWord, Dkim2StateWord, DkimOutcomeWord, DkimReasonWord,
+    DmarcOutcomeWord, DmarcReasonWord, SpfOutcomeWord, SpfReasonWord, Step,
 };
 
 /// The position of `step`, whose text is the English form of its event.
@@ -47,6 +47,18 @@ fn demo_010_the_report_has_the_results_and_both_levels() {
     assert_eq!(dkim.domain.as_deref(), Some("void.test"));
     assert_eq!(dkim.selector.as_deref(), Some("lunch"));
     assert_eq!(dkim.position, "3.1");
+    let dmarc = report.dmarc.unwrap();
+    assert_eq!(
+        (dmarc.outcome, dmarc.reason),
+        (DmarcOutcomeWord::Pass, DmarcReasonWord::AlignedPass)
+    );
+    assert_eq!(dmarc.author_domain.as_deref(), Some("void.test"));
+    assert_eq!(
+        (dmarc.policy_tag.as_deref(), dmarc.policy.as_deref()),
+        (Some("p"), Some("reject"))
+    );
+    assert_eq!(dmarc.alignments[0].status, AlignmentWord::Aligned);
+    assert_eq!(dmarc.alignments[0].identifier, spf.position);
 
     let mut all = Vec::new();
     for step in &report.all_steps {
@@ -75,6 +87,7 @@ fn demo_011_a_mechanism_runs_when_the_envelope_has_its_parts() {
     let mut input = CheckInput::new(1_800_000_060);
     let report = check_message(message, &input).unwrap();
     assert!(report.spf.is_none() && report.dkim2.is_none());
+    assert_eq!(report.dmarc.unwrap().outcome, DmarcOutcomeWord::None);
 
     input.client_ip = Some("192.0.2.1".to_owned());
     input.helo = Some("mail.void.test".to_owned());
@@ -145,4 +158,43 @@ fn demo_014_a_client_ip_address_that_is_none() {
         line: None,
     };
     assert_eq!(failure, expected);
+}
+
+/// DEMO-032, DEM-012, DMC-002, RFC 9989 §11.5: a From field that DMARC can't use is a threat, and
+/// the report names the case.
+#[test]
+fn demo_032_the_report_names_the_case_of_a_threat() {
+    let cases = [
+        (
+            "From: a@void.test\r\nFrom: b@next.test\r\n\r\n",
+            [true, true, false],
+        ),
+        (
+            "From: a@void.test, b@next.test\r\n\r\n",
+            [true, false, false],
+        ),
+        (
+            "From: a@void.test\r\nFrom: b@void.test\r\n\r\n",
+            [false, true, false],
+        ),
+        ("From: a@void.test b\r\n\r\n", [false, false, true]),
+    ];
+    for (message, expected) in cases {
+        let report = check_message(message.as_bytes(), &CheckInput::new(1_800_000_060)).unwrap();
+        let dmarc = report.dmarc.unwrap();
+        assert_eq!(
+            (dmarc.outcome, dmarc.reason),
+            (DmarcOutcomeWord::Threat, DmarcReasonWord::Threat)
+        );
+        let threat = dmarc.threat.unwrap();
+        assert_eq!(
+            [
+                threat.several_domains,
+                threat.several_from_fields,
+                threat.from_unparsable
+            ],
+            expected,
+            "{message:?}"
+        );
+    }
 }
