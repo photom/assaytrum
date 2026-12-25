@@ -138,6 +138,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0132](0132-the-demo-serves-a-copy-of-the-public-suffix-list-as-a-file-of-its-own-and-uses-all-of-its-rules.md) | The demo serves a copy of the Public Suffix List as a file of its own, and uses all of its rules | Accepted |
 | [0133](0133-the-page-makes-a-test-key-or-reads-a-pasted-one-and-keeps-it-in-memory.md) | The page makes a test key or reads a pasted one, and keeps it in memory | Accepted |
 | [0134](0134-dmarc-gives-temperror-when-spf-or-dkim-had-a-temporary-error-at-a-domain-that-could-align.md) | DMARC gives `temperror` when SPF or DKIM had a temporary error at a domain that could align | Accepted |
+| [0135](0135-a-public-function-gives-the-lookup-form-of-a-domain-name-and-its-error-names-the-broken-rule.md) | A public function gives the lookup form of a domain name, and its error names the broken rule | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

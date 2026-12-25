@@ -3,7 +3,7 @@
 use crate::QuestionId;
 // The doc comments link to items of other modules.
 #[cfg(doc)]
-use crate::{Check, Request};
+use crate::{Check, Request, lookup_form};
 
 /// A public suffix question that a check hands the verifying caller (DMC-010).
 ///
@@ -17,7 +17,11 @@ use crate::{Check, Request};
 pub struct SuffixQuestion {
     /// The question's ID, from the ID space of DNS questions (DMC-010).
     pub id: QuestionId,
-    /// The domain in lookup form, as ASCII without a final dot (DMC-010).
+    /// The domain in lookup form, as ASCII without a final dot (DMC-010). Its
+    /// labels can hold uppercase letters, as the message or the envelope wrote
+    /// them, so compare it with a list without regard to ASCII case (ADS-003).
+    /// [`lookup_form`] converts the names of a list that writes them in
+    /// Unicode.
     pub domain: Vec<u8>,
 }
 

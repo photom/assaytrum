@@ -99,7 +99,7 @@ flowchart TB
 | `canonical` | Supporting | Message | No | The body state machine, the `l=` cut, places in the body, the `simple` and `relaxed` forms of a header field and its form in the DKIM2 signing input, a rebuild that applies copy and insert steps to the body as it streams, the `BodyPipeline` that passes each chunk once through every canonicalizer and rebuild that a DKIM or DKIM2 aggregate needs, and the `body` codes | HCN-001, HCN-002, HCN-005 to HCN-008, STR-001, STR-010, STR-011, TRC-010, DK2-006 |
 | `tags` | Supporting | Tag lists | No | Tag=value list parser and its value decoders | HDR-006, HDR-007, HDR-013 |
 | `address` | Supporting | Addresses and domain names | Partly | Header and envelope address parsers, `LocalPart`, `Mailbox` and `Path`, which stay crate-private, and the public `Domain` | ADS-001 to ADS-030 |
-| `idna` | Supporting | Addresses and domain names | No | Lookup form of domain names, Punycode, the generated tables, the rule keywords of domain names | ADS-002 |
+| `idna` | Supporting | Addresses and domain names | Partly | Lookup form of domain names, Punycode, the generated tables, the rule keywords of domain names, and the public `lookup_form` and `DomainError` | ADS-002, ADS-009 |
 | `ip` | Supporting | Addresses and domain names | No | The IPv4 and IPv6 text forms of address literals, SPF and pasted records | ADS-005, REC-012, DNS-010 |
 | `dns` | Supporting | Exchange | Yes | `Question`, `QuestionId`, `QuestionType`, `Answer`, `Record`, the crate-private `QuestionKey`, the `dns` codes | DNS-001 to DNS-009 |
 | `suffix` | Supporting | Exchange | Yes | `SuffixQuestion`, `SuffixAnswer` | DMC-010, DMC-011 |
