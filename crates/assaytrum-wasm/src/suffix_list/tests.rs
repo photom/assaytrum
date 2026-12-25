@@ -104,3 +104,13 @@ fn demo_101_a_rule_with_no_lookup_form() {
         domain breaks the rule disallowed with U+00DC";
     assert_eq!(error.text, expected);
 }
+
+/// DEMO-104, DMC-011: an exception of one label is an error that names its line, because it would
+/// leave a suffix without a label.
+#[test]
+fn demo_104_an_exception_of_one_label() {
+    let error = SuffixList::parse(b"// VERSION: 7\n*.test\n!test\n").unwrap_err();
+    assert_eq!(error.code, "demo.suffix_list");
+    let expected = "demo.suffix_list: the rule in line 3: an exception needs two labels or more";
+    assert_eq!(error.text, expected);
+}

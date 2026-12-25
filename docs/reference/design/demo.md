@@ -107,7 +107,7 @@ The macros `%{l}` and `%{s}` put the part before the @ into a name, and `%{d}` r
 In RFC 7489 mode, a check asks for public suffixes (DMC-010). The page answers from a copy of the Public Suffix List (DEM-009, [ADR 0136](../../adr/0136-the-demo-serves-a-copy-of-the-public-suffix-list-as-a-file-of-its-own-and-compares-all-of-its-rules-in-lookup-form.md)):
 
 - The site serves the copy as a file of its own, and the page loads it only for a check that needs it.
-- `assaytrum-wasm` reads the list with its own code, without a third-party crate. It uses every rule of the list, converts each one to its lookup form (ADS-009), and compares without regard to ASCII case.
+- `assaytrum-wasm` reads the list with its own code, without a third-party crate. It uses every rule of the list, converts each one to its lookup form (ADS-009), and compares without regard to ASCII case. A list with a rule that has no lookup form, or with an exception of one label, is an error.
 - The page shows the date of the copy and the MPL-2.0 notice of the list, and each answer names the version.
 - A case that the user opens answers from its own snapshot.
 
