@@ -94,7 +94,7 @@ A test checks the list with `test_psl.txt`, from the repository of the list. If 
 
 ## Related
 
-- [Requirements of the demo](../reference/requirements.md#browser-demo)
+- [Design of the demo](../reference/design/demo.md): what each screen shows, and what leaves the browser
 - [ADR 0127](../adr/0127-the-demo-lives-in-the-library-workspace-and-uses-typescript-preact-and-vite.md): why the demo uses TypeScript, Preact and Vite
 - [ADR 0128](../adr/0128-the-page-of-the-demo-carries-a-content-security-policy-that-allows-only-its-own-site-and-the-dns-providers.md): what the Content-Security-Policy allows
 - [ADR 0136](../adr/0136-the-demo-serves-a-copy-of-the-public-suffix-list-as-a-file-of-its-own-and-compares-all-of-its-rules-in-lookup-form.md): how the page uses the Public Suffix List

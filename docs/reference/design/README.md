@@ -1,6 +1,6 @@
 # Detailed design
 
-The detailed design of assaytrum: its crates and modules, its domain model, the lifecycle of each object, its concurrency model, its limits, its threat model, the flows that parse and canonicalize a message, the flows of SPF, DKIM, DKIM2 and DMARC, and the Authentication-Results field. [Requirements](../requirements.md) say what assaytrum must do, [Architecture](../../explanation/architecture.md) explains why the parts fit together the way they do, in an external and an internal view, the [API reference](https://photom.github.io/assaytrum/api/assaytrum/) gives each method with its validation rules and error codes, and the [ADRs](../../adr/README.md) record each decision.
+The detailed design of assaytrum: its crates and modules, its domain model, the lifecycle of each object, its concurrency model, its limits, its threat model, the flows that parse and canonicalize a message, the flows of SPF, DKIM, DKIM2 and DMARC, the Authentication-Results field, and the browser demo. [Requirements](../requirements.md) say what assaytrum must do, [Architecture](../../explanation/architecture.md) explains why the parts fit together the way they do, in an external and an internal view, the [API reference](https://photom.github.io/assaytrum/api/assaytrum/) gives each method with its validation rules and error codes, and the [ADRs](../../adr/README.md) record each decision.
 
 ## Contents
 
@@ -26,6 +26,7 @@ The detailed design of assaytrum: its crates and modules, its domain model, the 
 | [dkim2.md](dkim2.md) | The verifier actions of draft-12 §14, recipe rebuilds, output states and signing | Flowchart, state diagram, sequence diagram |
 | [dmarc.md](dmarc.md) | The author domain, policy discovery in both modes, identifiers, alignment, the policy tag, test mode and results | Flowcharts, sequence diagram |
 | [authentication-results.md](authentication-results.md) | The Authentication-Results field that assaytrum writes: the order of results, the result and properties of each method, reasons, comments, quoting and folding | Flowchart |
+| [demo.md](demo.md) | The browser demo: its screens and what each one shows, DNS lookups, public suffixes, saved cases, and test keys | Flowchart, sequence diagram |
 
 ## Conventions
 
