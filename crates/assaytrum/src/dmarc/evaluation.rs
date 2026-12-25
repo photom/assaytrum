@@ -3,7 +3,7 @@
 //! A result decided before a record applies ends it there. A record that applies goes on to
 //! alignment and the policy, once the authenticated identifiers have come.
 
-use super::alignment::{Alignment, Identifier};
+use super::alignment::{Alignment, Candidates};
 use super::author::Author;
 use super::discovery::rfc7489::{self, SuffixLookup};
 use super::discovery::{Discovered, Failure, TreeWalk, WalkSteps};
@@ -136,13 +136,13 @@ enum State {
     Moving,
 }
 
-/// The authenticated identifiers, which come once SPF and DKIM have results (DMC-005).
+/// What SPF and DKIM give, which comes once they have results (DMC-005, DMC-013).
 enum Identifiers {
     Waiting,
-    /// The identifiers, the SPF one first, and the SPF result for MAIL FROM when it gave
-    /// `fail` or `softfail`, for the hint of DMC-009.
+    /// The identifiers and the unfinished results, and the SPF result for MAIL FROM when it
+    /// gave `fail` or `softfail`, for the hint of DMC-009.
     Given {
-        list: Vec<Identifier>,
+        candidates: Candidates,
         spf_failure: TraceOnly<Option<Position>>,
     },
 }
@@ -191,17 +191,20 @@ impl Evaluation {
         }
     }
 
-    /// Takes the authenticated identifiers, the SPF one first and then the DKIM ones in the
-    /// order of their positions, with `spf_failure`, the SPF result for MAIL FROM when it gave
-    /// `fail` or `softfail` (DMC-005, DMC-009).
+    /// Takes the authenticated identifiers and the unfinished results, `candidates`, with
+    /// `spf_failure`, the SPF result for MAIL FROM when it gave `fail` or `softfail` (DMC-005,
+    /// DMC-009, DMC-013).
     pub(crate) fn identifiers(
         &mut self,
-        list: Vec<Identifier>,
+        candidates: Candidates,
         spf_failure: TraceOnly<Option<Position>>,
         recorder: &mut Recorder,
     ) {
         if let Identifiers::Waiting = self.identifiers {
-            self.identifiers = Identifiers::Given { list, spf_failure };
+            self.identifiers = Identifiers::Given {
+                candidates,
+                spf_failure,
+            };
             self.advance(recorder);
         }
     }
@@ -409,16 +412,23 @@ impl Evaluation {
         self.state = match state {
             State::Found(applying, Tags::Decided(Decision::NotApplied)) => {
                 // DMARC doesn't apply (RFC 9989 §4.10.1): an empty alignment stands in, unread.
+                let none = Candidates::passed(Vec::new());
                 let alignment =
-                    Alignment::start(&applying.lookup, Vec::new(), &applying.record, self.mode);
+                    Alignment::start(&applying.lookup, none, &applying.record, self.mode);
                 let policy = Tags::Decided(Decision::NotApplied);
                 self.aligned(applying, policy, (alignment, TraceOnly::Dropped), recorder)
             }
             State::Found(applying, policy) => match &mut self.identifiers {
-                Identifiers::Given { list, spf_failure } => {
-                    let list = core::mem::take(list);
+                Identifiers::Given {
+                    candidates,
+                    spf_failure,
+                } => {
+                    let given = Candidates {
+                        identifiers: core::mem::take(&mut candidates.identifiers),
+                        unfinished: core::mem::take(&mut candidates.unfinished),
+                    };
                     let alignment =
-                        Alignment::start(&applying.lookup, list, &applying.record, self.mode);
+                        Alignment::start(&applying.lookup, given, &applying.record, self.mode);
                     let spf_failure = core::mem::replace(spf_failure, TraceOnly::Dropped);
                     self.aligned(applying, policy, (alignment, spf_failure), recorder)
                 }
@@ -629,12 +639,12 @@ impl Dmarc {
     /// Takes the authenticated identifiers, as [`Evaluation::identifiers`] does.
     pub(crate) fn identifiers(
         &mut self,
-        list: Vec<Identifier>,
+        candidates: Candidates,
         spf_failure: TraceOnly<Option<Position>>,
         recorder: &mut Recorder,
     ) {
         if let Dmarc::Running(evaluation) = self {
-            evaluation.identifiers(list, spf_failure, recorder);
+            evaluation.identifiers(candidates, spf_failure, recorder);
         }
     }
 
@@ -736,7 +746,7 @@ fn finish(recorder: &mut Recorder, mode: Mode, result: DmarcResult) -> State {
 mod tests {
     use super::Evaluation;
     use crate::address::header::ListLimits;
-    use crate::dmarc::alignment::{Identifier, Kind};
+    use crate::dmarc::alignment::{Candidates, Identifier, Kind};
     use crate::dmarc::discovery::FROM_SENDER;
     use crate::dmarc::discovery::rfc7489::SuffixLookup;
     use crate::dmarc::record::Mode;
@@ -794,7 +804,8 @@ mod tests {
         let later = match given {
             Given::Never => None,
             Given::Before(list) => {
-                evaluation.identifiers(list, TraceOnly::Kept(None), &mut recorder);
+                let given = Candidates::passed(list);
+                evaluation.identifiers(given, TraceOnly::Kept(None), &mut recorder);
                 None
             }
             Given::After(list) => Some(list),
@@ -835,7 +846,8 @@ mod tests {
         }
         if let Some(list) = later {
             assert_eq!(evaluation.result(), None);
-            evaluation.identifiers(list, TraceOnly::Kept(None), &mut recorder);
+            let given = Candidates::passed(list);
+            evaluation.identifiers(given, TraceOnly::Kept(None), &mut recorder);
         }
         hand_over(&mut evaluation, (record, failing), &mut recorder);
         recorder.finish();
