@@ -37,6 +37,9 @@ pub trait Resolver: Send + Sync {
 /// A check asks them only in RFC 7489 mode. The trait requires `Send` and
 /// `Sync`, and its method returns a future that is `Send` (ADR 0048).
 /// [`SnapshotResolver`] implements it, and [`NoSuffixSource`] stands for none.
+/// The guide
+/// [Answer public suffix questions from a list](https://github.com/photom/assaytrum/blob/main/docs/how-to/answer-public-suffix-questions.md)
+/// implements it for the Public Suffix List.
 pub trait SuffixSource: Send + Sync {
     /// Answers one public suffix question. The future gives its answer.
     ///

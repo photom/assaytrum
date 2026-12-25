@@ -18,7 +18,7 @@ Read the reason of the result:
 |---|---|---|
 | `TemporaryFailure` | A DNS question of DMARC itself failed | The reason names the question |
 | `UnfinishedResult` | No aligned identifier passed, and SPF or a DKIM signature had a temporary error at a domain that could have aligned | The reason holds the position of the SPF or DKIM result. Its own reason names the question that failed |
-| `SuffixUnavailable` | In RFC 7489 mode, your program had no public suffix for a domain | The list that your program answers from. A later attempt helps only after you fix it |
+| `SuffixUnavailable` | In RFC 7489 mode, your program had no public suffix for a domain | The [list that your program answers from](answer-public-suffix-questions.md). A later attempt helps only after you fix it |
 
 SPF and DKIM can have temporary errors while DMARC gives another outcome. An aligned identifier that passed gives `pass` whatever else failed. A result at a domain that can't align, such as a signature of a mailing list, leaves `fail` as it is.
 
