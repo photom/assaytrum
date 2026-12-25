@@ -2,11 +2,12 @@
 //! `dkim2.taken_field` for each field it took, a `dkim2.left_out_line` for each line it left out,
 //! with `dkim2.caution.not_a_field` under a line that isn't a header field (HCN-006).
 
-use super::codes::{Dkim2Code, FROM_SENDER, count, data, keyword, sender_data, step};
+use super::codes::{Dkim2Code, FROM_SENDER, data, keyword, sender_data, step};
 use super::hashes::Computed;
 use super::header_hash::{LeftOut, Rule};
 use super::header_sets::{Field, HeaderSet, write};
 use crate::header::section::{HeaderLine, LineKind};
+use crate::header::steps::Lines;
 use crate::trace::recorder::Recorder;
 use crate::trace::writer::Step;
 use crate::{EventKind, Parties, Value};
@@ -65,12 +66,14 @@ pub(crate) fn record_header_hash(
     }
     let header_hash = [instance, &[HEADER_HASH]].concat();
     let fields = set.taken();
-    let taken = record_taken(recorder, &header_hash, (input, lines), (&fields, given));
+    let raw = Lines::of(input);
+    let section = (input, lines, &raw);
+    let taken = record_taken(recorder, &header_hash, section, (&fields, given));
     let Some(taken) = taken else {
         return;
     };
     let place = (header_hash.as_slice(), taken);
-    record_left_out_lines(recorder, place, (input, lines), (set.left_out(), &fields));
+    record_left_out_lines(recorder, place, section, (set.left_out(), &fields));
     let sha256 = Value::Hash(computed.sha256.as_bytes().to_vec());
     let sha512 = Value::Hash(computed.sha512.as_bytes().to_vec());
     let params = [("sha256", sha256), ("sha512", sha512)];
@@ -79,12 +82,12 @@ pub(crate) fn record_header_hash(
 }
 
 /// Records a `dkim2.taken_field` under `header_hash` for each of `fields`, and gives their count,
-/// or `None` when a field doesn't write from the header section `input` split into `lines`. The
-/// values of the header recipes come from `given`.
+/// or `None` when a field doesn't write from the header section `input` split into `lines`, whose
+/// raw lines are `raw`. The values of the header recipes come from `given`.
 fn record_taken(
     recorder: &mut Recorder,
     header_hash: &[u64],
-    (input, lines): (&[u8], &[HeaderLine]),
+    (input, lines, raw): (&[u8], &[HeaderLine], &Lines),
     (fields, given): (&[Field<'_>], Parties),
 ) -> Option<u64> {
     let mut child = 0;
@@ -100,7 +103,7 @@ fn record_taken(
         let (from, cites): (Parties, &[&str]) = match *field {
             Field::Line(index) => {
                 params.push(("source", keyword("header")));
-                params.push(("line", count(index + 1)));
+                params.push(first_line(raw, lines.get(index)?));
                 (FROM_SENDER, &HASH_CITES)
             }
             Field::Given { .. } => {
@@ -120,10 +123,11 @@ fn record_taken(
 /// of the header section `input`, split into `lines`, from the top, that the version's input
 /// has no field of: the lines `left_out` by a rule of the hash, and the fields of the header
 /// section that none of the version's `fields` is, which header recipes replaced or removed.
+/// `raw` numbers the raw lines of the section.
 fn record_left_out_lines(
     recorder: &mut Recorder,
     (header_hash, taken): (&[u64], u64),
-    (input, lines): (&[u8], &[HeaderLine]),
+    (input, lines, raw): (&[u8], &[HeaderLine], &Lines),
     (left_out, fields): (&[LeftOut], &[Field<'_>]),
 ) {
     let mut hashed = vec![false; lines.len()];
@@ -149,19 +153,27 @@ fn record_left_out_lines(
         };
         child += 1;
         let position = [header_hash, &[child]].concat();
-        record_left_out(recorder, &position, input, (index, line, exclusion));
+        let number = first_line(raw, line);
+        record_left_out(recorder, &position, input, (number, line, exclusion));
     }
 }
 
-/// Records the `dkim2.left_out_line` at `position` for `line`, at `index` in the header section
-/// `input`, which `exclusion` leaves out, and the caution under a line that isn't a field.
+/// The parameter `line` of a step for `line`: its first line among the lines `raw` of the header
+/// section, from 1.
+fn first_line(raw: &Lines, line: &HeaderLine) -> (&'static str, Value) {
+    ("line", Value::Count(raw.at(line.raw.start)))
+}
+
+/// Records the `dkim2.left_out_line` at `position` for `line` of the header section `input`, whose
+/// parameter `line` is `number`, which `exclusion` leaves out, and the caution under a line that
+/// isn't a field.
 fn record_left_out(
     recorder: &mut Recorder,
     position: &[u64],
     input: &[u8],
-    (index, line, exclusion): (usize, &HeaderLine, Exclusion),
+    (number, line, exclusion): ((&'static str, Value), &HeaderLine, Exclusion),
 ) {
-    let mut params = vec![("line", count(index + 1))];
+    let mut params = vec![number];
     let (rule, cites): (&str, &[&str]) = match exclusion {
         Exclusion::Rule(Rule::Unsigned) => ("unsigned", &UNSIGNED_CITES),
         Exclusion::Rule(Rule::Dkim2Field) => ("dkim2_field", &HASH_CITES),
@@ -209,7 +221,7 @@ mod tests {
 
     /// The header section of STEP-222.
     const HEADER: &str = concat!(
-        "Subject: Hi\r\n",
+        "Subject: Hi\r\n there\r\n",
         "not a field\r\n",
         "Received: from void.test\r\n",
         "Message-Instance: m=1; h=sha256:AAAA:BBBB\r\n",
@@ -304,22 +316,22 @@ mod tests {
     #[test]
     fn step_222_the_header_hash() {
         let events = steps(&[], (Level::Full, true));
-        let from = from_header(5, r"from:a@void.test\r\n");
+        let from = from_header(6, r"from:a@void.test\r\n");
         has_step(&events, &child(1), (TAKEN, None), &from);
-        let subject = from_header(1, r"subject:Hi\r\n");
+        let subject = from_header(1, r"subject:Hi there\r\n");
         has_step(&events, &child(2), (TAKEN, None), &subject);
-        let malformed = left_out(2, "not_a_field", None);
+        let malformed = left_out(3, "not_a_field", None);
         has_step(&events, &child(3), (LEFT_OUT, None), &malformed);
         let raw = r#"{"raw":{"text":"not a field\r\n","from":["sender"]}}"#;
         has_step(&events, &caution(), (NOT_A_FIELD, None), raw);
         let event = at(&events, &caution()).unwrap();
         assert!(event.contains(r#""kind":"caution""#));
         assert!(event.contains(r#"§2.7","draft-ietf-dkim-dkim2-spec-12 §6.2"]"#));
-        let received = left_out(3, "unsigned", Some("Received"));
+        let received = left_out(4, "unsigned", Some("Received"));
         has_step(&events, &child(4), (LEFT_OUT, None), &received);
         let unsigned = r#""cite":["draft-ietf-dkim-dkim2-spec-12 §4.1"]"#;
         assert!(at(&events, &child(4)).unwrap().contains(unsigned));
-        let instance = left_out(4, "dkim2_field", Some("Message-Instance"));
+        let instance = left_out(5, "dkim2_field", Some("Message-Instance"));
         has_step(&events, &child(5), (LEFT_OUT, None), &instance);
         let hashes = digests();
         has_step(&events, &HEADER_HASH, ("dkim2.header_hash", None), &hashes);
@@ -332,7 +344,7 @@ mod tests {
         let old = vec![data(&["Old"])];
         let recipes = vec![("subject".to_owned(), old)];
         let events = steps(&recipes, (Level::Full, true));
-        let from = from_header(5, r"from:a@void.test\r\n");
+        let from = from_header(6, r"from:a@void.test\r\n");
         has_step(&events, &child(1), (TAKEN, None), &from);
         let given = r#"{"source":"recipe","field":{"text":"subject:Old\r\n","from":["sender"]}}"#;
         has_step(&events, &child(2), (TAKEN, None), given);
@@ -342,9 +354,9 @@ mod tests {
         has_step(&events, &child(3), (LEFT_OUT, None), &replaced);
         let recipe = r#""cite":["draft-ietf-dkim-dkim2-spec-12 §5.1"]"#;
         assert!(at(&events, &child(3)).unwrap().contains(recipe));
-        let malformed = left_out(2, "not_a_field", None);
+        let malformed = left_out(3, "not_a_field", None);
         has_step(&events, &child(4), (LEFT_OUT, None), &malformed);
-        let instance = left_out(4, "dkim2_field", Some("Message-Instance"));
+        let instance = left_out(5, "dkim2_field", Some("Message-Instance"));
         has_step(&events, &child(6), (LEFT_OUT, None), &instance);
     }
 

@@ -341,14 +341,14 @@ fn record_bare(
 }
 
 /// Where the lines of a header section start: the offset after each CRLF, in
-/// order, found in one pass (RFC 5322 §2.2).
-struct Lines {
+/// order, found in one pass (RFC 5322 §2.2). A folded field has several lines.
+pub(crate) struct Lines {
     starts: Vec<usize>,
 }
 
 impl Lines {
     /// The lines of `input`.
-    fn of(input: &[u8]) -> Lines {
+    pub(crate) fn of(input: &[u8]) -> Lines {
         let mut starts = Vec::new();
         for (index, pair) in input.windows(2).enumerate() {
             if pair == b"\r\n" {
@@ -360,7 +360,7 @@ impl Lines {
 
     /// The line that holds the octet at `offset`, from 1: one more than the
     /// lines that start at or before it.
-    fn at(&self, offset: usize) -> u64 {
+    pub(crate) fn at(&self, offset: usize) -> u64 {
         let before = match self.starts.binary_search(&offset) {
             Ok(place) => place + 1,
             Err(place) => place,
