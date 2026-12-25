@@ -147,6 +147,7 @@ Each code has an entry with these fields:
 
 ## Rules
 
+- Each step has a kind, a code and, when the code has them, an outcome and parameters, such as a domain name, a tag value or a count. A person reads a text made from the code and the parameters. The library makes the English one, and a caller can make one in another language (TRC-011).
 - A code is lowercase ASCII, with parts joined by `.` and words within a part joined by `_`. The first part names the area: `trace`, `spf`, `dkim`, `dkim2`, `dmarc`, `dns`, `header` or `body`.
 - An outcome is lowercase. Results keep the names that their specification gives them, such as `permerror` (RFC 7208 §2.6) or `permfail` (RFC 6376 §3.9).
 - The human-readable strings of draft-12 §14 go in a parameter named `draft_text`, in the words the draft gives them (DK2-013, TRC-011).

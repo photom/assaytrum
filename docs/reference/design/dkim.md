@@ -18,11 +18,13 @@ The steps of DKIM verification and signing (RFC 6376): each signature from its f
 
 | Rule | Requirements |
 |---|---|
+| assaytrum verifies DKIM-Signature fields as RFC 6376 says, with the `simple` and `relaxed` canonicalizations for the header fields and for the body | DKV-001 |
 | Each DKIM-Signature field is verified on its own, in header order, and gets its own result | DKV-004 |
 | Fields after the first `dkim_signature_count` get PERMFAIL with a reason that names the limit | DKV-004, SAF-002 |
 | A header limit that stops the splitter gives the whole DKIM check `permerror` | SAF-002 |
 | The key questions of all signatures go out when the header section ends, and the body hashes run while the body arrives | DNS-005, STR-001 |
 | Two signatures with the same `s=` and `d=` share one key question | DNS-007 |
+| Internationalized domain names and addresses in a signature follow RFC 8616 | DKV-007 |
 | Every DKIM-Signature field is read with the grammar of internationalized header fields: a field that holds UTF-8 is itself one (RFC 6532 §3), so its values may hold UTF-8 as RFC 8616 §5 allows, with no input that says the message is internationalized | HDR-006 |
 
 ## One signature
@@ -56,7 +58,7 @@ A field check is one check of a DKIM-Signature field before its key is looked up
 | The tag list parses, with no tag twice, and then each tag that RFC 6376 defines decodes under its own rule, in the order of the field. `dkim.tags` records the first that fails, before any other check runs | PERMFAIL, signature syntax error | HDR-006, HDR-007, RFC 6376 §3.5, RFC 6376 §6.1.1 |
 | `v`, `a`, `b`, `bh`, `d`, `h` and `s` are present | PERMFAIL, signature missing required tag | RFC 6376 §6.1.1 |
 | `v=1` | PERMFAIL, incompatible version | RFC 6376 §6.1.1 |
-| `a=` is `rsa-sha256` or `ed25519-sha256`. `rsa-sha1` never verifies | PERMFAIL, the algorithm | DKV-002, RFC 8301 §3.1 |
+| `a=` is `rsa-sha256` or `ed25519-sha256` (RFC 8463). `rsa-sha1` never verifies. `nistp384-sha384`, which dns-04 §6.1 leaves optional for DKIM, is an unsupported algorithm | PERMFAIL, the algorithm | DKV-002, RFC 8301 §3.1, [ADR 0121](../../adr/0121-assaytrum-depends-on-cryptography-crates-with-p384-for-dkim2-zeroize-and-thiserror-and-writes-everything-else-itself.md) |
 | Each name in `c=` is `simple` or `relaxed`, as written. A missing `c=` or body name means `simple` | PERMFAIL, unsupported canonicalization | HDR-007, RFC 6376 §3.4, ADR 0068 |
 | The domain of `i=` is `d=` or a subdomain of it, compared in lookup form. A `d=` with no lookup form passes this check, so a later check fails it: the DNS-name check, unless one before it fails first. An `i=` domain with no lookup form fails this one | PERMFAIL, domain mismatch | ADS-002, ADS-013, RFC 6376 §6.1.1 |
 | `h=` names From | PERMFAIL, From field not signed | RFC 6376 §6.1.1 |
@@ -65,6 +67,8 @@ A field check is one check of a DKIM-Signature field before its key is looked up
 | `x=` hasn't passed, and `t=` isn't in the future | PERMFAIL, signature expired, or a future timestamp, unless time checks are off | TIM-002 |
 
 ## Key checks
+
+A DKIM key record is a [tag list](tag-lists.md) with the tags of RFC 6376 §3.6.1, as erratum 5137 corrects them (DKV-005, REC-050).
 
 | Check | Fails with | Requirements |
 |---|---|---|
@@ -115,6 +119,8 @@ flowchart LR
 | `tempfail` | The key question failed, with the resolver's description or the limit the answer went over | GEN-005, DNS-009, SAF-004 |
 | `permerror` for the check | A header limit stopped the splitter | SAF-002 |
 
+The testing flag says that the domain tests DKIM. A key record with `t=y` verifies a signature like any other key record, because the steps of RFC 6376 §6 never read the flag. RFC 6376 §3.6.1 tells a verifier to treat mail from a signer in testing mode like unsigned mail, also when the signature fails, and the verifying caller applies that (DKV-009, [ADR 0020](../../adr/0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md)).
+
 DMARC takes each `d=` of a `success` as a DKIM identifier, by its position (DMC-005). [Authentication-Results](authentication-results.md#dkim) maps each reason to a result value.
 
 ## Cautions and hints
@@ -148,6 +154,7 @@ sequenceDiagram
 
 | Rule | Requirements |
 |---|---|
+| assaytrum signs with `rsa-sha256` and `ed25519-sha256`, through [the signer](signers.md#the-signer) of the signing caller, and refuses an RSA key under 1,024 bits | DKS-001, SGN-001, SGN-003 |
 | `h=` names each listed field the message has, as often as it has it, plus one more when the field is oversigned, even when the message lacks it. From is always listed, and the names to oversign are From, Reply-To, Subject, To and Cc by default | DKS-003, [ADR 0105](../../adr/0105-dkim-signing-oversigns-the-names-the-signing-caller-lists-and-signs-only-a-message-with-one-from-field.md) |
 | A name listed twice counts once, at the place of its first listing, and `h=` writes each name in ASCII lowercase. RFC 6376 §3.5 compares names without regard to case | DKS-003, [ADR 0105](../../adr/0105-dkim-signing-oversigns-the-names-the-signing-caller-lists-and-signs-only-a-message-with-one-from-field.md) |
 | Each name to oversign is one of the list, and isn't DKIM-Signature, so `Signing::new` refuses any other (VAL-229) | DKS-006, [ADR 0105](../../adr/0105-dkim-signing-oversigns-the-names-the-signing-caller-lists-and-signs-only-a-message-with-one-from-field.md) |

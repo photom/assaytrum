@@ -11,7 +11,7 @@ The detailed design of assaytrum: its crates and modules, its domain model, the 
 
 | Document | Content | Diagrams |
 |---|---|---|
-| [crates.md](crates.md) | The external side of the module design: the crates of the workspace, the public interface, the traits a caller implements, features and outside crates | Flowchart |
+| [crates.md](crates.md) | The external side of the module design: the crates of the workspace, the public interface, the traits a caller implements, features, targets and Rust versions, and outside crates | Flowchart |
 | [modules.md](modules.md) | The internal side of the module design: layers and bounded contexts, modules, the inside of the check, of the signing and of each protocol context, trace code owners, dependency rules, SOLID | Flowcharts, sequence diagram |
 | [domain-model.md](domain-model.md) | Bounded contexts, entities, value objects and invariants | Context map, class diagrams |
 | [lifecycle.md](lifecycle.md) | States and transitions of a check, a signing, their requests, each signature, the canonicalizer, the trace output and the driver, and how long each object lives | Sequence diagrams, state diagrams, flowchart |
@@ -29,7 +29,7 @@ The detailed design of assaytrum: its crates and modules, its domain model, the 
 | [spf.md](spf.md) | `check_host()`, the terms, evaluation without recursion, the counters and limits, macros and results | Flowchart, state diagram |
 | [dkim.md](dkim.md) | One signature from its field to its result, the field and key checks, time checks, cautions and hints, and signing | Flowcharts, sequence diagram |
 | [dkim2.md](dkim2.md) | The verifier actions of draft-12 §14, recipe rebuilds, output states and signing | Flowchart, state diagram, sequence diagram |
-| [dmarc.md](dmarc.md) | The author domain, policy discovery in both modes, identifiers, alignment, the policy tag, test mode and results | Flowcharts, sequence diagram |
+| [dmarc.md](dmarc.md) | The author domain, policy discovery in both modes, public suffixes, identifiers, alignment, the policy tag, test mode and results | Flowcharts, sequence diagram |
 | [authentication-results.md](authentication-results.md) | The Authentication-Results field that assaytrum writes: the order of results, the result and properties of each method, reasons, comments, quoting and folding | Flowchart |
 | [demo.md](demo.md) | The browser demo: its screens and what each one shows, DNS lookups, public suffixes, saved cases, and test keys | Flowchart, sequence diagram |
 

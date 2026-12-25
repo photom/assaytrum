@@ -31,7 +31,7 @@ DKIM2 signing also holds the fields it writes to `recipe_step_count`, `recipe_si
 
 ## Limits of a check or a signing
 
-The caller sets these in `Limits`, part of the options of each check and each signing (PAR-004).
+The caller sets these in `Limits`, part of the options of each check and each signing (PAR-004). They keep memory use within a bound that comes from the size of the input and the limits (SAF-004).
 
 | Limit | Default | Range | Counts | Checked by | When input reaches it | Why this default | Requirements |
 |---|---|---|---|---|---|---|---|

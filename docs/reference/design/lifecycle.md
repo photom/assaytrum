@@ -40,6 +40,8 @@ sequenceDiagram
 
 After each call, the verifying caller takes the requests the check now has. It can answer them at once, later, or together (CHK-001).
 
+The results and the sorted trace of a check depend only on its inputs. They are the same whenever the answers arrive, however the verifying caller groups them, and wherever it cuts the body chunks (CHK-003).
+
 ## Check
 
 ```mermaid
@@ -104,7 +106,7 @@ stateDiagram-v2
 
 ## Signing
 
-A signing takes no envelope and asks no DNS question, so its states start at the header fields ([ADR 0062](../../adr/0062-verification-and-signing-have-separate-entry-types.md)).
+A signing is a value of its own, apart from any check. It takes no envelope and asks no DNS question, so its states start at the header fields. Its options hold what signing needs and nothing else: the signatures to add, the signing time, the trace level, the message ID, the limits and the form of header field values (CHK-006, [ADR 0062](../../adr/0062-verification-and-signing-have-separate-entry-types.md)).
 
 ```mermaid
 sequenceDiagram
@@ -195,7 +197,14 @@ flowchart LR
 
 ## Canonicalizer
 
-The public canonicalizer of STR-012 is separate from any check or signing.
+[`Canonicalizer`](https://photom.github.io/assaytrum/api/assaytrum/struct.Canonicalizer.html) shows a caller the body that a check or a signing hashes. It is a value of its own, apart from any check or signing, and runs the same code, so its output is the bytes that they hash (STR-012, [ADR 0041](../../adr/0041-the-trace-records-places-in-the-body-and-a-separate-api-streams-the-canonical-body.md)):
+
+| Part | Rule |
+|---|---|
+| Input | Body chunks with CRLF line endings (STR-011). Memory doesn't grow with the body (STR-001) |
+| Output | The `simple` or the `relaxed` body (RFC 6376 §3.4.3, §3.4.4), or the DKIM2 body hash input (draft-12 §6.1), as a stream |
+| Length | It can cut the body at an `l=` length |
+| Earlier versions | It can stream an earlier DKIM2 version of the body, which the recipes of the given Message-Instance fields rebuild (draft-12 §5.2) |
 
 ```mermaid
 stateDiagram-v2
