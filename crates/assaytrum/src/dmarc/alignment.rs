@@ -13,6 +13,9 @@
 //! regard to case.
 
 mod steps;
+mod unfinished;
+
+pub(crate) use unfinished::{Source, Unfinished};
 
 use super::discovery::organizational::{OrgDomain, OrgWalk, SuffixOrg};
 use super::discovery::rfc7489::SuffixLookup;
@@ -44,6 +47,27 @@ pub(crate) struct Identifier {
     pub(crate) written: crate::Data,
     /// The position of the SPF result or the DKIM signature (DMC-005).
     pub(crate) result: Position,
+}
+
+/// What SPF and DKIM give to alignment.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Candidates {
+    /// The identifiers that passed, the SPF one first and then the DKIM ones in
+    /// the order of their positions.
+    pub(crate) identifiers: Vec<Identifier>,
+    /// The results that a temporary error kept from finishing, in the same
+    /// order (DMC-013).
+    pub(crate) unfinished: Vec<Unfinished>,
+}
+
+impl Candidates {
+    /// `identifiers`, with no unfinished result.
+    pub(crate) fn passed(identifiers: Vec<Identifier>) -> Candidates {
+        Candidates {
+            identifiers,
+            unfinished: Vec::new(),
+        }
+    }
 }
 
 /// How one identifier compares with the author domain.
@@ -132,15 +156,15 @@ pub(crate) struct Alignment {
 }
 
 impl Alignment {
-    /// Starts the alignment of `identifiers`, the SPF identifier first and
-    /// then the DKIM ones in the order of their positions, with `author`, the
-    /// author domain in lookup form, under `record`, read in `mode`.
+    /// Starts the alignment of `candidates` with `author`, the author domain in
+    /// lookup form, under `record`, read in `mode`.
     pub(crate) fn start(
         author: &str,
-        identifiers: Vec<Identifier>,
+        candidates: Candidates,
         record: &Record,
         mode: Mode,
     ) -> Alignment {
+        let Candidates { identifiers, .. } = candidates;
         let author = without_dot(author);
         let mut strict = Vec::new();
         let mut needed: Vec<&str> = Vec::new();
@@ -512,7 +536,7 @@ fn push_new<'a>(names: &mut Vec<&'a str>, name: &'a str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Alignment, Identifier, Kind, Outcome, Status};
+    use super::{Alignment, Candidates, Identifier, Kind, Outcome, Status};
     use crate::dmarc::discovery::Failure;
     use crate::dmarc::discovery::organizational::OrgDomain;
     use crate::dmarc::discovery::rfc7489::{SuffixLookup, Unavailable};
@@ -575,7 +599,8 @@ mod tests {
     ) -> Run {
         let recorder = Recorder::new(Level::Full, None, 1 << 20);
         let record = parse(record.as_bytes(), mode).unwrap();
-        let mut alignment = Alignment::start("mail.void.test", identifiers, &record, mode);
+        let candidates = Candidates::passed(identifiers);
+        let mut alignment = Alignment::start("mail.void.test", candidates, &record, mode);
         let (mut txt, mut suffixes) = (Vec::new(), Vec::new());
         loop {
             let names = alignment.questions();
@@ -719,7 +744,8 @@ mod tests {
         let recorder = Recorder::new(Level::Full, None, 1 << 20);
         let record = parse(b"v=DMARC1; p=reject", Mode::Rfc9989).unwrap();
         let identifiers = vec![dkim("void.test", 1, false)];
-        let mut alignment = Alignment::start("Mail.Void.Test", identifiers, &record, Mode::Rfc9989);
+        let candidates = Candidates::passed(identifiers);
+        let mut alignment = Alignment::start("Mail.Void.Test", candidates, &record, Mode::Rfc9989);
         let mut rounds = 0;
         loop {
             let names = alignment.questions();

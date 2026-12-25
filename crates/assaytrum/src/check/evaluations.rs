@@ -341,7 +341,11 @@ impl Evaluations {
             return;
         };
         if let Some(dmarc) = &mut self.dmarc {
-            dmarc.identifiers(authenticated.list, authenticated.spf_failure, recorder);
+            dmarc.identifiers(
+                authenticated.candidates,
+                authenticated.spf_failure,
+                recorder,
+            );
         }
     }
 

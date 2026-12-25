@@ -1,21 +1,20 @@
 //! The translation of SPF and DKIM results into DMARC's authenticated
-//! identifiers: the only place where DMARC meets SPF and DKIM results
-//! (DMC-005,
+//! identifiers and unfinished results: the only place where DMARC meets SPF
+//! and DKIM results (DMC-005, DMC-013,
 //! [Modules](https://github.com/photom/assaytrum/blob/main/docs/reference/design/modules.md#inside-the-check)).
 
 use super::{DkimSource, SpfSource};
 use crate::dkim::evaluation::Dkim;
-use crate::dmarc::alignment::{Identifier, Kind};
+use crate::dmarc::alignment::{Candidates, Identifier, Kind, Source, Unfinished};
 use crate::trace::TraceOnly;
 use crate::{DkimOutcome, DkimResult, Domain, Position, SpfIdentity, SpfOutcome, SpfResult};
 
-/// What DMARC takes from SPF and DKIM: the authenticated identifiers, the SPF
-/// one first and then the DKIM ones in the order of their positions, and the
-/// SPF result for MAIL FROM when it gave `fail` or `softfail`, for the hint of
-/// DMC-009, which only the trace reads.
+/// What DMARC takes from SPF and DKIM: the authenticated identifiers and the
+/// unfinished results, and the SPF result for MAIL FROM when it gave `fail` or
+/// `softfail`, for the hint of DMC-009, which only the trace reads.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Authenticated {
-    pub(super) list: Vec<Identifier>,
+    pub(super) candidates: Candidates,
     pub(super) spf_failure: TraceOnly<Option<Position>>,
 }
 
@@ -47,47 +46,64 @@ pub(super) fn from_sources(
     Some(authenticated(spf, dkim, recording))
 }
 
-/// The identifiers of `spf`, the SPF result for MAIL FROM when there is one,
-/// and of `dkim`, the DKIM results in header order. The SPF failure for the
-/// hint, which only the trace reads, comes only when `recording` (TRC-004).
+/// The identifiers and unfinished results of `spf`, the SPF result for MAIL
+/// FROM when there is one, and of `dkim`, the DKIM results in header order. The
+/// SPF failure for the hint, which only the trace reads, comes only when
+/// `recording` (TRC-004).
 pub(super) fn authenticated(
     spf: Option<&SpfResult>,
     dkim: &[DkimResult],
     recording: bool,
 ) -> Authenticated {
-    let mut list = Vec::new();
+    let mut identifiers = Vec::new();
+    let mut unfinished = Vec::new();
     let mut spf_failure = None;
     if let Some(result) = spf
         && result.identity == SpfIdentity::MailFrom
     {
         match result.outcome {
             SpfOutcome::Pass => {
-                list.extend(identifier(Kind::Spf, &result.domain, &result.position))
+                identifiers.extend(identifier(Kind::Spf, &result.domain, &result.position))
+            }
+            SpfOutcome::Temperror => {
+                unfinished.extend(open(Source::Spf, &result.domain, &result.position))
             }
             SpfOutcome::Fail | SpfOutcome::Softfail => spf_failure = Some(&result.position),
-            SpfOutcome::None
-            | SpfOutcome::Neutral
-            | SpfOutcome::Temperror
-            | SpfOutcome::Permerror => {}
+            // `permerror` is an answer, though not a usable one (ADR 0134).
+            SpfOutcome::None | SpfOutcome::Neutral | SpfOutcome::Permerror => {}
         }
     }
-    // Only a signature that validated authenticates its `d=` (RFC 9989
-    // §4.4.1).
     for signature in dkim {
-        if signature.outcome == DkimOutcome::Success
-            && let Some(domain) = &signature.domain
-        {
-            let kind = Kind::Dkim {
-                testing: signature.testing,
-            };
-            list.extend(identifier(kind, domain, &signature.position));
+        let Some(domain) = &signature.domain else {
+            continue;
+        };
+        match signature.outcome {
+            // Only a signature that validated authenticates its `d=` (RFC 9989
+            // §4.4.1).
+            DkimOutcome::Success => {
+                let kind = Kind::Dkim {
+                    testing: signature.testing,
+                };
+                identifiers.extend(identifier(kind, domain, &signature.position));
+            }
+            DkimOutcome::Tempfail => {
+                unfinished.extend(open(Source::Dkim, domain, &signature.position))
+            }
+            DkimOutcome::Permfail => {}
         }
     }
     let spf_failure = match (recording, spf_failure) {
         (true, failure) => TraceOnly::Kept(failure.cloned()),
         (false, _) => TraceOnly::Dropped,
     };
-    Authenticated { list, spf_failure }
+    let candidates = Candidates {
+        identifiers,
+        unfinished,
+    };
+    Authenticated {
+        candidates,
+        spf_failure,
+    }
 }
 
 /// The identifier `kind` of `domain`, from the result at `position`. A pass
@@ -103,10 +119,21 @@ fn identifier(kind: Kind, domain: &Domain, position: &Position) -> Option<Identi
     })
 }
 
+/// The unfinished result of `source` for `domain`, at `position` (DMC-013). It
+/// always has a lookup form, since the question that failed used it.
+fn open(source: Source, domain: &Domain, position: &Position) -> Option<Unfinished> {
+    let lookup = domain.lookup.as_ref()?;
+    Some(Unfinished {
+        source,
+        domain: lookup.clone(),
+        result: position.clone(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::authenticated;
-    use crate::dmarc::alignment::Kind;
+    use crate::dmarc::alignment::{Kind, Source, Unfinished};
     use crate::trace::TraceOnly;
     use crate::{
         DkimOutcome, DkimReason, DkimResult, Domain, Limit, Parties, Position, SpfIdentity,
@@ -174,7 +201,7 @@ mod tests {
     fn path_045_the_spf_identifier_is_the_domain_spf_checked() {
         let pass = spf(SpfIdentity::MailFrom, SpfOutcome::Pass, "mail.void.test");
         let found = authenticated(Some(&pass), &[], true);
-        let [identifier] = found.list.as_slice() else {
+        let [identifier] = found.candidates.identifiers.as_slice() else {
             panic!("one identifier: {found:?}");
         };
         assert_eq!(identifier.kind, Kind::Spf);
@@ -183,7 +210,8 @@ mod tests {
         assert_eq!(found.spf_failure, TraceOnly::Kept(None));
         // The HELO identity gives no identifier.
         let helo = spf(SpfIdentity::Helo, SpfOutcome::Pass, "mail.void.test");
-        assert!(authenticated(Some(&helo), &[], true).list.is_empty());
+        let found = authenticated(Some(&helo), &[], true).candidates;
+        assert!(found.identifiers.is_empty());
     }
 
     /// DMC-008, RFC 9989 §4.4.1: each DKIM signature that passed gives its
@@ -197,13 +225,59 @@ mod tests {
             dkim(DkimOutcome::Success, "other.test", 3, false),
         ];
         let found = authenticated(None, &signatures, true);
-        let [first, second] = found.list.as_slice() else {
+        let [first, second] = found.candidates.identifiers.as_slice() else {
             panic!("two identifiers: {found:?}");
         };
         assert_eq!(first.kind, Kind::Dkim { testing: true });
         assert_eq!(first.result, Position { path: vec![3, 2] });
         assert_eq!(second.domain, "other.test");
         assert_eq!(second.kind, Kind::Dkim { testing: false });
+    }
+
+    /// DMC-013, ADR 0134, RFC 9989 §5.3.6: a temporary error gives an unfinished result with its
+    /// domain and position, and no other outcome does.
+    #[test]
+    fn dmr_109_only_a_temporary_error_gives_an_unfinished_result() {
+        let outcomes = [
+            (SpfOutcome::Temperror, 0, 1),
+            (SpfOutcome::Pass, 1, 0),
+            (SpfOutcome::Permerror, 0, 0),
+            (SpfOutcome::Fail, 0, 0),
+            (SpfOutcome::Softfail, 0, 0),
+            (SpfOutcome::Neutral, 0, 0),
+            (SpfOutcome::None, 0, 0),
+        ];
+        for (outcome, passed, open) in outcomes {
+            let result = spf(SpfIdentity::MailFrom, outcome, "void.test");
+            let found = authenticated(Some(&result), &[], true).candidates;
+            let counts = (found.identifiers.len(), found.unfinished.len());
+            assert_eq!(counts, (passed, open), "{outcome:?}");
+        }
+        let helo = spf(SpfIdentity::Helo, SpfOutcome::Temperror, "void.test");
+        let found = authenticated(Some(&helo), &[], true).candidates;
+        assert!(found.unfinished.is_empty());
+        let result = spf(SpfIdentity::MailFrom, SpfOutcome::Temperror, "void.test");
+        let signatures = [
+            dkim(DkimOutcome::Permfail, "void.test", 1, false),
+            dkim(DkimOutcome::Tempfail, "other.test", 2, false),
+            dkim(DkimOutcome::Success, "void.test", 3, false),
+        ];
+        let found = authenticated(Some(&result), &signatures, true).candidates;
+        assert_eq!(found.identifiers.len(), 1);
+        let mut expected = Vec::new();
+        for (source, name, path) in [
+            (Source::Spf, "void.test", vec![2]),
+            (Source::Dkim, "other.test", vec![3, 2]),
+        ] {
+            let domain = name.to_owned();
+            let result = Position { path };
+            expected.push(Unfinished {
+                source,
+                domain,
+                result,
+            });
+        }
+        assert_eq!(found.unfinished, expected);
     }
 
     /// DMC-009, RFC 7960 §2.2: SPF `fail` or `softfail` for MAIL FROM gives
@@ -214,7 +288,7 @@ mod tests {
         for outcome in [SpfOutcome::Fail, SpfOutcome::Softfail] {
             let failed = spf(SpfIdentity::MailFrom, outcome, "void.test");
             let found = authenticated(Some(&failed), &[], true);
-            assert!(found.list.is_empty());
+            assert!(found.candidates.identifiers.is_empty());
             let failure = TraceOnly::Kept(Some(Position { path: vec![2] }));
             assert_eq!(found.spf_failure, failure);
             // Only the trace reads it, so a check that doesn't record gets

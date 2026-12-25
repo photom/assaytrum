@@ -298,7 +298,7 @@ fn mode_text(strict: bool) -> &'static str {
 #[cfg(test)]
 mod tests {
     use crate::dmarc::alignment::tests::answer_at;
-    use crate::dmarc::alignment::{Alignment, Identifier, Kind};
+    use crate::dmarc::alignment::{Alignment, Candidates, Identifier, Kind};
     use crate::dmarc::discovery::rfc7489::SuffixLookup;
     use crate::dmarc::record::{Mode, parse};
     use crate::dns::codes::Lookup;
@@ -341,7 +341,8 @@ mod tests {
     ) -> Events {
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
         let record = parse(b"v=DMARC1; p=reject", mode).unwrap();
-        let mut alignment = Alignment::start(author, identifiers, &record, mode);
+        let candidates = Candidates::passed(identifiers);
+        let mut alignment = Alignment::start(author, candidates, &record, mode);
         let suffix = SuffixAnswer::Suffix {
             labels: 1,
             list: None,

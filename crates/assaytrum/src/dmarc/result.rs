@@ -513,7 +513,7 @@ mod tests {
         from_author, from_discovery, record_result,
     };
     use crate::address::header::ListLimits;
-    use crate::dmarc::alignment::{Alignment, Identifier, Kind};
+    use crate::dmarc::alignment::{Alignment, Candidates, Identifier, Kind};
     use crate::dmarc::author::Author;
     use crate::dmarc::discovery::FROM_SENDER;
     use crate::dmarc::discovery::rfc7489::{SuffixLookup, Unavailable};
@@ -765,7 +765,8 @@ mod tests {
         existence: Option<Existence>,
     ) -> DmarcResult {
         let record = parse(text.as_bytes(), mode).unwrap();
-        let mut alignment = Alignment::start(author, identifiers, &record, mode);
+        let candidates = Candidates::passed(identifiers);
+        let mut alignment = Alignment::start(author, candidates, &record, mode);
         loop {
             let mut asked = Vec::new();
             for domain in alignment.suffix_questions() {
