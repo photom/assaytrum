@@ -4,7 +4,7 @@ Email sender authentication for Rust: SPF, DKIM (v1 and DKIM2) and DMARC. assayt
 
 To try it without installing anything, open the [demo](https://photom.github.io/assaytrum/). It checks a message in your browser and shows each step.
 
-assaytrum has no release yet, and its API can change until the first one. The tutorial [Sign a message and check it](docs/tutorials/sign-and-check-a-message.md) takes you from an empty project to the trace of a failed check.
+The first release is 0.1.0, and the API can still change before 1.0.0. The [changelog](CHANGELOG.md) lists what each release changes. The tutorial [Sign a message and check it](docs/tutorials/sign-and-check-a-message.md) takes you from an empty project to the trace of a failed check.
 
 ## Contents
 
@@ -40,6 +40,7 @@ assaytrum has no release yet, and its API can change until the first one. The tu
 - [Handle DMARC threats](docs/how-to/handle-dmarc-threats.md): what to do with a message whose From fields give DMARC no single domain
 - [Handle DMARC temporary errors](docs/how-to/handle-dmarc-temporary-errors.md): what to do with a message when DNS kept DMARC from telling whether it passes or fails
 - [Build and test the demo](docs/how-to/build-the-demo.md): how to run the page on your own computer
+- [Release a version](docs/how-to/release-a-version.md): how to publish the crate on crates.io
 - [Architecture decision records](docs/adr/README.md)
 - [Test scenarios](docs/testing/README.md), written before the tests
 
