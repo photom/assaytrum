@@ -93,7 +93,7 @@ The From field is the only header field whose addresses a check reads. DMARC tak
 
 | Rule | Requirements |
 |---|---|
-| MAIL FROM is the null path `<>` or a path. The verifying caller passes it without its Mail-parameters, which the DKIM2 `mf=` leaves out too (draft-12 §10.5) | ADS-020 |
+| MAIL FROM is the null path `<>` or a path. The verifying caller passes it without its Mail-parameters, which the DKIM2 `mf=` leaves out too (draft-12 §10.5). SPF reads the domain of a value that is neither (ADS-031) | ADS-020 |
 | RCPT TO is a path, or `<Postmaster>` without a domain, in any case of its letters (RFC 5321 §4.1.1.3) | ADS-021 |
 | The parser accepts a source route and ignores it (RFC 5321 §4.1.2) | ADS-020 |
 | The domain of a DKIM `i=` has to be the `d=` domain or a subdomain of it (RFC 6376 §6.1.1), which [DKIM](dkim.md#field-checks) checks | ADS-013 |
@@ -105,5 +105,5 @@ SPF builds its [two identities](spf.md#identities) from MAIL FROM and the HELO n
 | Address | In the trace | Requirements |
 |---|---|---|
 | A mailbox of a From field | A [`dmarc.mailbox`](../trace-codes.md#dmarcmailbox) step with the From field that holds it, the local part and the domain as written, and the lookup form or the rule that the domain broke. A literal has no lookup form, and the outcome says so | ADS-030 |
-| An SPF identity | The [`spf.mail_from` or `spf.helo`](../trace-codes.md#spfhelo-and-spfmail_from) step, with the `<sender>` and the `<domain>` that `check_host()` uses, or the value as written when it doesn't parse | ADS-030, ADS-023 |
+| An SPF identity | The [`spf.mail_from` or `spf.helo`](../trace-codes.md#spfhelo-and-spfmail_from) step, with the `<sender>` and the `<domain>` that `check_host()` uses, or the value as written when no domain can be read from it. For a MAIL FROM that isn't a path, the step also has the rule that it broke and the offset | ADS-030, ADS-023 |
 | A path of the envelope or of a DKIM2 field | As written, in the step of the check that reads it | ADS-030, ADS-024 |

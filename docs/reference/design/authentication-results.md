@@ -45,7 +45,7 @@ One result for each identity that SPF checked: HELO first, then MAIL FROM.
 | Property | Value | Requirements |
 |---|---|---|
 | `smtp.helo` | The HELO name, for the HELO identity. The property is left out when the name isn't ASCII: a client may send only ASCII names in HELO, and the message may be one that can't hold a header field with UTF-8 | RFC 8601 §2.7.2, RFC 6531 §3.7.1, ADS-022 |
-| `smtp.mailfrom` | The domain of MAIL FROM, for the MAIL FROM identity. With a null MAIL FROM, SPF checks `postmaster@` the HELO name as that identity, and the value is the HELO name. The property is left out when that domain has no lookup form: for a MAIL FROM that doesn't parse, the result holds all of it, with its local part | RFC 8601 §2.7.2, RFC 7208 §2.4 |
+| `smtp.mailfrom` | The domain of MAIL FROM, for the MAIL FROM identity. With a null MAIL FROM, SPF checks `postmaster@` the HELO name as that identity, and the value is the HELO name. The property is left out when that domain has no lookup form: for a MAIL FROM whose domain can't be read, the result holds all of it, with its local part | RFC 8601 §2.7.2, RFC 7208 §2.4 |
 
 The value never holds the local part, because assaytrum can't tell whether a record provides for authenticating it (RFC 8601 §2.7.2). Reported erratum 6027 against RFC 8601 reads `smtp.mailfrom` as a mailbox, and a new ADR replaces ADR 0056 if the erratum is verified.
 

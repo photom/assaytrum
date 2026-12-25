@@ -55,6 +55,8 @@ test('DEMO-047: the page finds the part before the @ in a name', () => {
       '[Alice]@void.test.inc.void.test', 'include:[%{s}].inc.void.test'],
     ['a+b@void.test', 'redirect=%{L}.void.test', '[a%2Bb].void.test', 'redirect=[%{L}].void.test'],
     ['<@x.test:alice@void.test>', 'a:%{l}.%{o}', '[alice].void.test', 'a:[%{l}].%{o}'],
+    // SPF checks the domain of a MAIL FROM whose local part doesn't parse (ADS-031).
+    ['<al ice@void.test>', 'exists:%{l}.void.test', '[al ice].void.test', 'exists:[%{l}].void.test'],
     // The page doesn't follow `%{i}`, so it marks the whole name.
     ['alice@void.test', 'exists:%{i}.%{l}.void.test', '[192.0.2.9.alice.void.test]',
       'exists:%{i}.[%{l}].void.test'],
@@ -96,6 +98,7 @@ test('DEMO-047: other names hold no part of the address', () => {
     ['alice@void.test', 'a:%{o} exists:%{h}.void.test exists:%{s1}.void.test -all'],
     ['mail@void.test', 'a:mail.void.test mx -all'],
     ['<>', 'exists:%{l}._spf.void.test -all'],
+    ['<@void.test>', 'exists:%{l}._spf.void.test -all'],
   ] as const) {
     const records = ['void.test', 'mail.void.test'].map((name) =>
       `${name}. TXT "v=spf1 ${record}"\n`).join('');

@@ -167,7 +167,7 @@ Each entry of `rua` and `ruf` is checked on its own against the URI grammar of R
 
 | Identifier | Comes from | Source | Requirements |
 |---|---|---|---|
-| SPF | The domain of the SPF MAIL FROM check when it gives `pass`. With MAIL FROM `<>`, that is the HELO name | Same check, an earlier result, or none (`dmarc_spf`) | DMC-005, RFC 9989 §4.4.2 |
+| SPF | The domain of the SPF MAIL FROM check when it gives `pass`. With MAIL FROM `<>`, that is the HELO name. A MAIL FROM whose local part doesn't parse has a domain too (ADS-031) | Same check, an earlier result, or none (`dmarc_spf`) | DMC-005, RFC 9989 §4.4.2 |
 | DKIM | The `d=` of each signature that gives `success` | Same check, earlier results, or none (`dmarc_dkim`) | DMC-005, RFC 9989 §4.4.1 |
 
 A signature from a key with `t=y` counts like any other, and the result says when a pass rests only on such keys (DMC-008). An SPF result `temperror` for MAIL FROM and a signature with TEMPFAIL give no identifier. They are [unfinished results](#unfinished-results).

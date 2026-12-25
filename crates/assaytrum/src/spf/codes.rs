@@ -57,6 +57,8 @@ pub(crate) const SPF_CODES: &[CodeEntry] = &[
             ("ip", ParamType::Address),
             ("sender", ParamType::Data),
             ("domain", ParamType::Data),
+            ("rule", ParamType::Keyword),
+            ("offset", ParamType::Count),
         ],
     },
     CodeEntry {
@@ -142,6 +144,7 @@ pub(crate) const SPF_CODES: &[CodeEntry] = &[
 pub(crate) const SPF_TEXTS: &[Text] = &[
     Text("spf.helo", &[], "SPF for the HELO identity {sender}, from {ip}: {outcome}."),
     Text("spf.mail_from", &[], "SPF for the MAIL FROM identity {sender}, from {ip}: {outcome}."),
+    Text("spf.mail_from", &[], " MAIL FROM doesn't parse ({rule} at octet {offset}), but its domain does."),
     Text("spf.check_host", &[], "check_host() for {domain}: {outcome}."),
     Text("spf.domain_invalid", &[("rule", "domain_literal")], "The domain is an address literal, so the result is none."),
     Text("spf.domain_invalid", &[], "The value doesn't parse ({rule} at octet {offset}), so the result is none."),

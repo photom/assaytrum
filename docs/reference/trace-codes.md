@@ -249,11 +249,11 @@ An answer that several steps read sits under each of them (TRC-008).
 |---|---|---|
 | Kind | `fact` | `fact` |
 | Position | `[1]` | `[2]` |
-| Parameters | `ip`: address, the client; `sender`: data, from the sender, the `<sender>` of `check_host()`; `domain`: data, from the sender, its `<domain>`. When MAIL FROM doesn't parse, both give it as written, and when the HELO name doesn't parse, `domain` gives it as written | `ip`: address, the client; `sender`: data, from the sender, the `<sender>` of `check_host()`; `domain`: data, from the sender, its `<domain>`. When MAIL FROM doesn't parse, both give it as written, and when the HELO name doesn't parse, `domain` gives it as written |
+| Parameters | `ip`: address, the client; `sender`: data, from the sender, the `<sender>` of `check_host()`; `domain`: data, from the sender, its `<domain>`, or the HELO name as written when it doesn't parse | `ip`: address, the client; `sender`: data, from the sender, the `<sender>` of `check_host()`; `domain`: data, from the sender, its `<domain>`. When the domain of MAIL FROM can't be read, both give MAIL FROM as written, and when MAIL FROM is `<>` and the HELO name doesn't parse, `domain` gives that name as written. For a MAIL FROM that isn't a path and whose domain could be read: `rule`: keyword, the rule of the envelope parser that it broke, as [`spf.domain_invalid`](#spfdomain_invalid) names it; `offset`: count, the octet of MAIL FROM where it broke the rule, from 0 |
 | Outcomes | `none`, `neutral`, `pass`, `fail`, `softfail`, `temperror`, `permerror` | `none`, `neutral`, `pass`, `fail`, `softfail`, `temperror`, `permerror` |
 | Cites | `RFC 7208 §2.3` | `RFC 7208 §2.4` |
-| English | "SPF for the HELO identity {sender}, from {ip}: {outcome}." | "SPF for the MAIL FROM identity {sender}, from {ip}: {outcome}." |
-| Requirement | SPF-001, SPF-002, ADS-023 | SPF-001, SPF-002, ADS-023 |
+| English | "SPF for the HELO identity {sender}, from {ip}: {outcome}." | "SPF for the MAIL FROM identity {sender}, from {ip}: {outcome}."; " MAIL FROM doesn't parse ({rule} at octet {offset}), but its domain does." |
+| Requirement | SPF-001, SPF-002, ADS-023 | SPF-001, SPF-002, ADS-023, ADS-031 |
 
 ### `spf.check_host`
 
@@ -261,7 +261,7 @@ An answer that several steps read sits under each of them (TRC-008).
 |---|---|
 | Kind | `fact` |
 | Position | Child 1 of `spf.helo` or `spf.mail_from`, or a child of the `include` or `redirect` term that started it |
-| Parameters | `domain`: data, the `<domain>`, from the sender at the top and from the parties of its target name below an `include` or a `redirect`. At the top, MAIL FROM or the HELO name as written when it doesn't parse |
+| Parameters | `domain`: data, the `<domain>`, from the sender at the top and from the parties of its target name below an `include` or a `redirect`. At the top, a MAIL FROM whose domain can't be read, or a HELO name that doesn't parse, as written |
 | Outcomes | `none`, `neutral`, `pass`, `fail`, `softfail`, `temperror`, `permerror` |
 | Cites | `RFC 7208 §4` |
 | English | "check_host() for {domain}: {outcome}." |
@@ -273,11 +273,11 @@ An answer that several steps read sits under each of them (TRC-008).
 |---|---|
 | Kind | `fact` |
 | Position | Child 1 of `spf.check_host` |
-| Parameters | `rule`: keyword, `single_label` for a `<domain>` that isn't a multi-label domain name, whether the HELO name, the MAIL FROM domain or the target of an `include` or `redirect`; `domain_literal` for a HELO name or MAIL FROM domain that is an address literal; for MAIL FROM or a HELO name that doesn't parse, the rule of the envelope parser that failed: `path`, `mailbox`, `dot_string`, `quoted_string`, `domain`, `address_literal` or `ehlo`, or `address_size` or `helo_size` for one longer than its limit; or a keyword of [Domain name rules](#domain-name-rules); `offset`: count, for a rule of the envelope parser, the octet of the value as written where the parser stopped, from 0, or for a limit the first octet past it; `label` and `code_point`: counts, as [Domain name rules](#domain-name-rules) gives them |
+| Parameters | `rule`: keyword, `single_label` for a `<domain>` that isn't a multi-label domain name, whether the HELO name, the MAIL FROM domain or the target of an `include` or `redirect`; `domain_literal` for a HELO name or MAIL FROM domain that is an address literal; for a MAIL FROM whose domain can't be read or a HELO name that doesn't parse, the rule of the envelope parser that failed: `path`, `mailbox`, `dot_string`, `quoted_string`, `domain`, `address_literal` or `ehlo`, or `address_size` or `helo_size` for one longer than its limit; or a keyword of [Domain name rules](#domain-name-rules); `offset`: count, for a rule of the envelope parser, the octet of the value as written where the parser stopped, from 0, or for a limit the first octet past it; `label` and `code_point`: counts, as [Domain name rules](#domain-name-rules) gives them |
 | Outcomes | `none` |
 | Cites | `RFC 7208 §4.3`, then `RFC 7208 §2.3` on the HELO identity for `single_label`, `domain_literal` or a rule of the envelope parser, then `RFC 5321 §4.1.3` for `domain_literal`, `RFC 5321 §4.1.1.2` for a rule of the envelope parser on MAIL FROM or `RFC 5321 §4.1.1.1` on a HELO name, or the cites of the rule |
 | English | "The domain is an address literal, so the result is none." when `rule` is `domain_literal`; "The value doesn't parse ({rule} at octet {offset}), so the result is none."; "The domain isn't a valid domain name ({rule}), so the result is none." |
-| Requirement | ADS-002, ADS-004, ADS-020, ADS-022, ADS-023 |
+| Requirement | ADS-002, ADS-004, ADS-022, ADS-023, ADS-031 |
 
 ### `spf.records`
 
