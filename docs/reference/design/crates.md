@@ -32,7 +32,7 @@ flowchart LR
 | `assaytrum-tables` | The generator of the IDNA tables and the Unicode data files it reads | Nothing | Never | ADS-002, STB-002 |
 | `assaytrum-test-alloc` | A per-thread counting allocator for the allocation tests of `assaytrum`, and the workspace's only unsafe code, in its one `GlobalAlloc` impl ([ADR 0078](../../adr/0078-the-allocation-tests-count-with-a-test-support-crate-that-holds-the-workspaces-only-unsafe-code.md)) | Nothing | Never | TRC-004 |
 
-Fuzz targets (SAF-003) live in `fuzz/`, outside the workspace members, as `cargo fuzz` expects.
+Fuzz targets (SAF-003) live in `fuzz/`, outside the workspace members, as `cargo fuzz` expects. The benchmarks (TST-008) are in `crates/assaytrum/benches/`.
 
 The package of `assaytrum` follows these rules:
 
