@@ -231,6 +231,13 @@ function dkim2(step: Step, source: Source): Highlight {
   switch (step.code) {
     case 'dkim2.field':
       return mark(linesOf(message, [dkim2FieldOf(source, step)]), 'the field that this step checked.');
+    case 'dkim2.caution.field_order':
+      return textOf(step, 'kind') === 'signature'
+        ? mark(linesOf(message, signatures), 'the DKIM2-Signature fields, which are out of order.')
+        : mark(
+          linesOf(message, fieldsNamed(message, 'message-instance')),
+          'the Message-Instance fields, which are out of order.',
+        );
     case 'dkim2.tag': {
       const field = dkim2FieldOf(source, stepAt(all, parentOf(step.position)));
       return field === undefined

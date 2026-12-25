@@ -6,7 +6,7 @@ use core::ops::Range;
 
 use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
 use super::fields::instance::{self, Fault};
-use super::fields::set::{INSTANCE, Invalid, SIGNATURE};
+use super::fields::set::{Fields, INSTANCE, Invalid, SIGNATURE};
 use super::fields::signature::{self, Fault as SignatureFault, NumberTag, PathFault};
 use super::recipe;
 use crate::address::envelope::{PathError, Rule as PathRule};
@@ -19,7 +19,8 @@ use crate::tags::recipe::RecipeError;
 use crate::tags::{Grammar, TagList, TagListError};
 use crate::trace::recorder::Recorder;
 use crate::trace::wide;
-use crate::{Limits, Value};
+use crate::trace::writer::Step;
+use crate::{EventKind, Limits, Value};
 
 /// `dkim2.fields`, child 1 of `dkim2.verify`
 /// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dkim2-tree)).
@@ -39,6 +40,12 @@ const NUMBERING_CITES: [&str; 3] = [
     "draft-ietf-dkim-dkim2-spec-12 §10.2",
 ];
 
+/// The cites of `dkim2.caution.field_order` for Message-Instance fields.
+const INSTANCE_ORDER_CITES: [&str; 2] = ["draft-ietf-dkim-dkim2-spec-12 §9", "RFC 5322 §3.6"];
+
+/// The cites of `dkim2.caution.field_order` for DKIM2-Signature fields.
+const SIGNATURE_ORDER_CITES: [&str; 2] = ["draft-ietf-dkim-dkim2-spec-12 §10", "RFC 5322 §3.6"];
+
 /// The parameters of a step, in the order its entry lists them.
 type Params = Vec<(&'static str, Value)>;
 
@@ -52,33 +59,33 @@ enum Kind {
 }
 
 /// Records `dkim2.fields` at `position` for the DKIM2 fields of `section`, which splits `raw`, and
-/// a `dkim2.field` for each of them, counted from the top of the header section. `invalid` is the
-/// rule that stopped reading them with `limits`, if one did. A message with no DKIM2 field gets no
-/// step. Within the limits, each field is read on its own, so its step says whether it passed,
-/// whichever field decided.
+/// a `dkim2.field` for each of them, counted from the top of the header section. `read` holds the
+/// fields, or the rule that stopped reading them with `limits`. Within the limits, each field is
+/// read on its own, so its step says whether it passed, whichever field decided. Valid fields that
+/// are out of order get a caution.
 pub(crate) fn record_fields(
     recorder: &mut Recorder,
     position: &[u64],
     (raw, section): (&[u8], &HeaderSection),
     limits: &Limits,
-    invalid: Option<&Invalid>,
+    read: Result<&Fields, &Invalid>,
 ) {
     if !recorder.records() {
         return;
     }
     let mut params = Vec::new();
     let mut cite = vec![FIELDS_CITE];
-    let failed = match invalid {
+    let failed = match read {
         // SAF-002: the counts are checked before any field is read.
-        Some(Invalid::Limit(limit)) => {
+        Err(Invalid::Limit(limit)) => {
             params.push(("limit", keyword(limit.name())));
             let outcome = Some("permerror");
             let limited = step(position, &Dkim2Code::Fields, outcome, &params, &cite, true);
             recorder.record(&limited);
             return;
         }
-        Some(Invalid::Instance { value, .. } | Invalid::Signature { value, .. }) => Some(value),
-        Some(_) | None => None,
+        Err(Invalid::Instance { value, .. } | Invalid::Signature { value, .. }) => Some(value),
+        Err(_) | Ok(_) => None,
     };
     let mut child = 0;
     for line in section.lines() {
@@ -107,12 +114,12 @@ pub(crate) fn record_fields(
         let at = [position, &[child]].concat();
         record_field(recorder, &at, (field, base, kind), limits, decided);
     }
-    if child == 0 {
-        return;
-    }
-    let outcome = match invalid {
-        None => "valid",
-        Some(invalid) => {
+    let outcome = match read {
+        Ok(fields) => {
+            record_order(recorder, (position, child), fields);
+            "valid"
+        }
+        Err(invalid) => {
             if let Some((rule, number)) = together(invalid) {
                 params.push(("rule", keyword(rule)));
                 params.push(("number", Value::Number(number.to_string())));
@@ -124,7 +131,7 @@ pub(crate) fn record_fields(
             "permerror"
         }
     };
-    let decided = invalid.is_some();
+    let decided = read.is_err();
     let fields = step(
         position,
         &Dkim2Code::Fields,
@@ -134,6 +141,39 @@ pub(crate) fn record_fields(
         decided,
     );
     recorder.record(&fields);
+}
+
+/// Records a `dkim2.caution.field_order` for each kind of `fields` that doesn't stand in descending
+/// order from the top, below the `dkim2.fields` at `position` and after its `count` fields.
+fn record_order(recorder: &mut Recorder, (position, count): (&[u64], u64), fields: &Fields) {
+    let kinds = [
+        (
+            "message_instance",
+            fields.instances_in_order,
+            &INSTANCE_ORDER_CITES,
+        ),
+        (
+            "signature",
+            fields.signatures_in_order,
+            &SIGNATURE_ORDER_CITES,
+        ),
+    ];
+    let mut child = count;
+    for (kind, in_order, cite) in kinds {
+        if in_order {
+            continue;
+        }
+        child += 1;
+        recorder.record(&Step {
+            position: &[position, &[child]].concat(),
+            kind: EventKind::Caution,
+            code: &Dkim2Code::FieldOrder,
+            outcome: None,
+            params: &[("kind", keyword(kind))],
+            cite,
+            decided: false,
+        });
+    }
 }
 
 /// The deepest step on the decided path of `invalid`, the failure of the DKIM2 fields of
@@ -573,8 +613,13 @@ pub(crate) mod tests {
         let section = split(raw.as_bytes());
         let fields = read(raw.as_bytes(), &section, limits);
         let mut recorder = Recorder::new(Level::Full, None, 1 << 20);
-        let (source, invalid) = ((raw.as_bytes(), &section), fields.as_ref().err());
-        record_fields(&mut recorder, &[4, 1], source, limits, invalid);
+        let source = (raw.as_bytes(), &section);
+        let fields = match &fields {
+            Ok(Some(fields)) => Ok(fields),
+            Ok(None) => panic!("no DKIM2 field"),
+            Err(invalid) => Err(invalid),
+        };
+        record_fields(&mut recorder, &[4, 1], source, limits, fields);
         events(&mut recorder)
     }
 
@@ -673,6 +718,40 @@ pub(crate) mod tests {
         assert!(at(&events, &[4, 1, 2, 3]).is_none());
     }
 
+    /// DK2-003, TRC-003, draft-12 §9, §10, RFC 5322 §3.6: each kind of field that isn't in
+    /// descending order from the top gets a caution after the fields, and no other kind does.
+    #[test]
+    fn dv2_008_a_caution_for_fields_out_of_order() {
+        const CODE: (&str, Option<&str>) = ("dkim2.caution.field_order", None);
+        const INSTANCES: &str = r#"{"kind":"message_instance"}"#;
+        const SIGNATURES: &str = r#"{"kind":"signature"}"#;
+        let first = instance(" m=1; h=sha256:AAAA:BBBB");
+        let second = instance(" m=2; h=sha256:AAAA:BBBB");
+        let third = instance(" m=3; h=sha256:AAAA:BBBB");
+        let older = signed(&SIGNED.replace("m=1", "m=3"));
+        let newer = signed(&SIGNED.replace("i=1; m=1", "i=2; m=3"));
+
+        let mixed = [&first, &third, &second, &older, &newer].map(String::clone);
+        let events = steps(&mixed);
+        has(&events, &[4, 1], ("dkim2.fields", "valid"), "{}");
+        has_step(&events, &[4, 1, 6], CODE, INSTANCES);
+        has_step(&events, &[4, 1, 7], CODE, SIGNATURES);
+        let kind = r#""kind":"caution""#;
+        let cite = r#""cite":["draft-ietf-dkim-dkim2-spec-12 §9","RFC 5322 §3.6"]"#;
+        holds(&events, &[4, 1, 6], &[kind, cite], &[]);
+        let cite = r#""cite":["draft-ietf-dkim-dkim2-spec-12 §10","RFC 5322 §3.6"]"#;
+        holds(&events, &[4, 1, 7], &[kind, cite], &[]);
+
+        let instances_in_order = [&third, &second, &first, &older, &newer].map(String::clone);
+        let events = steps(&instances_in_order);
+        has_step(&events, &[4, 1, 6], CODE, SIGNATURES);
+        assert!(at(&events, &[4, 1, 7]).is_none(), "{events:?}");
+
+        let events = steps(&[third, second, first, newer, older]);
+        assert!(at(&events, &[4, 1, 5]).is_some(), "{events:?}");
+        assert!(at(&events, &[4, 1, 6]).is_none(), "{events:?}");
+    }
+
     /// DK2-013, draft-12 §9.3, §14.2: a field that fails its own checks carries its string,
     /// and `dkim2.fields` names it by its place among the fields of both kinds. A field that
     /// `fields::set::read` never reached still gets its own outcome (STEP-187).
@@ -717,8 +796,8 @@ pub(crate) mod tests {
         holds(&events, &[4, 1], &parts, &[r#""field":"#]);
     }
 
-    /// SAF-002, DK2-013, draft-12 §14.2: a count over its limit leaves every field unread, and a
-    /// message with no DKIM2 field gets no step (STEP-190).
+    /// SAF-002, DK2-013, draft-12 §14.2: a count over its limit leaves every field unread
+    /// (STEP-190).
     #[test]
     fn step_190_a_count_limit() {
         let limits = Limits {
@@ -731,8 +810,6 @@ pub(crate) mod tests {
         holds(&events, &[4, 1], &[limit], &["draft_text"]);
         // The root event and `dkim2.fields`.
         assert_eq!(events.len(), 2, "{events:?}");
-        let none = steps(&["DKIM-Signature: v=1\r\n".to_owned()]);
-        assert_eq!(none.len(), 1, "{none:?}");
     }
 
     /// PAR-001, DK2-013, draft-12 §8, §9, §9.3: a Message-Instance field that fails names the

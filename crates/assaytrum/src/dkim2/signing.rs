@@ -456,8 +456,8 @@ fn plan(
         true => None,
         false => {
             let read = numbered(earlier, limits);
-            let invalid = read.as_ref().err();
-            record_fields(recorder, &FIELDS, (input, section), limits, invalid);
+            let source = (input, section);
+            record_fields(recorder, &FIELDS, source, limits, read.as_ref());
             match read {
                 Ok(fields) => Some(highest(fields)?),
                 Err(invalid) => return Err(fields_invalid(&invalid, input, limits)),
