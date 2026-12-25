@@ -28,6 +28,7 @@ flowchart TD
 | Rule | Requirements |
 |---|---|
 | assaytrum writes one field with every result of the check, in the order of the diagram. A kind that didn't run has no result | AR-001, RFC 8601 §4 |
+| Each typed reason gives one result value, and each result carries the properties of RFC 8601 §2.7.1 and §2.7.2 and the `header.from` of RFC 9989 §9.1, as the sections below list them | AR-006, [ADR 0056](../../adr/0056-authentication-results-map-each-typed-reason-to-one-result-value.md) |
 | The field holds no version after the authserv-id, which means version 1 | RFC 8601 §2.2 |
 | Each result has a `reason`, a fixed phrase that the typed reason selects, and never a value from the message, the envelope or DNS | AR-002 |
 | assaytrum never writes the `policy` result or the `policy` ptype, because it applies no local policy | GEN-006, RFC 8601 §2.4 |

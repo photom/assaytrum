@@ -95,6 +95,8 @@ stateDiagram-v2
 
 ## Fields from a milter
 
+A milter receives each header field as a name and a value, in the order of the message. The caller passes them that way and states the form of the value in `field_form`: LF or CRLF between folded lines, and whether the receiving side removed one leading space. The rebuild makes the bytes that canonicalization needs (STR-008):
+
 ```mermaid
 flowchart LR
     name["Name"] --> join["name, then a colon"]
@@ -120,11 +122,11 @@ flowchart LR
 
 ## Bare CR and LF
 
-A bare CR or LF is an octet of the line that holds it ([ADR 0051](../../adr/0051-a-bare-cr-or-lf-in-the-header-section-is-an-octet-of-the-line-that-holds-it.md)).
+A bare CR or LF is an octet of the line that holds it. It ends no line and starts no field, so `A: 1\nB: 2\r\n` is one field (HDR-012, RFC 5321 §2.3.8, [ADR 0051](../../adr/0051-a-bare-cr-or-lf-in-the-header-section-is-an-octet-of-the-line-that-holds-it.md)).
 
 | Position | Effect | Scenario |
 |---|---|---|
-| In a field value | Stays in the value. The parser of a structured field reads it by that field's grammar | FLD-052, FLD-055 |
+| In a field value | Stays in the value, as `obs-unstruct` allows (RFC 5322 §4.1). The parser of a structured field reads it by that field's grammar, and canonicalization passes it through, because it is neither CRLF nor WSP | FLD-052, FLD-055 |
 | In a field name | The line is a malformed line | FLD-054 |
 | At the start of a line | The line is a malformed line | FLD-053 |
 | At the end of the last line, with no CRLF | Stays, and canonicalization adds a CRLF after it | CAN-268 |

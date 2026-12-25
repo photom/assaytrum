@@ -69,6 +69,7 @@ Byte strings in the tables use `\r`, `\n`, and `\t` for CR, LF, and HTAB. Hashes
 11. The test vectors of the RFCs, in RFC 6376 and RFC 8463, are part of the test suite (TST-003).
 12. The fuzz targets run in CI for a bounded time on every change, and for longer on a schedule (TST-005).
 13. CI runs the tests on Rocky Linux 9 and Debian 13, in containers on GitHub-hosted runners. The other CI jobs check tools and the code, and run on the runner itself (TST-007, [ADR 0053](../adr/0053-the-tests-run-on-rocky-linux-9-and-debian-13.md)).
+14. A test can check the path that a check took through the trace, as well as its result. It compares step codes and positions in the sorted trace, so a change of wording breaks no test (TRC-009).
 
 ## Requirements checked outside tests
 
@@ -109,7 +110,7 @@ Published conformance data may be used after a license check, and it's copied un
 | The IDNA derived property values of Unicode 12.0.0: 2,869 ranges that cover every code point | The IANA registry [IDNA Rules and Derived Property Values](https://www.iana.org/assignments/idna-tables-12.0.0/idna-tables-12.0.0.xhtml) (RFC 5892 §5.1) | Registry updated 2024-04-26 | `idna-tables-12.0.0/idna-tables-properties.csv`, `idna-tables-12.0.0/idna-tables-properties.LICENSE` | CC0-1.0, by the [joint statement of IANA and the IETF Trust](https://www.iana.org/help/licensing-terms) of 2021-11-10 |
 | The test data of the Public Suffix List: 78 checks, each a domain with its registrable domain | [The repository of the list](https://github.com/publicsuffix/list/blob/fb7b2f6c14cfb03225337305b59adbc9a0fadc1e/tests/test_psl.txt) | Commit `fb7b2f6`, the one of the copy of the list | `test_psl.txt` | CC0-1.0, by its first lines |
 
-The openspf files come into the repository with the first test of the SPF check.
+The openspf files come into the repository with the test that runs them.
 
 The table generator in `crates/assaytrum-tables` reads the Unicode files of Unicode 12.0.0 ([ADR 0045](../adr/0045-the-assaytrum-package-is-licensed-mit-and-unicode-3-0-and-its-source-data-stays-outside-it.md), [ADR 0055](../adr/0055-the-idna-tables-use-unicode-12-0-0.md)), and its tests run the normalization tests of that release. All of them sit in `ucd/12.0.0` with the Unicode License v3 in `LICENSE`.
 

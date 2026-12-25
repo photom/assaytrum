@@ -55,7 +55,7 @@ The verification time is a parameter (TIM-001). It is the time at which the mess
 | DKIM2 `t=` | When the message was accepted over SMTP | draft-12 §14.3 |
 | SPF `%{t}` | The same time, in seconds since 1970 | RFC 7208 §7.3 |
 
-A verifying caller can turn off the checks that compare a signature with this time, for [DKIM](dkim.md#time-checks) and for [DKIM2](dkim2.md#the-timestamps).
+A verifying caller can turn off the checks that compare a signature with this time, for [DKIM](dkim.md#time-checks) and for [DKIM2](dkim2.md#the-timestamps). The option exists on every target, native and WebAssembly, so native tests cover it (TIM-006).
 
 ## Output
 

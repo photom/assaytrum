@@ -1,6 +1,6 @@
 # Canonicalization
 
-The steps that turn the body and the header fields into the bytes assaytrum hashes: the body pipeline, one streaming state machine for the body, the `l=` cut, the places the trace records, and the three header forms of DKIM and DKIM2. The public `Canonicalizer` runs the same body code (STR-012, [Canonicalizer](https://photom.github.io/assaytrum/api/assaytrum/struct.Canonicalizer.html)).
+The steps that turn the body and the header fields into the bytes assaytrum hashes: the body pipeline, one streaming state machine for the body, the `l=` cut, the places the trace records, and the three header forms of DKIM and DKIM2. The public [canonicalizer](lifecycle.md#canonicalizer) runs the same body code.
 
 ## Contents
 
@@ -110,7 +110,7 @@ flowchart LR
 | Rule | Requirements | Scenario |
 |---|---|---|
 | The hash takes the first `l=` canonical octets | RFC 6376 §3.5, DKV-006 | CAN-120 |
-| An `l=` larger than the canonical body gets no special rule: the hash covers the whole body and differs from the signer's if the signer hashed more | ADR 0009, DKV-008 | CAN-121, CAN-122 |
+| An `l=` larger than the canonical body gets no special rule: the hash covers the whole body and differs from the signer's if the signer hashed more. The trace records as a fact that `l=` exceeds the body, which RFC 6376 §3.5 forbids a signer to write | ADR 0009, DKV-008 | CAN-121, CAN-122 |
 | The result and the trace report the canonical octets after the cut | DKV-006 | CAN-120 |
 | DKIM2 has no `l=` | draft-12 §6.1 | API-601 |
 
@@ -160,7 +160,7 @@ flowchart TD
 
 | Rule | Requirements | Scenario |
 |---|---|---|
-| Names match without regard to case, and each instance is used once, from the bottom up | HDR-002, DKV-011 | CAN-184, CAN-185 |
+| Names match without regard to case, and each instance is used once, from the bottom up. The trace records the instance that each name selected, or that none was left. A name with no instance left adds nothing to the hash (RFC 6376 §3.5, §5.4) | HDR-002, DKV-011 | CAN-184, CAN-185 |
 | The signature's own field counts as an instance when `h=` names `dkim-signature` more times than there are DKIM-Signature fields below it. The trace records that as a fact with a caution | HCN-004 | CAN-201 |
 | A malformed line is never selected, because it has no name | HCN-006 | CAN-262 |
 | The `b=` tag is found with the tag list parser, so `b=` inside another value stays | HCN-003 | CAN-182 |

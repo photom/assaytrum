@@ -1,6 +1,6 @@
 # DKIM2
 
-The steps of DKIM2 verification and signing (draft-12, behind `unstable-dkim2`): the verifier actions of draft-12 §14 in order, the recipe rebuilds, the output state, and the signer actions of §12. The API and these flows can change in any release while the feature is experimental (DK2-005).
+The steps of DKIM2 verification and signing (draft-12): the verifier actions of draft-12 §14 in order, the recipe rebuilds, the output state, and the signer actions of §12. DKIM2 is behind the feature [`unstable-dkim2`](crates.md#features).
 
 ## Contents
 
@@ -52,6 +52,8 @@ flowchart TD
     null -->|"no"| pass["PASS"]
     null -->|"yes"| local["LOCALPASS, with each null body recipe and its signing domain"]
 ```
+
+assaytrum verifies DKIM2 in these steps and signs it as [Signing](#signing) says (DK2-003). [Canonicalization](canonicalization.md#dkim2-header-hash) gives the header hashes and the signing input.
 
 The key questions and the policy questions go out when the header section ends, and the body hashes and rebuilds run while the body arrives (DNS-005, DK2-006). The check reports the first state that decides the outcome, as draft-12 §14.1 lets a verifier stop once the outcome is known, and the trace keeps every step it ran.
 
@@ -297,6 +299,7 @@ stateDiagram-v2
 
 | Rule | Requirements |
 |---|---|
+| The check rebuilds every earlier version of the body that the recipes describe in one pass over the body, for all signatures of the chain. draft-12 §5.1 and §5.2 require the `c` steps of a recipe to be in ascending order without overlap, so a rebuild takes its lines as they stream past | DK2-006 |
 | Each rebuild keeps its position in its recipe and one buffer of a fixed size, never the body | DK2-006, STR-001 |
 | Line numbers count the raw body, before draft-12 §6.1 drops empty lines at the end. A recipe that copies one of those lines gets a trace note | DK2-008, [ADR 0008](../../adr/0008-dkim2-recipe-line-numbers-count-the-raw-body.md) |
 | A recipe that breaks the order is hostile input, and gives PERMERROR with the string of draft-12 §14.2 that names it | DK2-007 |
@@ -482,6 +485,8 @@ The evaluation runs the From check once the hashes pass, with the answers that t
 | `PERMERROR` | A field is absent or malformed, or another error that can't recover | DK2-013 |
 | `TEMPERROR` | A DNS record couldn't be fetched | DK2-013, GEN-005 |
 
+No function, English text or example of assaytrum groups `LOCALPASS` with `PASS`.
+
 A state other than `PASS` carries the human-readable string of draft-12 §14 with its placeholders filled in, or none where the draft has none (DK2-013). It also carries a text: the same string, or one of assaytrum's own where the draft has none, as [The text of a result](#the-text-of-a-result) lists.
 
 ## Null body recipes
@@ -607,6 +612,8 @@ flowchart TB
 Signing checks the result as it checks any revision, so a wrong original stops signing when the message has a Message-Instance. The guide [Forward a changed message with DKIM2](../../how-to/forward-a-changed-message.md#compare-two-versions-of-the-message) shows the steps for the signing caller.
 
 ## Trace
+
+The trace covers every DKIM2 signature of the message, and every change to the message that the DKIM2 fields record (DK2-004).
 
 | Step | Records | Requirements |
 |---|---|---|

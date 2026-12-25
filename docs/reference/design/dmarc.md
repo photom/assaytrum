@@ -1,6 +1,6 @@
 # DMARC
 
-The steps of a DMARC check in its two modes, RFC 9989 and RFC 7489 ([ADR 0040](../../adr/0040-dmarc-supports-rfc-7489-and-dmarcbis-with-dmarcbis-the-default.md)): the author domain, policy discovery, the authenticated identifiers, alignment, the policy tag, test mode and the result. DMARC reports facts and applies no policy (GEN-006).
+The steps of a DMARC check in its two modes, RFC 9989 and RFC 7489: the author domain, policy discovery, the authenticated identifiers, alignment, the policy tag, test mode and the result. DMARC reports facts and applies no policy (GEN-006).
 
 ## Contents
 
@@ -8,6 +8,7 @@ The steps of a DMARC check in its two modes, RFC 9989 and RFC 7489 ([ADR 0040](.
 - [Modes](#modes)
 - [Author domain](#author-domain)
 - [Policy discovery](#policy-discovery)
+- [Public suffixes](#public-suffixes)
 - [Record](#record)
 - [Authenticated identifiers](#authenticated-identifiers)
 - [Alignment](#alignment)
@@ -43,13 +44,15 @@ The policy questions go out when the header section ends, so they resolve while 
 
 ## Modes
 
+The verifying caller picks one of the two specifications for each call, and RFC 9989 is the default (DMC-001, [ADR 0040](../../adr/0040-dmarc-supports-rfc-7489-and-dmarcbis-with-dmarcbis-the-default.md)).
+
 | Step | RFC 9989, the default | RFC 7489 | Requirements |
 |---|---|---|---|
 | Policy discovery | `_dmarc.` the author domain, then the DNS tree walk of §4.10 | `_dmarc.` the author domain, then `_dmarc.` its organizational domain if different | DMC-003, REC-030 |
 | Organizational domain | The tree walk of §4.10.2 | The public suffix that the verifying caller answers, plus one label | DMC-003, DMC-010, DMC-011 |
 | Several records at one name | All discarded, and the walk goes on | Not applied | REC-030 |
 | Tags read | `np`, `psd` and `t` beside the [tags of both modes](#record) | `pct`, `rf` and `ri` beside them | DMC-004, REC-031 |
-| Test mode | `t=y` | `pct=0`. Other `pct` values read as 100 | DMC-007 |
+| Test mode | `t=y` | `pct=0` | DMC-007 |
 | Nonexistent subdomain | `np`, then `sp`, then `p`, with the A question of ADR 0076 | No `np` | REC-032 |
 
 ## Author domain
@@ -93,12 +96,27 @@ sequenceDiagram
 | In RFC 9989 mode, the walk asks at most eight names: an author domain of more than eight labels jumps to its last seven after the first question | RFC 9989 §4.10 |
 | In RFC 9989 mode, a record at the author domain applies. Otherwise the walk goes on past any record up to the top-level name, and stops early only at a record with `psd=y` or `psd=n` | RFC 9989 §4.10, §4.10.1 |
 | The record of the organizational domain applies: a record with `psd=n`, else the record of the domain one label below a record with `psd=y`, or that `psd=y` record itself when that domain has none, else the record with the fewest labels | RFC 9989 §4.10.1, §4.10.2, Appendix B.4 |
-| In RFC 7489 mode, the check asks a public suffix question for the author domain, and asks no second name when the domain is its own organizational domain | DMC-010, DMC-011 |
+| In RFC 7489 mode, the check first asks for the [public suffix](#public-suffixes) of the author domain, and asks no second name when the domain is its own organizational domain | DMC-011, RFC 7489 §6.6.3 |
 | A temporary failure, or an unavailable public suffix that the result depends on, gives `temperror` | GEN-005, DMC-011 |
+
+## Public suffixes
+
+In RFC 7489 mode, an organizational domain comes from a public suffix, and the verifying caller answers the questions for it, as it answers DNS questions ([ADR 0077](../../adr/0077-the-caller-answers-public-suffix-questions-in-rfc-7489-mode-and-relaxed-alignment-asks-only-about-identifiers-that-can-align.md)):
+
+| Rule | Requirements |
+|---|---|
+| The check asks for the public suffix of each distinct domain whose organizational domain it may need. RFC 9989 mode asks no such question | DMC-010 |
+| The question for the author domain comes first, as soon as the domain is known. Policy discovery and alignment need it | DMC-010, RFC 7489 §3.1, §6.6.3 |
+| Once that answer has come, the check asks for the domains of the identifiers that [relaxed alignment](#alignment) looks up: the MAIL FROM domain, which is the HELO name when MAIL FROM is null, and the `d=` of each DKIM signature | DMC-010, RFC 7489 §3.1.1, §3.1.2 |
+| RFC 7489 names no list, so the verifying caller answers from the list of its choice. The answer can name the list, for example by its date or a hash | DMC-010, RFC 7489 §3.2, Appendix A.6.1 |
+| The answer gives the public suffix as a number of labels, from 1 to the number of labels in the domain. This number is the x of RFC 7489 §3.2 step 3. A number outside that range gives an error to the verifying caller | DMC-010, DMC-011, CHK-004 |
+| The organizational domain is the last x + 1 labels of the domain. When x is the number of labels, the domain is its own organizational domain | DMC-011, RFC 7489 §3.2 step 4 |
+| The verifying caller can answer that it has no public suffix, with a description of its own, which the trace records as given. The result is `temperror` if it depends on that organizational domain | DMC-010, DMC-011, GEN-005 |
+| The trace records each question, its answer, the name of the list and the organizational domain, and a snapshot keeps the answers | DMC-011, DNS-004 |
 
 ## Record
 
-A TXT record counts as a DMARC Policy Record only if its first tag is `v` with the value `DMARC1`, matched exactly (REC-030, RFC 9989 §4.7, RFC 7489 §6.3).
+A TXT record counts as a DMARC Policy Record only if its first tag is `v` with the value `DMARC1`, matched exactly (REC-030, RFC 9989 §4.7, RFC 7489 §6.3). [Modes](#modes) says what the check does with several records at one name.
 
 | Part | Rule | Requirements |
 |---|---|---|
@@ -141,6 +159,8 @@ A signature from a key with `t=y` counts like any other, and the result says whe
 
 ## Alignment
 
+The check compares the domain of each authenticated identifier with the author domain, in the mode that `aspf` or `adkim` of the record sets (DMC-005):
+
 | Mode | An identifier aligns when | Requirements |
 |---|---|---|
 | Strict, `aspf=s` or `adkim=s` | Its domain equals the author domain, in lookup form without regard to case | DMC-005, ADS-003 |
@@ -167,7 +187,9 @@ flowchart TD
 | The author domain's organizational domain comes first. An identifier outside it doesn't align, and the check asks nothing about its domain, so a sender can't turn `fail` into `temperror` with a domain whose questions fail | DMC-012, [ADR 0077](../../adr/0077-the-caller-answers-public-suffix-questions-in-rfc-7489-mode-and-relaxed-alignment-asks-only-about-identifiers-that-can-align.md) |
 | When the author domain's organizational domain is unknown, an identifier that ends in the same label is unknown, and the check asks nothing about its domain | DMC-012, DMC-011, [ADR 0077](../../adr/0077-the-caller-answers-public-suffix-questions-in-rfc-7489-mode-and-relaxed-alignment-asks-only-about-identifiers-that-can-align.md) |
 
-In RFC 7489 mode, the check asks a public suffix question for the author domain, and then for each identifier's domain that relaxed alignment looks up. Each alignment step names the identifier's result by its position, so a verifying caller that ran the checks one at a time can match them (DMC-005). An SPF failure next to an aligned DKIM pass adds the hint of DMC-009.
+Each alignment step names the identifier's result by its position, so a verifying caller that ran the checks one at a time can match them (DMC-005).
+
+When SPF gives `fail` or `softfail` for MAIL FROM and an aligned DKIM signature passes, the trace adds a hint under the alignment step: a mediator that kept the original MAIL FROM may have forwarded the message (RFC 7960 §2.2, §3.2.1). The hint names the SPF result and the signature by their positions (DMC-009).
 
 ## Unfinished results
 
@@ -223,7 +245,8 @@ flowchart TD
 | When the A question fails and an organizational domain that relaxed alignment needed is unknown, assaytrum can't tell whether the message fails, so the result doesn't rest on the A answer. The result is `temperror` with alignment's reason, and the policy tag is undetermined | RFC 9989 §5.3.6, [ADR 0076](../../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md) |
 | When the A question fails and an unfinished result could align, the result is `temperror` with that result as its reason, and the policy tag is undetermined | DMC-013, [ADR 0134](../../adr/0134-dmarc-gives-temperror-when-spf-or-dkim-had-a-temporary-error-at-a-domain-that-could-align.md) |
 | When DMARC isn't applied under RFC 9989 §4.10.1, the result lists the policy tags as published, and has no test mode and no alignment | REC-032, DMC-006, DMC-007 |
-| Test mode comes from `t=y`, or from `pct=0` in RFC 7489 mode. assaytrum samples nothing | DMC-007, [ADR 0020](../../adr/0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md) |
+| Test mode comes from `t=y` (RFC 9989 §4.7), or from `pct=0` in RFC 7489 mode, as RFC 9989 Appendix A.6 pairs them. assaytrum samples nothing | DMC-007, [ADR 0020](../../adr/0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md) |
+| In RFC 7489 mode, any other `pct` value reads as if `pct` were absent, which means 100, because receivers seldom applied such values accurately (RFC 9989 Appendix A.6). The trace records the value as published, and says that assaytrum supports only 0 and 100 | DMC-007 |
 | assaytrum computes no other policy. The verifying caller decides what to do with the message | DMC-006, GEN-006 |
 
 ## Results
