@@ -6,7 +6,7 @@ use super::requests::Requests;
 use super::{CheckOptions, DkimSource, DmarcMode, Envelope, Kind, SpfSource, handed_over};
 #[cfg(feature = "unstable-dkim2")]
 use crate::Dkim2Result;
-use crate::address::envelope::{ReversePath, helo, reverse_path};
+use crate::address::envelope::{PathError, ReversePath, Rule, broken_path, helo, reverse_path};
 use crate::address::header::ListLimits;
 use crate::address::parts::{DomainName, Host};
 use crate::dkim::evaluation::Dkim;
@@ -118,8 +118,7 @@ impl Evaluations {
             return;
         };
         if let Some(spf) = &mut self.spf_helo {
-            let domain = helo_domain(name, options);
-            let sender = (POSTMASTER, domain);
+            let sender = postmaster(helo_domain(name, options));
             let context = (options, &self.receiver);
             let helo = identity(SpfIdentity::Helo, client, sender, name, context);
             spf.start(helo, recorder);
@@ -410,21 +409,32 @@ impl Evaluations {
     }
 }
 
-/// The SPF identity `kind` from the client, `<sender>` as its local part and
-/// its `<domain>`, the HELO name for `%{h}`, and the receiving host for `%{r}`
-/// (RFC 7208 §4.1, ADS-023, REC-014).
+/// `<sender>` as `check_host()` takes it (RFC 7208 §4.1, ADS-023).
+struct Sender<'a> {
+    /// The local part as written, or `postmaster` (RFC 7208 §4.3).
+    local: &'a [u8],
+    /// The `<domain>`, or why `check_host()` can't look it up.
+    domain: Result<Domain, (Domain, NoDomain)>,
+    /// The rule and offset where a MAIL FROM broke whose domain could be read
+    /// (ADR 0139).
+    broke: Option<(Rule, usize)>,
+}
+
+/// The SPF identity `kind` from the client, `<sender>`, the HELO name for
+/// `%{h}`, and the receiving host for `%{r}` (RFC 7208 §4.1, ADS-023, REC-014).
 fn identity(
     kind: SpfIdentity,
     client: IpAddr,
-    (local, domain): (&[u8], Result<Domain, (Domain, NoDomain)>),
+    sender: Sender<'_>,
     helo_name: &[u8],
     (options, receiver): (&CheckOptions, &Option<Vec<u8>>),
 ) -> Identity {
     Identity {
         kind,
         client,
-        local: local.to_vec(),
-        domain,
+        local: sender.local.to_vec(),
+        domain: sender.domain,
+        broke: sender.broke,
         helo: helo_name.to_vec(),
         receiver: receiver.clone(),
         time: options.time.unix_seconds(),
@@ -432,24 +442,48 @@ fn identity(
     }
 }
 
-/// The local part and the `<domain>` of the MAIL FROM identity: from the
-/// mailbox, or `postmaster` and the HELO name when MAIL FROM is `<>`
-/// (RFC 7208 §2.4), or MAIL FROM as written when it doesn't parse (ADS-020).
-fn mail_from_sender<'a>(
-    path: &'a [u8],
-    helo_name: &[u8],
-    options: &CheckOptions,
-) -> (&'a [u8], Result<Domain, (Domain, NoDomain)>) {
+/// `<sender>` at `domain` with the local part `postmaster` (RFC 7208 §4.3).
+fn postmaster(domain: Result<Domain, (Domain, NoDomain)>) -> Sender<'static> {
+    Sender {
+        local: POSTMASTER,
+        domain,
+        broke: None,
+    }
+}
+
+/// `<sender>` of the MAIL FROM identity: the mailbox, or `postmaster` and the
+/// HELO name when MAIL FROM is `<>` (RFC 7208 §2.4).
+fn mail_from_sender<'a>(path: &'a [u8], helo_name: &[u8], options: &CheckOptions) -> Sender<'a> {
     match reverse_path(path, as_size(options.limits.address_size)) {
-        Ok(ReversePath::Null) => (POSTMASTER, helo_domain(helo_name, options)),
-        Ok(ReversePath::Mailbox(mailbox)) => {
-            let local = part(path, &mailbox.local_part.written);
-            (local, host_domain(path, &mailbox.host))
+        Ok(ReversePath::Null) => postmaster(helo_domain(helo_name, options)),
+        Ok(ReversePath::Mailbox(mailbox)) => Sender {
+            local: part(path, &mailbox.local_part.written),
+            domain: host_domain(path, &mailbox.host),
+            broke: None,
+        },
+        Err(error) => broken_sender(path, error),
+    }
+}
+
+/// `<sender>` of a MAIL FROM for which the path parser gave `error`: its domain
+/// with the local part as written, or `postmaster` for an empty one (RFC 7208
+/// §4.3), or MAIL FROM as written when its domain can't be read (ADR 0139).
+fn broken_sender(path: &[u8], error: PathError) -> Sender<'_> {
+    let broken = match broken_path(path, error) {
+        Ok(broken) => broken,
+        Err(error) => {
+            let malformed = NoDomain::Malformed(Source::MailFrom, error);
+            return postmaster(Err((written(path), malformed)));
         }
-        Err(error) => (
-            b"",
-            Err((written(path), NoDomain::Malformed(Source::MailFrom, error))),
-        ),
+    };
+    let local = match part(path, &broken.local_part) {
+        [] => POSTMASTER,
+        local => local,
+    };
+    Sender {
+        local,
+        domain: host_domain(path, &broken.host),
+        broke: Some(broken.broke),
     }
 }
 

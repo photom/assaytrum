@@ -72,6 +72,18 @@ pub(crate) enum ReversePath {
     Mailbox(Mailbox),
 }
 
+/// A MAIL FROM value whose local part doesn't parse, but whose domain does. SPF checks that domain
+/// (ADR 0139).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BrokenPath {
+    /// The octets of the local part: those before the last `@`, after the `<` and a source route.
+    pub(crate) local_part: Range<usize>,
+    /// The domain or address literal, between the last `@` and the final `>`.
+    pub(crate) host: Host,
+    /// The first rule that the value broke, and the offset where it broke it.
+    pub(crate) broke: (Rule, usize),
+}
+
 /// An RCPT TO value (RFC 5321 §4.1.1.3).
 #[cfg_attr(
     not(any(test, feature = "unstable-dkim2")),
@@ -93,6 +105,45 @@ pub(crate) fn reverse_path(input: &[u8], limit: usize) -> Result<ReversePath, Pa
         return Ok(ReversePath::Null);
     }
     Ok(ReversePath::Mailbox(path(input)?))
+}
+
+/// Reads the domain of `input`, a MAIL FROM value for which [`reverse_path`] gave `error`: what
+/// follows the last `@`, up to the `>` that ends the value (ADR 0139). When it can't be read, the
+/// error names why, or is `error` itself for a value over the limit or without an `@`.
+pub(crate) fn broken_path(input: &[u8], error: PathError) -> Result<BrokenPath, PathError> {
+    let PathError::Syntax(rule, offset) = error else {
+        return Err(error);
+    };
+    let first = expect(input, 0, b'<', Rule::Path)?;
+    let mut last = None;
+    for (index, octet) in input.iter().enumerate() {
+        if *octet == b'@' {
+            last = Some(index);
+        }
+    }
+    let Some(at) = last else {
+        return Err(error);
+    };
+    if let Some(after) = input.get(at..)
+        && let Err(error) = std::str::from_utf8(after)
+    {
+        return Err(PathError::Syntax(Rule::Path, at + error.valid_up_to()));
+    }
+    let (host, end) = host(input, at + 1, Octets::Utf8)?;
+    let end = expect(input, end, b'>', Rule::Path)?;
+    if end != input.len() {
+        return Err(PathError::Syntax(Rule::Path, end));
+    }
+    // ADR 0139: a source route that doesn't parse can't be told from the local part.
+    let start = match source_route(input, first) {
+        Ok(after) => after,
+        Err(_) => first,
+    };
+    Ok(BrokenPath {
+        local_part: start..at,
+        host,
+        broke: (rule, offset),
+    })
 }
 
 /// Reads `input`, an RCPT TO value without its Rcpt-parameters, as a Forward-path. `limit` is
@@ -142,27 +193,33 @@ fn check_text(input: &[u8], limit: usize) -> Result<(), PathError> {
 
 /// Reads a Path: `<`, a source route that is read and dropped, a Mailbox, then `>` at the end.
 fn path(input: &[u8]) -> Result<Mailbox, PathError> {
-    let mut at = expect(input, 0, b'<', Rule::Path)?;
-    if input.get(at) == Some(&b'@') {
-        // A-d-l: At-domain *( "," At-domain ) ":", which RFC 5321 §4.1.2 says to ignore.
-        loop {
-            at = expect(input, at, b'@', Rule::Path)?;
-            at = domain(input, at, Octets::Utf8)?.written.end;
-            if input.get(at) != Some(&b',') {
-                break;
-            }
-            at += 1;
-        }
-        at = expect(input, at, b':', Rule::Path)?;
-    }
+    let at = expect(input, 0, b'<', Rule::Path)?;
+    let at = source_route(input, at)?;
     let (local_part, after) = local_part(input, at, Octets::Utf8)?;
-    at = expect(input, after, b'@', Rule::Mailbox)?;
+    let at = expect(input, after, b'@', Rule::Mailbox)?;
     let (host, end) = host(input, at, Octets::Utf8)?;
     let end = expect(input, end, b'>', Rule::Path)?;
     if end != input.len() {
         return Err(PathError::Syntax(Rule::Path, end));
     }
     Ok(Mailbox { local_part, host })
+}
+
+/// Reads the source route at `at`, if there is one, and gives the offset after it. A-d-l:
+/// At-domain *( "," At-domain ) ":", which RFC 5321 §4.1.2 says to ignore.
+fn source_route(input: &[u8], at: usize) -> Result<usize, PathError> {
+    if input.get(at) != Some(&b'@') {
+        return Ok(at);
+    }
+    let mut index = at;
+    loop {
+        index = expect(input, index, b'@', Rule::Path)?;
+        index = domain(input, index, Octets::Utf8)?.written.end;
+        if input.get(index) != Some(&b',') {
+            return expect(input, index, b':', Rule::Path);
+        }
+        index += 1;
+    }
 }
 
 /// Reads a Local-part at `at`, a Dot-string or a Quoted-string, and gives it and the offset after
@@ -370,7 +427,10 @@ fn expect(input: &[u8], at: usize, wanted: u8, rule: Rule) -> Result<usize, Path
 
 #[cfg(test)]
 mod tests {
-    use super::{ForwardPath, PathError, ReversePath, Rule, forward_path, helo, reverse_path};
+    use super::{
+        BrokenPath, ForwardPath, PathError, ReversePath, Rule, broken_path, forward_path, helo,
+        reverse_path,
+    };
     use crate::address::parts::{DomainName, Host, Literal};
     use crate::idna::lookup::lookup_form;
     use crate::ip::IpRule;
@@ -502,6 +562,66 @@ mod tests {
         ];
         for (input, error) in cases {
             assert_eq!(reverse_path(input, LIMIT), Err(error), "{input:?}");
+        }
+    }
+
+    /// What `broken_path` reads in `input`, a value that `reverse_path` refuses.
+    fn broken(input: &[u8]) -> Result<BrokenPath, PathError> {
+        broken_path(input, reverse_path(input, LIMIT).unwrap_err())
+    }
+
+    /// RFC 7208 §4.3 and ADR 0139: the domain of a MAIL FROM whose local part doesn't parse is
+    /// what follows the last `@` (PATH-026).
+    #[test]
+    fn path_026_a_broken_local_part_leaves_the_domain() {
+        let cases: [(&[u8], &[u8], Rule, usize); 7] = [
+            (b"<a..b@void.test>", b"a..b", Rule::DotString, 3),
+            (b"<@void.test>", b"", Rule::Path, 11),
+            (b"<a@b@void.test>", b"a@b", Rule::Path, 4),
+            (b"<\"a@void.test>", b"\"a", Rule::QuotedString, 14),
+            (b"<\xFF@void.test>", b"\xFF", Rule::Path, 1),
+            (
+                b"<@relay.test:b..c@void.test>",
+                b"b..c",
+                Rule::DotString,
+                15,
+            ),
+            (
+                b"<@relay..test:b@void.test>",
+                b"@relay..test:b",
+                Rule::Domain,
+                8,
+            ),
+        ];
+        for (input, local_part, rule, offset) in cases {
+            let path = broken(input).unwrap();
+            assert_eq!(input.get(path.local_part.clone()), Some(local_part));
+            assert_eq!(path.broke, (rule, offset), "{input:?}");
+            let at = path.local_part.end;
+            assert_eq!(path.host, domain_host(input, at + 1..at + 10));
+        }
+    }
+
+    /// RFC 7208 §4.3 and ADR 0139: a MAIL FROM whose domain or end can't be read (PATH-027).
+    #[test]
+    fn path_027_a_broken_path_without_a_domain() {
+        let long = [b"<".as_slice(), &[b'a'; LIMIT], b"@void.test>"].concat();
+        let cases: [(&[u8], PathError); 9] = [
+            (b"<a..b@void..test>", PathError::Syntax(Rule::Domain, 11)),
+            (b"<a..b@void.test", PathError::Syntax(Rule::Path, 15)),
+            (
+                b"<a..b@void.test> SIZE=1",
+                PathError::Syntax(Rule::Path, 16),
+            ),
+            (b"a..b@void.test>", PathError::Syntax(Rule::Path, 0)),
+            (b"<a..b>", PathError::Syntax(Rule::DotString, 3)),
+            (b"<ab>", PathError::Syntax(Rule::Mailbox, 3)),
+            (b"<@void.test:b>", PathError::Syntax(Rule::Path, 11)),
+            (b"<a..b@void\xFF.test>", PathError::Syntax(Rule::Path, 10)),
+            (&long, PathError::TooLong(LIMIT)),
+        ];
+        for (input, error) in cases {
+            assert_eq!(broken(input), Err(error), "{input:?}");
         }
     }
 

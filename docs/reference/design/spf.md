@@ -24,7 +24,16 @@ The rules of an SPF check (RFC 7208): `check_host()` from the identity to the re
 
 `<ip>` is the client address of the envelope (VAL-102). Both identities share the check's question table, so a name asked by one is answered for both (DNS-007).
 
-A `<domain>` that `check_host()` can't look up gives `none` at once (RFC 7208 §4.3, and §2.3 for the HELO identity): MAIL FROM or a HELO name that doesn't parse (ADS-020, ADS-022), a domain that is an address literal (RFC 5321 §4.1.3), a name with no lookup form, or a single label. The `spf.domain_invalid` step names the case: the envelope parser's rule and offset, `domain_literal`, the domain name rule, or `single_label` ([Trace codes](../trace-codes.md#spfdomain_invalid)). A value that doesn't parse stands as written for `<domain>` in the steps and in the result, and when MAIL FROM doesn't parse, the identity step gives it as written for `<sender>` too.
+A `<domain>` that `check_host()` can't look up gives `none` at once (RFC 7208 §4.3, and §2.3 for the HELO identity): a MAIL FROM whose domain can't be read (ADS-031), a HELO name that doesn't parse (ADS-022), a domain that is an address literal (RFC 5321 §4.1.3), a name with no lookup form, or a single label. The `spf.domain_invalid` step names the case: the envelope parser's rule and offset, `domain_literal`, the domain name rule, or `single_label` ([Trace codes](../trace-codes.md#spfdomain_invalid)). Without a readable domain, the value stands as written for `<domain>` in the steps and in the result, and the identity step gives such a MAIL FROM as written for `<sender>` too.
+
+SPF also checks the domain of a MAIL FROM that isn't a path ([ADR 0139](../../adr/0139-spf-checks-the-domain-of-a-mail-from-whose-local-part-doesnt-parse.md)):
+
+| Part of such a MAIL FROM | Rule | Requirements |
+|---|---|---|
+| Its domain | What follows the last `@`, up to the `>` that ends the value | ADS-031 |
+| Its local part | What stands before that `@`, after the `<` and a source route that parses. An empty one becomes `postmaster`, and any other stays as written in the macros | ADS-031, RFC 7208 §4.3 |
+| No readable domain | `none`: the value is longer than `address_size`, doesn't begin with `<` or has no `@`, or the last `@` isn't followed by a domain or an address literal and the `>` that ends the value | ADS-031 |
+| In the trace | The `spf.mail_from` step names the rule that MAIL FROM broke and the offset, when its domain could be read | ADS-031 |
 
 ## check_host()
 

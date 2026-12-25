@@ -2,8 +2,9 @@
 
 use super::{enveloped, enveloped_from, events, finished, options, txt};
 use crate::{
-    Answer, CheckOptions, DocumentLimits, Kind, Level, Record, Request, Snapshot, SnapshotResolver,
-    SpfOutcome,
+    Answer, AuthenticationResults, AuthservId, CheckOptions, DkimSource, DmarcOutcome,
+    DocumentLimits, Event, FieldForm, Kind, LeadingSpace, Level, LineBreak, Record, Request,
+    Snapshot, SnapshotResolver, SpfOutcome,
 };
 
 /// The options of an SPF check for the MAIL FROM identity at the full trace level.
@@ -55,6 +56,74 @@ fn path_042_a_domain_of_u_labels() {
         expanded("<a@例え.test>", "xn--r8jz45g.test"),
         "a a@xn--r8jz45g.test xn--r8jz45g.test"
     );
+}
+
+/// RFC 7208 §4.3, ADR 0139: the macros of a MAIL FROM whose local part doesn't parse hold it as
+/// written, and `postmaster` when it is empty.
+#[test]
+fn path_046_a_broken_local_part() {
+    let cases = [
+        ("<a..b@void.test>", "a..b"),
+        ("<a b@void.test>", "a b"),
+        ("<@void.test>", "postmaster"),
+        ("<@relay.test:b..c@void.test>", "b..c"),
+    ];
+    for (mail_from, local) in cases {
+        let expected = format!("{local} {local}@void.test void.test");
+        assert_eq!(expanded(mail_from, "void.test"), expected);
+    }
+}
+
+/// ADS-030, ADR 0139, RFC 5321 §4.1.2: the step of a MAIL FROM whose local part doesn't parse names
+/// the rule and the offset, whether SPF looks its domain up or not.
+#[test]
+fn step_290_the_rule_that_mail_from_broke() {
+    let cases = [
+        ("a..b@void.test", "dot_string", 3, "neutral"),
+        ("a..b@[192.0.2.1]", "dot_string", 3, "none"),
+        ("a@b@void.test", "path", 4, "neutral"),
+    ];
+    for (address, rule, offset, outcome) in cases {
+        let check = enveloped_from(spf(), &format!("<{address}>"));
+        let (_, trace) = finished(check, &[("void.test", txt(&["v=spf1"]))]);
+        let step = events(&trace, "spf.mail_from")[0];
+        let sender = format!("\"sender\":{{\"text\":\"{address}\",\"from\":[\"sender\"]}}");
+        assert!(step.contains(&sender), "{step}");
+        let broke = format!("\"rule\":\"{rule}\",\"offset\":{offset}}}");
+        assert!(step.contains(&broke), "{step}");
+        let event = Event::parse(step.trim().as_bytes(), &DocumentLimits::default()).unwrap();
+        let english = format!(
+            "SPF for the MAIL FROM identity \"{address}\", from 192.0.2.1: {outcome}. MAIL FROM \
+             doesn't parse ({rule} at octet {offset}), but its domain does."
+        );
+        assert_eq!(event.render_english(), english);
+    }
+}
+
+/// DMC-005, AR-006, ADR 0139, RFC 9989 §4.4.2: an SPF `pass` for a MAIL FROM whose local part
+/// doesn't parse gives DMARC its domain, and the Authentication-Results field names the domain.
+#[test]
+fn path_047_the_domain_of_a_broken_mail_from_in_the_results() {
+    let mut options = options(vec![Kind::SpfMailFrom, Kind::Dmarc]);
+    options.dmarc_dkim = DkimSource::Absent;
+    let mut check = enveloped_from(options, "<a..b@void.test>");
+    check.whole_message(b"From: a@void.test\r\n\r\n").unwrap();
+    let answers = [
+        ("void.test", txt(&["v=spf1 ip4:192.0.2.1 -all"])),
+        ("_dmarc.void.test", txt(&["v=DMARC1; p=reject"])),
+    ];
+    let (results, _) = finished(check, &answers);
+    let outcome = results.dmarc.as_ref().unwrap().outcome;
+    assert_eq!(outcome, DmarcOutcome::Pass);
+    let form = FieldForm {
+        folds: LineBreak::Crlf,
+        leading_space: LeadingSpace::Kept,
+    };
+    let id = AuthservId::new(b"mx.void.test").unwrap();
+    let field = AuthenticationResults::generate(&results, &id, form);
+    let value = String::from_utf8(field.value().to_vec()).unwrap();
+    assert!(value.contains("smtp.mailfrom=void.test"), "{value}");
+    assert!(!value.contains("a..b"), "{value}");
 }
 
 /// DNS-002, DNS-009, DNS-004: a snapshot keeps a temporary failure with its description and a name

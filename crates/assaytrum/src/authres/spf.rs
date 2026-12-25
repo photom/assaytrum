@@ -15,8 +15,8 @@ pub(super) fn spf(result: &SpfResult) -> ResultItems {
         // internationalized can't hold a field with UTF-8 (RFC 6532 §3).
         SpfIdentity::Helo if !written.is_ascii() => {}
         SpfIdentity::Helo => items.address("smtp.helo", written),
-        // Without a lookup form, the text can be a whole MAIL FROM that doesn't parse, and a local
-        // part never enters the field.
+        // Without a lookup form, the text can be a whole MAIL FROM whose domain can't be read, and
+        // a local part never enters the field.
         SpfIdentity::MailFrom if result.domain.lookup.is_none() => {}
         SpfIdentity::MailFrom => items.address("smtp.mailfrom", written),
     }

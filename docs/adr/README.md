@@ -142,6 +142,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0136](0136-the-demo-serves-a-copy-of-the-public-suffix-list-as-a-file-of-its-own-and-compares-all-of-its-rules-in-lookup-form.md) | The demo serves a copy of the Public Suffix List as a file of its own, and compares all of its rules in lookup form | Accepted |
 | [0137](0137-each-requirement-stands-once-next-to-its-id-in-the-document-that-describes-its-part.md) | Each requirement stands once, next to its ID, in the document that describes its part | Accepted |
 | [0138](0138-an-spf-explanation-holds-only-characters-that-the-text-of-an-smtp-reply-can-hold.md) | An SPF explanation holds only characters that the text of an SMTP reply can hold | Accepted |
+| [0139](0139-spf-checks-the-domain-of-a-mail-from-whose-local-part-doesnt-parse.md) | SPF checks the domain of a MAIL FROM whose local part doesn't parse | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

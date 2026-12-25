@@ -23,7 +23,9 @@ pub struct Question {
     /// The type of record asked for (DNS-001).
     pub record_type: QuestionType,
     /// The name in lookup form, built by the check, as ASCII without a final
-    /// dot (DNS-008, ADS-002).
+    /// dot (DNS-008, ADS-002). It can hold any ASCII character, control
+    /// characters included, because the macros of an SPF record can put the
+    /// HELO name or a local part into it as the client sent them (RFC 7208 §7).
     pub name: Vec<u8>,
 }
 
