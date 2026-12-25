@@ -171,7 +171,7 @@ Each suffix answer has these members, in this order:
 | `list` | string | when the verifying caller named the list | The name of the list, such as its date or a hash |
 | `description` | data | when `result` is `unavailable` and the verifying caller described why | The verifying caller's description, as it gave it (DMC-010) |
 
-The library extracts a snapshot from a trace, its events sorted or not (TRC-008).
+The library extracts a snapshot from a trace, its events sorted or not (TRC-008). It refuses a trace below the full level and a trace that was cut short, because some answers can be missing there.
 
 ## Demo cases
 

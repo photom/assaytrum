@@ -190,7 +190,7 @@ flowchart LR
 |---|---|
 | At the full level, the root event goes out last, when the check or the signing finishes. At the summary level, it goes out first | [Trace format](../trace-format.md#levels-and-order) |
 | Every byte the recorder writes counts toward `trace_size`, whether the caller has read it or not | TRC-005 |
-| When the limit is reached, the recorder writes nothing more, and the root event says the trace was cut short. Results don't change | TRC-005, INV-009 |
+| At the full level, the recorder stops at the first event that would go over `trace_size`. At the summary level, it drops that event and still holds later ones that fit. In both cases the root event goes out and says that the trace was cut short, and the results don't change | TRC-005, INV-009 |
 | At the off level, the recorder allocates nothing | TRC-004 |
 
 ## Canonicalizer

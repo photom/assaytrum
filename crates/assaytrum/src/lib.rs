@@ -8,7 +8,8 @@
 //!
 //! The version is below 1.0.0, so the API can still change. A release that
 //! breaks code outside `unstable-dkim2` raises the second number, such as from
-//! 0.1 to 0.2 (STB-001).
+//! 0.1 to 0.2. Releases with the same first two numbers, such as 0.1.0 and
+//! 0.1.1, are compatible (STB-001).
 //!
 //! # Overview
 //!
@@ -100,8 +101,8 @@
 //! | Rule | Why |
 //! |---|---|
 //! | Plain data types have public fields | The caller reads each field by name |
-//! | Types that assaytrum builds, such as results and requests, are `#[non_exhaustive]`, so the caller reads their fields and can't build them | A minor version can add a field (STB-001) |
-//! | Types that the caller builds, such as [`Envelope`], are `#[non_exhaustive]` and have a `new` function or implement `Default`. The caller starts from that value and sets the public fields | A minor version can add a field with a default (STB-001) |
+//! | Types that assaytrum builds, such as results and requests, are `#[non_exhaustive]`, so the caller reads their fields and can't build them | A compatible release can add a field (STB-001) |
+//! | Types that the caller builds, such as [`Envelope`], are `#[non_exhaustive]` and have a `new` function or implement `Default`. The caller starts from that value and sets the public fields | A compatible release can add a field with a default (STB-001) |
 //! | Enums whose values a specification fixes, such as [`SpfOutcome`], are exhaustive. Reason enums and error enums are `#[non_exhaustive]` | STB-001 |
 //! | An enum with a variant that exists only with `unstable-dkim2`, such as [`Kind`], is `#[non_exhaustive]` | Another crate in the build can turn the feature on, and a `match` without a wildcard arm would then stop compiling |
 //! | Every public type implements `Debug`. Plain data types also implement `Clone`, `PartialEq` and `Eq` | Tests compare requests and results |
@@ -160,8 +161,8 @@
 //! [`SignerFailure`] is a struct. [`MemorySigner`] puts the code of a broken
 //! rule, a `signer.` code, in its description.
 //!
-//! A code keeps its meaning within a major version of the crate, and a minor
-//! version can add codes and variants (STB-001). The codes of DKIM2 features
+//! A code keeps its meaning in every compatible release, and such a release
+//! can add codes and variants (STB-001). The codes of DKIM2 features
 //! can change in any release while `unstable-dkim2` lasts (DK2-005). Error
 //! codes are separate from trace codes, and the trace format's version
 //! doesn't cover them.

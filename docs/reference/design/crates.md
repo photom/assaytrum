@@ -1,6 +1,6 @@
 # Crates
 
-The external side of the module design: the crates of the workspace, the public interface of the `assaytrum` crate, the traits that a caller implements, the features, and the outside crates. Within a major version, the public interface and the traits change only by adding (STB-001), except the DKIM2 items (DK2-005). [Modules](modules.md) gives the inside of the `assaytrum` crate.
+The external side of the module design: the crates of the workspace, the public interface of the `assaytrum` crate, the traits that a caller implements, the features, and the outside crates. Between compatible releases, such as 0.1.0 and 0.1.1, the public interface and the traits change only by adding (STB-001), except the DKIM2 items (DK2-005). [Modules](modules.md) gives the inside of the `assaytrum` crate.
 
 ## Contents
 
@@ -40,7 +40,7 @@ Fuzz targets (SAF-003) live in `fuzz/`, outside the workspace members, as `cargo
 | Entry types | `Check` with `CheckOptions` and `CheckResults` for a verifying caller, and `Signing` with `SigningOptions` and `SigningResults` for a signing caller | Each type takes only its own settings and input, hands out only its own requests, and has its own errors | CHK-006, [ADR 0062](../../adr/0062-verification-and-signing-have-separate-entry-types.md) |
 | Public types and functions | At the crate root, except the blocking adapters in `io`, the only public module. No other module shows in a path, apart from the hidden `fuzz` module that the `fuzzing` feature builds for the fuzz targets alone | The conventions of ADR 0065: how a caller builds and reads values, which enums are `#[non_exhaustive]`, and what a doc comment holds | [ADR 0065](../../adr/0065-the-public-api-follows-one-set-of-conventions-and-each-api-checks-the-limits-it-takes.md), [ADR 0059](../../adr/0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md) |
 | The API reference | The rustdoc on GitHub Pages, with the validation rules and error codes of each method | Every link from the documents to it is checked against the rustdoc that CI builds | REP-004, [ADR 0052](../../adr/0052-the-api-reference-is-rustdoc-published-on-github-pages.md) |
-| Error codes | The error table of the crate's front page, with one prefix for each error type | A code keeps its meaning within a major version, and a minor version can add codes | STB-001 |
+| Error codes | The error table of the crate's front page, with one prefix for each error type | A code keeps its meaning in every compatible release, and such a release can add codes | STB-001 |
 | The trace format | [Trace format](../trace-format.md) and [Trace codes](../trace-codes.md) | It has a major and a minor version of its own, separate from the crate's | TRC-007, STB-001 |
 | Snapshots and demo cases | [Trace format](../trace-format.md#snapshots) | Documents in the rules of the trace format | DNS-004, DEM-004, [ADR 0035](../../adr/0035-dns-snapshots-and-demo-cases-are-documents-in-the-trace-formats-conventions.md) |
 | DKIM2 items | Items marked as available with `unstable-dkim2` | They can change in any release while the feature lasts | DK2-005 |
@@ -69,7 +69,7 @@ assaytrum has no other feature. It needs `std`, which `wasm32-unknown-unknown` p
 
 ## Outside crates
 
-[ADR 0121](../../adr/0121-assaytrum-depends-on-cryptography-crates-with-p384-for-dkim2-zeroize-and-thiserror-and-writes-everything-else-itself.md) lists the crates that `assaytrum` depends on and why. Their licenses must be compatible with assaytrum's, and CI checks them (STB-002).
+[ADR 0121](../../adr/0121-assaytrum-depends-on-cryptography-crates-with-p384-for-dkim2-zeroize-and-thiserror-and-writes-everything-else-itself.md) lists the crates that `assaytrum` may depend on and why. Each comes in with the first code that needs it, so the table leaves out `thiserror`. Their licenses must be compatible with assaytrum's, and CI checks them (STB-002).
 
 | Crate | Needed for |
 |---|---|
@@ -79,6 +79,5 @@ assaytrum has no other feature. It needs `std`, which `wasm32-unknown-unknown` p
 | `p384` | ECDSA verification and signing on P-384, with `unstable-dkim2` only |
 | `ml-dsa` | ML-DSA-44 verification and signing, with `unstable-dkim2` only |
 | `zeroize` | Zeroing the memory of private keys, and the stack after a call that worked with one (SEC-001) |
-| `thiserror` | The public error types |
 
 [Modules](modules.md#outside-crates-in-the-modules) gives the modules that use each crate.

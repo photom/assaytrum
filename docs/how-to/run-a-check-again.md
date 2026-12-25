@@ -18,7 +18,7 @@ The trace holds only parts of the message, the envelope and the options, so keep
 |---|---|
 | The message | Each octet as your check got it. A changed line end can break a DKIM signature |
 | The envelope | The client IP address, the HELO name, MAIL FROM and the RCPT TO paths |
-| The options | The time of the check, its kinds, the limits, the DMARC mode and the results of earlier checks. assaytrum has no file format for them, so store the values that your program sets |
+| The options | The time of the check, its kinds, whether it compares times, the DMARC mode, the limits and the results of earlier checks. Store the values that your program sets. A [demo case](../reference/trace-format.md#demo-cases) holds the message, the envelope and these options too, except the limits and the results of earlier checks |
 | The trace | The whole trace, at `Level::Full` |
 
 ```rust
