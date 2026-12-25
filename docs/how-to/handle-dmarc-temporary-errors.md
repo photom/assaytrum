@@ -43,7 +43,6 @@ Don't reject the message with a 5xx reply for `temperror` alone. The sending ser
 
 ## Related
 
-- [Requirements: DMARC](../reference/requirements.md#dmarc), DMC-013
 - [DMARC design: Unfinished results](../reference/design/dmarc.md#unfinished-results)
 - [Answer DNS questions](answer-dns-questions.md), for the failures that your resolver reports
 - [Handle DMARC test modes](handle-dmarc-test-modes.md) and [Handle DMARC threats](handle-dmarc-threats.md)

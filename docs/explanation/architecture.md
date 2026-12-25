@@ -1,6 +1,6 @@
 # Architecture
 
-assaytrum checks whether a message comes from the domain it claims, signs messages with DKIM and DKIM2, and explains each step in a trace. Its architecture has two views, each in its own document. The [requirements](../reference/requirements.md) list what assaytrum must do, the [detailed design](../reference/design/README.md) describes its modules, objects and limits, and the [ADRs](../adr/README.md) record each decision.
+assaytrum checks whether a message comes from the domain it claims, signs messages with DKIM and DKIM2, and explains each step in a trace. Its architecture has two views, each in its own document. The [detailed design](../reference/design/README.md) states the rules that assaytrum follows and describes its modules, objects and limits, and the [ADRs](../adr/README.md) record each decision.
 
 | View | Holds | Changes |
 |---|---|---|

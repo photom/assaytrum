@@ -4,6 +4,7 @@ The steps of a DMARC check in its two modes, RFC 9989 and RFC 7489: the author d
 
 ## Contents
 
+- [Inputs](#inputs)
 - [Flow](#flow)
 - [Modes](#modes)
 - [Author domain](#author-domain)
@@ -16,6 +17,20 @@ The steps of a DMARC check in its two modes, RFC 9989 and RFC 7489: the author d
 - [Policy tag and test mode](#policy-tag-and-test-mode)
 - [Results](#results)
 - [Trace](#trace)
+
+## Inputs
+
+```mermaid
+flowchart LR
+    spf["SPF result for MAIL FROM"] --> align["Identifier alignment"]
+    dkim["DKIM results, one per signature"] --> align
+    from["Author domain from the From header field"] --> align
+    policy["DMARC policy discovery"] --> eval["DMARC evaluation"]
+    align --> eval
+    eval --> result["DMARC result and the published policy"]
+```
+
+DMARC builds on the results of SPF and DKIM, and asks DNS for the policy itself.
 
 ## Flow
 

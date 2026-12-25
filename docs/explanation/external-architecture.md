@@ -1,6 +1,6 @@
 # External architecture
 
-What assaytrum looks like from outside: the systems around it, what a caller hands it and gets back, and the rules a caller can rely on. Each rule here holds in every compatible release, such as 0.1.1 after 0.1.0 (STB-001), except the DKIM2 rules, which can change in any release while the `unstable-dkim2` feature lasts (DK2-005). [Internal architecture](internal-architecture.md) explains how assaytrum meets these rules, and the [requirements](../reference/requirements.md) state each one with an ID.
+What assaytrum looks like from outside: the systems around it, what a caller hands it and gets back, and the rules a caller can rely on. Each rule here holds in every compatible release, such as 0.1.1 after 0.1.0 (STB-001), except the DKIM2 rules, which can change in any release while the `unstable-dkim2` feature lasts (DK2-005). [Internal architecture](internal-architecture.md) explains how assaytrum meets these rules, and the [detailed design](../reference/design/README.md#requirements) states each one with an ID.
 
 ## Contents
 
@@ -142,4 +142,4 @@ Facts and hints stay apart: a fact says what the check or the signing found, and
 
 ## Where assaytrum-milter fits
 
-assaytrum-milter is a separate program that depends on the published assaytrum crate. It receives mail from rust-milter's callbacks and feeds each piece to an assaytrum check, and also to an assaytrum signing when it signs the mail. It resolves DNS with a native resolver. When the message ends, it adds the Authentication-Results field and the signatures at the top of the header section, because RFC 8601 §5 requires Authentication-Results to be prepended and RFC 6376 §5.6 puts a new DKIM-Signature field above the older ones. Its own constraints, such as the milter protocol version it needs and the header size limits of the next hop, are listed in [requirements.md](../reference/requirements.md#relationship-to-assaytrum-milter).
+assaytrum-milter is a separate program that depends on the published assaytrum crate. It receives mail from rust-milter's callbacks and feeds each piece to an assaytrum check, and also to an assaytrum signing when it signs the mail. It resolves DNS with a native resolver. When the message ends, it adds the Authentication-Results field and the signatures at the top of the header section, because RFC 8601 §5 requires Authentication-Results to be prepended and RFC 6376 §5.6 puts a new DKIM-Signature field above the older ones. Its own repository describes its constraints, such as the milter protocol version it needs and the header size limits of the next hop.

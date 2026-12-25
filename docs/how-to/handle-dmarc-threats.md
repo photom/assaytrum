@@ -38,7 +38,6 @@ RFC 7489 §6.6.1 reports that messages with no From field "are typically rejecte
 
 ## Related
 
-- [Requirements: DMARC](../reference/requirements.md#dmarc)
 - [DMARC design: Author domain](../reference/design/dmarc.md#author-domain)
 - [Handle DMARC test modes](handle-dmarc-test-modes.md)
 - [RFC 9989 §5.3.1](https://www.rfc-editor.org/rfc/rfc9989.html#section-5.3.1) and [§11.5](https://www.rfc-editor.org/rfc/rfc9989.html#section-11.5)

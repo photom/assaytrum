@@ -23,7 +23,7 @@ Anyone who has the token can publish in your name. Do the upload on a computer t
 
 ## Choose the version
 
-Compare `main` with the last release. While the version is below 1.0.0, use this table ([STB-001](../reference/requirements.md#stability-and-licensing)):
+Compare `main` with the last release. While the version is below 1.0.0, use this table ([STB-001](../reference/design/crates.md#public-interface)):
 
 | Change since the last release | Next version after 0.1.0 |
 |---|---|
@@ -86,4 +86,4 @@ A project that has the version in its `Cargo.lock` can still build with it. For 
 ## Related
 
 - [Publishing on crates.io](https://doc.rust-lang.org/cargo/reference/publishing.html) in the Cargo book
-- [REP-005](../reference/requirements.md#repository-and-deliverables): what the package holds
+- [REP-005](../reference/design/crates.md#crates-of-the-workspace): what the package holds

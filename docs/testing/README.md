@@ -1,6 +1,6 @@
 # Test scenarios
 
-The test scenarios for assaytrum, written before the code as the Canon TDD test list. Like the [architecture decision records](../adr/README.md), these documents sit outside the Diátaxis structure of the rest of `docs/`. Each scenario links to a [requirement](../reference/requirements.md) and, where one applies, to the section of the RFC or draft it checks (TST-001).
+The test scenarios for assaytrum, written before the code as the Canon TDD test list. Like the [architecture decision records](../adr/README.md), these documents sit outside the Diátaxis structure of the rest of `docs/`. Each scenario links to a [requirement](../reference/design/README.md#requirements) and, where one applies, to the section of the RFC or draft it checks (TST-001).
 
 ## Contents
 
@@ -56,11 +56,11 @@ Byte strings in the tables use `\r`, `\n`, and `\t` for CR, LF, and HTAB. Hashes
 
 ## Rules
 
-1. Every requirement in `docs/reference/requirements.md` has at least one scenario before its code is written, except those in [Requirements checked outside tests](#requirements-checked-outside-tests).
+1. Every [requirement](../reference/design/README.md#requirements) has at least one scenario before its code is written, except those in [Requirements checked outside tests](#requirements-checked-outside-tests).
 2. A test's function name starts with its scenario ID in lowercase, such as `can_001_simple_empty_body_is_one_crlf`, so each scenario can be traced to its test and selected with `cargo test can_001`. The tests of the demo's page are in `demo/test/`, and their names start with the ID as written, such as `DEMO-031: a file takes the envelope and the records of an example away`.
 3. A test is written from its scenario before the code that makes it pass.
 4. A case found during implementation is added here first, with a new ID, then tested.
-5. When a requirement changes, the scenarios that link to it are updated in the same change.
+5. When a requirement changes, the scenarios that link to it are updated in the same change. When a requirement moves to another section, so do the links to it, and the link check in CI finds each link that still leads to the old one.
 6. A scenario whose expected result depends on an open decision is marked "open" in its Then column and links to the question.
 7. A scenario that turns out to be impossible is withdrawn, not deleted: it keeps its row and ID, its Then column starts with "Withdrawn:" and gives the reason, and it has no test.
 8. Tests make no network calls. assaytrum's own test domains are under `.test` ([ADR 0058](../adr/0058-test-names-are-under-test.md)), and their DNS answers come from snapshots. A test that runs third-party test data keeps the data's names and answers DNS from the data's records (TST-004).
