@@ -1,6 +1,6 @@
 # ADR 0033: Trace events are I-JSON texts in a JSON text sequence
 
-- Status: Accepted
+- Status: Superseded by ADR 0142
 - Date: 2026-11-15
 - Affects: the trace format, assaytrum-milter, the demo, outside tools, and the tests
 

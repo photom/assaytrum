@@ -1,6 +1,6 @@
 # Trace format
 
-The format of the trace that assaytrum writes, version 1.1, and of the two documents built on its rules: DNS snapshots and demo cases. [ADR 0031](../adr/0031-the-code-that-decides-writes-the-trace-as-events-with-tree-positions.md), [ADR 0033](../adr/0033-trace-events-are-i-json-texts-in-a-json-text-sequence.md), [ADR 0035](../adr/0035-dns-snapshots-and-demo-cases-are-documents-in-the-trace-formats-conventions.md) and [ADR 0041](../adr/0041-the-trace-records-places-in-the-body-and-a-separate-api-streams-the-canonical-body.md) record the decisions behind it, and [Trace codes](trace-codes.md) lists the codes that events carry.
+The format of the trace that assaytrum writes, version 1.1, and of the two documents built on its rules: DNS snapshots and demo cases. [ADR 0031](../adr/0031-the-code-that-decides-writes-the-trace-as-events-with-tree-positions.md), [ADR 0142](../adr/0142-trace-events-are-i-json-texts-in-a-json-text-sequence-and-two-reference-pages-describe-them.md), [ADR 0035](../adr/0035-dns-snapshots-and-demo-cases-are-documents-in-the-trace-formats-conventions.md) and [ADR 0041](../adr/0041-the-trace-records-places-in-the-body-and-a-separate-api-streams-the-canonical-body.md) record the decisions behind it, and [Trace codes](trace-codes.md) lists the codes that events carry.
 
 ## Contents
 
@@ -159,8 +159,6 @@ The steps of the body record the `l=` cut (RFC 6376 §3.5), where the empty line
 - Any other change needs a new major version: removing or renaming anything, moving a step to another position, changing a type, or changing a rule of [Bytes](#bytes).
 - Within its major version, a reader ignores the members, codes, outcomes and parameters it doesn't know, as RFC 7493 §4.2 recommends, and can show an unknown step by its code and parameters.
 - A reader refuses an event, a snapshot or a case of a major version it doesn't know.
-
-A CDDL schema (RFC 8610, RFC 9682) of version 1.0 comes with the first code that writes events, and the tests check every trace in the test suite against it.
 
 ## Snapshots
 

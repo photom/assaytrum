@@ -36,7 +36,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0030](0030-a-last-header-line-without-a-line-ending-is-a-header-field-that-canonicalization-ends-with-crlf.md) | A last header line without a line ending is a header field that canonicalization ends with CRLF | Accepted |
 | [0031](0031-the-code-that-decides-writes-the-trace-as-events-with-tree-positions.md) | The code that decides writes the trace as events with tree positions | Accepted |
 | [0032](0032-the-trace-records-places-in-the-body-and-a-separate-api-streams-the-canonical-body.md) | The trace records places in the body, and a separate API streams the canonical body | Superseded by ADR 0041 |
-| [0033](0033-trace-events-are-i-json-texts-in-a-json-text-sequence.md) | Trace events are I-JSON texts in a JSON text sequence | Accepted |
+| [0033](0033-trace-events-are-i-json-texts-in-a-json-text-sequence.md) | Trace events are I-JSON texts in a JSON text sequence | Superseded by ADR 0142 |
 | [0034](0034-trace-step-codes-are-strings-listed-in-a-reference-page.md) | Trace step codes are strings listed in a reference page | Accepted |
 | [0035](0035-dns-snapshots-and-demo-cases-are-documents-in-the-trace-formats-conventions.md) | DNS snapshots and demo cases are documents in the trace format's conventions | Accepted |
 | [0036](0036-the-minimum-supported-rust-version-starts-at-1-88-and-rises-when-a-dependency-needs-it.md) | The minimum supported Rust version starts at 1.88 and rises when a dependency needs it | Accepted |
@@ -145,6 +145,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0139](0139-spf-checks-the-domain-of-a-mail-from-whose-local-part-doesnt-parse.md) | SPF checks the domain of a MAIL FROM whose local part doesn't parse | Accepted |
 | [0140](0140-a-domain-spec-may-end-in-a-macro-and-a-dot.md) | A `domain-spec` may end in a macro and a dot | Accepted |
 | [0141](0141-where-the-abnf-and-the-prose-of-a-specification-disagree-assaytrum-takes-the-stricter-reading.md) | Where the ABNF and the prose of a specification disagree, assaytrum takes the stricter reading | Accepted |
+| [0142](0142-trace-events-are-i-json-texts-in-a-json-text-sequence-and-two-reference-pages-describe-them.md) | Trace events are I-JSON texts in a JSON text sequence, and two reference pages describe them | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.
