@@ -63,8 +63,13 @@ Byte strings in the tables use `\r`, `\n`, and `\t` for CR, LF, and HTAB. Hashes
 5. When a requirement changes, the scenarios that link to it are updated in the same change.
 6. A scenario whose expected result depends on an open decision is marked "open" in its Then column and links to the question.
 7. A scenario that turns out to be impossible is withdrawn, not deleted: it keeps its row and ID, its Then column starts with "Withdrawn:" and gives the reason, and it has no test.
-8. Tests make no network calls. assaytrum's own test domains are under `.test` ([ADR 0058](../adr/0058-test-names-are-under-test.md)), and their DNS answers come from snapshots. A test that runs third-party test data keeps the data's names and answers DNS from the data's records.
+8. Tests make no network calls. assaytrum's own test domains are under `.test` ([ADR 0058](../adr/0058-test-names-are-under-test.md)), and their DNS answers come from snapshots. A test that runs third-party test data keeps the data's names and answers DNS from the data's records (TST-004).
 9. A test that gives the library's signer a `RandomSource` uses one whose output varies, such as a counter or a generator started from a fixed seed, never a constant value. RSA blinding draws until a value works, so a constant source can keep a signature from finishing ([ADR 0071](../adr/0071-signing-goes-through-a-signer-the-caller-supplies-the-caller-can-have-each-signature-verified-and-the-memory-signer-takes-random-values-from-the-caller.md)).
+
+10. Each scenario and each test comes from the text of an RFC or a draft, and cites the section it checks (TST-001).
+11. The test vectors of the RFCs, in RFC 6376 and RFC 8463, are part of the test suite (TST-003).
+12. The fuzz targets run in CI for a bounded time on every change, and for longer on a schedule (TST-005).
+13. CI runs the tests on Rocky Linux 9 and Debian 13, in containers on GitHub-hosted runners. The other CI jobs check tools and the code, and run on the runner itself (TST-007, [ADR 0053](../adr/0053-the-tests-run-on-rocky-linux-9-and-debian-13.md)).
 
 ## Requirements checked outside tests
 
@@ -97,7 +102,7 @@ These requirements govern the repository, CI, the dependencies or how the code i
 
 ## Third-party test data
 
-assaytrum's tests run this published conformance data (TST-002, [ADR 0039](../adr/0039-the-openspf-test-suite-is-copied-unchanged-into-a-test-crate-that-is-never-published.md)). Each copy matches the listed version byte for byte and sits next to its license file in a crate that is never published: the conformance suites in `crates/assaytrum-conformance`, and the Unicode files in `crates/assaytrum-tables`. The test data of the Public Suffix List sits next to the list in `demo/public-suffix-list`, and its first lines are its license notice.
+Published conformance data may be used after a license check, and it's copied unchanged (TST-002, [ADR 0039](../adr/0039-the-openspf-test-suite-is-copied-unchanged-into-a-test-crate-that-is-never-published.md)). The specification and its errata win over a test case that disagrees with them. Each copy matches the listed version byte for byte and sits next to its license file in a crate that is never published: the conformance suites in `crates/assaytrum-conformance`, and the Unicode files in `crates/assaytrum-tables`. The test data of the Public Suffix List sits next to the list in `demo/public-suffix-list`, and its first lines are its license notice.
 
 | Data | Source | Version | Files | License |
 |------|--------|---------|-------|---------|

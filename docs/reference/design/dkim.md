@@ -79,6 +79,8 @@ A field check is one check of a DKIM-Signature field before its key is looked up
 | The key data decodes: an RSAPublicKey, a SubjectPublicKeyInfo that holds one, or 32 octets of Ed25519 | PERMFAIL, key syntax error | REC-051, [ADR 0026](../../adr/0026-rsa-keys-in-key-records-may-be-rsapublickey-or-subjectpublickeyinfo.md) |
 | An RSA modulus has from 1,024 bits to `rsa_key_bits`, and an exponent of at most `rsa_exponent_bits` | PERMFAIL with the size | DKV-003, REC-051, [ADR 0043](../../adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md) |
 
+`h=`, `s=` and `t=` are lists separated by colons, and an entry that assaytrum doesn't know is ignored. `n=` has to fit its grammar and has no other effect (REC-050).
+
 With several records left, the signature passes if any of them verifies it, and the result lists each record with its own reason (REC-052, [ADR 0025](../../adr/0025-a-dkim-selector-with-several-key-records-passes-if-any-of-them-verifies-the-signature.md)). assaytrum tries the records in ascending order of their octets, so neither the result nor the trace depends on the order of the records in the answer. When none verifies it, the signature takes the reason of the first record tried that passed its key checks, or of the first record if none did ([ADR 0056](../../adr/0056-authentication-results-map-each-typed-reason-to-one-result-value.md)).
 
 ## Time checks
@@ -97,7 +99,7 @@ flowchart LR
 | Rule | Requirements |
 |---|---|
 | The verification time is the time the message was received, never a clock | TIM-001 |
-| Time checks are on by default, and the verifying caller can turn them off | TIM-002 |
+| Time checks are on by default, and the verifying caller can turn them off, since RFC 6376 §3.5 makes both checks optional for verifiers | TIM-002 |
 | Checks that don't use the verification time still run | TIM-003 |
 | With time checks off, the trace records the skipped check and its outcome | TIM-004 |
 | A `t=` or `x=` of more than 12 digits is infinite | HDR-013 |
@@ -167,7 +169,7 @@ sequenceDiagram
 | When every request has its answer, DKIM signing checks the size of each signature: the octets of the RSA modulus for `rsa-sha256`, 64 octets for `ed25519-sha256`. With `DkimSigning.verify` on, it then checks that the signature verifies with the stated public key over the data of its request. It then writes each field with its signature, in the order of the entries and in the form of `SigningOptions.field_form`, with `d=` and `s=` in the form the request hashed. A signer failure, a signature of the wrong size or one that doesn't verify stops DKIM signing. The results keep the error of the lowest entry that stopped, whatever the order of the answers, and the error names the signer in lookup form, as its request does | SGN-004, SGN-006, STR-009, CHK-003, RFC 8017 §8.2.1, RFC 8032 §5.1.6 |
 | DKIM signing holds a pipeline with one form for each distinct body canonicalization of its fields, with no `l=`, and one SHA-256 state for each form, so fields that share a body canonicalization share one body hash | STR-010, DKS-004 |
 | `d=` and `s=` keep the form the signing caller gave when the header section holds an octet outside ASCII, the new field not counted, and are in A-labels otherwise | ADS-008, [ADR 0104](../../adr/0104-dkim-signing-writes-d-and-s-in-u-labels-only-when-the-header-section-already-holds-utf-8.md) |
-| Only the header fields to add come back, top to bottom: the field of `dkim[0]` first | DKS-005, [ADR 0106](../../adr/0106-a-dkim-signature-field-that-assaytrum-writes-has-a-fixed-tag-order-folds-at-78-characters-and-comes-out-in-the-order-of-the-signings.md) |
+| Only the header fields to add come back, top to bottom: the field of `dkim[0]` first. The library never returns the whole signed message, because a signature exists only after the body has streamed past (STR-001) | DKS-005, [ADR 0106](../../adr/0106-a-dkim-signature-field-that-assaytrum-writes-has-a-fixed-tag-order-folds-at-78-characters-and-comes-out-in-the-order-of-the-signings.md) |
 
 ## Trace
 

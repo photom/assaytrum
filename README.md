@@ -8,11 +8,31 @@ The first release is 0.1.0, and the API can still change before 1.0.0. The [chan
 
 ## Contents
 
+- [What it covers](#what-it-covers)
 - [Repository layout](#repository-layout)
 - [Documentation](#documentation)
 - [Security](#security)
 - [License](#license)
 - [The name](#the-name)
+
+## What it covers
+
+| Area | Specifications |
+|---|---|
+| SPF verification | RFC 7208 |
+| DKIM verification and signing | RFC 6376 with RFC 8301, RFC 8463 and RFC 8616 |
+| DKIM2 verification and signing, an experimental feature | `draft-ietf-dkim-dkim2-spec-12` and `draft-ietf-dkim-dkim2-dns-04` |
+| DMARC evaluation | RFC 9989, and RFC 7489, which it obsoletes |
+| Generating and parsing Authentication-Results | RFC 8601, and `draft-gondwana-dkim2-authres-03` for the `dkim2` method |
+
+assaytrum leaves these out:
+
+- ARC, which DKIM2 aims to replace, and Sender ID, ADSP and BIMI
+- Sending DMARC reports: the library reads `rua` and `ruf` and sends nothing
+- A DNS resolver and SMTP: the core has no network code
+- MIME parsing, and with it the check of DKIM2 delivery status notifications ([ADR 0011](docs/adr/0011-assaytrum-reads-no-mime-structure.md))
+- Received-SPF header fields: SPF results go into Authentication-Results
+- Messages with LF line endings: the caller converts them to CRLF first, as the demo does
 
 ## Repository layout
 
