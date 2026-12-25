@@ -88,6 +88,7 @@ The codes that trace events carry, and the slots under the root of the tree (TRC
   - [`dmarc.alignment`](#dmarcalignment)
   - [`dmarc.org_domain`](#dmarcorg_domain)
   - [`dmarc.identifier`](#dmarcidentifier)
+  - [`dmarc.unfinished`](#dmarcunfinished)
   - [`dmarc.policy`](#dmarcpolicy)
   - [`dmarc.pct_ignored`](#dmarcpct_ignored)
 - [DKIM signing](#dkim-signing)
@@ -1218,6 +1219,7 @@ flowchart TD
     align --> ident["1 + i: dmarc.identifier for the i-th identifier"]
     ident --> iorg["1: dmarc.org_domain of its domain"]
     align --> hint["2 + n: dmarc.hint.forwarded"]
+    align --> open["2 + n + i: dmarc.unfinished for the i-th unfinished result"]
     result --> policy["4: dmarc.policy"]
     policy --> exists["1: dns.a"]
     policy --> pct["2: dmarc.pct_ignored"]
@@ -1241,6 +1243,7 @@ flowchart TD
 | `dmarc.alignment` | 1 + i | `dmarc.identifier` for the i-th authenticated identifier: the SPF identifier first, then the DKIM identifiers in the order of their result positions |
 | `dmarc.identifier` | 1 | `dmarc.org_domain` of the identifier's domain, when relaxed alignment compares it with a different author domain and the identifier's domain is the author domain's organizational domain or below it (DMC-012) |
 | `dmarc.alignment` | 2 + n | `dmarc.hint.forwarded`, where the step checked n identifiers |
+| `dmarc.alignment` | 2 + n + i | `dmarc.unfinished` for the i-th SPF or DKIM result with a temporary error, when no identifier aligned: the SPF result first, then the DKIM signatures in the order of their positions ([ADR 0134](../adr/0134-dmarc-gives-temperror-when-spf-or-dkim-had-a-temporary-error-at-a-domain-that-could-align.md)) |
 | `dmarc.policy` | 1 | `dns.a`, the question whether the author domain exists ([ADR 0076](../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md)) |
 | `dmarc.policy` | 2 | `dmarc.pct_ignored` |
 
@@ -1374,10 +1377,10 @@ A snapshot takes its suffix answers from these steps ([Trace format](trace-forma
 |---|---|
 | Kind | `fact` |
 | Position | Child 3 of `dmarc.result`, when alignment ran |
-| Parameters | `aspf`: keyword, `relaxed` or `strict`; `adkim`: keyword, `relaxed` or `strict`; `identifiers`: count, the authenticated identifiers checked |
+| Parameters | `aspf`: keyword, `relaxed` or `strict`; `adkim`: keyword, `relaxed` or `strict`; `identifiers`: count, the authenticated identifiers checked; `unfinished`: count, the SPF and DKIM results with a temporary error checked, when there are any and no identifier aligned |
 | Outcomes | `aligned_pass`; `unfinished`, when no identifier aligned and a result with a temporary error could align; `unknown`, when an organizational domain that the result depends on is unknown and neither holds; `no_aligned_pass` |
 | Cites | `RFC 9989 §4.4`, `RFC 9989 §5.3.4`, `RFC 7489 §3.1` |
-| English | "Alignment with aspf={aspf} and adkim={adkim}: {outcome}. Authenticated identifiers: {identifiers}." |
+| English | "Alignment with aspf={aspf} and adkim={adkim}: {outcome}. Authenticated identifiers: {identifiers}."; " Results with a temporary error: {unfinished}." |
 | Requirement | DMC-005, DMC-013 |
 
 ### `dmarc.org_domain`
@@ -1403,6 +1406,18 @@ A snapshot takes its suffix answers from these steps ([Trace format](trace-forma
 | Cites | `RFC 9989 §4.4.1` for DKIM and `RFC 9989 §4.4.2` for SPF, `RFC 7489 §3.1.1` for DKIM and `RFC 7489 §3.1.2` for SPF, and with `rule`, `RFC 9989 §4.10.2` or `RFC 7489 §3.2` |
 | English | "The identifier {domain} from {result}, in {mode} alignment: {outcome}."; " It and the author domain end in different labels, so they have different organizational domains." when `rule` is `different_last_label`; " It isn't the author domain's organizational domain or below it, so its own organizational domain is a different one." when `rule` is `outside`; " The author domain's organizational domain is unknown." when `rule` is `author_unknown` |
 | Requirement | DMC-005, DMC-008, DMC-012, [ADR 0077](../adr/0077-the-caller-answers-public-suffix-questions-in-rfc-7489-mode-and-relaxed-alignment-asks-only-about-identifiers-that-can-align.md) |
+
+### `dmarc.unfinished`
+
+| Field | Value |
+|---|---|
+| Kind | `fact` |
+| Position | Child 2 + n + i of `dmarc.alignment`, where the step checked n identifiers, for the i-th SPF or DKIM result with a temporary error, when no identifier aligned |
+| Parameters | `result`: position, the SPF result with the outcome `temperror` or the DKIM signature with the outcome `tempfail`, in this call's trace or in the trace of the call that gave it (DMC-013); `domain`: data, from the sender, the MAIL FROM domain, the HELO name when MAIL FROM is null, or the `d=` domain; `mode`: keyword, `relaxed` or `strict`; `rule`: keyword, as for [`dmarc.identifier`](#dmarcidentifier) |
+| Outcomes | `could_align`, `not_aligned`; `unknown`, when the author domain's organizational domain is unknown |
+| Cites | `RFC 9989 §5.3.6`, `RFC 7489 §6.6.2`, and with `rule`, `RFC 9989 §4.10.2` or `RFC 7489 §3.2` |
+| English | "The result {result} for {domain} ended in a temporary error. In {mode} alignment: {outcome}."; " It and the author domain end in different labels, so they have different organizational domains." when `rule` is `different_last_label`; " It isn't the author domain's organizational domain or below it, so its own organizational domain is a different one." when `rule` is `outside`; " The author domain's organizational domain is unknown." when `rule` is `author_unknown` |
+| Requirement | DMC-012, DMC-013, [ADR 0134](../adr/0134-dmarc-gives-temperror-when-spf-or-dkim-had-a-temporary-error-at-a-domain-that-could-align.md) |
 
 ### `dmarc.policy`
 

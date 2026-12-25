@@ -394,19 +394,20 @@ function dmarc(step: Step, source: Source): Highlight {
     const field = from[(countOf(step, 'field') ?? 0) - 1];
     return mark(linesOf(message, [field]), 'the From field. DMARC protects the domain in it.');
   }
-  if (step.code === 'dmarc.identifier') {
+  if (step.code === 'dmarc.identifier' || step.code === 'dmarc.unfinished') {
+    const verb = step.code === 'dmarc.identifier' ? 'proved' : 'could prove';
     const position = positionOf(step, 'result') ?? '';
     const signature = stepAt(all, position);
     if (signature?.code !== 'dkim.signature') {
       return mark(
         [senderPart(source.envelope), ...fromLines],
-        'the domain that SPF proved, and the domain in From.',
+        `the domain that SPF ${verb}, and the domain in From.`,
       );
     }
     const field = fieldsNamed(message, 'dkim-signature')[childNumber(position) - 1];
     return mark(
       [...tagLines(source, field, `${position}.1`, ['d']), ...fromLines],
-      'd=, the domain that DKIM proved, and the domain in From.',
+      `d=, the domain that DKIM ${verb}, and the domain in From.`,
     );
   }
   return from.length === 0

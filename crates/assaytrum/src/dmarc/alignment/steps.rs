@@ -1,7 +1,8 @@
 //! The steps of alignment (DMC-005, DMC-009): `dmarc.alignment`, the
 //! `dmarc.org_domain` of the author domain at child 1, a `dmarc.identifier`
 //! for each identifier from child 2 with the `dmarc.org_domain` of its domain
-//! at its child 1, and `dmarc.hint.forwarded` after them.
+//! at its child 1, `dmarc.hint.forwarded` after them, and a
+//! `dmarc.unfinished` for each unfinished result (DMC-013).
 
 use super::{Alignment, Compared, Finding, Kind, OrgDomain, Outcome, Rule, Status, without_dot};
 use crate::dmarc::codes::{DmarcCode, step};
@@ -84,6 +85,9 @@ impl Alignment {
             }
             self.record_identifier(recorder, &child, place, found, decided);
         }
+        let (needed, decided) = self.record_unfinished(recorder, position, &outcome);
+        author_compared |= needed;
+        author_decided |= decided;
         if author_compared {
             let child = [position, &[AUTHOR_ORG_DOMAIN]].concat();
             let decided = (author_decided, unknown);
@@ -190,16 +194,8 @@ impl Alignment {
         };
         let mut cites = vec![cite];
         if let Some(rule) = rule {
-            let keyword = match rule {
-                Rule::DifferentLastLabel => "different_last_label",
-                Rule::Outside => "outside",
-                Rule::AuthorUnknown => "author_unknown",
-            };
-            params.push(("rule", Value::Keyword(keyword.to_owned())));
-            cites.push(match self.mode {
-                Mode::Rfc9989 => "RFC 9989 §4.10.2",
-                Mode::Rfc7489 => "RFC 7489 §3.2",
-            });
+            params.push(("rule", Value::Keyword(rule_text(rule).to_owned())));
+            cites.push(rule_cite(self.mode));
         }
         let code = &DmarcCode::Identifier;
         recorder.record(&step(position, code, outcome, &params, &cites, decided));
@@ -208,7 +204,7 @@ impl Alignment {
     /// Records the `dmarc.alignment` step at `position`, which decides the
     /// result.
     fn record_alignment(&self, recorder: &mut Recorder, position: &[u64], outcome: &Outcome) {
-        let params = [
+        let mut params = vec![
             (
                 "aspf",
                 Value::Keyword(mode_text(self.record_strict.0).to_owned()),
@@ -222,6 +218,11 @@ impl Alignment {
                 Value::Count(crate::trace::wide(self.identifiers.len())),
             ),
         ];
+        // An aligned pass doesn't look at the unfinished results.
+        if !self.unfinished.is_empty() && !matches!(outcome, Outcome::AlignedPass { .. }) {
+            let unfinished = Value::Count(crate::trace::wide(self.unfinished.len()));
+            params.push(("unfinished", unfinished));
+        }
         let outcome = match outcome {
             Outcome::AlignedPass { .. } => "aligned_pass",
             Outcome::Unfinished { .. } => "unfinished",
@@ -293,8 +294,25 @@ const IDENTIFIER_ORG_DOMAIN: u64 = 1;
 const FORWARDED_BASE: u64 = 2;
 
 /// The keyword of an alignment mode.
-fn mode_text(strict: bool) -> &'static str {
+pub(super) fn mode_text(strict: bool) -> &'static str {
     if strict { "strict" } else { "relaxed" }
+}
+
+/// The keyword of a rule that decided without an organizational domain of its own (DMC-012).
+pub(super) fn rule_text(rule: Rule) -> &'static str {
+    match rule {
+        Rule::DifferentLastLabel => "different_last_label",
+        Rule::Outside => "outside",
+        Rule::AuthorUnknown => "author_unknown",
+    }
+}
+
+/// The section behind those rules in `mode`.
+pub(super) fn rule_cite(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Rfc9989 => "RFC 9989 §4.10.2",
+        Mode::Rfc7489 => "RFC 7489 §3.2",
+    }
 }
 
 #[cfg(test)]

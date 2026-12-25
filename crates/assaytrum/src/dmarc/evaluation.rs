@@ -746,7 +746,7 @@ fn finish(recorder: &mut Recorder, mode: Mode, result: DmarcResult) -> State {
 mod tests {
     use super::Evaluation;
     use crate::address::header::ListLimits;
-    use crate::dmarc::alignment::{Candidates, Identifier, Kind};
+    use crate::dmarc::alignment::{Candidates, Identifier, Kind, Source, Unfinished};
     use crate::dmarc::discovery::FROM_SENDER;
     use crate::dmarc::discovery::rfc7489::SuffixLookup;
     use crate::dmarc::record::Mode;
@@ -755,8 +755,8 @@ mod tests {
     use crate::trace::recorder::Recorder;
     use crate::trace::{TraceOnly, event_position, split_records};
     use crate::{
-        Data, DmarcOutcome, DmarcReason, Level, Limit, NotApplied, Position, QuestionType,
-        SuffixAnswer,
+        Data, DmarcOutcome, DmarcReason, Level, Limit, NotApplied, PolicyTag, Position,
+        QuestionType, SuffixAnswer,
     };
 
     /// When the identifiers come.
@@ -764,6 +764,8 @@ mod tests {
         Never,
         Before(Vec<Identifier>),
         After(Vec<Identifier>),
+        /// Before, with unfinished results.
+        Both(Vec<Identifier>, Vec<Unfinished>),
     }
 
     /// What one run of the evaluation gave: the TXT names, the A names and the suffix domains
@@ -805,6 +807,14 @@ mod tests {
             Given::Never => None,
             Given::Before(list) => {
                 let given = Candidates::passed(list);
+                evaluation.identifiers(given, TraceOnly::Kept(None), &mut recorder);
+                None
+            }
+            Given::Both(identifiers, unfinished) => {
+                let given = Candidates {
+                    identifiers,
+                    unfinished,
+                };
                 evaluation.identifiers(given, TraceOnly::Kept(None), &mut recorder);
                 None
             }
@@ -1293,5 +1303,116 @@ mod tests {
                 .contains(r#""outcome":"unknown""#)
         );
         assert_eq!(at(&summary, &[5, 2, 4]), None);
+    }
+
+    /// The unfinished result of `source` for `domain`, at the position `path`.
+    fn unfinished(source: Source, domain: &str, path: &[u64]) -> Unfinished {
+        let path = path.to_vec();
+        Unfinished {
+            source,
+            domain: domain.to_owned(),
+            result: Position { path },
+        }
+    }
+
+    /// DMC-013, REC-032, ADR 0134: an unfinished result that could align is the reason, and with
+    /// a failed A question the policy tag is undetermined.
+    #[test]
+    fn dmr_117_an_unfinished_result_with_a_failed_existence_question() {
+        let np = Some("v=DMARC1; p=reject; np=reject");
+        let spf = vec![unfinished(Source::Spf, "sub.void.test", &[2])];
+        let given = (&ONE_LABEL, Given::Both(Vec::new(), spf));
+        let found = run(
+            " a@sub.void.test",
+            Mode::Rfc9989,
+            (np, &["sub.void.test"]),
+            given,
+        );
+        let result = found.evaluation.result().unwrap();
+        let position = Position { path: vec![2] };
+        let reason = DmarcReason::UnfinishedResult { result: position };
+        assert_eq!(
+            (result.outcome, &result.reason),
+            (DmarcOutcome::Temperror, &reason)
+        );
+        assert_eq!(result.policy_tag, PolicyTag::Undetermined);
+        let expected = r#""reason":"unfinished_result","result":[2]},"cite""#;
+        assert!(at(&found, &[5, 2]).unwrap().contains(expected));
+        let policy = at(&found, &[5, 2, 4]).unwrap();
+        assert!(policy.contains(r#""outcome":"undetermined""#), "{policy}");
+    }
+
+    /// DMC-013, RFC 9989 §5.3.6: the steps of three unfinished results next to an identifier, and
+    /// the ones that the summary keeps.
+    #[test]
+    fn step_288_the_steps_of_unfinished_results() {
+        let record = (Some("v=DMARC1; p=reject"), &[][..]);
+        let mut runs = Vec::new();
+        for level in [Level::Full, Level::Summary] {
+            let open = vec![
+                unfinished(Source::Spf, "x.void.test", &[2]),
+                unfinished(Source::Dkim, "other.test", &[3, 2]),
+                unfinished(Source::Dkim, "void.example", &[3, 3]),
+            ];
+            let given = (&ONE_LABEL, Given::Both(vec![dkim("other.test")], open));
+            let input = (Mode::Rfc9989, record.0, record.1);
+            runs.push(run_at(level, " a@mail.void.test", input, given));
+        }
+        let expected = [
+            (
+                &[][..],
+                r#""outcome":"unfinished","params":{"aspf":"relaxed","adkim":"relaxed","identifiers":1,"unfinished":3}"#,
+                true,
+            ),
+            (&[1], r#""domain":{"text":"mail.void.test""#, true),
+            (&[2], r#""outcome":"not_aligned""#, false),
+            (
+                &[4],
+                r#""code":"dmarc.unfinished","outcome":"could_align","params":{"result":[2],"domain":{"text":"x.void.test","from":["sender"]},"mode":"relaxed"},"cite":["RFC 9989 §5.3.6"]"#,
+                true,
+            ),
+            (
+                &[5],
+                r#""outcome":"not_aligned","params":{"result":[3,2],"domain":{"text":"other.test","from":["sender"]},"mode":"relaxed","rule":"outside"},"cite":["RFC 9989 §5.3.6","RFC 9989 §4.10.2"]"#,
+                false,
+            ),
+            (&[6], r#""rule":"different_last_label""#, false),
+        ];
+        for (tail, text, in_summary) in expected {
+            let position = [&[5, 2, 3], tail].concat();
+            let event = at(&runs[0], &position).unwrap();
+            assert!(event.contains(text), "{event}");
+            let kept = at(&runs[1], &position).is_some();
+            assert_eq!(kept, in_summary, "{position:?}");
+        }
+        assert_eq!(at(&runs[0], &[5, 2, 3, 7]), None);
+    }
+
+    /// DMC-013, ADR 0134, RFC 7489 §6.6.2: the step of a result that alignment can't place, and
+    /// no step next to an identifier that aligned.
+    #[test]
+    fn step_289_an_unknown_place_and_an_aligned_pass() {
+        let record = (Some("v=DMARC1; p=reject"), &[][..]);
+        let none = SuffixAnswer::Unavailable(None);
+        let spf = vec![unfinished(Source::Spf, "x.void.test", &[2])];
+        let given = (&none, Given::Both(Vec::new(), spf.clone()));
+        let found = run(" a@void.test", Mode::Rfc7489, record, given);
+        let expected = r#""code":"dmarc.unfinished","outcome":"unknown","params":{"result":[2],"domain":{"text":"x.void.test","from":["sender"]},"mode":"relaxed","rule":"author_unknown"},"cite":["RFC 7489 §6.6.2","RFC 7489 §3.2"]"#;
+        let event = at(&found, &[5, 2, 3, 3]).unwrap();
+        assert!(event.contains(expected), "{event}");
+        let asked = ["void.test", "_dmarc.void.test", "void.test"];
+        assert_eq!(found.asked, asked, "discovery, then alignment");
+        let input = (Mode::Rfc7489, record.0, record.1);
+        let given = (&none, Given::Both(Vec::new(), spf.clone()));
+        let summary = run_at(Level::Summary, " a@void.test", input, given);
+        assert!(at(&summary, &[5, 2, 3, 3]).is_some());
+        let given = (&none, Given::Both(vec![dkim("void.test")], spf));
+        let found = run(" a@void.test", Mode::Rfc7489, record, given);
+        assert_eq!(found.asked, asked[..2], "discovery alone");
+        let event = at(&found, &[5, 2, 3]).unwrap();
+        assert!(event.contains(r#""identifiers":1}"#), "{event}");
+        for child in [3, 4] {
+            assert_eq!(at(&found, &[5, 2, 3, child]), None);
+        }
     }
 }
