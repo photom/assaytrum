@@ -31,6 +31,12 @@ pub struct Dkim2Signing {
     ///
     /// The first signature of a message, and that of a Reviser who changes
     /// the From field, has to make the From field Authentic (draft-12 §12.4).
+    /// So has that of a Reviser who changes the body and keeps the From
+    /// field, unless the body recipe is null (draft-12 §11.2). Otherwise
+    /// signing stops with
+    /// [`FromNotAuthentic`](crate::SignatureError::FromNotAuthentic), or in
+    /// the last case with
+    /// [`FromUnchanged`](crate::SignatureError::FromUnchanged).
     /// When this domain is a subdomain of the From domain, the signing caller
     /// makes sure that the Domain Policy Record of the From domain has no
     /// `strict` flag (draft-12 §3.9), because signing asks no DNS question.

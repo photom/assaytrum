@@ -143,6 +143,8 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0137](0137-each-requirement-stands-once-next-to-its-id-in-the-document-that-describes-its-part.md) | Each requirement stands once, next to its ID, in the document that describes its part | Accepted |
 | [0138](0138-an-spf-explanation-holds-only-characters-that-the-text-of-an-smtp-reply-can-hold.md) | An SPF explanation holds only characters that the text of an SMTP reply can hold | Accepted |
 | [0139](0139-spf-checks-the-domain-of-a-mail-from-whose-local-part-doesnt-parse.md) | SPF checks the domain of a MAIL FROM whose local part doesn't parse | Accepted |
+| [0140](0140-a-domain-spec-may-end-in-a-macro-and-a-dot.md) | A `domain-spec` may end in a macro and a dot | Accepted |
+| [0141](0141-where-the-abnf-and-the-prose-of-a-specification-disagree-assaytrum-takes-the-stricter-reading.md) | Where the ABNF and the prose of a specification disagree, assaytrum takes the stricter reading | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

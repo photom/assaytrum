@@ -13,6 +13,7 @@ The rules that every parser of assaytrum shares, whichever input it reads: heade
 | Rule | Requirements |
 |---|---|
 | assaytrum parses structured input by hand from the ABNF of its specification. Code in the repository uses only short, well-established regular expressions, such as one that matches a run of digits, because people find long ones hard to read | TST-006, [ADR 0010](../../adr/0010-header-parsers-follow-the-abnf-and-never-repair-input.md) |
+| Where the ABNF and the prose of a specification disagree, a parser takes the stricter reading, unless an ADR gives a reason for the other one | [ADR 0141](../../adr/0141-where-the-abnf-and-the-prose-of-a-specification-disagree-assaytrum-takes-the-stricter-reading.md) |
 | Input that doesn't match its grammar gives an error, never a repaired value. The error names the rule that failed, the byte offset, and the input that the parser read, such as a header field or a DNS record, and the trace records it | PAR-001, HDR-010, ADR 0010 |
 | Each parsed value keeps the byte range it came from, so a trace step can point at the text it read | PAR-002 |
 | Numbers are read with overflow checks. A number outside the range that its grammar or its protocol allows gets the protocol's rule: an SPF CIDR length over 32 is `permerror` (RFC 7208 §4.6 and §5.6), and [Value decoders](tag-lists.md#value-decoders) gives the rule of each number in a tag list | PAR-003 |

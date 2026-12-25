@@ -68,6 +68,8 @@ A field check is one check of a DKIM-Signature field before its key is looked up
 
 ## Key checks
 
+The key comes from the TXT records at `s._domainkey.d`. This is the query method `dns/txt`, the default of `q=` and the only method that RFC 6376 defines. assaytrum ignores any other method in `q=` (RFC 6376 §3.5), and the default applies when `q=` names no known method. So `q=` never changes the lookup (DKV-015).
+
 A DKIM key record is a [tag list](tag-lists.md) with the tags of RFC 6376 §3.6.1, as erratum 5137 corrects them (DKV-005, REC-050).
 
 | Check | Fails with | Requirements |

@@ -88,7 +88,7 @@ Header fields arrive whole, one per call, or as one raw header section. A check 
 
 ## Header fields
 
-No parser repairs its input ([ADR 0010](../adr/0010-header-parsers-follow-the-abnf-and-never-repair-input.md)). A From field that doesn't parse gives the DMARC outcome `threat`, and assaytrum ignores a DKIM-Signature field that doesn't parse, as RFC 6376 §6.1.1 requires. Either way, the trace records the rule that failed and where. assaytrum reads no MIME structure: bodies are octets, and display names keep their encoded words ([ADR 0011](../adr/0011-assaytrum-reads-no-mime-structure.md)).
+No parser repairs its input ([ADR 0010](../adr/0010-header-parsers-follow-the-abnf-and-never-repair-input.md)). A From field that doesn't parse gives the DMARC outcome `threat`. A DKIM-Signature field that doesn't parse gives that signature PERMFAIL (signature syntax error), and the result lists it with the others (DKV-004, RFC 6376 §6.1.1). Either way, the trace records the rule that failed and where. assaytrum reads no MIME structure: bodies are octets, and display names keep their encoded words ([ADR 0011](../adr/0011-assaytrum-reads-no-mime-structure.md)).
 
 The specifications leave three cases of header hashing open to more than one reading, and an ADR fixes assaytrum's reading of each, because each one changes a result:
 

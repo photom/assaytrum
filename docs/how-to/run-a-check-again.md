@@ -1,6 +1,6 @@
 # Run a check again from its trace
 
-Use this guide to find out what another DNS record would have done for a message that you checked before, or to compare two versions of assaytrum on the same mail. The trace of a check at the full level holds each DNS answer that the check got. With these answers you can run the check again, even after the domain has changed its records.
+Use this guide to find out what another DNS record would have done for a message that you checked before, or to compare two versions of assaytrum on the same mail. The trace of a check at the full level holds each DNS answer that the results rest on. With these answers you can run the check again, even after the domain has changed its records.
 
 ## Contents
 
@@ -149,7 +149,7 @@ It gives these steps, each with its position, its code and its outcome:
 
 The domain's new record gives `pass` for SPF, and then for DMARC. The list doesn't name the steps that only the old trace has, such as the match of `-all`. To see them, swap the two arguments of `changed_steps`.
 
-After a change, the check may ask a question that the snapshot doesn't hold, for example when you add an `include` to the record. It then gets a temporary failure that says so. You can write all the records yourself instead, one on each line as in a zone file, and make the snapshot with `PastedRecords::parse`. Such a snapshot answers for the whole DNS: a record that you leave out doesn't exist.
+After a change, the check may ask a question that the snapshot doesn't hold, for example when you add an `include` to the record. The same can happen when you change an address: if the first mail server of an `mx` term no longer matches, the check needs the address of the second, and the [trace leaves that answer out](../reference/trace-format.md#what-a-trace-holds). The check then gets a temporary failure that says so. You can write all the records yourself instead, one on each line as in a zone file, and make the snapshot with `PastedRecords::parse`. Such a snapshot answers for the whole DNS: a record that you leave out doesn't exist.
 
 ## Related
 

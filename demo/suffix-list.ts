@@ -1,4 +1,4 @@
-// Replaces the copy of the Public Suffix List with the current list (DEM-009, ADR 0132).
+// Replaces the copy of the Public Suffix List with the current list (DEM-009, ADR 0136).
 
 import { readFile, writeFile } from 'node:fs/promises';
 
