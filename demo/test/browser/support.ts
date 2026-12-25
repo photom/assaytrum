@@ -103,14 +103,20 @@ export function rows(page: Page): Locator {
   return page.locator('.tree .step-row');
 }
 
-/** Shows the steps of the full level, and chooses each of them from the top, so that each one
- * opens. */
+/** Shows the steps of the full level, and opens each closed one from the top. The clicks run in
+ * the page, because a trace has too many steps for a message to the browser about each. */
 export async function openEachStep(page: Page): Promise<void> {
   await page.getByRole('button', { name: /^All \d+ steps$/ }).click();
-  for (let index = 0; index < await rows(page).count(); index += 1) {
-    const row = rows(page).nth(index);
-    if (await row.getAttribute('aria-expanded') !== 'true') {
-      await row.click();
+  await page.locator('.tree').evaluate(async (tree) => {
+    const closed = (): HTMLElement | null =>
+      tree.querySelector<HTMLElement>('.step-row[aria-expanded="false"]');
+    for (let row = closed(); row !== null; row = closed()) {
+      row.click();
+      // The page draws the change before the next task.
+      await new Promise((resolve) => {
+        setTimeout(resolve);
+      });
     }
-  }
+  });
+  await expect(rows(page).and(page.locator('[aria-expanded="false"]'))).toHaveCount(0);
 }
