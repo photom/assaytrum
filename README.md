@@ -2,6 +2,8 @@
 
 Email sender authentication for Rust: SPF, DKIM (v1 and DKIM2) and DMARC. assaytrum verifies all of them, signs with DKIM and DKIM2, and records a trace that explains every step, so you can see why a message passed or failed. It runs natively and in WebAssembly.
 
+To try it without installing anything, open the [demo](https://photom.github.io/assaytrum/). It checks a message in your browser and shows each step.
+
 assaytrum has no release yet, and its API can change until the first one. The tutorial [Sign a message and check it](docs/tutorials/sign-and-check-a-message.md) takes you from an empty project to the trace of a failed check.
 
 ## Contents

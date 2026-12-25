@@ -13,7 +13,10 @@ export function Header({ screen }: { screen: Screen }) {
         <a href="#check" aria-current={screen === 'sign' ? undefined : 'page'}>Check</a>
         <a href="#sign" aria-current={screen === 'sign' ? 'page' : undefined}>Sign</a>
       </nav>
-      <a class="source-link" href="https://github.com/photom/assaytrum">Source on GitHub</a>
+      <div class="project-links">
+        <a href="https://photom.github.io/assaytrum/api/assaytrum/">API reference</a>
+        <a href="https://github.com/photom/assaytrum">Source on GitHub</a>
+      </div>
     </header>
   );
 }

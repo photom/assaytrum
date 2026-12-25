@@ -73,7 +73,7 @@ These requirements govern the repository, CI, the dependencies or how the code i
 | Requirement | Checked by |
 |------|------|
 | [REP-001](../reference/requirements.md#repository-and-deliverables) | The layout: `demo/` sits outside `crates/assaytrum`, the directory that the package is built from |
-| [REP-002](../reference/requirements.md#repository-and-deliverables) | The Pages workflow, once the demo exists |
+| [REP-002](../reference/requirements.md#repository-and-deliverables) | The Pages workflow |
 | [REP-003](../reference/requirements.md#repository-and-deliverables) | Review of the demo's `package.json` and `package-lock.json` |
 | [REP-004](../reference/requirements.md#repository-and-deliverables) | The Pages workflow, and the link check in it and in the Rustdoc job |
 | [STB-001](../reference/requirements.md#stability-and-licensing) | Review of the changes before each release |

@@ -124,7 +124,8 @@ h1:focus-visible { outline: 3px solid #2C8DB8; outline-offset: 6px; }
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; padding: 12px 0; min-height: 68px; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; }
 .top nav { display: flex; gap: 4px; }
-.top nav > *, .source-link { display: flex; align-items: center; min-height: 44px; }
+.project-links { display: flex; gap: 20px; margin-left: auto; }
+.top nav > *, .project-links a { display: flex; align-items: center; min-height: 44px; }
 .top nav > * {
   padding: 0 12px;
   border: 0;
@@ -140,8 +141,8 @@ h1:focus-visible { outline: 3px solid #2C8DB8; outline-offset: 6px; }
   text-decoration-thickness: 3px;
   text-underline-offset: 8px;
 }
-.top nav > *:hover, .source-link:hover { color: #FFFFFF; }
-.source-link { margin-left: auto; color: var(--band-muted); }
+.project-links a { color: var(--band-muted); }
+.top nav > *:hover, .project-links a:hover { color: #FFFFFF; }
 .band .caution { color: var(--gold); }
 .caution, .replayed { overflow-wrap: anywhere; }
 .caution code { font-family: var(--mono); }

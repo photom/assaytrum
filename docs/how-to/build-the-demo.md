@@ -75,7 +75,9 @@ npm run build
 npm run preview
 ```
 
-The first command checks the types and writes the site to `demo/dist/`. The second serves it, with the Content-Security-Policy, at the address that it prints. The links in the site are relative, so you can put the files below any path of a web server.
+The first command checks the types and writes the site to `demo/dist/`. The second serves it, with the Content-Security-Policy, at the address that it prints. The links between its files are relative, so you can put them below any path of a web server.
+
+The Pages workflow builds the same site from `main` and publishes it at <https://photom.github.io/assaytrum/>, with the API reference below `api/`. When you merge a pull request that changes the demo, the change goes public. For a pull request, the workflow builds the site without publishing it.
 
 ## Update the Public Suffix List
 

@@ -120,6 +120,26 @@ test.describe('in a narrow window', () => {
   });
 });
 
+// DEMO-103, DEM-020, REP-004.
+test('DEMO-103: the top of each screen links to the API reference and the source', async ({
+  page,
+}) => {
+  const linked = async (): Promise<void> => {
+    const top = page.getByRole('banner');
+    await expect(top.getByRole('link', { name: 'API reference' }))
+      .toHaveAttribute('href', 'https://photom.github.io/assaytrum/api/assaytrum/');
+    await expect(top.getByRole('link', { name: 'Source on GitHub' }))
+      .toHaveAttribute('href', 'https://github.com/photom/assaytrum');
+  };
+  await open(page);
+  await linked();
+  await checkExample(page, 'Passes every check');
+  await linked();
+  await page.getByRole('link', { name: 'Sign' }).click();
+  await expect(page.getByRole('button', { name: 'Generate a key and sign' })).toBeVisible();
+  await linked();
+});
+
 // DEMO-029, DEM-015.
 test('DEMO-029: the site serves all that the page loads', async ({ page, baseURL }) => {
   const loaded: [string, number][] = [];

@@ -1,9 +1,8 @@
 name: Pages
 
-# Publishes the rustdoc of the workspace under /api/ (REP-004, ADR 0052). The
-# root of the site belongs to the demo (REP-002). Until the demo exists, the
-# root page links to the API reference. A pull request builds the site and
-# checks its links, and only main deploys it.
+# Publishes the demo at the root of the site (REP-002) and the rustdoc of the
+# workspace under /api/ (REP-004, ADR 0052). A pull request builds the site and
+# checks the links of the documents, and only main deploys the site.
 
 on:
   push:
@@ -36,22 +35,30 @@ jobs:
       # of the API.
       - run: cargo doc --workspace --no-deps --all-features --exclude assaytrum-conformance --exclude assaytrum-tables --exclude assaytrum-test-alloc
       - run: python3 -I .github/scripts/check-links.py --doc target/doc
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: demo/package-lock.json
+      # The tool and the crate have to be the same version, so Cargo.lock names it.
+      - name: Install wasm-bindgen
+        run: cargo install --locked wasm-bindgen-cli --version "$(cargo pkgid wasm-bindgen | cut -d @ -f 2)"
+      # The Demo page job of ci.yml tests the page. This job only builds it.
+      - name: Build the demo
+        working-directory: demo
+        run: |
+          npm ci --ignore-scripts
+          npm run wasm
+          npm run build
       - name: Assemble the site
         run: |
-          mkdir -p _site
+          cp -R demo/dist _site
           cp -R target/doc _site/api
           cat > _site/api/index.html <<'EOF'
           <!DOCTYPE html>
           <html lang="en">
           <head><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=assaytrum/index.html"><title>assaytrum API reference</title></head>
           <body><p><a href="assaytrum/index.html">assaytrum API reference</a></p></body>
-          </html>
-          EOF
-          cat > _site/index.html <<'EOF'
-          <!DOCTYPE html>
-          <html lang="en">
-          <head><meta charset="utf-8"><title>assaytrum</title></head>
-          <body><h1>assaytrum</h1><p><a href="api/assaytrum/index.html">API reference</a></p></body>
           </html>
           EOF
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
