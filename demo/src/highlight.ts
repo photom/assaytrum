@@ -51,6 +51,13 @@ function fieldsNamed(message: Message, name: string): Field[] {
   return message.fields.filter((field) => field.name === name);
 }
 
+/** The entry of the header section whose first line has the number `line`. The lines of the header
+ * section are the first ones of the message, so both count the same. */
+function fieldAt(message: Message, line: number | undefined): Field | undefined {
+  const start = message.lines[(line ?? 0) - 1]?.start;
+  return message.fields.find((field) => field.start === start);
+}
+
 /** The lines of the body, or those that `numbers` names, counted from 1 in the body. */
 function bodyLines(message: Message, numbers?: number[]): Part[] {
   const before = message.emptyLine ?? message.lines.length;
@@ -311,12 +318,13 @@ function dkim2Version(step: Step, instance: Step, source: Source): Highlight {
     case 'dkim2.taken_field':
       return line === undefined
         ? none('This field comes from a recipe. The trace doesn\'t say which Message-Instance field holds it.')
-        : mark(linesOf(message, [message.fields[line - 1]]), 'the field that this hash took.');
+        : mark(linesOf(message, [fieldAt(message, line)]), 'the field that this hash took.');
     case 'dkim2.left_out_line':
     case 'dkim2.caution.not_a_field':
       return mark(
-        linesOf(message, [message.fields[(line ?? countOf(
-          stepAt(all, parentOf(step.position)), 'line') ?? 0) - 1]]),
+        linesOf(message, [
+          fieldAt(message, line ?? countOf(stepAt(all, parentOf(step.position)), 'line')),
+        ]),
         'the line that this hash leaves out.',
       );
     case 'dkim2.body_hash':
@@ -346,7 +354,7 @@ function takenFields(source: Source, instance: Step): (Field | undefined)[] {
     const line = countOf(taken, 'line');
     if (taken.code === 'dkim2.taken_field' && line !== undefined
       && isWithin(taken.position, instance.position)) {
-      fields.push(source.message.fields[line - 1]);
+      fields.push(fieldAt(source.message, line));
     }
   }
   return fields;
@@ -413,11 +421,8 @@ function placed(step: Step, source: Source): Highlight {
   switch (step.code) {
     case 'header.section':
       return mark(linesOf(message, message.fields), 'the header section.');
-    case 'header.malformed': {
-      const start = message.lines[(line ?? 0) - 1]?.start;
-      const entry = message.fields.find((field) => field.start === start);
-      return mark(linesOf(message, [entry]), 'the line that isn\'t a header field.');
-    }
+    case 'header.malformed':
+      return mark(linesOf(message, [fieldAt(message, line)]), 'the line that isn\'t a header field.');
     case 'header.no_line_ending':
       return mark(line === undefined ? [] : [line], 'the last line, which has no CRLF.');
     case 'header.bare_cr_lf':
