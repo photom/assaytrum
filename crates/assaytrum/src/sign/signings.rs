@@ -493,6 +493,40 @@ mod tests {
         }
     }
 
+    /// SIGN-123, HDR-012, RFC 6376 §5.3 and draft-12 §17: the caution for a bare CR in the header
+    /// section cites the rule of each kind of signing that runs.
+    #[test]
+    fn sign_123_a_bare_cr_cites_the_rule_of_each_kind_of_signing() {
+        let statement = SignerStatement::new(Algorithm::Ed25519Sha256, vec![0; 32]);
+        let dkim = DkimSigning::new("void.test".to_owned(), b"sel".to_vec(), statement);
+        for (dkim, cites) in [
+            (
+                vec![],
+                r#"["RFC 5322 §2.2","RFC 5321 §2.3.8","draft-ietf-dkim-dkim2-spec-12 §17"]"#,
+            ),
+            (
+                vec![dkim],
+                r#"["RFC 5322 §2.2","RFC 5321 §2.3.8","RFC 6376 §5.3","draft-ietf-dkim-dkim2-spec-12 §17"]"#,
+            ),
+        ] {
+            let time = VerificationTime::from_unix_seconds(0).unwrap();
+            let mut options = SigningOptions::new(time);
+            options.trace_level = Level::Full;
+            options.dkim = dkim;
+            options.dkim2 = Some(signing("void.test", "<a@void.test>"));
+            let mut signing = Signing::new(options).unwrap();
+            let raw = b"From: a@void.test\r\nSubject: a\rb\r\n";
+            signing.header_section(raw).unwrap();
+            let mut trace = vec![0; 16_384];
+            let read = signing.read_trace(&mut trace).unwrap();
+            let trace = String::from_utf8_lossy(&trace[..read.written]);
+            let code = r#""code":"header.bare_cr_lf","params":{"cr":1,"lf":0,"#;
+            let places = r#""places":[{"offset":29,"line":2}],"cut_short":false}"#;
+            let caution = format!(r#"{code}{places},"cite":{cites}}}"#);
+            assert!(trace.contains(&caution), "{trace}");
+        }
+    }
+
     /// SIGN-082, DK2-015 and draft-12 §11, §12.4: a first signature that can't make the From field
     /// Authentic isn't written, with the text of the verifier's From check.
     #[test]
