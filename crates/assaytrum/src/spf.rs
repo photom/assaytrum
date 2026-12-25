@@ -29,7 +29,9 @@ pub struct SpfResult {
     /// Why the evaluation gave that outcome (GEN-004).
     pub reason: SpfReason,
     /// The expanded `exp=` text for `fail`, marked as from a third party
-    /// (REC-016, TRC-013).
+    /// (REC-016, TRC-013). It holds printable ASCII characters, spaces and
+    /// tabs, so an SMTP reply can hold it
+    /// ([ADR 0138](https://github.com/photom/assaytrum/blob/main/docs/adr/0138-an-spf-explanation-holds-only-characters-that-the-text-of-an-smtp-reply-can-hold.md)).
     pub explanation: Option<Data>,
     /// The result's place in the trace (DMC-005).
     pub position: Position,

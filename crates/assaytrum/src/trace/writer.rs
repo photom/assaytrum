@@ -3,7 +3,7 @@
 //! (TRC-007).
 
 use super::recorder::Code;
-use super::{EventKind, LF, MAX_COUNT, Place, Position, RS, Value};
+use super::{EventKind, LF, MAX_COUNT, Place, Position, RS, VERSIONED, Value};
 use crate::base64;
 use crate::json::{self, separate};
 
@@ -34,7 +34,7 @@ pub(crate) struct Step<'a> {
 /// without a value is left out.
 pub(crate) fn write_event(step: &Step<'_>, message_id: Option<&str>, out: &mut Vec<u8>) {
     out.push(RS);
-    out.extend_from_slice(b"{\"v\":[1,0]");
+    out.extend_from_slice(VERSIONED);
     if let Some(id) = message_id {
         out.extend_from_slice(b",\"msg\":");
         json::write_string(id, out);
@@ -237,7 +237,7 @@ mod tests {
             decided: false,
         };
         let expected = concat!(
-            "\u{1e}{\"v\":[1,0],\"msg\":\"4XyZ12\",\"pos\":[2,1],\"kind\":\"caution\",",
+            "\u{1e}{\"v\":[1,1],\"msg\":\"4XyZ12\",\"pos\":[2,1],\"kind\":\"caution\",",
             "\"code\":\"spf.term\",\"outcome\":\"match\",\"params\":{\"count\":7,",
             "\"number\":\"123456789012345678901234567890\",\"keyword\":\"pass\",",
             "\"flag\":true,\"step\":[3,1],\"hash\":\"Zm9vYg==\",\"client\":\"2001:db8::1\",",
@@ -261,7 +261,7 @@ mod tests {
             cite: &[],
             decided: false,
         };
-        let expected = "\u{1e}{\"v\":[1,0],\"pos\":[],\"kind\":\"fact\",\"code\":\"trace\"}\n";
+        let expected = "\u{1e}{\"v\":[1,1],\"pos\":[],\"kind\":\"fact\",\"code\":\"trace\"}\n";
         assert_eq!(written(&step, None), expected);
         let place = Place {
             offset: 4,

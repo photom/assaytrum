@@ -113,9 +113,9 @@ fn step_045_the_message_id() {
         let trace = String::from_utf8(finished(check)).unwrap();
         let count = trace.matches('\x1e').count();
         let with_id = trace
-            .matches("{\"v\":[1,0],\"msg\":\"4XyZ12\",\"pos\":")
+            .matches("{\"v\":[1,1],\"msg\":\"4XyZ12\",\"pos\":")
             .count();
-        let without = trace.matches("{\"v\":[1,0],\"pos\":").count();
+        let without = trace.matches("{\"v\":[1,1],\"pos\":").count();
         let expected = match id {
             Some(_) => (count, 0),
             None => (0, count),
@@ -145,7 +145,7 @@ fn step_046_050_the_records_and_the_root_event() {
     }
     let others = count - 1;
     let root = format!(
-        "{{\"v\":[1,0],\"pos\":[],\"kind\":\"fact\",\"code\":\"trace\",\"params\":\
+        "{{\"v\":[1,1],\"pos\":[],\"kind\":\"fact\",\"code\":\"trace\",\"params\":\
          {{\"level\":\"full\",\"events\":{others},\"cut_short\":false}}}}"
     );
     assert_eq!(last, root);

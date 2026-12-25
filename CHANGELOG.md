@@ -5,6 +5,8 @@ The changes in each release of the `assaytrum` crate. While the version is below
 ## Unreleased
 
 - `Limits.key_record_count` no longer counts key records whose `v=` isn't `DKIM1`. A signature that got `permfail` because such records exceeded the limit can now verify.
+- An SPF explanation with a control character other than a tab is left out, so a caller can put `SpfResult::explanation` into an SMTP reply as it is.
+- The trace format is version 1.1. It adds the reason `control_character` to `spf.explanation`, and a reader of version 1.0 can read it.
 
 ## 0.1.1
 

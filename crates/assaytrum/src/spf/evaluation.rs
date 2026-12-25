@@ -2508,6 +2508,34 @@ mod tests {
         assert!(step.contains(r#""reason":"not_ascii""#), "{step}");
     }
 
+    /// RFC 7208 §6.2, RFC 5321 §4.2, ADR 0138: an expansion that the text of an
+    /// SMTP reply can't hold leaves no explanation, and a tab is allowed
+    /// (SPR-111).
+    #[test]
+    fn spr_111_an_expansion_with_a_control_character() {
+        let answers = [("explain.void.test", txt(&["%{h} is not allowed"]))];
+        for (helo, explanation) in [
+            ("mx\r\n250 ok", None),
+            ("mx\0", None),
+            ("mx\x7f", None),
+            ("mx\ttest", Some("mx\ttest is not allowed")),
+        ] {
+            let mut mail = identity(SpfIdentity::MailFrom, "user", "void.test");
+            mail.client = "192.0.2.3".parse().unwrap();
+            mail.helo = helo.as_bytes().to_vec();
+            let (evaluation, events) = walk_identity(mail, &[EXPLAINED], &answers, false);
+            assert_eq!(outcome(&evaluation).0, SpfOutcome::Fail);
+            let step = event(&events, &[2, 1, 8]).unwrap();
+            let refused = step.contains(r#""reason":"control_character""#);
+            assert_eq!(refused, explanation.is_none(), "{step}");
+            let found = evaluation.result().unwrap().explanation.as_ref();
+            match (found, explanation) {
+                (Some(found), Some(text)) => assert_eq!(found.bytes, text.as_bytes()),
+                (found, text) => assert!(found.is_none() && text.is_none(), "{found:?}"),
+            }
+        }
+    }
+
     /// Whether `events` hold a TXT question at `name`.
     fn asks_txt(events: &[(Vec<u64>, String)], name: &str) -> bool {
         let wanted = format!(r#""name":{{"text":"{name}""#);

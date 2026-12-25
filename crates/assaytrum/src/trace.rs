@@ -36,6 +36,10 @@ pub(crate) const RS: u8 = 0x1E;
 /// The byte after each record of a trace (RFC 7464 §2.2).
 pub(crate) const LF: u8 = 0x0A;
 
+/// What each event, snapshot and case begins with: the version of the trace
+/// format ([Trace format](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-format.md#versions)).
+pub(crate) const VERSIONED: &[u8] = br#"{"v":[1,1]"#;
+
 /// The largest count of the trace format, 2^53−1, the largest integer that
 /// I-JSON keeps exact (RFC 7493 §2.2).
 pub(crate) const MAX_COUNT: u64 = (1 << 53) - 1;

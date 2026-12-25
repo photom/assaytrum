@@ -141,6 +141,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0135](0135-a-public-function-gives-the-lookup-form-of-a-domain-name-and-its-error-names-the-broken-rule.md) | A public function gives the lookup form of a domain name, and its error names the broken rule | Accepted |
 | [0136](0136-the-demo-serves-a-copy-of-the-public-suffix-list-as-a-file-of-its-own-and-compares-all-of-its-rules-in-lookup-form.md) | The demo serves a copy of the Public Suffix List as a file of its own, and compares all of its rules in lookup form | Accepted |
 | [0137](0137-each-requirement-stands-once-next-to-its-id-in-the-document-that-describes-its-part.md) | Each requirement stands once, next to its ID, in the document that describes its part | Accepted |
+| [0138](0138-an-spf-explanation-holds-only-characters-that-the-text-of-an-smtp-reply-can-hold.md) | An SPF explanation holds only characters that the text of an SMTP reply can hold | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.
