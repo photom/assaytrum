@@ -41,6 +41,13 @@ function serve(
   return urls;
 }
 
+/** The response of a server that is too busy to answer for `busy`, and knows `records`. */
+function answerUnless(busy: string, url: string, records: string): Response {
+  return nameOf(url) === busy
+    ? new Response('busy', { status: 503 })
+    : new Response(replyTo(url, records), { headers: DNS_MESSAGE });
+}
+
 /** A listener that answers each question with `decision` and writes it down. */
 function deciding(decision: Decision): Listener & { asked: string[]; shown: string[] } {
   const asked: string[] = [];
@@ -175,23 +182,48 @@ test('DEMO-057: the user decides about each name, or once for the rest', async (
 test('DEMO-061: the result says that the user skipped a lookup', async () => {
   const unsigned = { ...passes, message: passes.message.replace(/^DKIM-Signature:(.|\r\n )*\r\n/m, '') };
   const skip = deciding({ send: false, forRest: false });
-  const cases: [(url: string) => Response, title: string, detail: string, lead: RegExp][] = [
-    [(url) => new Response(replyTo(url, RECORDS), { headers: DNS_MESSAGE }), 'SPF not completed',
-      'because a lookup was skipped', /A lookup that SPF needs was skipped/],
-    [(url) => (nameOf(url) === 'void.test'
-      ? new Response('busy', { status: 503 })
-      : new Response(replyTo(url, RECORDS), { headers: DNS_MESSAGE })),
-    'DNS didn\'t answer', 'so SPF for void.test is unknown', /DNS left a question open/],
+  const cases: [busy: string, title: string, detail: string, sentence: string, lead: RegExp][] = [
+    ['', 'SPF not completed', 'because a lookup was skipped',
+      'DMARC can\'t decide yet: a lookup was skipped', /and send the lookup\.$/],
+    ['void.test', 'DNS didn\'t answer', 'so SPF for void.test is unknown',
+      'DMARC can\'t decide yet: DNS didn\'t answer', /^SPF could still prove/],
   ];
-  for (const [answer, title, detail, lead] of cases) {
-    serve(answer);
+  for (const [busy, title, detail, sentence, lead] of cases) {
+    serve((url) => answerUnless(busy, url, RECORDS));
     const request = requestOf(unsigned);
     const result = await check(request, skip);
     const station = routes(result, request.envelope)[0]?.stations.at(-1);
     assert.deepEqual([station?.tone, station?.title, station?.detail], ['wait', title, detail]);
+    assert.equal(result.dmarc.reasonResult, result.spf?.position);
+    assert.equal(headline(result).title, sentence);
     assert.match(headline(result).lead, lead);
     mock.restoreAll();
   }
+});
+
+// DEMO-099, DEM-012, DMC-013, RFC 9989 §5.3.6.
+test('DEMO-099: DMARC waits only for a result that could prove the domain in From', async () => {
+  const busy = async (name: string): Promise<Result> => {
+    serve((url) => answerUnless(name, url, list.records));
+    const result = await check(requestOf(list), nobody());
+    mock.restoreAll();
+    return result;
+  };
+  const open = await busy('lunch._domainkey.void.test');
+  assert.deepEqual(open.dkim.map((each) => [each.domain, each.outcome]), [['void.test', 'tempfail']]);
+  assert.deepEqual(
+    [open.dmarc.outcome, open.dmarc.reason, open.dmarc.reasonResult],
+    ['temperror', 'unfinished_result', open.dkim[0]?.position],
+  );
+  const { title, lead } = headline(open);
+  assert.equal(title, 'DMARC can\'t decide yet: DNS didn\'t answer');
+  assert.match(lead, /^A DKIM signature could still prove that this is from void\.test/);
+
+  const other = await busy('lists.test');
+  assert.deepEqual([other.spf?.domain, other.spf?.outcome], ['lists.test', 'temperror']);
+  assert.equal(other.dmarc.outcome, 'fail');
+  assert.equal(other.dmarc.reasonResult, undefined);
+  assert.match(headline(other).lead, /asks receivers to reject such mail\.$/);
 });
 
 // DEMO-058, DEM-016.

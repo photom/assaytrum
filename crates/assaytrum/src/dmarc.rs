@@ -56,7 +56,13 @@ pub enum DmarcOutcome {
     Fail,
     /// `none`.
     None,
-    /// `temperror`.
+    /// `temperror`: something that DMARC needed didn't answer, so the message
+    /// neither passes nor fails (RFC 9989 §5.3.6).
+    ///
+    /// Defer the message with a 4xx reply, as RFC 9989 §7.2 says, and never
+    /// treat it as a pass.
+    /// [Handle DMARC temporary errors](https://github.com/photom/assaytrum/blob/main/docs/how-to/handle-dmarc-temporary-errors.md)
+    /// shows the steps.
     Temperror,
     /// `permerror`.
     Permerror,
@@ -111,6 +117,17 @@ pub enum DmarcReason {
         /// The limit the description went over, such as `answer_size`, which
         /// left it out (SAF-004).
         limit: Option<Limit>,
+    },
+    /// SPF for MAIL FROM or a DKIM signature had a temporary error at a domain
+    /// that could align with the author domain, and no aligned identifier
+    /// passed, for `Temperror` (RFC 9989 §5.3.6, RFC 7489 §6.6.2, DMC-013,
+    /// [ADR 0134](https://github.com/photom/assaytrum/blob/main/docs/adr/0134-dmarc-gives-temperror-when-spf-or-dkim-had-a-temporary-error-at-a-domain-that-could-align.md)).
+    ///
+    /// Never treat it as a pass. A sender can cause it by naming a subdomain
+    /// of the author domain, or a selector below it, whose DNS is broken.
+    UnfinishedResult {
+        /// The SPF result, or else the first such DKIM signature.
+        result: Position,
     },
     /// A step of DMARC reached a limit, such as `dns_question_count`, for
     /// `Permerror` (SAF-002). A header limit gives [`DmarcReason::Threat`]

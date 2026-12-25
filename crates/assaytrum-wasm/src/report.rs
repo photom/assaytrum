@@ -158,6 +158,10 @@ impl DmarcReport {
             outcome: DmarcOutcomeWord::from(&result.outcome),
             reason: DmarcReasonWord::from(&result.reason),
             reason_name,
+            reason_result: match &result.reason {
+                DmarcReason::UnfinishedResult { result } => Some(position(result)),
+                _ => None,
+            },
             limit,
             threat: match &result.reason {
                 DmarcReason::Threat(threat) => Some(FromThreatReport::new(threat)),
@@ -348,6 +352,7 @@ impl From<&DmarcReason> for DmarcReasonWord {
             DmarcReason::NoRecord => DmarcReasonWord::NoRecord,
             DmarcReason::TemporaryFailure { .. } => DmarcReasonWord::TemporaryFailure,
             DmarcReason::SuffixUnavailable { .. } => DmarcReasonWord::SuffixUnavailable,
+            DmarcReason::UnfinishedResult { .. } => DmarcReasonWord::UnfinishedResult,
             DmarcReason::Limit(_) => DmarcReasonWord::Limit,
             DmarcReason::Threat(_) => DmarcReasonWord::Threat,
             DmarcReason::NotApplied(NotApplied::NoFrom) => DmarcReasonWord::NoFrom,

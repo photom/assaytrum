@@ -102,7 +102,7 @@ function fromReport(report: CheckReport): Result {
     },
     dmarc: {
       authorDomain: dmarc.author_domain, outcome: dmarc.outcome, reason: dmarc.reason,
-      reasonName: dmarc.reason_name, limit: dmarc.limit,
+      reasonName: dmarc.reason_name, reasonResult: dmarc.reason_result, limit: dmarc.limit,
       threat: dmarc.threat && {
         severalDomains: dmarc.threat.several_domains,
         severalFromFields: dmarc.threat.several_from_fields,

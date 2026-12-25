@@ -166,6 +166,11 @@ pub(crate) fn evaluated(applied: &Applied<'_>, position: &Position) -> Option<Dm
         }
         (Decision::Temperror, Outcome::NoAlignedPass, None) => return None,
         (_, Outcome::NoAlignedPass, _) => (DmarcOutcome::Fail, DmarcReason::NoAlignedPass, false),
+        (_, Outcome::Unfinished { first }, _) => {
+            let result = applied.alignment.unfinished(first)?.result.clone();
+            let reason = DmarcReason::UnfinishedResult { result };
+            (DmarcOutcome::Temperror, reason, false)
+        }
         (_, Outcome::Unknown(org), _) => {
             let (outcome, reason) = unknown_org(&org, applied)?;
             (outcome, reason, false)
@@ -215,7 +220,9 @@ fn aligned(outcome: &Outcome) -> Aligned {
     match outcome {
         Outcome::AlignedPass { .. } => Aligned::Pass,
         Outcome::NoAlignedPass => Aligned::NoPass,
-        Outcome::Unknown(_) => Aligned::Unknown,
+        // A later check may find an aligned pass, so the result doesn't rest on the policy
+        // (ADR 0134).
+        Outcome::Unfinished { .. } | Outcome::Unknown(_) => Aligned::Unknown,
     }
 }
 
@@ -393,6 +400,9 @@ pub(crate) fn record_result(recorder: &mut Recorder, mode: Mode, result: &DmarcR
     if let DmarcReason::AlignedPass { identifier } = &result.reason {
         params.push(("identifier", Value::Position(identifier.clone())));
     }
+    if let DmarcReason::UnfinishedResult { result } = &result.reason {
+        params.push(("result", Value::Position(result.clone())));
+    }
     if let DmarcReason::Limit(limit) = &result.reason {
         params.push(("limit", Value::Keyword(limit.name().to_owned())));
     }
@@ -494,6 +504,7 @@ fn reason_keyword(reason: &DmarcReason) -> &'static str {
         DmarcReason::NoRecord => "no_record",
         DmarcReason::TemporaryFailure { .. } => "temporary_failure",
         DmarcReason::SuffixUnavailable { .. } => "suffix_unavailable",
+        DmarcReason::UnfinishedResult { .. } => "unfinished_result",
         DmarcReason::Limit(_) => "limit",
         DmarcReason::Threat(_) => "from_threat",
         DmarcReason::NotApplied(case) => match case {

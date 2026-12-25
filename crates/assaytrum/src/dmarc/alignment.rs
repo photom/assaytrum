@@ -10,11 +10,14 @@
 //! questions of every domain it compares, even those that policy discovery or
 //! another walk asked. The check asks each name once and
 //! gives every step the same answer (DNS-007), and the names compare without
-//! regard to case.
+//! regard to case. When no identifier aligns, an SPF or DKIM result that a
+//! temporary error kept from finishing decides whether the message can be said
+//! to fail (DMC-013, ADR 0134).
 
 mod steps;
 mod unfinished;
 
+use unfinished::Open;
 pub(crate) use unfinished::{Source, Unfinished};
 
 use super::discovery::organizational::{OrgDomain, OrgWalk, SuffixOrg};
@@ -93,17 +96,36 @@ pub(crate) enum Rule {
     AuthorUnknown,
 }
 
+/// Where the domain of an SPF or DKIM result lies, as far as the author domain
+/// and its organizational domain tell.
+enum Place {
+    /// It is the author domain.
+    Same,
+    /// It can't align, and in relaxed mode the rule says why.
+    Apart(Option<Rule>),
+    /// It is the author domain's organizational domain or below it, in relaxed
+    /// mode.
+    Within,
+    /// The author domain's organizational domain is unknown.
+    Unknown,
+}
+
 /// The outcome of alignment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Outcome {
     /// An identifier aligned: `first`, the place of the first that did, and
     /// whether the pass rests only on DKIM keys with `t=y` (DMC-008).
     AlignedPass { first: usize, testing_only: bool },
-    /// No identifier aligned, and every organizational domain needed is known.
-    NoAlignedPass,
-    /// No identifier aligned, and this organizational domain that one needed
-    /// is unknown: the first in the order the domains were needed.
+    /// No identifier aligned, and an unfinished result could: `first`, the
+    /// place of the first that could (DMC-013).
+    Unfinished { first: usize },
+    /// No identifier aligned, no unfinished result is known to be able to, and
+    /// this organizational domain that one needed is unknown: the first in the
+    /// order the domains were needed.
     Unknown(OrgDomain),
+    /// No identifier aligned, no unfinished result could, and every
+    /// organizational domain needed is known.
+    NoAlignedPass,
 }
 
 /// Finding the organizational domain of one domain.
@@ -147,6 +169,9 @@ pub(crate) struct Alignment {
     identifiers: Vec<Identifier>,
     /// Whether each identifier compares in strict mode.
     strict: Vec<bool>,
+    /// The unfinished results, or none when an identifier has the author domain
+    /// itself, which passes whatever they are (DMC-013).
+    unfinished: Vec<Unfinished>,
     /// The domains relaxed alignment compares, the author domain first, and
     /// the identifiers' domains once the author domain's organizational
     /// domain is found.
@@ -164,8 +189,12 @@ impl Alignment {
         record: &Record,
         mode: Mode,
     ) -> Alignment {
-        let Candidates { identifiers, .. } = candidates;
+        let Candidates {
+            identifiers,
+            mut unfinished,
+        } = candidates;
         let author = without_dot(author);
+        let record_strict = (record.aspf_strict, record.adkim_strict);
         let mut strict = Vec::new();
         let mut needed: Vec<&str> = Vec::new();
         for identifier in &identifiers {
@@ -178,6 +207,15 @@ impl Alignment {
             if !is_strict && may_share(domain, author) {
                 push_new(&mut needed, author);
             }
+            if domain.eq_ignore_ascii_case(author) {
+                unfinished.clear();
+            }
+        }
+        for result in &unfinished {
+            let is_strict = result.source.is_strict(record_strict);
+            if !is_strict && may_share(without_dot(&result.domain), author) {
+                push_new(&mut needed, author);
+            }
         }
         let mut compared = Vec::new();
         for domain in needed {
@@ -186,9 +224,10 @@ impl Alignment {
         Alignment {
             author: author.to_owned(),
             mode,
-            record_strict: (record.aspf_strict, record.adkim_strict),
+            record_strict,
             identifiers,
             strict,
+            unfinished,
             compared,
             identifiers_added: false,
         }
@@ -320,24 +359,37 @@ impl Alignment {
     fn compare(&self, place: usize) -> Option<(Status, Option<Rule>)> {
         let identifier = self.identifiers.get(place)?;
         let domain = without_dot(&identifier.domain);
+        let found = match self.place_of(domain, *self.strict.get(place)?)? {
+            Place::Same => (Status::Aligned, None),
+            Place::Apart(rule) => (Status::NotAligned, rule),
+            Place::Unknown => (Status::Unknown, Some(Rule::AuthorUnknown)),
+            // Relaxed alignment compares both organizational domains.
+            Place::Within => {
+                let author = self.org_domain_of(&self.author)?;
+                (relaxed(&author, &self.org_domain_of(domain)?), None)
+            }
+        };
+        Some(found)
+    }
+
+    /// Where `domain` lies in strict or relaxed mode, once the author domain's
+    /// organizational domain is known or known to be unknown, if that takes it
+    /// (DMC-012).
+    fn place_of(&self, domain: &str, is_strict: bool) -> Option<Place> {
         if domain.eq_ignore_ascii_case(&self.author) {
-            return Some((Status::Aligned, None));
+            return Some(Place::Same);
         }
-        if *self.strict.get(place)? {
-            return Some((Status::NotAligned, None));
+        if is_strict {
+            return Some(Place::Apart(None));
         }
         if !may_share(domain, &self.author) {
-            return Some((Status::NotAligned, Some(Rule::DifferentLastLabel)));
+            return Some(Place::Apart(Some(Rule::DifferentLastLabel)));
         }
-        let author = self.org_domain_of(&self.author)?;
-        let OrgDomain::Found(org) = &author else {
-            return Some((Status::Unknown, Some(Rule::AuthorUnknown)));
-        };
-        if !at_or_below(domain, org) {
-            return Some((Status::NotAligned, Some(Rule::Outside)));
-        }
-        // Relaxed alignment compares both organizational domains.
-        Some((relaxed(&author, &self.org_domain_of(domain)?), None))
+        Some(match self.org_domain_of(&self.author)? {
+            OrgDomain::Found(org) if at_or_below(domain, &org) => Place::Within,
+            OrgDomain::Found(_) => Place::Apart(Some(Rule::Outside)),
+            OrgDomain::Unknown { .. } | OrgDomain::SuffixUnavailable { .. } => Place::Unknown,
+        })
     }
 
     /// Each identifier checked, with its mode and whether it aligned, once every organizational
@@ -420,10 +472,15 @@ impl Alignment {
                 testing_only,
             });
         }
+        let open = self.open()?;
+        if let Open::CouldAlign(first) = open {
+            return Some(Outcome::Unfinished { first });
+        }
         for compared in &self.compared {
+            // An unfinished result needs the author domain's, the first of them.
             if let Some(ended) = compared.org_domain()
                 && !matches!(ended, OrgDomain::Found(_))
-                && self.needed(&compared.domain, &statuses)
+                && (open == Open::Unknown || self.needed(&compared.domain, &statuses))
             {
                 return Some(Outcome::Unknown(ended));
             }
@@ -568,22 +625,22 @@ mod tests {
     }
 
     /// A DKIM identifier at `[3,place]`, from a key with `t=y` when `testing`.
-    fn dkim(domain: &str, place: u64, testing: bool) -> Identifier {
+    pub(super) fn dkim(domain: &str, place: u64, testing: bool) -> Identifier {
         identifier(Kind::Dkim { testing }, domain, &[3, place])
     }
 
     /// What one alignment run gave: the names and domains asked, round by
     /// round.
-    struct Run {
-        txt: Vec<Vec<String>>,
-        suffixes: Vec<Vec<String>>,
+    pub(super) struct Run {
+        pub(super) txt: Vec<Vec<String>>,
+        pub(super) suffixes: Vec<Vec<String>>,
         statuses: Vec<Status>,
-        outcome: Outcome,
+        pub(super) outcome: Outcome,
     }
 
     impl Run {
         /// Whether a round asked the TXT question at `name`.
-        fn asked(&self, name: &str) -> bool {
+        pub(super) fn asked(&self, name: &str) -> bool {
             self.txt.concat().contains(&name.to_owned())
         }
     }
@@ -597,9 +654,17 @@ mod tests {
         (record, mode): (&str, Mode),
         failing: Option<&str>,
     ) -> Run {
+        run_candidates(Candidates::passed(identifiers), (record, mode), failing)
+    }
+
+    /// `run`, with unfinished results next to the identifiers.
+    pub(super) fn run_candidates(
+        candidates: Candidates,
+        (record, mode): (&str, Mode),
+        failing: Option<&str>,
+    ) -> Run {
         let recorder = Recorder::new(Level::Full, None, 1 << 20);
         let record = parse(record.as_bytes(), mode).unwrap();
-        let candidates = Candidates::passed(identifiers);
         let mut alignment = Alignment::start("mail.void.test", candidates, &record, mode);
         let (mut txt, mut suffixes) = (Vec::new(), Vec::new());
         loop {
@@ -665,7 +730,7 @@ mod tests {
     }
 
     /// An aligned pass from the identifier at `first`.
-    fn aligned(first: usize, testing_only: bool) -> Outcome {
+    pub(super) fn aligned(first: usize, testing_only: bool) -> Outcome {
         Outcome::AlignedPass {
             first,
             testing_only,
@@ -673,14 +738,14 @@ mod tests {
     }
 
     /// The organizational domain unknown after the failed question at `name`.
-    fn unknown_at(name: &str) -> Outcome {
+    pub(super) fn unknown_at(name: &str) -> Outcome {
         Outcome::Unknown(OrgDomain::Unknown {
             name: name.to_owned(),
             cause: Failure::Dns(None),
         })
     }
 
-    const RELAXED: (&str, Mode) = ("v=DMARC1; p=reject", Mode::Rfc9989);
+    pub(super) const RELAXED: (&str, Mode) = ("v=DMARC1; p=reject", Mode::Rfc9989);
 
     /// RFC 9989 §4.4, §4.10.2: relaxed and strict alignment, case, the first
     /// aligned identifier, the author domain's walk before the identifier's,

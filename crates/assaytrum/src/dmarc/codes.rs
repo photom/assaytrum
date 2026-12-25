@@ -82,6 +82,7 @@ pub(crate) const DMARC_CODES: &[CodeEntry] = &[
             ("domain", ParamType::Data),
             ("reason", ParamType::Keyword),
             ("identifier", ParamType::Position),
+            ("result", ParamType::Position),
             ("limit", ParamType::Keyword),
             ("testing_keys", ParamType::Boolean),
         ],
