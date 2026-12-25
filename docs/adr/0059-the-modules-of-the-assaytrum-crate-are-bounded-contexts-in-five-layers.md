@@ -1,6 +1,6 @@
 # ADR 0059: The modules of the assaytrum crate are bounded contexts in five layers
 
-- Status: Accepted
+- Status: Superseded by ADR 0143
 - Date: 2026-11-22
 - Affects: the module layout of `crates/assaytrum`, [Modules](../reference/design/modules.md), the context map of the [domain model](../reference/design/domain-model.md), and the module that holds `Canonicalizer`
 

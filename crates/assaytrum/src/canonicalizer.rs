@@ -1,7 +1,7 @@
 //! The public canonicalizer, in the application layer. It joins the body
 //! canonicalization of the crate-private `canonical` module with the recipe
 //! reading of `dkim2`
-//! ([ADR 0059](https://github.com/photom/assaytrum/blob/main/docs/adr/0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md)).
+//! ([ADR 0143](https://github.com/photom/assaytrum/blob/main/docs/adr/0143-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers-and-ci-checks-what-each-one-uses.md)).
 
 #[cfg(feature = "unstable-dkim2")]
 mod instances;

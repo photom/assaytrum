@@ -17,7 +17,7 @@ How assaytrum meets the rules of its [external architecture](external-architectu
 
 ## How the code is divided
 
-The code follows the specifications. SPF, DKIM, DKIM2 and DMARC each have a module tree of their own, with the words of their specification, and no protocol uses another. A new DKIM2 draft or a DMARC erratum then changes one tree. What several protocols share, such as the header section, tag lists, addresses and cryptography, sits below the protocols, and the trace recorder, the limits and a few helpers sit below everything. The check and the signing sit above the protocols and drive them, and the drivers, the blocking adapters, snapshots and the memory signer sit above them. Dependencies point only downward ([ADR 0059](../adr/0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md)).
+The code follows the specifications. SPF, DKIM, DKIM2 and DMARC each have a module tree of their own, with the words of their specification, and no protocol uses another. A new DKIM2 draft or a DMARC erratum then changes one tree. What several protocols share, such as the header section, tag lists, addresses and cryptography, sits below the protocols, and the trace recorder, the limits and a few helpers sit below everything. The check and the signing sit above the protocols and drive them, and the drivers, the blocking adapters, snapshots and the memory signer sit above them. Dependencies point only downward ([ADR 0143](../adr/0143-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers-and-ci-checks-what-each-one-uses.md)).
 
 ```mermaid
 flowchart TB

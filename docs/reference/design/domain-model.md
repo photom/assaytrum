@@ -61,7 +61,7 @@ flowchart LR
 | Authentication-Results | authserv-id, method, result, reason, property | `authres` | Reads results |
 | Trace | Step, event, position, slot, fact, caution, hint, code, data value | `trace`, `render` | Shared kernel that every context records into, each with its own codes ([ADR 0112](../../adr/0112-each-context-owns-its-trace-codes-and-a-table-of-their-english-texts-and-the-english-renderer-sits-in-the-application-layer.md)) |
 
-[Modules](modules.md#layers) places each context in its layer ([ADR 0059](../../adr/0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md)).
+[Modules](modules.md#layers) places each context in its layer ([ADR 0143](../../adr/0143-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers-and-ci-checks-what-each-one-uses.md)).
 
 ## The check
 
