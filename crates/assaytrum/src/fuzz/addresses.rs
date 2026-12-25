@@ -5,7 +5,9 @@ use core::ops::Range;
 use super::range_within;
 use crate::Limits;
 use crate::address::dkim::{identity, selector, signing_domain};
-use crate::address::envelope::{Mailbox, Octets, PathError, ReversePath, helo, reverse_path};
+use crate::address::envelope::{
+    Mailbox, Octets, PathError, ReversePath, broken_path, helo, reverse_path,
+};
 use crate::address::header::{AddrSpec, AddressError, ListLimits, address_list};
 use crate::address::parts::{DomainName, Host};
 use crate::address::without_root;
@@ -112,7 +114,8 @@ fn alone(input: &[u8], addr_spec: &AddrSpec, limits: &ListLimits) -> bool {
 /// Runs the parsers of envelope paths and HELO names on `input`, with the default limit and with
 /// a small one, and those of the DKIM tags that hold domain names and addresses (PATH-090).
 /// Returns whether each error has an offset within `input` or at its end, or is the limit that
-/// `input` passes, and whether each name and mailbox takes up all of `input`.
+/// `input` passes, and whether each name and mailbox takes up all of `input`, as do the local part
+/// and the domain of a MAIL FROM that is no path.
 pub fn envelope_addresses(input: &[u8]) -> bool {
     let limits = Limits::default();
     let mut kept = true;
@@ -120,7 +123,7 @@ pub fn envelope_addresses(input: &[u8]) -> bool {
         kept &= match reverse_path(input, limit) {
             Ok(ReversePath::Null) => input == b"<>",
             Ok(ReversePath::Mailbox(mailbox)) => path(input, &mailbox),
-            Err(error) => explained(input, error, limit),
+            Err(error) => explained(input, error, limit) && broken(input, error, limit),
         };
         #[cfg(feature = "unstable-dkim2")]
         {
@@ -193,11 +196,26 @@ fn whole(input: &[u8], name: &DomainName) -> bool {
     name.written == (0..input.len()) && name.value == input
 }
 
-/// Whether `mailbox` ends the path `input`: its local part after the `<` or the `:` of a source
-/// route, an `@`, its domain or literal and `>`.
+/// Whether `mailbox` ends the path `input`, with a local part.
 fn path(input: &[u8], mailbox: &Mailbox) -> bool {
-    let Range { start, end: at } = mailbox.local_part.written;
-    let host = match &mailbox.host {
+    let local_part = &mailbox.local_part.written;
+    !local_part.is_empty() && enclosed(input, local_part, &mailbox.host)
+}
+
+/// Whether the local part, which can be empty, and the domain that `input` names although it is no
+/// path, for the `error` of the path parser, end it like those of a path.
+fn broken(input: &[u8], error: PathError, limit: usize) -> bool {
+    match broken_path(input, error) {
+        Ok(path) => enclosed(input, &path.local_part, &path.host),
+        Err(error) => explained(input, error, limit),
+    }
+}
+
+/// Whether `input` ends with `local_part` after the `<` or the `:` of a source route, an `@`,
+/// `host` and `>`.
+fn enclosed(input: &[u8], local_part: &Range<usize>, host: &Host) -> bool {
+    let Range { start, end: at } = *local_part;
+    let host = match host {
         Host::Domain(name) => {
             if input.get(name.written.clone()) != Some(&name.value[..]) {
                 return false;
@@ -208,7 +226,7 @@ fn path(input: &[u8], mailbox: &Mailbox) -> bool {
     };
     let opened = matches!(input.get(..start), Some([b'<'] | [b'<', .., b':']));
     opened
-        && start < at
+        && start <= at
         && input.get(at) == Some(&b'@')
         && host.start == at + 1
         && input.get(host.end..) == Some(b">")
@@ -336,6 +354,7 @@ mod tests {
             assert!(envelope_addresses(text.as_bytes()), "{text:?}");
         }
         assert!(envelope_addresses(b"<a@\xff>"));
+        assert!(envelope_addresses(b"<\xff@a.test>"));
     }
 
     /// SAF-001, ADS-004, RFC 5891 §5 and RFC 1035 §2.3.4.

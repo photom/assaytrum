@@ -61,9 +61,8 @@ pub(crate) enum NoDomain {
     Name(NoLookupForm),
     /// The domain of MAIL FROM can't be read, or the HELO name doesn't parse,
     /// with the parser's error (ADS-020, ADS-022). The domain is the value as
-    /// written. The HELO
-    /// identity takes only the HELO name, and the MAIL FROM identity takes the
-    /// HELO name when MAIL FROM is `<>`.
+    /// written. The HELO identity takes only the HELO name, and the MAIL FROM
+    /// identity takes the HELO name when MAIL FROM is `<>`.
     Malformed(Source, PathError),
     /// The domain is an address literal (RFC 5321 §4.1.3).
     Literal,
