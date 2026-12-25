@@ -9,6 +9,7 @@ The steps from the header input of a check or a signing to header fields and mal
 - [What a line becomes](#what-a-line-becomes)
 - [Fields from a milter](#fields-from-a-milter)
 - [Bare CR and LF](#bare-cr-and-lf)
+- [A first line that starts with white space](#a-first-line-that-starts-with-white-space)
 - [Limits](#limits)
 - [Fields that assaytrum parses](#fields-that-assaytrum-parses)
 - [Trace](#trace)
@@ -128,6 +129,15 @@ A bare CR or LF is an octet of the line that holds it ([ADR 0051](../../adr/0051
 | At the start of a line | The line is a malformed line | FLD-053 |
 | At the end of the last line, with no CRLF | Stays, and canonicalization adds a CRLF after it | CAN-268 |
 | In a field from a milter | Stays, as in a raw header section | FLD-062 |
+
+## A first line that starts with white space
+
+A first line of the header section that starts with a space or a tab is a malformed line, and it becomes part of any field that a caller puts above it (RFC 5322 §2.2.3, [ADR 0129](../../adr/0129-signing-stops-and-a-check-says-so-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md)).
+
+| Where | What happens | Requirements |
+|---|---|---|
+| Signing | It stops with `signature.first_line_folded`, because the signing caller puts the new fields above that line (RFC 6376 §3.8) | SGN-007 |
+| A check | `CheckResults::first_line_folded` says so, for a verifying caller that adds an [Authentication-Results field](authentication-results.md#values) | AR-007 |
 
 ## Limits
 
