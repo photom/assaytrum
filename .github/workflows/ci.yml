@@ -147,6 +147,16 @@ jobs:
       - run: cargo +1.88 check -p assaytrum --lib --all-features
       - run: cargo +1.88 check -p assaytrum --lib --no-default-features
 
+  # The compiler doesn't know the layers of the modules (ADR 0143).
+  layers:
+    name: Module layers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -I .github/scripts/check-layers.py
+
   docs:
     name: Rustdoc
     runs-on: ubuntu-latest

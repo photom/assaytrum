@@ -17,7 +17,7 @@ The internal side of the module design: the layers and bounded contexts of the `
 
 ## Layers
 
-The modules of the `assaytrum` crate are grouped by bounded context into five layers ([ADR 0059](../../adr/0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md)). A module uses only the layers below it, and the table gives what it may use within its own layer.
+The modules of the `assaytrum` crate are grouped by bounded context into five layers ([ADR 0143](../../adr/0143-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers-and-ci-checks-what-each-one-uses.md)). A module never uses a layer above its own, and the table gives what it may use within its own layer.
 
 ```mermaid
 flowchart TB
@@ -81,8 +81,8 @@ flowchart TB
 | Kernel | Shared helpers, limits, the verification time, the write-once slot, and the trace recorder and event model | The kernel |
 | Supporting contexts | The message, tag lists, addresses and domain names, what the core and the caller exchange, and cryptography | The kernel, and the modules of its own context |
 | Protocol contexts | SPF, DKIM, DKIM2 and DMARC | The kernel and the supporting contexts. Never another protocol context |
-| Application | The `Check` and `Signing` aggregate roots, Authentication-Results, the public canonicalizer, the reader of trace events and the English renderer | Every layer below |
-| Adapters | The driver and its traits, blocking adapters, snapshots and the signer for keys in memory | Every layer below |
+| Application | The `Check` and `Signing` aggregate roots, Authentication-Results, the public canonicalizer, the reader of trace events and the English renderer | The application layer and every layer below |
+| Adapters | The driver and its traits, blocking adapters, snapshots and the signer for keys in memory | The adapters and every layer below |
 
 ## Modules of the assaytrum crate
 
@@ -274,9 +274,10 @@ Each code belongs to the module that owns its area, which declares it in a crate
 
 | Rule | Why | Requirement or ADR |
 |---|---|---|
-| A module uses only what its layer may use, as [Layers](#layers) gives it | The dependency rule of Clean Architecture: dependencies point inward | [ADR 0059](../../adr/0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md) |
-| A supporting context uses only the kernel and its own modules | Each supporting context keeps its own model | ADR 0059 |
-| A protocol context uses no other protocol context | Each protocol is a bounded context, and a change to one specification touches one context | ADR 0059 |
+| A module uses only what its layer may use, as [Layers](#layers) gives it | The dependency rule of Clean Architecture: dependencies point inward | [ADR 0143](../../adr/0143-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers-and-ci-checks-what-each-one-uses.md) |
+| A supporting context uses only the kernel and its own modules | Each supporting context keeps its own model | ADR 0143 |
+| A protocol context uses no other protocol context | Each protocol is a bounded context, and a change to one specification touches one context | ADR 0143 |
+| No two modules use each other, directly or through other modules | A reader can take the modules one at a time, starting from those that use nothing else | ADR 0143 |
 | Only `check` turns SPF and DKIM results into DMARC's authenticated identifiers and unfinished results | DMARC knows its own model, not SPF's or DKIM's | DMC-005, DMC-013 |
 | Only `check` sees question IDs, and only `sign` sees signing request IDs. Protocols ask by question type and lookup name | The request tables are the anti-corruption layer between the exchange and the protocols | INV-001, INV-002, [ADR 0101](../../adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md) |
 | No method of `Evaluations` or `Signings` gives `&mut Option<T>`, and an input value that assaytrum builds has only `&self` methods | Which evaluations and signings exist, and each input once set, never change | INV-016, INV-017, [ADR 0101](../../adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md) |
@@ -287,7 +288,7 @@ Each code belongs to the module that owns its area, which declares it in a crate
 | No module depends on an async runtime. `driver` uses only `core::future` and `core::task` | Any runtime can drive a check or a signing | DNS-003 |
 | No module depends on a browser crate | Browser code lives in `assaytrum-wasm` | WSM-002 |
 
-Review checks each `use crate::` path against these rules, and once the modules hold code, a CI job checks them too.
+A CI job checks the first four rules. It runs `.github/scripts/check-layers.py`, which reads the table [Modules of the assaytrum crate](#modules-of-the-assaytrum-crate) and each path to another module in the sources. Tests and imports for doc comments may use any module. Review checks the other rules.
 
 ## SOLID
 
@@ -297,7 +298,7 @@ Review checks each `use crate::` path against these rules, and once the modules 
 | Open/closed | The specifications fix the kinds of check and of signing, so the check and the signing name each one in a field instead of loading them as plug-ins ([ADR 0101](../../adr/0101-checks-and-signings-fix-their-evaluations-when-created-keep-each-input-once-and-lend-it-to-each-call-that-reads-it.md)). The caller extends the core through traits that it implements, `Resolver`, `SuffixSource`, `Signer` and `RandomSource`, without changing the core ([Crates](crates.md#traits-the-caller-implements)) |
 | Liskov substitution | Any implementation of the caller's traits can stand in for another, because the core checks what it gets back instead of trusting it: the shape of an answer (VAL-120 to VAL-125), a public suffix answer (VAL-130 to VAL-134), and the size of a signature and, when `verify` is on, its verification (VAL-142, VAL-143) |
 | Interface segregation | Each trait covers one capability, and `NoSuffixSource` serves a verifying caller that needs no suffix source. A verifying caller and a signing caller each see only their own entry type, options and driver ([ADR 0062](../../adr/0062-verification-and-signing-have-separate-entry-types.md)). Inside the crate, each protocol takes only the input it reads, so SPF never gets the body, and a context sees the recorder only through the `Code` trait |
-| Dependency inversion | The core defines the exchange values and the caller's traits, and the verifying caller's resolver and the signing caller's signer depend on them ([ADR 0017](../../adr/0017-the-core-does-no-io-and-the-caller-drives-it.md), [ADR 0071](../../adr/0071-signing-goes-through-a-signer-the-caller-supplies-the-caller-can-have-each-signature-verified-and-the-memory-signer-takes-random-values-from-the-caller.md)). In the kernel, the recorder depends on the `Code` trait, which each code owner implements. `crypto` calls the cryptography crates directly, because they do no I/O and assaytrum has no second implementation ([ADR 0059](../../adr/0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md)) |
+| Dependency inversion | The core defines the exchange values and the caller's traits, and the verifying caller's resolver and the signing caller's signer depend on them ([ADR 0017](../../adr/0017-the-core-does-no-io-and-the-caller-drives-it.md), [ADR 0071](../../adr/0071-signing-goes-through-a-signer-the-caller-supplies-the-caller-can-have-each-signature-verified-and-the-memory-signer-takes-random-values-from-the-caller.md)). In the kernel, the recorder depends on the `Code` trait, which each code owner implements. `crypto` calls the cryptography crates directly, because they do no I/O and assaytrum has no second implementation ([ADR 0143](../../adr/0143-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers-and-ci-checks-what-each-one-uses.md)) |
 
 ## Features in the modules
 

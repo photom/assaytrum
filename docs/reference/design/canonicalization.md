@@ -37,7 +37,7 @@ flowchart LR
 
 | Rule | Requirements |
 |---|---|
-| Each DKIM or DKIM2 aggregate, for verification or for signing, holds a pipeline of its own. Within one aggregate, the pipeline has one canonicalizer for each distinct mode and `l=` that its signatures need, and hands out each one's canonical bytes, so a check that runs DKIM and DKIM2 can canonicalize the same form twice, once in each. DKIM and DKIM2 keep one hash state for each hash algorithm on each output, because `canonical` doesn't use `crypto` ([ADR 0059](../../adr/0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md)) | STR-001, INV-005 |
+| Each DKIM or DKIM2 aggregate, for verification or for signing, holds a pipeline of its own. Within one aggregate, the pipeline has one canonicalizer for each distinct mode and `l=` that its signatures need, and hands out each one's canonical bytes, so a check that runs DKIM and DKIM2 can canonicalize the same form twice, once in each. DKIM and DKIM2 keep one hash state for each hash algorithm on each output, because `canonical` doesn't use `crypto` ([ADR 0143](../../adr/0143-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers-and-ci-checks-what-each-one-uses.md)) | STR-001, INV-005 |
 | Every chunk passes through every canonicalizer of each pipeline once, so no check or signing reads the body twice | STR-010 |
 | When the trace records, each canonicalizer keeps the places of [Places in the body](#places-in-the-body), up to the limit `trace_place_count`, and the end of the body gives them for each form | TRC-005, TRC-010 |
 | DKIM2 rebuilds each earlier version that a recipe describes in the same pass | DK2-006 |
