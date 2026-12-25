@@ -22,6 +22,8 @@ The parse of a tag=value list and the decoding of its values: where tag lists ap
 | DKIM2 key record | dns-04 §4 | No | DK2-011 |
 | Domain Policy Record | dns-04 §5 | No | REC-054 |
 
+In an internationalized message, `d=`, `i=` and `s=` of a DKIM-Signature should carry U-labels (RFC 8616 §5), and RFC 6376 §3.2 advises against ruling out UTF-8 in tag values.
+
 A field's list is its value after the colon, folds included. A record's list is its TXT strings joined with nothing between them (DNS-006).
 
 ## Parsing a list
@@ -77,7 +79,7 @@ The name of a tag decides how its value decodes (RFC 6376 §3.2).
 | Value kind | Tags | Rule | Requirements | Scenario |
 |---|---|---|---|---|
 | base64 | DKIM `b=`, `bh=`, key `p=`, DKIM2 hashes and signatures | One FWS between two symbols and one before each `=` are ignored. The value is canonical: `=` completes the last group of four symbols, and the pad bits are zero | HDR-007, ADR 0066, RFC 6376 §2.10, draft-12 §2.14, RFC 4648 §3.5 | TAG-020, TAG-031 to TAG-034 |
-| dkim-quoted-printable | DKIM `i=`, and the values of `z=` copies | Each octet is a dkim-safe-char or `=` with two uppercase hex digits. FWS between them isn't part of the value, and FWS between `=` and its digits is an error (ADR 0010). In an internationalized message, well-formed UTF-8 may stay unencoded | HDR-007, RFC 6376 §2.11, RFC 8616 §5 | TAG-021, TAG-022, TAG-024, TAG-025, TAG-036 |
+| dkim-quoted-printable | DKIM `i=`, and the values of `z=` copies | Each octet is a dkim-safe-char or `=` with two uppercase hex digits. FWS between them isn't part of the value. FWS between `=` and its digits is an error: the prose of RFC 6376 §2.11 lets FWS go "at arbitrary locations", but its ABNF allows FWS only between tokens, and assaytrum follows the ABNF (ADR 0010). In an internationalized message, well-formed UTF-8 may stay unencoded | HDR-007, RFC 6376 §2.11, RFC 8616 §5 | TAG-021, TAG-022, TAG-024, TAG-025, TAG-036 |
 | Copied header fields | DKIM `z=` | Each copy is a field name, an optional FWS, a colon and a dkim-quoted-printable value with `\|` encoded. A `\|` and an optional FWS separate two copies. A `\|` is a meta-character in `z=`, so no name holds one, although ftext allows it | HDR-007, RFC 6376 §3.5, RFC 5322 §3.6.8 | TAG-021, TAG-035, TAG-038 |
 | Colon-separated names | DKIM `h=` | Header field names (RFC 5322 §3.6.8), with one optional FWS on each side of each colon. A `\|` is ftext here, so a name may hold one | HDR-007, RFC 6376 §3.5, RFC 5322 §3.6.8 | TAG-023, TAG-037 |
 | Canonicalization pair | DKIM `c=` | One or two hyphenated-words joined by `/`. One name sets the header algorithm and leaves the body `simple`, and a missing `c=` means `simple/simple`. Only `simple` and `relaxed`, written in lowercase, name an algorithm, and any other name is unrecognized (ADR 0067). RFC 6376 §3.4 has the verifier ignore such a signature, and the DKIM check reports PERMFAIL (unsupported canonicalization) (ADR 0068) | HDR-007, ADR 0067, ADR 0068, RFC 6376 §2.10, §3.4, §3.5 | TAG-026, TAG-027, TAG-039, TAG-048 |
@@ -90,7 +92,7 @@ The name of a tag decides how its value decodes (RFC 6376 §3.2).
 
 ## Errors and their outcomes
 
-A parse error never becomes a returned error. It gives the outcome of the protocol that read the list (PAR-001, INV-010).
+A byte that the grammar doesn't allow is a syntax error of the record that the check selected, and never a reason to drop that record (REC-001). A parse error never becomes a returned error. It gives the outcome of the protocol that read the list (PAR-001, INV-010).
 
 | Source | Outcome | Requirements |
 |---|---|---|

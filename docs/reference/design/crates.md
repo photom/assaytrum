@@ -33,6 +33,15 @@ flowchart LR
 
 Fuzz targets (SAF-003) live in `fuzz/`, outside the workspace members, as `cargo fuzz` expects.
 
+The package of `assaytrum` follows these rules:
+
+| Rule | Requirements |
+|---|---|
+| It leaves out `demo/`, which sits outside `crates/assaytrum` | REP-001 |
+| It holds the text of each license that covers it, and a README of its own | REP-005, STB-002 |
+| The links in that README are full addresses, because crates.io takes a relative link as a path below `crates/assaytrum/` | REP-005 |
+| CI builds the package on every change | REP-005 |
+
 ## Public interface
 
 | Part | Where a caller finds it | Rule | Requirement or ADR |

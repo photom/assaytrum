@@ -49,7 +49,7 @@ RFC 6376 §3.6.1 says that verifiers "MUST NOT treat messages from Signers in te
 - Accept the pass as RFC 9989 §4.4.1 gives it.
 - Treat those signatures as absent. SPF gave no aligned pass, so the message then fails DMARC, and you find the policy as in the steps above.
 
-The two RFCs don't say which is right, and the question stays open in the [requirements](../reference/requirements.md#open-items).
+The two RFCs don't say which is right. [ADR 0020](../adr/0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md) gives the reasons for counting the signature and reporting it.
 
 ## DKIM results outside DMARC
 

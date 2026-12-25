@@ -1,6 +1,6 @@
 # Authentication-Results
 
-How assaytrum writes an Authentication-Results header field from the results of a check (RFC 8601): the order of the results, the result value and properties of each method, the `reason` and comment texts, and how values are quoted and folded. [ADR 0056](../../adr/0056-authentication-results-map-each-typed-reason-to-one-result-value.md) records the mappings. Parsing and the authserv-id check follow HDR-009 and AR-005, and [`AuthenticationResults`](https://photom.github.io/assaytrum/api/assaytrum/struct.AuthenticationResults.html) gives the API.
+How assaytrum writes an Authentication-Results header field from the results of a check (RFC 8601), and how it reads one: the order of the results, the result value and properties of each method, the `reason` and comment texts, how values are quoted and folded, the grammar that the parser takes, and the comparison of an authserv-id. [ADR 0056](../../adr/0056-authentication-results-map-each-typed-reason-to-one-result-value.md) records the mappings. [`AuthenticationResults`](https://photom.github.io/assaytrum/api/assaytrum/struct.AuthenticationResults.html) gives the API.
 
 ## Contents
 
@@ -12,6 +12,7 @@ How assaytrum writes an Authentication-Results header field from the results of 
 - [Values](#values)
 - [Comments](#comments)
 - [Folding](#folding)
+- [Reading a field](#reading-a-field)
 
 ## The field
 
@@ -226,3 +227,23 @@ The text can name a recipient that no `rt=` of the message lists, such as a blin
 | Each result starts on a new line: the `;` before it ends the line above, and a fold begins its line | RFC 5322 §2.2.3 |
 | A result whose line would pass 78 characters, with the `;` after it, folds before a property, a `reason` or a comment, and at a space in the comment of a `dkim2` result. A value is never folded | RFC 5322 §2.1.1 |
 | The value starts with a space or without one, as `FieldForm` asks. A fold is the line break that `FieldForm` asks for, followed by one tab | STR-009 |
+
+## Reading a field
+
+A verifying caller can read the results of an upstream host that it trusts (AR-003). It states the form of the value, as for a field from a milter (STR-008), and an error gives the offset in the value as given.
+
+| Part | What the parser takes | Requirements |
+|---|---|---|
+| The whole value | `authres-payload` of RFC 8601 §2.2: the authserv-id, an optional version, and `none` or the results | HDR-009 |
+| A result | The method with an optional version, its value, an optional `reason` and the properties | HDR-009 |
+| Comments | Allowed wherever the grammar allows CFWS. They don't appear in the parsed value | HDR-009 |
+| A value | A token or a quoted-string of RFC 2045 §5.1. A quoted-string may hold UTF-8 (RFC 6532), as RFC 8601 §2.2 says | HDR-009 |
+| A property value | A value, or an address or a domain name, with the UTF-8 and the U-labels that RFC 8601 §1.5.2 allows | HDR-009, ADS-013 |
+
+An MTA has to delete the fields that carry its own authserv-id and didn't come from a trusted MTA (RFC 8601 §5). `AuthenticationResults::carries_authserv_id` tells the verifying caller which fields carry an authserv-id, and assaytrum deletes nothing itself (AR-005, GEN-006). The comparison follows [ADR 0116](../../adr/0116-an-authentication-results-field-carries-an-authserv-id-that-is-equal-without-regard-to-ascii-case-and-a-labels.md):
+
+| Rule | Requirements |
+|---|---|
+| An A-label counts as its U-label, as RFC 8601 §5 says for internationalized messages | AR-005 |
+| The case of ASCII letters doesn't count | AR-005 |
+| The field is read up to its authserv-id, so whatever follows doesn't matter | AR-005 |

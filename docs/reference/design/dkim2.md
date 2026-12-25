@@ -216,7 +216,7 @@ The From check of a signature whose domain matches the From domain only as its s
 |---|---|---|
 | The policy name has no lookup form within ADS-004 | No question goes out, and the domain has no policy, so the subdomains are authorized | ADS-004, DNS-008, dns-04 §5, [ADR 0094](../../adr/0094-a-dkim2-policy-name-with-no-lookup-form-asks-no-question-and-its-domain-has-no-domain-policy-record.md) |
 | The question failed, or its answer went over `answer_size` | TEMPERROR `policy for <value> unavailable` | REC-054, GEN-005, draft-12 §14.8 |
-| The name doesn't exist, or has no TXT records | No policy, so the subdomains are authorized | REC-054, dns-04 §5 |
+| The name doesn't exist, or has no TXT records | No policy, so the subdomains are authorized. A policy record applies only to the domain that holds it, so assaytrum looks at no other name | REC-054, dns-04 §5 |
 | The check refused the question, past `dns_question_count` | PERMERROR with the limit, and no draft text | SAF-002 |
 | TXT records | The rules below | dns-04 §5 |
 

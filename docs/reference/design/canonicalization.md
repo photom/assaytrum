@@ -141,6 +141,8 @@ All header forms start from the raw bytes of [Header section](header-section.md)
 | Final CRLF | Kept | Kept | Kept | HCN-001, HCN-002, HCN-007 |
 | A last line with no CRLF | Gets one | Gets one | Gets one | HCN-008 |
 
+Draft-12 §6.2 words the step for white space at the end of a value as RFC 6376 §3.4.2 did before erratum 5839. assaytrum reads it as the erratum does (HCN-005).
+
 ## DKIM header hash input
 
 ```mermaid

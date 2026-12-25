@@ -1849,7 +1849,7 @@ Each lookup code has these parameters first, then its records:
 
 ## Hints
 
-A hint is a labeled guess about the cause of a result, and it never changes the result (TRC-003). Each hint sits under the step that recorded the fact it rests on, and fires only when that fact holds. The first release has these five.
+A hint is a labeled guess about the cause of a result, and it never changes the result (TRC-003). Each hint sits under the step that recorded the fact it rests on, and fires only when that fact holds. Facts, cautions and results cite the specifications they apply. A hint can also cite RFC 6377 and RFC 7960, which describe how mailing lists and other mediators change messages. A new hint comes with test cases that justify it. There are these five.
 
 ### `dkim.hint.body_changed`
 
