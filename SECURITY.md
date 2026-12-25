@@ -28,4 +28,4 @@ A result that differs from the specification in the other direction, such as a v
 
 ## Supported versions
 
-assaytrum has no release yet. Fixes go to the `main` branch.
+A fix goes to the `main` branch and into a new release. While the version is below 1.0.0, only the newest release gets fixes.

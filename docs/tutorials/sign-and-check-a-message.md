@@ -13,16 +13,16 @@ In this tutorial, you sign an email message with DKIM and check it with SPF, DKI
 
 ## Before you start
 
-You need Git and Rust 1.88 or later. `cargo --version` prints the version you have.
+You need Rust 1.88 or later. `cargo --version` prints the version you have.
 
 ## Create the project
 
-assaytrum has no release on crates.io yet, so Cargo takes it from the repository:
+Make a project, and add assaytrum to it:
 
 ```sh
 cargo new first-check
 cd first-check
-cargo add assaytrum --git https://github.com/photom/assaytrum
+cargo add assaytrum
 mkdir src/bin
 ```
 

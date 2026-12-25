@@ -1,0 +1,16 @@
+# Changelog
+
+The changes in each release of the `assaytrum` crate. While the version is below 1.0.0, a release that breaks the API outside `unstable-dkim2` raises the minor version ([STB-001](docs/reference/requirements.md#stability-and-licensing)).
+
+## 0.1.0
+
+The first release. Its API differs from that of the pre-release 0.0.1-alpha.0.
+
+- SPF verification (RFC 7208)
+- DKIM verification and signing (RFC 6376, RFC 8301, RFC 8463 and RFC 8616)
+- DMARC evaluation (RFC 9989, or RFC 7489 when the caller asks for it)
+- Generating and parsing Authentication-Results header fields (RFC 8601)
+- A trace of every check and signing, in version 1.0 of the trace format, with an English text for each step
+- Snapshots of the DNS answers of a check, to run the check again without a network
+- Signing with keys in memory, or with a signer that the caller supplies
+- With the feature `unstable-dkim2`: DKIM2 verification and signing, as in draft-ietf-dkim-dkim2-spec-12, draft-ietf-dkim-dkim2-dns-04 and draft-gondwana-dkim2-authres-03. Any release can change it.
