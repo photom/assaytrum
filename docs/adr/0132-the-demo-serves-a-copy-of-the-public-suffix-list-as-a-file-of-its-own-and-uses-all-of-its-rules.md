@@ -1,6 +1,6 @@
 # ADR 0132: The demo serves a copy of the Public Suffix List as a file of its own, and uses all of its rules
 
-- Status: Accepted
+- Status: Superseded by ADR 0136
 - Date: 2026-12-24
 - Affects: `demo/`, `crates/assaytrum-wasm`, DEM-009, and the results of the demo in RFC 7489 mode
 

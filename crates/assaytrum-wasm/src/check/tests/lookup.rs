@@ -15,10 +15,12 @@ const SERVER: &str = "https://dns.test/dns-query";
 /// The media type of its responses.
 const DNS_MESSAGE: &str = "application/dns-message";
 
-/// The response to `lookup` from a server that knows `records`, all of which are TXT records.
+/// The response to `lookup` from a server that knows `records`, all of which are TXT records with an
+/// owner in lowercase. The case of the name in the question doesn't count (RFC 4343).
 fn response(lookup: &Lookup, records: &str) -> Vec<u8> {
     let mut message = query(QuestionType::Txt, lookup.name.as_bytes()).unwrap();
-    let owner = format!("{}. TXT \"", lookup.name);
+    let name = lookup.name.to_ascii_lowercase();
+    let owner = format!("{name}. TXT \"");
     for line in records.lines() {
         if let Some(text) = line.strip_prefix(&owner) {
             let text = text.strip_suffix('"').unwrap();
@@ -32,7 +34,7 @@ fn response(lookup: &Lookup, records: &str) -> Vec<u8> {
         }
     }
     // RFC 8020 §2: a name above one that exists exists.
-    let exists = message[7] > 0 || records.contains(&format!(".{}. ", lookup.name));
+    let exists = message[7] > 0 || records.contains(&format!(".{name}. "));
     message[2..4].copy_from_slice(if exists { b"\x81\x80" } else { b"\x81\x83" });
     message
 }
@@ -171,19 +173,19 @@ fn demo_054_a_call_out_of_turn() {
 }
 
 /// A message, and the input of its check in RFC 7489 mode. Its MAIL FROM domain and its From domain
-/// share an organizational domain when `co.test` is a public suffix.
+/// share an organizational domain when `co.test` is a public suffix, whatever the case of its letters.
 pub(super) fn relaxed() -> (&'static [u8], CheckInput) {
     let mut input = CheckInput::new(1_800_000_060);
     input.client_ip = Some("192.0.2.1".to_owned());
     input.helo = Some("mail.void.co.test".to_owned());
-    input.mail_from = Some("a@bounce.void.co.test".to_owned());
+    input.mail_from = Some("a@bounce.void.CO.test".to_owned());
     input.records = concat!(
         "bounce.void.co.test. TXT \"v=spf1 ip4:192.0.2.1 -all\"\n",
         "_dmarc.void.co.test. TXT \"v=DMARC1; p=reject\"\n",
     )
     .to_owned();
     input.rfc7489 = true;
-    (b"From: a@news.void.co.test\r\n\r\n", input)
+    (b"From: a@news.Void.Co.Test\r\n\r\n", input)
 }
 
 /// DEMO-077, DEM-009, DMC-010, DMC-011: the list gives the public suffixes of a check with pasted

@@ -21,7 +21,7 @@ async function chooseOlderRules(page: Page): Promise<void> {
   await page.getByLabel('DMARC rules').selectOption('RFC 7489 (older)');
 }
 
-// DEMO-080, DEM-009, ADR 0132.
+// DEMO-080, DEM-009, ADR 0136.
 test('DEMO-080: a check by RFC 7489 loads the list and names it', async ({ page }) => {
   const problems: string[] = [];
   page.on('console', (message) => problems.push(message.text()));
