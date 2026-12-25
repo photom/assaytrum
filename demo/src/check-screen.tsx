@@ -277,7 +277,8 @@ function ProviderNote({ name, form }: { name: string; form: Form }) {
     <>
       <p class="muted">
         <strong>{name}</strong> will see the domain names that this check looks up, and your own IP
-        address. If a name would hold part of an email address, you decide first.
+        address. Some of these names can hold the client IP address that you entered. If a name
+        would hold part of an email address, you decide first.
       </p>
       {form.example !== undefined && (
         <p class="muted">

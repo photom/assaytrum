@@ -21,7 +21,8 @@ test('DEMO-048: the page looks names up with the provider', async ({ page, conte
   const requests = await serve(page, LIST.records);
   await prepare(page, LIST, 'Cloudflare');
   await expect(page.getByText(
-    'Cloudflare will see the domain names that this check looks up, and your own IP address.',
+    'Cloudflare will see the domain names that this check looks up, and your own IP address. '
+      + 'Some of these names can hold the client IP address that you entered.',
   )).toBeVisible();
   expect(requests).toEqual([]);
   await check(page);

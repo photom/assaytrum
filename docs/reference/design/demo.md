@@ -94,12 +94,12 @@ sequenceDiagram
 
 | Rule | Requirements |
 |---|---|
-| The page names the provider before any query goes out. Only the queries leave the browser, never the message | DEM-003 |
+| Before any query goes out, the page names the provider and says that some of the names can hold the client IP address that the user entered. Only the queries leave the browser, never the message | DEM-003 |
 | Each lookup is a DNS message in an HTTPS GET request (RFC 8484 §4.1). `assaytrum-wasm` makes the message and reads the response with its own code. Anything but a complete answer to the question is a temporary failure with its reason | DEM-016, DNS-009, [ADR 0130](../../adr/0130-the-demo-sends-dns-messages-in-https-get-requests-and-asks-before-a-name-holds-part-of-an-email-address.md) |
 | The page shows the names that it is looking up, and the user can stop the check | DEM-016 |
 | Before a name goes out that holds the part before the @ of MAIL FROM, the page shows the name, the term of the SPF record that asks for it, and the provider. The user sends the lookup or skips it, and can let the decision stand for the rest of the check. A skipped lookup is a temporary failure that says so | DEM-017, ADR 0130 |
 
-The macros `%{l}` and `%{s}` put the part before the @ into a name, and `%{d}` repeats it in the records that the check reaches through such a name (RFC 7208 §7.2).
+The macros `%{l}` and `%{s}` put the part before the @ into a name, and `%{d}` repeats it in the records that the check reaches through such a name (RFC 7208 §7.2). The client IP address gets into a name through `%{i}`, and through the reverse lookup of `ptr` and `%{p}` (RFC 7208 §5.5, §7.2, §7.3).
 
 ## Public suffixes
 
