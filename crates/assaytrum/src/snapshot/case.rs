@@ -5,7 +5,7 @@ use super::{
     optional_data, read_document,
 };
 use crate::json::{self, Json};
-use crate::trace::{count, member};
+use crate::trace::{VERSIONED, count, member};
 use crate::{
     CheckOptions, Data, DkimSource, DmarcMode, DocumentLimits, Envelope, Kind, Parties, SpfSource,
     VerificationTime,
@@ -190,7 +190,8 @@ impl DemoCase {
     /// Requirements: DEM-004, TRC-007.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
-        out.extend_from_slice(br#"{"v":[1,0],"type":"case","message":"#);
+        out.extend_from_slice(VERSIONED);
+        out.extend_from_slice(br#","type":"case","message":"#);
         write_data(&self.message, &mut out);
         out.extend_from_slice(match self.line_endings {
             LineEndings::Crlf => br#","line_endings":"crlf""#,
@@ -413,7 +414,7 @@ mod tests {
         };
         full.snapshot = Snapshot::parse(FIXED.as_bytes(), &DocumentLimits::default()).unwrap();
         let expected = [
-            r#"{"v":[1,0],"type":"case","#,
+            r#"{"v":[1,1],"type":"case","#,
             r#""message":{"base64url":"RnJvbTogYUB2b2lkLnRlc3QKCiL_","from":["sender"]},"#,
             r#""line_endings":"lf","client_ip":"2001:db8::1","#,
             r#""helo":{"text":"mx.void.test","from":["sender"]},"#,
@@ -432,24 +433,24 @@ mod tests {
         options.time_checks = false;
         let least = case(b"\r\n", LineEndings::Crlf, &options);
         let expected = concat!(
-            r#"{"v":[1,0],"type":"case","message":{"text":"\r\n","from":["sender"]},"#,
+            r#"{"v":[1,1],"type":"case","message":{"text":"\r\n","from":["sender"]},"#,
             r#""line_endings":"crlf","time":1000,"#,
             r#""options":{"kinds":["dkim"],"time_checks":false,"dmarc_mode":"rfc9989"},"#,
-            r#""snapshot":{"v":[1,0],"type":"snapshot"}}"#,
+            r#""snapshot":{"v":[1,1],"type":"snapshot"}}"#,
         );
         assert_eq!(String::from_utf8(least.to_bytes()).unwrap(), expected);
     }
 
     /// A case with every member that a check without DKIM2 can give.
     const WHOLE: &str = concat!(
-        r#"{"v":[1,0],"type":"case","message":{"text":"A: b\n","from":["sender"]},"#,
+        r#"{"v":[1,1],"type":"case","message":{"text":"A: b\n","from":["sender"]},"#,
         r#""line_endings":"lf","client_ip":"192.0.2.1","#,
         r#""helo":{"text":"mx.void.test","from":["sender"]},"#,
         r#""mail_from":{"text":"<>","from":["sender"]},"#,
         r#""rcpt_to":[{"text":"<b@next.test>","from":["sender"]}],"time":1000,"#,
         r#""options":{"kinds":["spf_helo","spf_mail_from","dkim","dmarc"],"#,
         r#""time_checks":true,"dmarc_mode":"rfc9989"},"#,
-        r#""snapshot":{"v":[1,0],"type":"snapshot"}}"#,
+        r#""snapshot":{"v":[1,1],"type":"snapshot"}}"#,
     );
 
     /// Reads `text` as a case with the default document limits.
@@ -488,9 +489,9 @@ mod tests {
             panic!("no syntax error");
         };
         assert_eq!((syntax.offset, syntax.input.as_str()), (11, "case"));
-        let version = error(r#"{"v":[1,0],"type":"case""#, r#"{"v":[2,0],"type":"case""#);
+        let version = error(r#"{"v":[1,1],"type":"case""#, r#"{"v":[2,0],"type":"case""#);
         assert_eq!(version, DocumentError::VersionUnknown { major: 2 });
-        let version = error(r#"{"v":[1,0],"type":"case""#, r#"{"type":"case""#);
+        let version = error(r#"{"v":[1,1],"type":"case""#, r#"{"type":"case""#);
         assert_eq!(version, invalid("v"));
     }
 
@@ -567,12 +568,12 @@ mod tests {
     /// DNS-004: the snapshot inside a case keeps the rules of a snapshot (API-929).
     #[test]
     fn api_929_the_rules_of_a_snapshot() {
-        let given = r#"{"v":[1,0],"type":"snapshot"}"#;
+        let given = r#"{"v":[1,1],"type":"snapshot"}"#;
         for (to, expected) in [
             (r#"{"v":[2,0]}"#, DocumentError::VersionUnknown { major: 2 }),
-            (r#"{"v":[1,0],"type":"case"}"#, DocumentError::TypeMismatch),
+            (r#"{"v":[1,1],"type":"case"}"#, DocumentError::TypeMismatch),
             ("[]", invalid("snapshot")),
-            (r#"{"v":[1,0],"type":"snapshot","zone":1}"#, invalid("zone")),
+            (r#"{"v":[1,1],"type":"snapshot","zone":1}"#, invalid("zone")),
         ] {
             assert_eq!(error(given, to), expected, "{to}");
         }

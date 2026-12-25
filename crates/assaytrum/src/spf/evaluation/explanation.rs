@@ -140,7 +140,8 @@ impl Evaluation {
 
     /// Expands the fetched `text` of the explanation, with `validated` for
     /// `%{p}`, and ends with the `fail`. The result must be US-ASCII, after
-    /// `%{l}` or `%{s}` expanded the local part (RFC 7208 §6.2).
+    /// `%{l}` or `%{s}` expanded the local part (RFC 7208 §6.2), and text that
+    /// an SMTP reply can hold (ADR 0138).
     pub(super) fn explain_text(
         &mut self,
         reason: SpfReason,
@@ -152,6 +153,7 @@ impl Evaluation {
         let explanation = match self.expand(text, &self.frame.domain.bytes, validated) {
             None => Err("syntax"),
             Some(expanded) if !expanded.is_ascii() => Err("not_ascii"),
+            Some(expanded) if !reply_text(&expanded) => Err("control_character"),
             Some(expanded) => Ok(Data {
                 bytes: expanded,
                 from: Parties {
@@ -177,6 +179,17 @@ impl Evaluation {
         result.explanation = explanation;
         self.state = State::Done(result);
     }
+}
+
+/// Whether an SMTP reply can hold the ASCII `text`: a `textstring` has printable
+/// characters, spaces and tabs (RFC 5321 §4.2).
+fn reply_text(text: &[u8]) -> bool {
+    for octet in text {
+        if octet.is_ascii_control() && *octet != b'\t' {
+            return false;
+        }
+    }
+    true
 }
 
 /// The text of a TXT answer of one record, as fetched, or why it gives no

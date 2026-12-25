@@ -1,6 +1,6 @@
 # Trace format
 
-The format of the trace that assaytrum writes, version 1.0, and of the two documents built on its rules: DNS snapshots and demo cases. [ADR 0031](../adr/0031-the-code-that-decides-writes-the-trace-as-events-with-tree-positions.md), [ADR 0033](../adr/0033-trace-events-are-i-json-texts-in-a-json-text-sequence.md), [ADR 0035](../adr/0035-dns-snapshots-and-demo-cases-are-documents-in-the-trace-formats-conventions.md) and [ADR 0041](../adr/0041-the-trace-records-places-in-the-body-and-a-separate-api-streams-the-canonical-body.md) record the decisions behind it, and [Trace codes](trace-codes.md) lists the codes that events carry.
+The format of the trace that assaytrum writes, version 1.1, and of the two documents built on its rules: DNS snapshots and demo cases. [ADR 0031](../adr/0031-the-code-that-decides-writes-the-trace-as-events-with-tree-positions.md), [ADR 0033](../adr/0033-trace-events-are-i-json-texts-in-a-json-text-sequence.md), [ADR 0035](../adr/0035-dns-snapshots-and-demo-cases-are-documents-in-the-trace-formats-conventions.md) and [ADR 0041](../adr/0041-the-trace-records-places-in-the-body-and-a-separate-api-streams-the-canonical-body.md) record the decisions behind it, and [Trace codes](trace-codes.md) lists the codes that events carry.
 
 ## Contents
 
@@ -34,7 +34,7 @@ The members of an event appear in this order:
 
 | Member | Type | Present | Meaning |
 |---|---|---|---|
-| `v` | list of two counts | always | The format version, major then minor. This page describes `[1,0]` |
+| `v` | list of two counts | always | The format version, major then minor. This page describes `[1,1]` |
 | `msg` | string | when the caller gave one | The caller's ID for the message, such as the MTA's queue ID. Every event of the trace carries it, so an operator can join the events with the logs of the MTA and the milter. It isn't the Message-ID header field, and assaytrum never makes one up (TRC-014) |
 | `pos` | position | always | The step's place in the tree |
 | `kind` | keyword | always | `fact`, `caution` or `hint` ([Kinds](#kinds)) |
@@ -152,9 +152,9 @@ The steps of the body record the `l=` cut (RFC 6376 §3.5), where the empty line
 
 ## Versions
 
-`v` gives the major and the minor version, and this page describes `[1,0]`. The version changes separately from the crate version (STB-001), and it covers traces, snapshots and cases.
+`v` gives the major and the minor version, and this page describes `[1,1]`. The version changes separately from the crate version (STB-001), and it covers traces, snapshots and cases.
 
-- A minor version may add codes, outcomes, parameters, members and slots under the root.
+- A minor version may add codes, outcomes, parameters, keywords that a parameter can have, members and slots under the root.
 - Any other change needs a new major version: removing or renaming anything, moving a step to another position, changing a type, or changing a rule of [Bytes](#bytes).
 - Within its major version, a reader ignores the members, codes, outcomes and parameters it doesn't know, as RFC 7493 §4.2 recommends, and can show an unknown step by its code and parameters.
 - A reader refuses an event, a snapshot or a case of a major version it doesn't know.

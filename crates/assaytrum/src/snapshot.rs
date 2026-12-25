@@ -4,7 +4,7 @@ use crate::idna::lookup::lookup_form;
 use crate::json::{self, Json};
 use crate::parse::write_parse_error;
 use crate::sort_trace;
-use crate::trace::{LF, RS, count, counts, json_text, member, split_records, wide};
+use crate::trace::{LF, RS, VERSIONED, count, counts, json_text, member, split_records, wide};
 use crate::{
     Answer, Data, DocumentLimits, Limit, LimitsError, ParseError, Question, QuestionType, Record,
     Resolver, SuffixAnswer, SuffixQuestion, SuffixSource, TraceError,
@@ -279,7 +279,8 @@ impl Snapshot {
     /// Requirements: DNS-004, TRC-007.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
-        out.extend_from_slice(br#"{"v":[1,0],"type":"snapshot""#);
+        out.extend_from_slice(VERSIONED);
+        out.extend_from_slice(br#","type":"snapshot""#);
         if self.zone {
             out.extend_from_slice(br#","zone":true"#);
         }
@@ -1756,7 +1757,7 @@ pub(crate) mod tests {
     /// A snapshot in the fixed form of Trace format, Bytes, with every shape of answer, the TXT
     /// record of RES-025, and both results of a suffix answer.
     pub(crate) const FIXED: &str = concat!(
-        r#"{"v":[1,0],"type":"snapshot","answers":["#,
+        r#"{"v":[1,1],"type":"snapshot","answers":["#,
         r#"{"type":"PTR","name":{"text":"3.2.0.192.in-addr.arpa","from":["sender"]},"result":"records","records":[{"text":"mx.void.test","from":["dns"]}]},"#,
         r#"{"type":"A","name":{"text":"a.void.test","from":["dns"]},"result":"records","records":["192.0.2.1"]},"#,
         r#"{"type":"AAAA","name":{"text":"a.void.test","from":["dns"]},"result":"records","records":["2001:db8::1"]},"#,
@@ -1902,7 +1903,7 @@ pub(crate) mod tests {
     }
 
     /// A snapshot whose `zone` is true, with one TXT record for `sel._domainkey.void.test`.
-    const ZONE: &str = r#"{"v":[1,0],"type":"snapshot","zone":true,"answers":[{"type":"TXT","name":{"text":"sel._domainkey.void.test","from":["dns"]},"result":"records","records":[[{"text":"v=DKIM1","from":["dns"]}]]}]}"#;
+    const ZONE: &str = r#"{"v":[1,1],"type":"snapshot","zone":true,"answers":[{"type":"TXT","name":{"text":"sel._domainkey.void.test","from":["dns"]},"result":"records","records":[[{"text":"v=DKIM1","from":["dns"]}]]}]}"#;
 
     /// ADR 0070: `zone` is a boolean, and a snapshot whose `zone` is true holds only answers
     /// with records (API-915).
@@ -1915,7 +1916,7 @@ pub(crate) mod tests {
             Err(invalid("zone"))
         );
         let gone = answer("TXT", "void.test", r#""result":"nxdomain""#);
-        let text = format!(r#"{{"v":[1,0],"type":"snapshot","zone":true,"answers":[{gone}]}}"#);
+        let text = format!(r#"{{"v":[1,1],"type":"snapshot","zone":true,"answers":[{gone}]}}"#);
         assert_eq!(
             Snapshot::parse(text.as_bytes(), &limits),
             Err(invalid("result"))
@@ -1974,7 +1975,7 @@ pub(crate) mod tests {
 
     /// One event of a trace at `pos`, with `code`, and `rest` after the code, as one record.
     fn event(pos: &str, code: &str, rest: &str) -> String {
-        format!("\x1e{{\"v\":[1,0],\"pos\":[{pos}],\"kind\":\"fact\",\"code\":\"{code}\"{rest}}}\n")
+        format!("\x1e{{\"v\":[1,1],\"pos\":[{pos}],\"kind\":\"fact\",\"code\":\"{code}\"{rest}}}\n")
     }
 
     /// The root event of a trace at `level`, cut short or not, that counts `events` other events.

@@ -180,6 +180,7 @@ The explanation of a `fail` comes from the `exp=` of the record whose mechanism 
 
 - a DNS error, no record, or more than one record
 - a non-ASCII byte in the text or in its expansion
+- a control character other than a tab in the expansion, because the text of an SMTP reply can't hold one (RFC 5321 §4.2, [ADR 0138](../../adr/0138-an-spf-explanation-holds-only-characters-that-the-text-of-an-smtp-reply-can-hold.md))
 - text that doesn't match `explain-string` (§7.1)
 
 The trace marks the explanation as text from a third party (TRC-013).

@@ -113,9 +113,9 @@ pub(super) mod tests {
 
     /// Changes of a document: a part, and what takes its place.
     const CHANGES: [(&str, &str); 25] = [
-        ("[1,0]", "[1,9]"),
-        ("[1,0]", "[2,0]"),
-        ("[1,0]", "[1]"),
+        ("[1,1]", "[1,9]"),
+        ("[1,1]", "[2,0]"),
+        ("[1,1]", "[1]"),
         ("\"type\":\"snapshot\"", "\"type\":\"trace\""),
         (
             "\"type\":\"snapshot\"",

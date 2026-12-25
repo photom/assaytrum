@@ -151,7 +151,7 @@ Each code has an entry with these fields:
 - A code is lowercase ASCII, with parts joined by `.` and words within a part joined by `_`. The first part names the area: `trace`, `spf`, `dkim`, `dkim2`, `dmarc`, `dns`, `header` or `body`.
 - An outcome is lowercase. Results keep the names that their specification gives them, such as `permerror` (RFC 7208 §2.6) or `permfail` (RFC 6376 §3.9).
 - The human-readable strings of draft-12 §14 go in a parameter named `draft_text`, in the words the draft gives them (DK2-013, TRC-011).
-- A code is never reused or renamed. Adding a code, an outcome or a parameter is a minor version change, and removing or changing one is a major one ([Trace format](trace-format.md#versions)).
+- A code is never reused or renamed. Adding a code, an outcome, a parameter or a keyword that a parameter can have is a minor version change, and removing or changing one is a major one ([Trace format](trace-format.md#versions)).
 - A code enters this page with the scenarios that need it, before the code that records it is written.
 - The unit tests read this page. They compare it with the tables of codes in the crate and with each step that a test records, so an entry gives each parameter as its name, a colon and its type.
 
@@ -407,7 +407,7 @@ An answer that several steps read sits under each of them (TRC-008).
 |---|---|
 | Kind | `fact` |
 | Position | Child 6 + n of the `spf.check_host` whose `exp=` applies |
-| Parameters | `text`: data, from DNS, the TXT record as fetched, when there was one record; `explanation`: data, the text after macro expansion, from DNS, and from the sender too when a macro expanded a value from the envelope; `reason`: keyword, when the outcome is `unexplained`: `invalid_target`, `dns_error`, `limit`, `no_record`, `several_records`, `not_ascii` or `syntax`; `limit`: keyword, for the reason `limit`, the limit that refused a question of the explanation: `dns_question_count` ([Limits](design/limits.md)) |
+| Parameters | `text`: data, from DNS, the TXT record as fetched, when there was one record; `explanation`: data, the text after macro expansion, from DNS, and from the sender too when a macro expanded a value from the envelope; `reason`: keyword, when the outcome is `unexplained`: `invalid_target`, `dns_error`, `limit`, `no_record`, `several_records`, `not_ascii`, `control_character` or `syntax`; `limit`: keyword, for the reason `limit`, the limit that refused a question of the explanation: `dns_question_count` ([Limits](design/limits.md)) |
 | Outcomes | `explained`, `unexplained` |
 | Cites | `RFC 7208 §6.2` |
 | English | "A third party explains the result: {explanation}" when the outcome is `explained`; "The result has no explanation ({reason})." |
