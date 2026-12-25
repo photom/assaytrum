@@ -46,7 +46,8 @@ pub struct Limits {
     pub rt_entry_count: u32,
     /// The most DKIM-Signature fields verified, in header order (DKV-004).
     pub dkim_signature_count: u32,
-    /// The most key records at one DKIM selector (REC-052).
+    /// The most key records at one DKIM selector, without those dropped for
+    /// their version (REC-052).
     pub key_record_count: u32,
     /// The most bits of an RSA modulus (DKV-003).
     pub rsa_key_bits: u32,
@@ -288,7 +289,8 @@ pub enum Limit {
     RtEntryCount,
     /// `dkim_signature_count`: DKIM-Signature fields verified, in header order.
     DkimSignatureCount,
-    /// `key_record_count`: key records at one DKIM selector.
+    /// `key_record_count`: key records at one DKIM selector, without those
+    /// dropped for their version.
     KeyRecordCount,
     /// `rsa_key_bits`: bits of an RSA modulus.
     RsaKeyBits,

@@ -2,6 +2,10 @@
 
 The changes in each release of the `assaytrum` crate. While the version is below 1.0.0, a release that breaks the API outside `unstable-dkim2` raises the minor version ([STB-001](docs/reference/design/crates.md#public-interface)).
 
+## Unreleased
+
+- `Limits.key_record_count` no longer counts key records whose `v=` isn't `DKIM1`. A signature that got `permfail` because such records exceeded the limit can now verify.
+
 ## 0.1.1
 
 The code is the same as in 0.1.0.

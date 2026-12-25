@@ -303,7 +303,7 @@ pub(crate) const DKIM_TEXTS: &[Text] = &[
     Text("dkim.timestamp", &[("outcome", "skipped")], "Time checks are off. The check would have given {would}."),
     Text("dkim.timestamp", &[], "The signature was made at {t}, and the verification time is {time}: {outcome}."),
     Text("dkim.key", &[("outcome", "tempfail")], "The key question failed."),
-    Text("dkim.key", &[("limit", "key_record_count")], "The selector has more records than the limit {limit}."),
+    Text("dkim.key", &[("limit", "key_record_count")], "The selector has more key records than the limit {limit}, without those dropped for their version."),
     Text("dkim.key", &[], "The key question reached the limit {limit}."),
     Text("dkim.key", &[], "The key lookup: {outcome}. Records left: {selected}."),
     Text("dkim.key_record", &[], "The key record {record}: {outcome}."),

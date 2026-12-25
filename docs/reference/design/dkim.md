@@ -73,7 +73,7 @@ A DKIM key record is a [tag list](tag-lists.md) with the tags of RFC 6376 §3.6.
 | Check | Fails with | Requirements |
 |---|---|---|
 | A record whose first tag is `v=` with another value than `DKIM1`, as written, is dropped before its other values are read, also when the rest of it doesn't parse as a DKIM1 tag list | The next record, or no key | REC-050 |
-| More than `key_record_count` records | PERMFAIL before any is tried | REC-052, SAF-002 |
+| At most `key_record_count` records are left after that drop | PERMFAIL before any is tried | REC-052, SAF-002, [ADR 0025](../../adr/0025-a-dkim-selector-with-several-key-records-passes-if-any-of-them-verifies-the-signature.md) |
 | The tag list parses, `v=` is the first tag if it appears, and then each tag of RFC 6376 §3.6.1 decodes under its rule, in the order of the record, before the service check. `p=` is present | PERMFAIL, key syntax error | REC-050, RFC 6376 §6.1.2 |
 | `s=` lists `*` or `email`, checked once every value decoded, so a record not for email never reaches the checks below | The record is dropped | REC-050 |
 | `h=` lists the hash of `a=`, if the record has `h=` | PERMFAIL, inappropriate hash algorithm | REC-051, RFC 6376 §6.1.2 |
