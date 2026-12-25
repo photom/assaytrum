@@ -140,11 +140,12 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0134](0134-dmarc-gives-temperror-when-spf-or-dkim-had-a-temporary-error-at-a-domain-that-could-align.md) | DMARC gives `temperror` when SPF or DKIM had a temporary error at a domain that could align | Accepted |
 | [0135](0135-a-public-function-gives-the-lookup-form-of-a-domain-name-and-its-error-names-the-broken-rule.md) | A public function gives the lookup form of a domain name, and its error names the broken rule | Accepted |
 | [0136](0136-the-demo-serves-a-copy-of-the-public-suffix-list-as-a-file-of-its-own-and-compares-all-of-its-rules-in-lookup-form.md) | The demo serves a copy of the Public Suffix List as a file of its own, and compares all of its rules in lookup form | Accepted |
+| [0137](0137-each-requirement-stands-once-next-to-its-id-in-the-document-that-describes-its-part.md) | Each requirement stands once, next to its ID, in the document that describes its part | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.
 - Sections: status and date, context, options considered, decision, consequences, references.
 - Status is `Proposed`, `Accepted`, `Superseded by ADR NNNN`, or `Deprecated`.
-- An accepted record is not rewritten; only its status line changes.
+- An accepted record is not rewritten; only its status line changes, and the target of a link when the linked text moves.
 - When a decision turns out wrong or changes, a new ADR restates the whole decision, so that it can be read alone. The old record's status becomes `Superseded by ADR NNNN`, and its body stays as it was.
 - Specifications and other documents link only to records in force, and describe current behavior without its history.

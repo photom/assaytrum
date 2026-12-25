@@ -7,7 +7,7 @@ body:
     attributes:
       label: Document
       description: The file path or URL, and the section.
-      placeholder: docs/reference/requirements.md, "Streaming"
+      placeholder: docs/reference/design/spf.md, "Macros"
     validations:
       required: true
   - type: dropdown

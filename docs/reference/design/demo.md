@@ -15,6 +15,7 @@ The design of the browser demo: its screens, what each one shows, what leaves th
 - [Saved cases](#saved-cases)
 - [Sign screen](#sign-screen)
 - [Tools and tests](#tools-and-tests)
+- [Open questions](#open-questions)
 
 ## Screens
 
@@ -166,3 +167,9 @@ The user signs a message with a test key and can check the result at once.
 | The page is written in TypeScript with Preact, and Vite builds it. Preact is the only library that the page loads for its interface. If the page grows into a large application with contributors of its own, it moves to its own repository | REP-003, [ADR 0127](../../adr/0127-the-demo-lives-in-the-library-workspace-and-uses-typescript-preact-and-vite.md) |
 | A GitHub Actions workflow builds the page from `main` and publishes it at the root of the GitHub Pages site, without a `gh-pages` branch | REP-002 |
 | CI runs browser tests in Chromium and Firefox against the built page on every change, so a change of the library that breaks the page fails its own pull request | DEM-007 |
+
+## Open questions
+
+| Question | What it touches |
+|---|---|
+| Should the demo offer to check a message as of the time in `t=` of its signature? | Only the page. The time of a check is an input of the library (TIM-001) |

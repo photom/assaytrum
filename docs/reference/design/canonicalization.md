@@ -129,6 +129,19 @@ The trace gives each place as an offset and a line in the body the caller passed
 
 ## Header fields
 
+```mermaid
+flowchart LR
+    fields["Header fields, raw bytes kept"] --> pick["DKIM: the fields that h= selects, bottom up"]
+    pick --> dkim["simple or relaxed form, then the signature's own field"]
+    dkim --> dkimh["DKIM header hash"]
+    fields --> rest["DKIM2: every field except those of draft-12 §4.1, Message-Instance and DKIM2-Signature"]
+    rest --> sorted["relaxed form, sorted by name"]
+    sorted --> mi["Header hash in the Message-Instance h= tag"]
+    fields --> own["DKIM2: Message-Instance and DKIM2-Signature fields"]
+    own --> strip["All WSP deleted, in m= order and then i= order"]
+    strip --> signer["Signing input for the signer"]
+```
+
 All header forms start from the raw bytes of [Header section](header-section.md), with each line ending as CRLF. WSP is SP and HTAB, so every other octet passes unchanged, UTF-8 and bare CR and LF included ([ADR 0051](../../adr/0051-a-bare-cr-or-lf-in-the-header-section-is-an-octet-of-the-line-that-holds-it.md)).
 
 | Step | DKIM `simple` | DKIM `relaxed` and the DKIM2 header hash | DKIM2 signing input | Requirements |

@@ -45,11 +45,10 @@ assaytrum leaves these out:
 ## Documentation
 
 - [Sign a message and check it](docs/tutorials/sign-and-check-a-message.md): a tutorial with two short programs
-- [Requirements](docs/reference/requirements.md): what assaytrum must do, with an ID for each requirement
 - [Glossary](docs/reference/glossary.md): the words that assaytrum's documents use with a meaning of their own
 - [Trace format](docs/reference/trace-format.md) and [trace codes](docs/reference/trace-codes.md): the events a trace is made of, and the codes they carry
 - [Architecture](docs/explanation/architecture.md): how the parts fit together, and why, in an external view for callers and an internal view of the code
-- [Detailed design](docs/reference/design/README.md): modules, domain model, lifecycles, concurrency, limits and threat model
+- [Detailed design](docs/reference/design/README.md): the rules that assaytrum follows, each with an ID, and its modules, domain model, lifecycles, concurrency, limits and threat model
 - [API reference](https://photom.github.io/assaytrum/api/assaytrum/): each type and method, its validation rules and its error codes
 - [Answer DNS questions with your DNS client](docs/how-to/answer-dns-questions.md): how a check gets its records
 - [Answer public suffix questions from a list](docs/how-to/answer-public-suffix-questions.md): what a DMARC check by RFC 7489 asks your program

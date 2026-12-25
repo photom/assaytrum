@@ -170,4 +170,4 @@ Your program then decides about the message. It can send the message without a s
 
 - [Sign a message and check it](../tutorials/sign-and-check-a-message.md), the tutorial, which signs with a key in memory
 - [`Signer`](https://photom.github.io/assaytrum/api/assaytrum/trait.Signer.html), [`SigningRequest`](https://photom.github.io/assaytrum/api/assaytrum/struct.SigningRequest.html), [`drive_signing`](https://photom.github.io/assaytrum/api/assaytrum/fn.drive_signing.html) and [`SignatureError`](https://photom.github.io/assaytrum/api/assaytrum/enum.SignatureError.html) in the API reference
-- [Requirements: Signers](../reference/requirements.md#signers)
+- [Signers design](../reference/design/signers.md)

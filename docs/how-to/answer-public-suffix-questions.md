@@ -160,7 +160,7 @@ At the full level, the trace has a `dmarc.suffix` step under each step that read
 ## Related
 
 - [`SuffixSource`](https://photom.github.io/assaytrum/api/assaytrum/trait.SuffixSource.html), [`SuffixAnswer`](https://photom.github.io/assaytrum/api/assaytrum/enum.SuffixAnswer.html) and [`lookup_form`](https://photom.github.io/assaytrum/api/assaytrum/fn.lookup_form.html) in the API reference
-- [Requirements: DMARC](../reference/requirements.md#dmarc), DMC-010 and DMC-011
+- [DMARC design: Public suffixes](../reference/design/dmarc.md#public-suffixes)
 - [Trace codes](../reference/trace-codes.md#dmarcsuffix), `dmarc.suffix`
 - [Format of the Public Suffix List](https://github.com/publicsuffix/list/wiki/Format)
 - [ADR 0136](../adr/0136-the-demo-serves-a-copy-of-the-public-suffix-list-as-a-file-of-its-own-and-compares-all-of-its-rules-in-lookup-form.md), how the demo uses the list

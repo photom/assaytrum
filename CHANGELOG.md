@@ -1,6 +1,6 @@
 # Changelog
 
-The changes in each release of the `assaytrum` crate. While the version is below 1.0.0, a release that breaks the API outside `unstable-dkim2` raises the minor version ([STB-001](docs/reference/requirements.md#stability-and-licensing)).
+The changes in each release of the `assaytrum` crate. While the version is below 1.0.0, a release that breaks the API outside `unstable-dkim2` raises the minor version ([STB-001](docs/reference/design/crates.md#public-interface)).
 
 ## 0.1.1
 

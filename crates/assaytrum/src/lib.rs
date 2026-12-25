@@ -70,7 +70,7 @@
 //! | Scenario | The test: an `API-` scenario with the rule's number, or a scenario in another file |
 //!
 //! A function or method with no rule to check says so. IDs such as CHK-004
-//! name the [requirements](https://github.com/photom/assaytrum/blob/main/docs/reference/requirements.md),
+//! name [requirements](https://github.com/photom/assaytrum/blob/main/docs/reference/design/README.md#requirements),
 //! and scenario IDs such as API-101 name the
 //! [test scenarios](https://github.com/photom/assaytrum/blob/main/docs/testing/README.md).
 //! The `API-` scenarios are in

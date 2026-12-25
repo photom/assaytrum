@@ -8,6 +8,10 @@ sources link to the documents by their GitHub URL on main, and such a link
 must name a file and a heading of the working tree. Other absolute links
 are not checked.
 
+A link to a document whose text is an ID, such as SPF-001, must lead to the
+home of the ID (ADR 0137): one section, the same for every link with that
+ID, whose text holds the ID.
+
 Usage: python3 -I .github/scripts/check-links.py [--doc target/doc]
 """
 
@@ -18,8 +22,9 @@ import sys
 PAGES_API = "https://photom.github.io/assaytrum/api/"
 REPO_BLOB = "https://github.com/photom/assaytrum/blob/main/"
 DOC_COMMENT = re.compile(r"\s*//[/!] ?(.*)")
-LINK = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\s]+)\)")
-HEADING = re.compile(r"#{1,6} (.*)")
+LINK = re.compile(r"(?<!!)\[([^\]]*)\]\(([^)\s]+)\)")
+HEADING = re.compile(r"(#{1,6}) (.*)")
+ID = re.compile(r"[A-Z][A-Z0-9]{1,3}-\d{3}")
 SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 HTML_ID = re.compile(r'\sid="([^"]+)"')
 SKIPPED_DIRS = {".git", "target", "node_modules"}
@@ -33,10 +38,13 @@ def slug(heading):
     return text.replace(" ", "-")
 
 
-def markdown_anchors(path, cache):
+def markdown_sections(path, cache):
+    """Gives the text of each section of a document by its anchor. A section
+    ends at the next heading of its own level or a higher one."""
     if path in cache:
         return cache[path]
-    anchors = set()
+    sections = {}
+    open_sections = []
     counts = {}
     in_code = False
     with open(path, encoding="utf-8") as file:
@@ -47,17 +55,21 @@ def markdown_anchors(path, cache):
             if in_code:
                 continue
             match = HEADING.match(line)
-            if match is None:
-                continue
-            base = slug(match.group(1))
-            seen = counts.get(base, 0)
-            counts[base] = seen + 1
-            if seen == 0:
-                anchors.add(base)
-            else:
-                anchors.add(base + "-" + str(seen))
-    cache[path] = anchors
-    return anchors
+            if match is not None:
+                level = len(match.group(1))
+                while open_sections and open_sections[-1][0] >= level:
+                    open_sections.pop()
+                anchor = slug(match.group(2))
+                seen = counts.get(anchor, 0)
+                counts[anchor] = seen + 1
+                if seen > 0:
+                    anchor = anchor + "-" + str(seen)
+                sections[anchor] = ""
+                open_sections.append((level, anchor))
+            for _, anchor in open_sections:
+                sections[anchor] += line
+    cache[path] = sections
+    return sections
 
 
 def html_ids(path, cache):
@@ -84,30 +96,44 @@ def check_api_link(target, doc_dir, html_cache):
     return None
 
 
-def check_relative_link(target, source, md_cache):
-    path_part, _, anchor = target.partition("#")
-    if path_part == "":
-        resolved = source
+def check_document_link(text, path, anchor, md_cache, homes):
+    if not os.path.exists(path):
+        return "no such file: " + path
+    if not path.endswith(".md"):
+        return None
+    if anchor != "" and anchor not in markdown_sections(path, md_cache):
+        return "no such heading: #" + anchor
+    if ID.fullmatch(text) is None:
+        return None
+    return check_home(text, path, anchor, md_cache, homes)
+
+
+def check_home(name, path, anchor, md_cache, homes):
+    """The first link to an ID sets its home, and the others must agree."""
+    if anchor == "":
+        return name + " needs a link to the section that holds it"
+    if re.search(r"\b" + name + r"\b", markdown_sections(path, md_cache)[anchor]) is None:
+        return "that section doesn't hold " + name
+    home = path + "#" + anchor
+    first = homes.setdefault(name, home)
+    if first != home:
+        return "another link to " + name + " leads to " + first
+    return None
+
+
+def check_link(text, target, source, doc_dir, caches, homes):
+    if target.startswith(PAGES_API):
+        return check_api_link(target, doc_dir, caches["html"])
+    if target.startswith(REPO_BLOB):
+        path, _, anchor = target[len(REPO_BLOB):].partition("#")
+        path = os.path.normpath(path)
     else:
-        resolved = os.path.normpath(os.path.join(os.path.dirname(source), path_part))
-    if not os.path.exists(resolved):
-        return "no such file: " + path_part
-    if anchor != "" and resolved.endswith(".md"):
-        if anchor not in markdown_anchors(resolved, md_cache):
-            return "no such heading: #" + anchor
-    return None
-
-
-def check_repo_link(target, md_cache):
-    rest = target[len(REPO_BLOB):]
-    path_part, _, anchor = rest.partition("#")
-    resolved = os.path.normpath(path_part)
-    if path_part == "" or not os.path.exists(resolved):
-        return "no such file in the repository: " + path_part
-    if anchor != "" and resolved.endswith(".md"):
-        if anchor not in markdown_anchors(resolved, md_cache):
-            return "no such heading: #" + anchor
-    return None
+        path, _, anchor = target.partition("#")
+        if path == "":
+            path = os.path.normpath(source)
+        else:
+            path = os.path.normpath(os.path.join(os.path.dirname(source), path))
+    return check_document_link(text, path, anchor, caches["md"], homes)
 
 
 def files_ending(root, suffix):
@@ -145,6 +171,39 @@ def doc_comment_lines(path):
     return found
 
 
+def markdown_lines(path):
+    """Gives each line of a Markdown file outside code blocks, with its line
+    number."""
+    found = []
+    in_code = False
+    with open(path, encoding="utf-8") as file:
+        lines = file.readlines()
+    for number, line in enumerate(lines, start=1):
+        if line.startswith("```"):
+            in_code = not in_code
+            continue
+        if not in_code:
+            found.append((number, line))
+    return found
+
+
+def links_to_check():
+    """Gives each link that this script checks: its file, line, text and
+    target."""
+    found = []
+    for source in files_ending(".", ".md"):
+        for number, line in markdown_lines(source):
+            for text, target in LINK.findall(line):
+                if target.startswith((PAGES_API, REPO_BLOB)) or SCHEME.match(target) is None:
+                    found.append((source, number, text, target))
+    for source in files_ending(".", ".rs"):
+        for number, line in doc_comment_lines(source):
+            for text, target in LINK.findall(line):
+                if target.startswith(REPO_BLOB):
+                    found.append((source, number, text, target))
+    return found
+
+
 def main(arguments):
     doc_dir = None
     if len(arguments) == 2 and arguments[0] == "--doc":
@@ -153,44 +212,16 @@ def main(arguments):
         print(__doc__, file=sys.stderr)
         return 2
 
-    md_cache = {}
-    html_cache = {}
+    caches = {"html": {}, "md": {}}
+    homes = {}
     problems = 0
-    checked = 0
-    for source in files_ending(".", ".md"):
-        in_code = False
-        with open(source, encoding="utf-8") as file:
-            lines = file.readlines()
-        for number, line in enumerate(lines, start=1):
-            if line.startswith("```"):
-                in_code = not in_code
-                continue
-            if in_code:
-                continue
-            for target in LINK.findall(line):
-                if target.startswith(PAGES_API):
-                    problem = check_api_link(target, doc_dir, html_cache)
-                elif target.startswith(REPO_BLOB):
-                    problem = check_repo_link(target, md_cache)
-                elif SCHEME.match(target):
-                    continue
-                else:
-                    problem = check_relative_link(target, source, md_cache)
-                checked += 1
-                if problem is not None:
-                    problems += 1
-                    print(source + ":" + str(number) + ": " + target + ": " + problem)
-    for source in files_ending(".", ".rs"):
-        for number, text in doc_comment_lines(source):
-            for target in LINK.findall(text):
-                if not target.startswith(REPO_BLOB):
-                    continue
-                problem = check_repo_link(target, md_cache)
-                checked += 1
-                if problem is not None:
-                    problems += 1
-                    print(source + ":" + str(number) + ": " + target + ": " + problem)
-    print("links checked: " + str(checked) + ", broken: " + str(problems))
+    links = links_to_check()
+    for source, number, text, target in links:
+        problem = check_link(text, target, source, doc_dir, caches, homes)
+        if problem is not None:
+            problems += 1
+            print(source + ":" + str(number) + ": " + target + ": " + problem)
+    print("links checked: " + str(len(links)) + ", broken: " + str(problems))
     if problems == 0:
         return 0
     return 1
