@@ -167,6 +167,19 @@ jobs:
       # rustdoc just built (ADR 0052).
       - run: python3 -I .github/scripts/check-links.py --doc target/doc
 
+  # The package as crates.io would get it (REP-005). Nothing is uploaded.
+  package:
+    name: Package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Cargo packs no file from outside the directory of the crate, so the license is there twice.
+      - run: cmp LICENSE crates/assaytrum/LICENSE
+      - run: cargo package -p assaytrum --all-features
+
   deny:
     name: Dependencies (cargo-deny)
     runs-on: ubuntu-latest

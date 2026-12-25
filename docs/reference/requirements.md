@@ -471,7 +471,7 @@ flowchart LR
 
 | ID | Requirement |
 |---|---|
-| STB-001 | The crate follows semantic versioning. The trace format's version (TRC-007) changes separately from the crate version. |
+| STB-001 | The crate follows semantic versioning as Cargo reads it: while the version is below 1.0.0, a release that breaks the API outside `unstable-dkim2` (DK2-005) raises the minor version. The trace format's version (TRC-007) changes separately from the crate version. |
 | STB-002 | assaytrum is MIT-licensed. Once the IDNA tables generated from Unicode data enter the `assaytrum` package, its license is `MIT AND Unicode-3.0`, it carries the Unicode notice, and the Unicode data and the generator stay outside it ([ADR 0045](../adr/0045-the-assaytrum-package-is-licensed-mit-and-unicode-3-0-and-its-source-data-stays-outside-it.md)). Dependencies must have compatible licenses, and CI checks them. |
 | STB-003 | The `assaytrum` crate states its minimum supported Rust version in `rust-version`: Rust 1.88. A CI job checks the library with that version, with all features and with none. The version rises when a security or bug-fix release of a dependency needs a newer Rust, and assaytrum doesn't hold a dependency back to keep an older one ([ADR 0036](../adr/0036-the-minimum-supported-rust-version-starts-at-1-88-and-rises-when-a-dependency-needs-it.md)). Tests and `assaytrum-wasm` may need a newer Rust. |
 
@@ -495,6 +495,7 @@ The assaytrum repository is a Cargo workspace ([ADR 0127](../adr/0127-the-demo-l
 | REP-002 | A GitHub Actions workflow builds the demo from `main` and publishes it to GitHub Pages, at the root of the site, without a `gh-pages` branch. |
 | REP-003 | The demo stays small: TypeScript with Preact, built with Vite. Preact is the only library that the page loads for its interface ([ADR 0127](../adr/0127-the-demo-lives-in-the-library-workspace-and-uses-typescript-preact-and-vite.md)). If it grows into a large front-end app with its own contributors, it moves to its own repository. |
 | REP-004 | A GitHub Actions workflow builds the rustdoc of the workspace from `main` and publishes it to GitHub Pages under `/api/`, in the same site as the demo of REP-002. CI checks every link from the documents to the API reference against the rustdoc that it builds ([ADR 0052](../adr/0052-the-api-reference-is-rustdoc-published-on-github-pages.md)). |
+| REP-005 | The package of `crates/assaytrum` holds the text of each license that covers it, and a README of its own. crates.io takes a relative link in the README as a path below `crates/assaytrum/`, so the links in it are full addresses. CI builds the package on every change. |
 
 ## Browser demo
 
