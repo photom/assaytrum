@@ -19,7 +19,7 @@ mod validation;
 
 use crate::header::input::{HeaderInput, body_inside, bounded, empty_line};
 use crate::header::section::split_within;
-use crate::header::steps::{self, Given, Reader};
+use crate::header::steps::{self, Given};
 use crate::limits::as_size;
 use crate::trace::recorder::Recorder;
 use inputs::SigningInputs;
@@ -295,7 +295,7 @@ impl Signing {
         if let Some(header) = self.inputs.header() {
             let place_count = as_size(self.options.limits.trace_place_count);
             let split = (header.raw(), header.section());
-            let read = (given, Reader::Signing);
+            let read = (given, self.options.reader());
             steps::record(&mut self.recorder, split, read, header.limit(), place_count);
             let recorder = &mut self.recorder;
             self.signings.header(header, &self.options, recorder);

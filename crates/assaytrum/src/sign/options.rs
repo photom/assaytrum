@@ -2,6 +2,7 @@
 
 #[cfg(feature = "unstable-dkim2")]
 use super::dkim2_signing::Dkim2Signing;
+use crate::header::steps::Reader;
 #[cfg(doc)]
 use crate::{CheckOptions, Signing};
 use crate::{DkimSigning, FieldForm, Level, Limits, LimitsError, VerificationTime};
@@ -59,6 +60,20 @@ impl SigningOptions {
             dkim: Vec::new(),
             #[cfg(feature = "unstable-dkim2")]
             dkim2: None,
+        }
+    }
+
+    /// The kinds of signing that read the header section (HDR-012). A signing has at least one
+    /// kind (VAL-250).
+    pub(super) fn reader(&self) -> Reader {
+        #[cfg(feature = "unstable-dkim2")]
+        let runs_dkim2 = self.dkim2.is_some();
+        #[cfg(not(feature = "unstable-dkim2"))]
+        let runs_dkim2 = false;
+        match (self.dkim.is_empty(), runs_dkim2) {
+            (_, false) => Reader::DkimSigning,
+            (true, true) => Reader::Dkim2Signing,
+            (false, true) => Reader::BothSignings,
         }
     }
 }

@@ -35,7 +35,23 @@ const BARE_CITES: &[&str] = &["RFC 5322 §2.2", "RFC 5321 §2.3.8"];
 
 /// The cites of `header.bare_cr_lf` in a call that runs DKIM signing, which signs the message as
 /// the verifier will receive it (RFC 6376 §5.3).
-const SIGNING_BARE_CITES: &[&str] = &["RFC 5322 §2.2", "RFC 5321 §2.3.8", "RFC 6376 §5.3"];
+const DKIM_BARE_CITES: &[&str] = &["RFC 5322 §2.2", "RFC 5321 §2.3.8", "RFC 6376 §5.3"];
+
+/// The cites of `header.bare_cr_lf` in a call that runs DKIM2 signing, whose message has CRLF
+/// between its lines (draft-12 §17).
+const DKIM2_BARE_CITES: &[&str] = &[
+    "RFC 5322 §2.2",
+    "RFC 5321 §2.3.8",
+    "draft-ietf-dkim-dkim2-spec-12 §17",
+];
+
+/// The cites of `header.bare_cr_lf` in a call that runs both kinds of signing.
+const BOTH_BARE_CITES: &[&str] = &[
+    "RFC 5322 §2.2",
+    "RFC 5321 §2.3.8",
+    "RFC 6376 §5.3",
+    "draft-ietf-dkim-dkim2-spec-12 §17",
+];
 
 /// What reads the header section in the call, which picks the cites of `header.bare_cr_lf`
 /// ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#headerbare_cr_lf)).
@@ -43,8 +59,12 @@ const SIGNING_BARE_CITES: &[&str] = &["RFC 5322 §2.2", "RFC 5321 §2.3.8", "RFC
 pub(crate) enum Reader {
     /// A check.
     Check,
-    /// A signing, which runs DKIM signing.
-    Signing,
+    /// DKIM signing alone.
+    DkimSigning,
+    /// DKIM2 signing alone.
+    Dkim2Signing,
+    /// DKIM signing beside DKIM2 signing.
+    BothSignings,
 }
 
 /// The parties of the header section: the sender (TRC-013).
@@ -325,7 +345,9 @@ fn record_bare(
     ];
     let cites = match reader {
         Reader::Check => BARE_CITES,
-        Reader::Signing => SIGNING_BARE_CITES,
+        Reader::DkimSigning => DKIM_BARE_CITES,
+        Reader::Dkim2Signing => DKIM2_BARE_CITES,
+        Reader::BothSignings => BOTH_BARE_CITES,
     };
     let step = Step {
         kind: EventKind::Caution,
