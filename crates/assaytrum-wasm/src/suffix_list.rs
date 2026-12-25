@@ -53,10 +53,16 @@ impl SuffixList {
                 Some(domain) => (domain, true),
                 None => (rule, false),
             };
+            let number = index + 1;
             match lookup_form(domain) {
+                // The suffix of an exception is the rest of it after the first label.
+                Ok(domain) if exception && !domain.contains('.') => {
+                    return Err(failure(&format!(
+                        "the rule in line {number}: an exception needs two labels or more"
+                    )));
+                }
                 Ok(domain) => rules.push(Rule { domain, exception }),
                 Err(error) => {
-                    let number = index + 1;
                     return Err(failure(&format!("the rule in line {number}: {error}")));
                 }
             }

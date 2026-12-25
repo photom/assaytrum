@@ -14,6 +14,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 assaytrum = { path = "../crates/assaytrum", features = ["fuzzing", "unstable-dkim2"] }
+assaytrum-wasm = { path = "../crates/assaytrum-wasm" }
 
 [workspace]
 members = ["."]
@@ -161,6 +162,27 @@ bench = false
 [[bin]]
 name = "demo_case"
 path = "fuzz_targets/demo_case.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dns_response"
+path = "fuzz_targets/dns_response.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "suffix_list"
+path = "fuzz_targets/suffix_list.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pasted_key"
+path = "fuzz_targets/pasted_key.rs"
 test = false
 doc = false
 bench = false

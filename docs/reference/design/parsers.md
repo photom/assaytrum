@@ -58,3 +58,8 @@ Every parser has a fuzz target (SAF-003), and so has the code that hashes, rebui
 | `body` | The body canonicalizers |
 | `body_versions`, `header_versions` | DKIM2 recipes, and the earlier versions of a message that they rebuild |
 | `compared_messages` | Two versions of a message, compared for signing |
+| `dns_response` | DNS messages from a DNS-over-HTTPS server, in the demo |
+| `suffix_list` | The copy of the Public Suffix List, in the demo |
+| `pasted_key` | Private keys that a user pastes into the demo |
+
+The last three read the public modules of `assaytrum-wasm`, which is never published, so they need no hidden entry point.
