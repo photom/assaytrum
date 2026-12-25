@@ -8,6 +8,7 @@ The steps of a DMARC check in its two modes, RFC 9989 and RFC 7489 ([ADR 0040](.
 - [Modes](#modes)
 - [Author domain](#author-domain)
 - [Policy discovery](#policy-discovery)
+- [Record](#record)
 - [Authenticated identifiers](#authenticated-identifiers)
 - [Alignment](#alignment)
 - [Unfinished results](#unfinished-results)
@@ -47,7 +48,7 @@ The policy questions go out when the header section ends, so they resolve while 
 | Policy discovery | `_dmarc.` the author domain, then the DNS tree walk of §4.10 | `_dmarc.` the author domain, then `_dmarc.` its organizational domain if different | DMC-003, REC-030 |
 | Organizational domain | The tree walk of §4.10.2 | The public suffix that the verifying caller answers, plus one label | DMC-003, DMC-010, DMC-011 |
 | Several records at one name | All discarded, and the walk goes on | Not applied | REC-030 |
-| Tags read | Adds `np`, `psd` and `t`. Drops `pct`, `rf` and `ri` | `pct`, `rf` and `ri` | DMC-004, REC-031 |
+| Tags read | `np`, `psd` and `t` beside the [tags of both modes](#record) | `pct`, `rf` and `ri` beside them | DMC-004, REC-031 |
 | Test mode | `t=y` | `pct=0`. Other `pct` values read as 100 | DMC-007 |
 | Nonexistent subdomain | `np`, then `sp`, then `p`, with the A question of ADR 0076 | No `np` | REC-032 |
 
@@ -89,13 +90,45 @@ sequenceDiagram
 
 | Rule | Requirements |
 |---|---|
-| A record counts only if its first tag is `v=DMARC1` | REC-030 |
 | In RFC 9989 mode, the walk asks at most eight names: an author domain of more than eight labels jumps to its last seven after the first question | RFC 9989 §4.10 |
 | In RFC 9989 mode, a record at the author domain applies. Otherwise the walk goes on past any record up to the top-level name, and stops early only at a record with `psd=y` or `psd=n` | RFC 9989 §4.10, §4.10.1 |
 | The record of the organizational domain applies: a record with `psd=n`, else the record of the domain one label below a record with `psd=y`, or that `psd=y` record itself when that domain has none, else the record with the fewest labels | RFC 9989 §4.10.1, §4.10.2, Appendix B.4 |
 | In RFC 7489 mode, the check asks a public suffix question for the author domain, and asks no second name when the domain is its own organizational domain | DMC-010, DMC-011 |
 | A temporary failure, or an unavailable public suffix that the result depends on, gives `temperror` | GEN-005, DMC-011 |
-| The record parses by REC-031, and an invalid tag takes its default or the rule of §4.10.1 | REC-031, REC-032, [ADR 0023](../../adr/0023-dmarc-follows-rfc-9989-section-4-10-1-for-invalid-policy-tags-and-section-4-7-for-nonexistent-subdomains.md) |
+
+## Record
+
+A TXT record counts as a DMARC Policy Record only if its first tag is `v` with the value `DMARC1`, matched exactly (REC-030, RFC 9989 §4.7, RFC 7489 §6.3).
+
+| Part | Rule | Requirements |
+|---|---|---|
+| Tags | A name, `=` and a value, with `;` between tags. White space may stand around `;` and `=`, and before the first tag | REC-031, RFC 9989 §4.8, RFC 7489 §6.4, [ADR 0073](../../adr/0073-a-dmarc-record-may-start-with-white-space-and-a-piece-that-is-no-tag-is-skipped.md) |
+| Case | Tag names keep their case. Keyword values, such as `reject`, are read without regard to case | REC-031, [ADR 0024](../../adr/0024-dmarc-tag-names-keep-their-case-white-space-around-a-value-is-not-part-of-it-and-a-repeated-tag-is-invalid.md) |
+| Value | White space at either end isn't part of it. An empty value is invalid | REC-031, ADR 0024 |
+| Repeated tag | Every copy is invalid | REC-031, ADR 0024 |
+| Piece between semicolons that is no tag | It is skipped, and the rest of the record stands | REC-031, ADR 0073 |
+| Tag that the mode doesn't read | It is ignored | REC-031, DMC-004, RFC 9989 §4.7 |
+
+This table gives the tags that each mode reads (REC-031), and what the check takes when a tag is missing or invalid (REC-032).
+
+| Tag | RFC 9989 | RFC 7489 | Value | When missing or invalid |
+|---|---|---|---|---|
+| `v` | Yes | Yes | `DMARC1`, as the first tag. A later `v` is ignored | The record is no DMARC Policy Record |
+| `p` | Yes | Yes, anywhere after `v` | `none`, `quarantine` or `reject` | The rule below the table |
+| `sp` | Yes | Yes | As for `p` | `p` when it is missing, the rule below the table when it is invalid |
+| `np` | Yes | No | As for `p` | `sp` and then `p` when it is missing, the rule below the table when it is invalid |
+| `adkim`, `aspf` | Yes | Yes | `r` or `s` | `r` |
+| `fo` | Yes | Yes | `dmarc-fo` of RFC 9989 §4.8, or of RFC 7489 §6.4 | `0` |
+| `psd` | Yes | No | `y`, `n` or `u` | `u` |
+| `t` | Yes | No | `y` or `n` | `n` |
+| `pct` | No | Yes | A number from 0 to 100 | `100` |
+| `rf` | No | Yes | `afrf`, without regard to case, the one format in the registry of RFC 7489 §11. Another format makes the tag invalid | `afrf` |
+| `ri` | No | Yes | A 32-bit unsigned number | `86400` |
+| `rua`, `ruf` | Yes | Yes | URIs with a comma between them, at least one of them valid | No URIs |
+
+A missing or invalid `p`, or an invalid `sp` or `np`, follows RFC 9989 §4.10.1, and RFC 7489 §6.6.3 has the same rule for `p` and `sp`. If `rua` holds at least one valid URI, the policy that applies is `none`, and the record's other valid tags keep their values. Otherwise DMARC isn't applied (REC-032, [ADR 0023](../../adr/0023-dmarc-follows-rfc-9989-section-4-10-1-for-invalid-policy-tags-and-section-4-7-for-nonexistent-subdomains.md)).
+
+Each entry of `rua` and `ruf` is checked on its own against the URI grammar of RFC 3986 §3, in which DMARC requires commas and exclamation marks to be percent-encoded. White space may stand around each comma, and an obsolete size after the URI is ignored (REC-033, RFC 9989 §4.8, RFC 7489 §6.4). The trace records the URIs as published and marks each invalid entry. assaytrum sends no reports.
 
 ## Authenticated identifiers
 
@@ -185,7 +218,7 @@ flowchart TD
 | Rule | Requirements |
 |---|---|
 | The result names the policy tag that applied with its published value, and lists every policy tag as published. Each identifier checked shows whether it aligned, or that its organizational domain is unknown | DMC-005, DMC-006, REC-032 |
-| A missing or invalid policy tag follows RFC 9989 §4.10.1: `none` if `rua` holds a valid URI, with the policy tag `InvalidTag`, otherwise not applied | REC-032, REC-033, ADR 0023 |
+| When the policy `none` comes from the [rule for a missing or invalid policy tag](#record), the result names the policy tag as `InvalidTag` | REC-032 |
 | The A question goes out only when `np` can change the policy, as soon as the record is found | REC-032, [ADR 0076](../../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md) |
 | When the A question fails and an organizational domain that relaxed alignment needed is unknown, assaytrum can't tell whether the message fails, so the result doesn't rest on the A answer. The result is `temperror` with alignment's reason, and the policy tag is undetermined | RFC 9989 §5.3.6, [ADR 0076](../../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md) |
 | When the A question fails and an unfinished result could align, the result is `temperror` with that result as its reason, and the policy tag is undetermined | DMC-013, [ADR 0134](../../adr/0134-dmarc-gives-temperror-when-spf-or-dkim-had-a-temporary-error-at-a-domain-that-could-align.md) |
