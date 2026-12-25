@@ -25,6 +25,8 @@ mod resolver;
 mod sign;
 #[path = "pages/signer.rs"]
 mod signer;
+#[path = "pages/suffixes.rs"]
+mod suffixes;
 
 use std::io;
 use std::pin::pin;
@@ -33,14 +35,16 @@ use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
 use assaytrum::{
-    Algorithm, Check, CheckOptions, DkimOutcome, DocumentLimits, Envelope, Kind, Level,
-    NoSuffixSource, PastedRecords, QuestionType, Record, SignatureError, SignerStatement, Snapshot,
-    SnapshotResolver, SpfOutcome, VerificationTime, drive_check,
+    Algorithm, Check, CheckOptions, DkimOutcome, DkimSource, DmarcMode, DocumentLimits, Envelope,
+    Kind, Level, NoSuffixSource, PastedRecords, QuestionType, Record, SignatureError,
+    SignerStatement, Snapshot, SnapshotResolver, SpfOutcome, SpfSource, VerificationTime,
+    drive_check,
 };
 use ed25519_dalek::{Signer as _, SigningKey};
 use replay::{Kept, changed_steps, replay, with_the_new_record};
 use resolver::{Client, ClientResolver, Response};
 use signer::{KeyService, ServiceKey, ServiceSigner, sign_message};
+use suffixes::SuffixList;
 
 /// The code blocks of `page` that start with a fence of `language`.
 fn blocks(page: &str, language: &str) -> Vec<String> {
@@ -264,6 +268,70 @@ fn run_042_the_guide_to_a_replay() {
     assert_eq!(again, results);
     assert_eq!(changed_steps(&kept.trace, &trace).unwrap(), "");
     assert_eq!(blocks(page, "text"), [with_the_new_record(&kept).unwrap()]);
+}
+
+/// The `dmarc.suffix` step of a DMARC check in RFC 7489 mode for a message from `a@domain`, whose
+/// public suffixes come from `list`.
+fn suffix_step(list: &SuffixList, domain: &str) -> Option<String> {
+    let time = VerificationTime::from_unix_seconds(1_800_000_000).unwrap();
+    let mut options = CheckOptions::new(vec![Kind::Dmarc], time);
+    options.dmarc_mode = DmarcMode::Rfc7489;
+    options.dmarc_spf = SpfSource::Absent;
+    options.dmarc_dkim = DkimSource::Absent;
+    options.trace_level = Level::Full;
+    let mut check = Check::new(options).unwrap();
+    check.envelope(Envelope::default()).unwrap();
+    let message = format!("From: a@{domain}\r\n\r\n");
+    check.whole_message(message.as_bytes()).unwrap();
+    let records = PastedRecords::parse("", &DocumentLimits::default()).unwrap();
+    let resolver = SnapshotResolver::new(records);
+    let driven = ready(suffixes::run(&mut check, &resolver, list));
+    assert_eq!(driven, Some(Ok(())));
+    let mut trace = Vec::new();
+    assaytrum::io::write_trace(&mut check, &mut trace, &mut [0; 512]).unwrap();
+    for line in String::from_utf8(trace).unwrap().lines() {
+        if line.contains("\"code\":\"dmarc.suffix\"") {
+            return Some(line.to_owned());
+        }
+    }
+    None
+}
+
+/// DMC-010, DMC-011, ADS-009, RFC 7489 §3.2: the guide shows the code of `pages/suffixes.rs`, and
+/// that code finds the public suffix by the format of the list.
+#[test]
+fn run_052_the_guide_to_a_suffix_list() {
+    let page = include_str!("../../../docs/how-to/answer-public-suffix-questions.md");
+    let code = include_str!("pages/suffixes.rs");
+    let shown = blocks(page, "rust");
+    assert_eq!(shown.len(), 4);
+    for block in shown {
+        assert!(code.contains(&block), "{block}");
+    }
+    let text = "// a comment\n\ntest\nco.test and more\n*.wild.test\n!not.wild.test\n名.test\n";
+    let list = SuffixList::parse("test-1", text).unwrap();
+    for (domain, labels, organizational) in [
+        ("void.test", 1, "void.test"),
+        ("a.Void.CO.Test", 2, "Void.CO.Test"),
+        ("a.b.c.wild.test", 3, "b.c.wild.test"),
+        ("a.not.wild.test", 2, "not.wild.test"),
+        ("a.b.xn--eqr.test", 2, "b.xn--eqr.test"),
+        ("a.void.other", 1, "void.other"),
+    ] {
+        let step = suffix_step(&list, domain).unwrap();
+        for part in [
+            format!("\"labels\":{labels},"),
+            format!("\"organizational\":{{\"text\":\"{organizational}\""),
+            "\"list\":{\"text\":\"test-1\"".to_owned(),
+        ] {
+            assert!(step.contains(&part), "{part} {step}");
+        }
+    }
+    let error = SuffixList::parse("test-2", "test\nÜ.test\n").err().unwrap();
+    assert!(
+        error.starts_with("line 2: domain.label_invalid: "),
+        "{error}"
+    );
 }
 
 /// The private key of RFC 8463 Appendix A.1.

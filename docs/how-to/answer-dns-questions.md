@@ -133,7 +133,7 @@ pub async fn run(check: &mut Check, client: &impl Client) -> Result<(), DriveErr
 
 Three cases need something else:
 
-- DMARC in RFC 7489 mode also asks for public suffixes. Implement `SuffixSource` and pass it in place of `None`.
+- DMARC in RFC 7489 mode also asks for public suffixes. [Answer them from a list](answer-public-suffix-questions.md), and pass the list in place of `None`.
 - To send queries while the body still arrives, call `Check::take_requests` after the header section, and pass each answer to `Check::answer`.
 - Without an async runtime, answer the questions in a loop, as the program `check.rs` of the tutorial does. The function `answer` above works there too.
 
