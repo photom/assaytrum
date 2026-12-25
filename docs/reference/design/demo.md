@@ -15,7 +15,6 @@ The design of the browser demo: its screens, what each one shows, what leaves th
 - [Saved cases](#saved-cases)
 - [Sign screen](#sign-screen)
 - [Tools and tests](#tools-and-tests)
-- [Open questions](#open-questions)
 
 ## Screens
 
@@ -46,7 +45,7 @@ The user gives the message and its envelope. The page checks SPF, DKIM, DKIM2 an
 | Message | Pasted, or an `.eml` file, as [Line endings](#line-endings) says | DEM-001, DEM-008 |
 | Client IP address, HELO name, MAIL FROM and RCPT TO | Each can stay empty. SPF and DKIM2 don't run without the parts that they need | DEM-001 |
 | DNS answers | From a DNS-over-HTTPS provider, or from records pasted into the page. After the user opens a case, the answers of the case are a third source | DEM-002, DNS-010, DEM-018 |
-| Verification time | The current time, or that of an example or a case. The page shows the time that it checks with, and the user can go back to the current time | DEM-011, TIM-001 |
+| Verification time | The current time, or that of an example or a case. The page shows the time that it checks with, and the user can go back to the current time. The page has no button that checks as of the time in `t=`: the signer writes `t=`, so it proves nothing about when the message was sent | DEM-011, TIM-001 |
 | Time checks | On. The user can turn them off, so that the page can still explain an old message | DEM-005, TIM-002 |
 | DMARC rules | RFC 9989 or RFC 7489 | DMC-001 |
 
@@ -167,9 +166,3 @@ The user signs a message with a test key and can check the result at once.
 | The page is written in TypeScript with Preact, and Vite builds it. Preact is the only library that the page loads for its interface. If the page grows into a large application with contributors of its own, it moves to its own repository | REP-003, [ADR 0127](../../adr/0127-the-demo-lives-in-the-library-workspace-and-uses-typescript-preact-and-vite.md) |
 | A GitHub Actions workflow builds the page from `main` and publishes it at the root of the GitHub Pages site, without a `gh-pages` branch | REP-002 |
 | CI runs browser tests in Chromium and Firefox against the built page on every change, so a change of the library that breaks the page fails its own pull request | DEM-007 |
-
-## Open questions
-
-| Question | What it touches |
-|---|---|
-| Should the demo offer to check a message as of the time in `t=` of its signature? | Only the page. The time of a check is an input of the library (TIM-001) |

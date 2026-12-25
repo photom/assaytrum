@@ -450,7 +450,8 @@ fn qp_fault(error: QpError) -> Fault {
 
 /// Checks `q=`: `sig-q-tag-method *([FWS] ":" [FWS] sig-q-tag-method)`, where a method is a
 /// hyphenated-word with an optional `/` and qp-hdr-value (RFC 6376 §3.5). A colon ends a
-/// method, so the value after `/` runs to the next colon.
+/// method, so the value after `/` runs to the next colon. Only the syntax counts: no method
+/// changes the lookup of the key (DKV-015).
 fn query_methods(value: &[u8], grammar: Grammar) -> Result<(), Fault> {
     let mut at = 0;
     loop {

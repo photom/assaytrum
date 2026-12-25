@@ -131,7 +131,8 @@ A reader that holds the root event and as many other events as `events` gives ho
 |---|---|
 | A trace never holds private key material or the content of the message body | TRC-006, SEC-002 |
 | A trace can hold addresses and the contents of header fields, so the caller decides where to store it | TRC-006 |
-| At the full level, a trace holds every DNS question and answer as the resolver gave it, with each TXT record as its separate strings, and every public suffix question and answer, under each step that read the answer. A verifying caller can extract a [snapshot](#snapshots) and replay the check offline | TRC-008, DNS-006, DMC-010 |
+| At the full level, a trace holds each DNS question and answer that the results rest on, as the resolver gave it, with each TXT record as its separate strings, and every public suffix question and answer, under each step that read the answer. A verifying caller can extract a [snapshot](#snapshots) and replay the check offline | TRC-008, DNS-006, DMC-010 |
+| A check can ask for two kinds of DNS answer that no result depends on, and the trace leaves them out: for an `mx` or `ptr` term of SPF, the address answer of a name after the one that decided the term, and for DKIM2, the policy answer of a version whose body turns out to be unchanged ([The From check](design/dkim2.md#the-from-check)) | TRC-008, REC-017, DK2-012 |
 | A trace names a question by its type and name, never by its identifier, which can depend on when the check asked the question | TRC-008, DNS-007 |
 | A trace has a size limit, [`trace_size`](design/limits.md#limits-of-a-check-or-a-signing), so hostile messages and DNS answers can't make it grow without bound. The root event says when the limit cut the trace short | TRC-005 |
 | The limit never changes a result. The check or the signing goes on, and returns what it would return without a trace | TRC-005 |

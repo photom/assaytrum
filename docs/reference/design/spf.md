@@ -88,7 +88,7 @@ The parser reads the whole record before the first term runs. A syntax error any
 | Address of `ip4` | A dotted quad whose numbers have no leading zeros. An address with parts left out, such as `192.0.2`, is a syntax error | REC-012, RFC 7208 §5.6 |
 | Address of `ip6` | A text form of RFC 4291 §2.2: `::` at most once, an optional dotted quad at the end, and no zone | REC-012, RFC 7208 §5.6 |
 | CIDR length | No leading zeros. A length over 32 for IPv4 or over 128 for IPv6 gives `permerror`. The ABNF gives these ranges only in comments, on purpose, as the notes on erratum 4453 explain. `a` and `mx` take both lengths, as in `a/24//64` | REC-012, PAR-003, RFC 7208 §5.6 |
-| `domain-spec` | It ends in a macro, or in a dot and a top label. A dot after the top label is accepted | REC-013, RFC 7208 §7.1, §7.3 |
+| `domain-spec` | It ends in a macro, or in a dot and a top label. One more dot after either is accepted, so `%{d}.` is a `domain-spec` | REC-013, RFC 7208 §7.1, §7.3, [ADR 0140](../../adr/0140-a-domain-spec-may-end-in-a-macro-and-a-dot.md) |
 | Top label | Letters, digits and hyphens, with no hyphen at the start or the end, and not digits alone. So `a:localhost` and `a:192.0.2.1` are syntax errors | REC-013, RFC 7208 §7.1 |
 | `%` | Followed by `{`, `%`, `_` or `-`. Anything else after it is a syntax error | REC-013, RFC 7208 §7.3 |
 | Digit transformer | 0 is a syntax error. A number too large to hold counts as more parts than the value has | REC-013, PAR-003, RFC 7208 §7.3 |

@@ -103,6 +103,22 @@ fn res_001_004_the_strings_of_a_key_record() {
     );
 }
 
+/// DKV-015, RFC 6376 §3.5: a query method that the RFC doesn't define is ignored, so the check asks
+/// the TXT question for the key. The signature fails only because `q=` came after the signing.
+#[test]
+fn ver_026_an_unknown_query_method() {
+    let (message, record) = signed("From: a@void.test\r\n\r\nHi\r\n", "");
+    for methods in ["x-new/a", "x-new/a:dns/txt"] {
+        let message = message.replace("v=1; ", &format!("v=1; q={methods}; "));
+        let (result, trace) = verified(&message, (KEY_NAME, record.clone()));
+        let question = events(&trace, "dns.txt");
+        assert_eq!(question.len(), 1);
+        assert!(question[0].contains(KEY_NAME), "{trace}");
+        assert!(events(&trace, "dkim.fields")[0].contains(r#""outcome":"passed""#));
+        assert!(matches!(result.reason, DkimReason::Signature { .. }));
+    }
+}
+
 /// HCN-009, TRC-004, RFC 6376 §3.7: the full trace lists the header fields that the signature
 /// signs, in canonical form, then the signature with an empty `b=`.
 #[test]

@@ -1028,7 +1028,7 @@ Each `dkim2.header_hash` records its own whole input (HCN-009): the fields it to
 | English | "The header hash took {field}" | "Line {line} stays out of the header hash by the rule {rule}." |
 | Requirement | HCN-005, HCN-009 | HCN-005, HCN-006, HCN-009, [ADR 0029](../adr/0029-the-dkim2-header-hash-leaves-out-lines-that-are-not-header-fields.md) |
 
-A field counts as one line, folds included, as the header section splits into lines (HDR-001).
+The number j counts a folded field once, as one line of the split header section (HDR-001), while `line` counts each of its lines.
 
 ### `dkim2.body_hash`
 
@@ -1486,7 +1486,7 @@ The steps of DKIM signing (RFC 6376 §5), as [DKIM](design/dkim.md#signing) desc
 | English | "The signature by {domain} with the selector {selector}: {outcome}."; " The error is {error}." |
 | Requirement | DKS-001, DKS-002 |
 
-Each stopped signature keeps the code of its own error, so the trace holds the reason of every entry, while `SigningResults.dkim` and `dkim.sign` hold the error of the lowest entry that stopped. A header section that stops DKIM signing, at a header limit or without exactly one From field, stops every signature with that error, and no signature then has children. When `dkim.sign` is `written`, every signature is on the decided path. When it is `stopped`, only the lowest entry that stopped is on it, as that entry gives the error.
+Each stopped signature keeps the code of its own error, so the trace holds the reason of every entry, while `SigningResults.dkim` and `dkim.sign` hold the error of the lowest entry that stopped. A header section stops every signature with the same error when it goes over a header limit, when its first line starts with a space or a tab (SGN-007), or when it doesn't have exactly one From field. No signature then has children. When `dkim.sign` is `written`, every signature is on the decided path. When it is `stopped`, only the lowest entry that stopped is on it, as that entry gives the error.
 
 Below a signature, the step that gave its outcome is on the decided path: `dkim.sign.field` when the signature is written, `dkim.sign.request` when the signer failed, and `dkim.sign.check` when the signature has the wrong size or doesn't verify.
 
