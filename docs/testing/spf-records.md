@@ -13,6 +13,7 @@ Unless a row says otherwise, the record is the only TXT record at `void.test`, M
 - [Target names after expansion](#target-names-after-expansion)
 - [Explanations](#explanations)
 - [Address answers](#address-answers)
+- [The openspf test suite](#the-openspf-test-suite)
 - [Properties](#properties)
 
 ## Record selection
@@ -135,6 +136,24 @@ Unless a row says otherwise, the record is `v=spf1 -all exp=explain.void.test`.
 | SPR-103 | unit | The client 192.0.2.3 and the record `v=spf1 exists:%{p}.x.void.test -all`: first the PTR names `a.void.test` and `b.void.test`, with a temporary failure for the A question of `a.void.test` and the A record 192.0.2.3 for `b.void.test`; then a temporary failure for the PTR question; then no name for it | SPF runs, with the address answers in either order | the `exists` term asks for `b.void.test.x.void.test` first: an address error skips that name, as in `ptr`. Then `unknown.x.void.test` for the PTR error and for the missing name. The term carries `lookups` 1 each time, and the missing PTR name adds no void lookup: the lookups of `%{p}` add nothing to either count. After ten other lookup terms, a term or a `redirect` whose target holds `%{p}` gives `permerror` for the limit, with no PTR question | [REC-014](../reference/design/spf.md#macros), [SPF-006](../reference/design/spf.md#counters-and-limits), [RFC 7208 §4.6.4](https://www.rfc-editor.org/rfc/rfc7208.html#section-4.6.4), [RFC 7208 §5.5](https://www.rfc-editor.org/rfc/rfc7208.html#section-5.5), [RFC 7208 §7.3](https://www.rfc-editor.org/rfc/rfc7208.html#section-7.3) |
 | SPR-104 | unit | The client 192.0.2.3, the record `v=spf1 redirect=_spf.%{p}`, the PTR name `mail.void.test` with the A record 192.0.2.3, and the record `v=spf1 +all` at `_spf.mail.void.test` | SPF runs | `pass`: the `redirect` target expands `%{p}` to `mail.void.test`, and its inner `check_host()` runs for `_spf.mail.void.test` | [REC-014](../reference/design/spf.md#macros), [RFC 7208 §6.1](https://www.rfc-editor.org/rfc/rfc7208.html#section-6.1), [RFC 7208 §7.3](https://www.rfc-editor.org/rfc/rfc7208.html#section-7.3) |
 | SPR-105 | unit | The client 192.0.2.3, `<domain>` `void.test`, the record `v=spf1 exists:%{p}.x.void.test -all`, and the PTR names `a.other.test`, `mx.email.void.test` and `void.test`, each with the A record 192.0.2.3; then the same with no records for `void.test`; then also with 192.0.2.4 only for `mx.email.void.test` | SPF runs, with the address answers in either order | the `exists` term asks for `void.test.x.void.test` first: `<domain>` comes first when it validated. Then `mx.email.void.test.x.void.test`, for the validated name below `<domain>`, and then `a.other.test.x.void.test`, for the first validated name | [REC-014](../reference/design/spf.md#macros), [TRC-012](../reference/trace-format.md#positions), [RFC 7208 §7.3](https://www.rfc-editor.org/rfc/rfc7208.html#section-7.3) |
+
+## The openspf test suite
+
+The suite keeps its own names, addresses and DNS records ([README.md](README.md#third-party-test-data)). Its reader follows these rules:
+
+| In the suite | The reader |
+|----|-------|
+| An SPF record, type 99 | Makes a TXT record of it, unless the name has a TXT entry. The header of the suite asks for this copy, and RFC 7208 §3.1 leaves only TXT |
+| `TXT: NONE` | Takes it as a TXT entry with no record |
+| `TIMEOUT` | Gives a temporary failure for each question that no earlier entry of the name answers |
+| A CNAME record | Goes on at the name it gives. A loop is a temporary failure, since RFC 1034 §3.6.2 calls it an error |
+| `explanation: DEFAULT` | Expects no explanation: the domain publishes none that can be used |
+
+| ID | Level | Given | When | Then | Spec |
+|----|-------|-------|------|------|------|
+| SPR-112 | unit | The 203 cases of the openspf test suite for RFC 7208, each with its client address, HELO name and MAIL FROM, and the DNS records of its document | SPF runs for MAIL FROM | each case gives the result that it names, or one of the two that it accepts, and the explanation that it names. Only the explanation of `v-macro-ip6` differs, which SPR-113 covers | [SPF-004](../reference/design/spf.md#terms), [ADR 0039](../adr/0039-the-openspf-test-suite-is-copied-unchanged-into-a-test-crate-that-is-never-published.md), [RFC 7208](https://www.rfc-editor.org/rfc/rfc7208.html) |
+| SPR-113 | unit | The case `v-macro-ip6` of the suite: the client CAFE:BABE::1 and an explanation with `%{ir}`. The suite expects `E.B.A.B.E.F.A.C`, and the IPv6 examples of RFC 7208 §7.4 expand to lowercase hex digits | SPF runs for MAIL FROM | `fail`, and the explanation holds `e.b.a.b.e.f.a.c`. In a DNS name the case of a letter makes no difference, so only the text of an explanation shows it | [REC-014](../reference/design/spf.md#macros), [RFC 7208 §7.4](https://www.rfc-editor.org/rfc/rfc7208.html#section-7.4) |
+| SPR-114 | unit | The same cases, each with the snapshot that its full-level trace gives | SPF runs again with the answers of the snapshot alone | the same result and the same trace each time, so the trace holds the answers that the result rests on | [TRC-008](../reference/trace-format.md#what-a-trace-holds), [DNS-004](../reference/design/dns.md#the-snapshot-resolver), [ADR 0039](../adr/0039-the-openspf-test-suite-is-copied-unchanged-into-a-test-crate-that-is-never-published.md) |
 
 ## Properties
 

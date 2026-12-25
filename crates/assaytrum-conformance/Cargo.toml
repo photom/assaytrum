@@ -11,4 +11,7 @@ publish = false
 workspace = true
 
 [dev-dependencies]
+assaytrum = { path = "../assaytrum" }
 assaytrum-tables = { path = "../assaytrum-tables" }
+# Reads the openspf test suite. Without its default features, it reads UTF-8 only.
+yaml-rust2 = { version = "0.13.2", default-features = false }
