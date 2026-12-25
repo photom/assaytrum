@@ -486,13 +486,13 @@ The assaytrum repository is a Cargo workspace ([ADR 0127](../adr/0127-the-demo-l
 | `crates/assaytrum-conformance` | Tests that run published conformance data, with the data and its license files (TST-002) | never |
 | `crates/assaytrum-tables` | The generator of the IDNA tables and the Unicode data files it reads ([ADR 0045](../adr/0045-the-assaytrum-package-is-licensed-mit-and-unicode-3-0-and-its-source-data-stays-outside-it.md)) | never |
 | `crates/assaytrum-test-alloc` | A per-thread counting allocator for the allocation tests ([ADR 0078](../adr/0078-the-allocation-tests-count-with-a-test-support-crate-that-holds-the-workspaces-only-unsafe-code.md)) | never |
-| `demo/` | The static demo site | GitHub Pages |
+| `demo/` | The static demo site | GitHub Pages, at the root of the site |
 | `target/doc`, built by CI | The API reference: the rustdoc of the workspace crates ([ADR 0052](../adr/0052-the-api-reference-is-rustdoc-published-on-github-pages.md)) | GitHub Pages, under `/api/` |
 
 | ID | Requirement |
 |---|---|
 | REP-001 | The core crate's package leaves out `demo/`. |
-| REP-002 | A GitHub Actions workflow builds the demo and publishes it to GitHub Pages, without a `gh-pages` branch. |
+| REP-002 | A GitHub Actions workflow builds the demo from `main` and publishes it to GitHub Pages, at the root of the site, without a `gh-pages` branch. |
 | REP-003 | The demo stays small: TypeScript with Preact, built with Vite. Preact is the only library that the page loads for its interface ([ADR 0127](../adr/0127-the-demo-lives-in-the-library-workspace-and-uses-typescript-preact-and-vite.md)). If it grows into a large front-end app with its own contributors, it moves to its own repository. |
 | REP-004 | A GitHub Actions workflow builds the rustdoc of the workspace from `main` and publishes it to GitHub Pages under `/api/`, in the same site as the demo of REP-002. CI checks every link from the documents to the API reference against the rustdoc that it builds ([ADR 0052](../adr/0052-the-api-reference-is-rustdoc-published-on-github-pages.md)). |
 
@@ -519,6 +519,7 @@ The assaytrum repository is a Cargo workspace ([ADR 0127](../adr/0127-the-demo-l
 | DEM-017 | Before a name goes out that holds the part before the @ of the MAIL FROM address, the page shows the name, the term of the SPF record that asks for it, and the provider. The macros `%{l}` and `%{s}` put that part into a name, and `%{d}` repeats it in the records reached through such a name (RFC 7208 §7.2). The user skips the lookup or sends it, and can let the decision stand for the rest of the check. A skipped lookup is a temporary failure that says so ([ADR 0130](../adr/0130-the-demo-sends-dns-messages-in-https-get-requests-and-asks-before-a-name-holds-part-of-an-email-address.md)). |
 | DEM-018 | When the user opens a case, the page checks its message again with the DNS answers of the case and shows the result, so nothing is sent. The form then holds the message, the envelope, the time and the options of the case, with the case as the source of DNS answers, and the user can edit them and check again. A question that the case has no answer for gets a temporary failure (DNS-004). An example or an opened message file takes the case away. When the page can't open a file as a case, it says why and leaves the form as it was. |
 | DEM-019 | The sign screen adds one DKIM or DKIM2 signature to the message, with the domain and the selector that the user gives, at the current time. For DKIM2, the user also gives MAIL FROM and RCPT TO, which go into the signature (draft-12 §10.5, §10.6). The page then shows the signed message with the new fields marked, and the DNS record of the key, with the `v=` tag that RFC 6376 §3.6.1 recommends. The user can save the message as an `.eml` file with CRLF line endings, and copy the record. One button checks the signed message with that record as its only DNS record, so the user doesn't have to publish it. When signing stops, the page gives the reason of the library. |
+| DEM-020 | The top of each screen links to the API reference (REP-004) and to the source on GitHub. |
 
 ## Quality and process
 
