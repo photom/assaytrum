@@ -1,13 +1,13 @@
 //! The key lookup of one signature (RFC 6376 §6.1.2, REC-050 to REC-052): the answer at the key
-//! name, the limit `key_record_count` on every record in it, and each record read and checked in
-//! ascending order of its octets, so the order of the answer changes nothing.
+//! name, each record read in ascending order of its octets, so the order of the answer changes
+//! nothing, the limit `key_record_count` on the records left after the drops for the version, and
+//! the key checks.
 
 use super::field::Field;
 use super::key::{Dropped, KeyFault, KeyRead, KeyRecord, read_key};
 use super::key_check::{KeyFailure, VerifyingKey, check_key};
 use crate::dns::codes::Lookup;
 use crate::dns::{Answer, Record};
-use crate::trace::wide;
 use crate::{DkimKeyCheck, Limit, Limits};
 
 /// One record of the answer, with what reading and checking it gave. A dropped record is part of
@@ -38,8 +38,8 @@ pub(crate) enum Checked {
 pub(crate) enum KeyLookup {
     /// The key question failed: TEMPFAIL (key unavailable) (RFC 6376 §6.1.2 step 2).
     Unavailable(Unavailable),
-    /// The answer has more records than `key_record_count`: PERMFAIL before any is read
-    /// (REC-052, SAF-002).
+    /// The answer has more records than `key_record_count`, without those dropped for their
+    /// version: PERMFAIL before any is checked (REC-052, SAF-002, ADR 0025).
     TooMany,
     /// The check refused the key question, past `dns_question_count`: PERMFAIL (SAF-002).
     Refused,
@@ -78,7 +78,8 @@ pub(crate) enum LookupFailure<'a> {
     Unavailable(&'a Unavailable),
     /// No record is left: "no key for signature".
     NoKey,
-    /// The answer has more records than `key_record_count`.
+    /// The answer has more records than `key_record_count`, without those dropped for their
+    /// version.
     TooMany,
     /// The check refused the key question, past `dns_question_count`.
     Refused,
@@ -106,10 +107,6 @@ pub(crate) fn look_up_key(lookup: &Lookup<'_>, field: &Field, limits: &Limits) -
         Lookup::Limited(Limit::DnsQuestionCount) => return KeyLookup::Refused,
         Lookup::Limited(limit) => return KeyLookup::Unavailable(Unavailable::Limited(*limit)),
     };
-    // REC-052, SAF-002: every record of the answer counts, before any is read.
-    if wide(records.len()) > u64::from(limits.key_record_count) {
-        return KeyLookup::TooMany;
-    }
     let mut texts = Vec::with_capacity(records.len());
     for record in records {
         // VAL-120 to VAL-125: the answer to a TXT question holds TXT records only.
@@ -119,9 +116,23 @@ pub(crate) fn look_up_key(lookup: &Lookup<'_>, field: &Field, limits: &Limits) -
     }
     // REC-052: the order of the records in the answer changes nothing.
     texts.sort();
-    let mut tried = Vec::with_capacity(texts.len());
+    let mut read = Vec::with_capacity(texts.len());
+    let mut counted: u32 = 0;
     for text in texts {
-        let checked = match read_key(&text) {
+        let record = read_key(&text);
+        // REC-052, SAF-002, ADR 0025: a record dropped for its version doesn't count, and too many
+        // of the others stop the lookup before any key check.
+        if !matches!(record, KeyRead::Dropped(Dropped::Version)) {
+            if counted == limits.key_record_count {
+                return KeyLookup::TooMany;
+            }
+            counted += 1;
+        }
+        read.push((text, record));
+    }
+    let mut tried = Vec::with_capacity(read.len());
+    for (text, record) in read {
+        let checked = match record {
             KeyRead::Dropped(why) => Checked::Dropped(why),
             KeyRead::Malformed(fault) => Checked::Malformed(fault),
             KeyRead::Key(key) => match check_key(&key, field, limits) {
@@ -282,23 +293,45 @@ mod tests {
         assert_eq!(joined.outcome(), LookupOutcome::Found);
     }
 
-    /// REC-052, SAF-002: every record of the answer counts toward `key_record_count`, before any
-    /// is read, and too many give PERMFAIL (KEY-032).
+    /// REC-052, SAF-002, ADR 0025: more records than `key_record_count` give PERMFAIL before any
+    /// is checked, and one that its `s=` drops counts too (KEY-032).
     #[test]
     fn key_032_too_many_records() {
         let limits = Limits {
             key_record_count: 2,
             ..Limits::default()
         };
-        let records = [
-            rsa_record("", 0xc0),
-            rsa_record("", 0xd0),
-            "v=DKIM2; p=YWJj".to_owned(),
-        ];
-        let found = lookup(&[&records[0], &records[1], &records[2]], &limits);
+        let (first, second) = (rsa_record("", 0xc0), rsa_record("", 0xd0));
+        for third in [rsa_record("", 0xe0), rsa_record("s=other; ", 0xe0)] {
+            let found = lookup(&[&first, &second, &third], &limits);
+            assert_eq!(found, KeyLookup::TooMany, "{third}");
+            assert_eq!(found.outcome(), LookupOutcome::Permfail);
+            assert_eq!(found.failure(), Some(LookupFailure::TooMany));
+        }
+    }
+
+    /// REC-050, REC-052, ADR 0025: a record dropped for its version doesn't count toward
+    /// `key_record_count`, whatever the order of the answer (KEY-100).
+    #[test]
+    fn key_100_a_record_of_another_version_doesnt_count() {
+        let limits = Limits {
+            key_record_count: 2,
+            ..Limits::default()
+        };
+        let (first, second) = (rsa_record("", 0xc0), rsa_record("", 0xd0));
+        let (parses, broken) = ("v=DKIM2; p=YWJj", "v=DKIM2; p");
+        let forward = lookup(&[parses, broken, &first, &second], &limits);
+        let backward = lookup(&[&second, &first, broken, parses], &limits);
+        assert_eq!(forward, backward);
+        assert_eq!(forward.outcome(), LookupOutcome::Found);
+        assert_eq!(forward.selected(), 2);
+        let KeyLookup::Records(records) = &forward else {
+            panic!("{forward:?}");
+        };
+        assert_eq!(records.len(), 4);
+        let third = rsa_record("", 0xe0);
+        let found = lookup(&[parses, broken, &first, &second, &third], &limits);
         assert_eq!(found, KeyLookup::TooMany);
-        assert_eq!(found.outcome(), LookupOutcome::Permfail);
-        assert_eq!(found.failure(), Some(LookupFailure::TooMany));
     }
 
     /// REC-050, REC-052, ADR 0056: a dropped record doesn't count as selected, every record

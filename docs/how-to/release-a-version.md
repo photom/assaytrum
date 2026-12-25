@@ -35,7 +35,7 @@ Compare `main` with the last release. While the version is below 1.0.0, use this
 Make these changes in one pull request:
 
 1. Set `version` under `[workspace.package]` in `Cargo.toml`, and run `cargo check --workspace`, which updates `Cargo.lock`.
-2. Add a section for the version at the top of `CHANGELOG.md`.
+2. Give the section "Unreleased" at the top of `CHANGELOG.md` the version as its heading, and check that it names every change that a user of the crate notices.
 3. Merge the pull request when CI passes. The Package job builds the package as crates.io would get it.
 
 ## Upload the package

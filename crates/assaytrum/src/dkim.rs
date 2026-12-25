@@ -73,7 +73,7 @@ pub struct DkimResult {
     /// reason, in ascending order of the record's octets, so the order of the
     /// records in the answer changes nothing. Empty when no record was tried:
     /// the selector has no key record, or more records than the limit
-    /// `key_record_count` (REC-052,
+    /// `key_record_count`, without those dropped for their version (REC-052,
     /// [ADR 0025](https://github.com/photom/assaytrum/blob/main/docs/adr/0025-a-dkim-selector-with-several-key-records-passes-if-any-of-them-verifies-the-signature.md)).
     pub key_records: Vec<DkimKeyRecord>,
     /// Body octets after the `l=` cut (DKV-006).

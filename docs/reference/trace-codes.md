@@ -553,10 +553,10 @@ A `t=` or `x=` of more than 12 digits counts as infinite (HDR-013), and the para
 |---|---|
 | Kind | `fact` |
 | Position | Child 5 of `dkim.signature` |
-| Parameters | `selected`: count, the records left after assaytrum dropped those that don't apply, unless the key question failed, the answer has more records than the limit, or the check refused the question; `limit`: keyword, `key_record_count` when there are more records than the limit, or `dns_question_count` when the check refused the key question, which then has no `dns.txt` step ([Limits](design/limits.md)) |
-| Outcomes | `found`: at least one record passed its key checks; `no_key`: no record is left, because the name has none or every record was dropped; `tempfail`: the key question failed; `permfail`: the answer has more records than `key_record_count`, the check refused the key question past `dns_question_count`, or records are left and every one failed its key checks |
+| Parameters | `selected`: count, the records left after assaytrum dropped those that don't apply, unless the key question failed, the limit stopped the lookup, or the check refused the question; `limit`: keyword, `key_record_count` when more records than the limit are left after the drop for the version ([Key checks](design/dkim.md#key-checks)), or `dns_question_count` when the check refused the key question, which then has no `dns.txt` step ([Limits](design/limits.md)) |
+| Outcomes | `found`: at least one record passed its key checks; `no_key`: no record is left, because the name has none or every record was dropped; `tempfail`: the key question failed; `permfail`: more records than `key_record_count` are left after the drop for the version, the check refused the key question past `dns_question_count`, or records are left and every one failed its key checks |
 | Cites | `RFC 6376 §3.6.2.2`, `RFC 6376 §6.1.2` |
-| English | "The key question failed." when the outcome is `tempfail`; "The selector has more records than the limit {limit}." when `limit` is `key_record_count`; "The key question reached the limit {limit}."; "The key lookup: {outcome}. Records left: {selected}." |
+| English | "The key question failed." when the outcome is `tempfail`; "The selector has more key records than the limit {limit}, without those dropped for their version." when `limit` is `key_record_count`; "The key question reached the limit {limit}."; "The key lookup: {outcome}. Records left: {selected}." |
 | Requirement | DKV-005, REC-050, REC-052, SAF-002 |
 
 ### `dkim.key_record`
