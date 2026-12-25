@@ -17,7 +17,8 @@ The external side of the module design: the crates of the workspace, the public 
 flowchart LR
     milter["assaytrum-milter, another repository"] -->|"crates.io"| core["assaytrum"]
     wasm["assaytrum-wasm"] --> core
-    conformance["assaytrum-conformance"] -->|"tests only"| tables
+    conformance["assaytrum-conformance"] -->|"tests only"| core
+    conformance -->|"tests only"| tables
     tables["assaytrum-tables"] -->|"writes the IDNA tables into"| core
     core -->|"tests only"| alloc["assaytrum-test-alloc"]
     demo["demo/"] -->|"WebAssembly"| wasm
@@ -27,7 +28,7 @@ flowchart LR
 |---|---|---|---|---|
 | `assaytrum` | The core, the drivers, the snapshot resolver, the signer for keys in memory and the blocking adapters | The crates of [Outside crates](#outside-crates) | crates.io | REP-001, STB-001 |
 | `assaytrum-wasm` | `wasm-bindgen` bindings, the messages of DNS over HTTPS, which the page sends ([ADR 0130](../../adr/0130-the-demo-sends-dns-messages-in-https-get-requests-and-asks-before-a-name-holds-part-of-an-email-address.md)), the reader of the demo's copy of the Public Suffix List ([ADR 0136](../../adr/0136-the-demo-serves-a-copy-of-the-public-suffix-list-as-a-file-of-its-own-and-compares-all-of-its-rules-in-lookup-form.md)), the signing of the sign screen and its test keys ([ADR 0133](../../adr/0133-the-page-makes-a-test-key-or-reads-a-pasted-one-and-keeps-it-in-memory.md)), and its own loop over the requests of a check or a signing ([ADR 0048](../../adr/0048-the-resolver-the-suffix-source-and-the-signer-return-futures-that-are-send.md)) | `assaytrum` | Not at first | WSM-002, DEM-006, DEM-009, DEM-016 |
-| `assaytrum-conformance` | Tests that run published conformance data, with the data and its license files | `assaytrum-tables`, for the comparison with the IANA registry (DOM-032) | Never | TST-002 |
+| `assaytrum-conformance` | Tests that run published conformance data, with the data and its license files | `assaytrum`, `assaytrum-tables` for the comparison with the IANA registry (DOM-032), and the outside crate `yaml-rust2`, which reads the openspf test suite (SPR-112) | Never | TST-002 |
 | `assaytrum-tables` | The generator of the IDNA tables and the Unicode data files it reads | Nothing | Never | ADS-002, STB-002 |
 | `assaytrum-test-alloc` | A per-thread counting allocator for the allocation tests of `assaytrum`, and the workspace's only unsafe code, in its one `GlobalAlloc` impl ([ADR 0078](../../adr/0078-the-allocation-tests-count-with-a-test-support-crate-that-holds-the-workspaces-only-unsafe-code.md)) | Nothing | Never | TRC-004 |
 
