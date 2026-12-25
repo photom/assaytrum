@@ -45,8 +45,8 @@ Negative:
 
 ## References
 
-- [requirements.md: Stability and licensing](../reference/requirements.md#stability-and-licensing) (STB-003)
-- [requirements.md: WebAssembly](../reference/requirements.md#webassembly) (WSM-001, WSM-003)
+- [requirements.md: Stability and licensing](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#stability-and-licensing) (STB-003)
+- [requirements.md: WebAssembly](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#webassembly) (WSM-001, WSM-003)
 - [ADR 0003: Rust code is written in a procedural style](0003-rust-code-is-written-in-a-procedural-style.md)
 - [Rust 1.88.0 release notes: Language](https://github.com/rust-lang/rust/blob/master/RELEASES.md#1.88.0-Language)
 - [rust-milter test environment: Toolchain](https://github.com/photom/rust-milter/blob/main/docs/reference/test-environment.md#toolchain)

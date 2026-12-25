@@ -47,4 +47,4 @@ Negative:
 - [RFC 8463 §6](https://www.rfc-editor.org/rfc/rfc8463.html#section-6)
 - [draft-ietf-dkim-dkim2-dns-03 §3](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-3) and [§6](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-6)
 - [draft-ietf-dkim-dkim2-spec-09 §14.5](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-14.5)
-- [requirements.md: DKIM verification, DNS records](../reference/requirements.md#dns-records)
+- [requirements.md: DKIM verification, DNS records](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dns-records)

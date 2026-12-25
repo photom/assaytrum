@@ -55,4 +55,4 @@ Negative:
 - [draft-ietf-dkim-dkim2-spec-09 §3.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-3.2) and [§14.5](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-14.5)
 - [draft-ietf-dkim-dkim2-dns-03 §4.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-4.2)
 - [ADR 0025](0025-a-dkim-selector-with-several-key-records-passes-if-any-of-them-verifies-the-signature.md) and [ADR 0026](0026-rsa-keys-in-key-records-may-be-rsapublickey-or-subjectpublickeyinfo.md)
-- [requirements.md: Hostile input, DNS records](../reference/requirements.md#dns-records)
+- [requirements.md: Hostile input, DNS records](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dns-records)

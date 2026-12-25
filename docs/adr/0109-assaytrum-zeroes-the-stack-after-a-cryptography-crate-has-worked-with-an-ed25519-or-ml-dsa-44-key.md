@@ -68,7 +68,7 @@ Negative:
 
 ## References
 
-- [requirements.md: Private keys](../reference/requirements.md#private-keys)
+- [requirements.md: Private keys](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#private-keys)
 - [Threat model: Risks left to the caller](../reference/design/threat-model.md#risks-left-to-the-caller)
 - [Concurrency: Stack of the calling thread](../reference/design/concurrency.md#stack-of-the-calling-thread)
 - [RFC 8032 §5.1.5](https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1.5) and [§5.1.6](https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1.6)

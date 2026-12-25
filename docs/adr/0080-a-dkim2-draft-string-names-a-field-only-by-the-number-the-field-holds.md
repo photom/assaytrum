@@ -35,4 +35,4 @@ Negative:
 
 - [draft-ietf-dkim-dkim2-spec-09, §8, §9.1, §10.1 and §14.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-14.2)
 - [assaytrum#214](https://github.com/photom/assaytrum/issues/214)
-- [requirements.md: DKIM2](../reference/requirements.md#dkim2)
+- [requirements.md: DKIM2](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dkim2)

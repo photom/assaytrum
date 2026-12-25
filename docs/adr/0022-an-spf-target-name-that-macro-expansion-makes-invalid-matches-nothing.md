@@ -46,5 +46,5 @@ Negative:
 - [RFC 7208 §4.3](https://www.rfc-editor.org/rfc/rfc7208.html#section-4.3), [§4.6.4](https://www.rfc-editor.org/rfc/rfc7208.html#section-4.6.4), [§4.8](https://www.rfc-editor.org/rfc/rfc7208.html#section-4.8), [§5.2](https://www.rfc-editor.org/rfc/rfc7208.html#section-5.2), [§6.1](https://www.rfc-editor.org/rfc/rfc7208.html#section-6.1), [§6.2](https://www.rfc-editor.org/rfc/rfc7208.html#section-6.2) and [§7.3](https://www.rfc-editor.org/rfc/rfc7208.html#section-7.3)
 - [RFC 8616 §4](https://www.rfc-editor.org/rfc/rfc8616.html#section-4)
 - [RFC 1035 §2.3.4](https://www.rfc-editor.org/rfc/rfc1035.html#section-2.3.4)
-- [requirements.md: DNS records](../reference/requirements.md#dns-records)
+- [requirements.md: DNS records](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dns-records)
 - [ADR 0015](0015-spf-macros-expand-the-local-part-as-written.md), which expands the local part as written

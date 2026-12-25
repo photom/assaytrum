@@ -40,4 +40,4 @@ Negative:
 
 - [RFC 6376 §3.5](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.5), [§3.6.1](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.6.1), [§3.10](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.10), [§6.1.1](https://www.rfc-editor.org/rfc/rfc6376.html#section-6.1.1) and [§6.1.2](https://www.rfc-editor.org/rfc/rfc6376.html#section-6.1.2)
 - [ADR 0025](0025-a-dkim-selector-with-several-key-records-passes-if-any-of-them-verifies-the-signature.md)
-- [requirements.md: DKIM verification, DNS records](../reference/requirements.md#dns-records)
+- [requirements.md: DKIM verification, DNS records](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dns-records)

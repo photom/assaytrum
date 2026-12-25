@@ -54,4 +54,4 @@ Negative:
 - [RFC 6376 §3.2](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.2) and [erratum 5070](https://www.rfc-editor.org/errata/eid5070)
 - [RFC 5234 §2.3](https://www.rfc-editor.org/rfc/rfc5234.html#section-2.3) and [RFC 7405 §2.1](https://www.rfc-editor.org/rfc/rfc7405.html#section-2.1)
 - [ADR 0023](0023-dmarc-follows-rfc-9989-section-4-10-1-for-invalid-policy-tags-and-section-4-7-for-nonexistent-subdomains.md), invalid policy tags
-- [requirements.md: DMARC, DNS records](../reference/requirements.md#dns-records)
+- [requirements.md: DMARC, DNS records](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dns-records)

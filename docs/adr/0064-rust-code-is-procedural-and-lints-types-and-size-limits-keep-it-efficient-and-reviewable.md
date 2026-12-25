@@ -92,5 +92,5 @@ Negative:
 - [procedural-rust skill](../../.claude/skills/procedural-rust/SKILL.md)
 - [ADR 0004](0004-no-input-makes-assaytrum-panic.md), the panic rule checked by the same Clippy run
 - [ADR 0049](0049-assaytrum-depends-on-cryptography-crates-zeroize-and-thiserror-and-writes-everything-else-itself.md), the dependencies of the `assaytrum` crate
-- [requirements.md: Hostile input](../reference/requirements.md#hostile-input), SAF-002 and SAF-003
+- [requirements.md: Hostile input](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#hostile-input), SAF-002 and SAF-003
 - [Clippy lints](https://rust-lang.github.io/rust-clippy/master/index.html)

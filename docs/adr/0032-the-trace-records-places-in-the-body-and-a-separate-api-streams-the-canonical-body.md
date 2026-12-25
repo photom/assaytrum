@@ -44,7 +44,7 @@ Negative:
 
 ## References
 
-- [requirements.md: Trace and reasoning, Streaming](../reference/requirements.md#trace-and-reasoning)
+- [requirements.md: Trace and reasoning, Streaming](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#trace-and-reasoning)
 - [RFC 6376 §3.4.3](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.4.3), [§3.4.4](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.4.4) and [§3.5](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.5)
 - [draft-ietf-dkim-dkim2-spec-09 §5.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-5.2) and [§6.1](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-6.1)
 - [RFC 6377 §3.3](https://www.rfc-editor.org/rfc/rfc6377.html#section-3.3)

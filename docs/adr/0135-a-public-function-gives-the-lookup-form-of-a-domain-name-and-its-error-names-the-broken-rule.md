@@ -63,5 +63,5 @@ Negative:
 - [RFC 5891 §5.2](https://www.rfc-editor.org/rfc/rfc5891.html#section-5.2), [§5.3](https://www.rfc-editor.org/rfc/rfc5891.html#section-5.3) and [§5.4](https://www.rfc-editor.org/rfc/rfc5891.html#section-5.4)
 - [RFC 5892 §2.2](https://www.rfc-editor.org/rfc/rfc5892.html#section-2.2)
 - [ADR 0065](0065-the-public-api-follows-one-set-of-conventions-and-each-api-checks-the-limits-it-takes.md), the conventions of the API
-- [requirements.md: Addresses and domain names](../reference/requirements.md#addresses-and-domain-names), ADS-002, ADS-003 and ADS-009
+- [requirements.md: Addresses and domain names](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#addresses-and-domain-names), ADS-002, ADS-003 and ADS-009
 - [Trace codes: Domain name rules](../reference/trace-codes.md#domain-name-rules)

@@ -59,5 +59,5 @@ Negative:
 
 ## References
 
-- [requirements.md: Trace and reasoning](../reference/requirements.md#trace-and-reasoning)
+- [requirements.md: Trace and reasoning](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#trace-and-reasoning)
 - [ADR 0017](0017-the-core-does-no-io-and-the-caller-drives-it.md), which makes every check replayable

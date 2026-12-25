@@ -41,6 +41,6 @@ Negative:
 
 ## References
 
-- [requirements.md: General, Running a check, DNS](../reference/requirements.md#general)
+- [requirements.md: General, Running a check, DNS](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#general)
 - [Trace codes: Slots under the root](../reference/trace-codes.md#slots-under-the-root)
 - [ADR 0017](0017-the-core-does-no-io-and-the-caller-drives-it.md), the core does no I/O

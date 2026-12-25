@@ -68,4 +68,4 @@ Negative:
 - [Public Suffix List](https://publicsuffix.org/list/) and its [format](https://github.com/publicsuffix/list/wiki/Format)
 - [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/)
 - [ADR 0077](0077-the-caller-answers-public-suffix-questions-in-rfc-7489-mode-and-relaxed-alignment-asks-only-about-identifiers-that-can-align.md), [ADR 0127](0127-the-demo-lives-in-the-library-workspace-and-uses-typescript-preact-and-vite.md), [ADR 0128](0128-the-page-of-the-demo-carries-a-content-security-policy-that-allows-only-its-own-site-and-the-dns-providers.md) and [ADR 0131](0131-a-demo-case-holds-the-options-that-decide-its-result-and-goes-from-user-to-user-as-a-file.md)
-- [Requirements: Browser demo](../reference/requirements.md#browser-demo)
+- [Requirements: Browser demo](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#browser-demo)

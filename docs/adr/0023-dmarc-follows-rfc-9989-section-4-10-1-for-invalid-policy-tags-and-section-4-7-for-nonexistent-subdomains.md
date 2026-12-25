@@ -60,4 +60,4 @@ Negative:
 - [RFC 3986 §3](https://www.rfc-editor.org/rfc/rfc3986.html#section-3)
 - [ADR 0019](0019-dmarc-supports-rfc-7489-and-dmarcbis-with-dmarcbis-the-default.md), the two DMARC modes
 - [ADR 0024](0024-dmarc-tag-names-keep-their-case-white-space-around-a-value-is-not-part-of-it-and-a-repeated-tag-is-invalid.md), the DMARC record syntax
-- [requirements.md: DMARC, DNS records](../reference/requirements.md#dns-records)
+- [requirements.md: DMARC, DNS records](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dns-records)

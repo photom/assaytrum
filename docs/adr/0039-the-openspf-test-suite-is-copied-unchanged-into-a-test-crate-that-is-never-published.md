@@ -52,6 +52,6 @@ Negative:
 ## References
 
 - [RFC 7208](https://www.rfc-editor.org/rfc/rfc7208.html)
-- [requirements.md: Quality and process](../reference/requirements.md#quality-and-process)
+- [requirements.md: Quality and process](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#quality-and-process)
 - [docs/testing/README.md: Third-party test data](../testing/README.md#third-party-test-data)
 - [The suite's license file at commit 4bf96ea](https://github.com/sdgathman/pyspf/blob/4bf96ea63af4999663809bae9b5530bce25e6f16/test/rfc7208-tests.LICENSE)

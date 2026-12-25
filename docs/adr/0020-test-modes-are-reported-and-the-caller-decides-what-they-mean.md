@@ -50,4 +50,4 @@ Negative:
 - [RFC 9989 §4.4.1](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.4.1), [§4.7](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.7), [§5.4](https://www.rfc-editor.org/rfc/rfc9989.html#section-5.4) and [Appendix A.6](https://www.rfc-editor.org/rfc/rfc9989.html#appendix-A.6)
 - [RFC 7489 §6.6.4](https://www.rfc-editor.org/rfc/rfc7489.html#section-6.6.4)
 - [ADR 0019](0019-dmarc-supports-rfc-7489-and-dmarcbis-with-dmarcbis-the-default.md), the two DMARC modes
-- [requirements.md: DKIM verification, DMARC](../reference/requirements.md#dmarc)
+- [requirements.md: DKIM verification, DMARC](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dmarc)

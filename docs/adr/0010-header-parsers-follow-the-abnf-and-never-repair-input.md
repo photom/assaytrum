@@ -54,5 +54,5 @@ Negative:
 - [RFC 6376 §3.4.1 and §6.1.1](https://www.rfc-editor.org/rfc/rfc6376.html#section-6.1.1)
 - [draft-ietf-dkim-dkim2-spec-09 §14.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-14.2)
 - [RFC 9989 §11.5](https://www.rfc-editor.org/rfc/rfc9989.html#section-11.5)
-- [requirements.md: Header parsing](../reference/requirements.md#header-parsing)
+- [requirements.md: Header parsing](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#header-parsing)
 - [ADR 0003](0003-rust-code-is-written-in-a-procedural-style.md)

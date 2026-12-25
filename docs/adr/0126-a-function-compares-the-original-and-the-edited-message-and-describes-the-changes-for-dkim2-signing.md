@@ -79,7 +79,7 @@ Negative:
 
 ## References
 
-- [requirements.md: DKIM2](../reference/requirements.md#dkim2)
+- [requirements.md: DKIM2](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dkim2)
 - [draft-12 §4.1](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-12#section-4.1), [§5](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-12#section-5), [§6.1](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-12#section-6.1), [§6.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-12#section-6.2) and [§11.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-12#section-11.2)
 - [ADR 0065](0065-the-public-api-follows-one-set-of-conventions-and-each-api-checks-the-limits-it-takes.md), the conventions of the public API
 - [ADR 0125](0125-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-the-from-field-or-a-body-change-breaks-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md), the errors of DKIM2 signing

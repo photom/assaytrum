@@ -46,4 +46,4 @@ Negative:
 - [RFC 5280 §4.1](https://www.rfc-editor.org/rfc/rfc5280.html#section-4.1) and [RFC 4055 §1.2](https://www.rfc-editor.org/rfc/rfc4055.html#section-1.2)
 - [draft-ietf-dkim-dkim2-dns-03 §4.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-4.2) and [§6](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-6)
 - [draft-ietf-dkim-dkim2-spec-09 §14.5](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-14.5)
-- [requirements.md: DNS records](../reference/requirements.md#dns-records)
+- [requirements.md: DNS records](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dns-records)

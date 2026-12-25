@@ -62,4 +62,4 @@ Negative:
 - [ADR 0054](0054-the-public-api-follows-one-set-of-conventions.md), the public API conventions
 - [ADR 0059](0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md), the layers and contexts
 - [ADR 0062](0062-verification-and-signing-have-separate-entry-types.md), the two entry types
-- [requirements.md: Running a check](../reference/requirements.md#running-a-check)
+- [requirements.md: Running a check](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#running-a-check)

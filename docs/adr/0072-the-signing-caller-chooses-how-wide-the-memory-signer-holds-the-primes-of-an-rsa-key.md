@@ -58,7 +58,7 @@ Negative:
 
 ## References
 
-- [requirements.md: Signers](../reference/requirements.md#signers), SGN-005
+- [requirements.md: Signers](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#signers), SGN-005
 - [ADR 0049](0049-assaytrum-depends-on-cryptography-crates-zeroize-and-thiserror-and-writes-everything-else-itself.md), the cryptography crates
 - [ADR 0071](0071-signing-goes-through-a-signer-the-caller-supplies-the-caller-can-have-each-signature-verified-and-the-memory-signer-takes-random-values-from-the-caller.md), the memory signer
 - [RFC 8017 §3.2](https://www.rfc-editor.org/rfc/rfc8017.html#section-3.2) and [Appendix A.1.2](https://www.rfc-editor.org/rfc/rfc8017.html#appendix-A.1.2)

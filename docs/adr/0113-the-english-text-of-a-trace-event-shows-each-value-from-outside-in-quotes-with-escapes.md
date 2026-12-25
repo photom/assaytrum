@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-23
-- Affects: `Event::render_english`, [Trace codes](../reference/trace-codes.md), and TRC-013 of [Requirements](../reference/requirements.md)
+- Affects: `Event::render_english`, [Trace codes](../reference/trace-codes.md), and TRC-013 of [Requirements](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md)
 
 ## Context
 

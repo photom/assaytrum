@@ -41,4 +41,4 @@ Negative:
 - [RFC 5322 §3.4.1](https://www.rfc-editor.org/rfc/rfc5322.html#section-3.4.1)
 - [RFC 5321 §4.1.2](https://www.rfc-editor.org/rfc/rfc5321.html#section-4.1.2)
 - [RFC 2181 §11](https://www.rfc-editor.org/rfc/rfc2181.html#section-11)
-- [requirements.md: Addresses and domain names](../reference/requirements.md#addresses-and-domain-names)
+- [requirements.md: Addresses and domain names](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#addresses-and-domain-names)

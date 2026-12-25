@@ -75,6 +75,6 @@ Negative:
 
 - [RFC 9989 §4.10](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.10) and [§4.10.2](https://www.rfc-editor.org/rfc/rfc9989.html#section-4.10.2)
 - [RFC 7489 §3.1.1](https://www.rfc-editor.org/rfc/rfc7489.html#section-3.1.1), [§3.1.2](https://www.rfc-editor.org/rfc/rfc7489.html#section-3.1.2), [§3.2](https://www.rfc-editor.org/rfc/rfc7489.html#section-3.2), [§6.6.3](https://www.rfc-editor.org/rfc/rfc7489.html#section-6.6.3) and [Appendix A.6.1](https://www.rfc-editor.org/rfc/rfc7489.html#appendix-A.6.1)
-- [requirements.md: DMARC](../reference/requirements.md#dmarc)
+- [requirements.md: DMARC](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dmarc)
 - [Public Suffix List: use of the list](https://publicsuffix.org/list/)
 - [ADR 0017](0017-the-core-does-no-io-and-the-caller-drives-it.md), [ADR 0019](0019-dmarc-supports-rfc-7489-and-dmarcbis-with-dmarcbis-the-default.md), [ADR 0035](0035-dns-snapshots-and-demo-cases-are-documents-in-the-trace-formats-conventions.md)

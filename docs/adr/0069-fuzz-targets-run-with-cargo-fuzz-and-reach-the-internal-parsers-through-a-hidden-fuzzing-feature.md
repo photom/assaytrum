@@ -47,5 +47,5 @@ Options (a) and (d).
 - [ADR 0004](0004-no-input-makes-assaytrum-panic.md)
 - [ADR 0049](0049-assaytrum-depends-on-cryptography-crates-zeroize-and-thiserror-and-writes-everything-else-itself.md)
 - [ADR 0064](0064-rust-code-is-procedural-and-lints-types-and-size-limits-keep-it-efficient-and-reviewable.md)
-- [SAF-001](../reference/requirements.md#hostile-input), [SAF-003](../reference/requirements.md#hostile-input) and [TST-005](../reference/requirements.md#quality-and-process)
+- [SAF-001](../reference/design/parsers.md#rules-of-every-parser), [SAF-003](../reference/design/parsers.md#fuzz-targets) and [TST-005](../testing/README.md#rules)
 - [TAG-060](../testing/tag-lists.md#fuzzing)

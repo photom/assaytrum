@@ -67,5 +67,5 @@ Negative:
 
 ## References
 
-- [requirements.md: Repository and deliverables](../reference/requirements.md#repository-and-deliverables)
-- [requirements.md: Browser demo](../reference/requirements.md#browser-demo)
+- [requirements.md: Repository and deliverables](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#repository-and-deliverables)
+- [requirements.md: Browser demo](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#browser-demo)

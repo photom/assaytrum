@@ -77,6 +77,6 @@ Negative:
 ## References
 
 - draft-ietf-dkim-dkim2-spec-12 §3, §3.4, §14.5; draft-ietf-dkim-dkim2-dns-04 §4.2, §4.3, §6.1
-- [requirements.md: WebAssembly, Private keys, Stability and licensing](../reference/requirements.md#webassembly)
+- [requirements.md: WebAssembly, Private keys, Stability and licensing](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#webassembly)
 - [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html)
 - [ADR 0010](0010-header-parsers-follow-the-abnf-and-never-repair-input.md), [ADR 0012](0012-assaytrum-converts-domain-names-to-a-labels-with-its-own-rfc-5891-code.md), [ADR 0033](0033-trace-events-are-i-json-texts-in-a-json-text-sequence.md), [ADR 0036](0036-the-minimum-supported-rust-version-starts-at-1-88-and-rises-when-a-dependency-needs-it.md), [ADR 0119](0119-dkim2-targets-spec-12-dns-04-and-authres-03-behind-an-unstable-feature.md)

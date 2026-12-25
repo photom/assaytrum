@@ -49,4 +49,4 @@ Negative:
 - [RFC 9989](https://www.rfc-editor.org/info/rfc9989), DMARC, and its [Appendix A.6](https://www.rfc-editor.org/rfc/rfc9989.html#appendix-A.6)
 - [RFC 7489](https://www.rfc-editor.org/info/rfc7489), the previous DMARC specification
 - [ADR 0020](0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md), test modes
-- [requirements.md: DMARC](../reference/requirements.md#dmarc)
+- [requirements.md: DMARC](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dmarc)

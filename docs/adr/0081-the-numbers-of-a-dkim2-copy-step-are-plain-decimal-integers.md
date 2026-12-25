@@ -35,4 +35,4 @@ Negative:
 - [draft-ietf-dkim-dkim2-spec-09, §5, §5.1 and §5.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-5)
 - [draft-bhutton-json-schema-validation-01, §6.1.1](https://datatracker.ietf.org/doc/html/draft-bhutton-json-schema-validation-01#section-6.1.1)
 - [assaytrum#220](https://github.com/photom/assaytrum/issues/220)
-- [requirements.md: Header parsing](../reference/requirements.md#header-parsing)
+- [requirements.md: Header parsing](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#header-parsing)

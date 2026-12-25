@@ -43,6 +43,6 @@ Negative:
 ## References
 
 - [Trace format](../reference/trace-format.md)
-- [requirements.md: DNS, Browser demo](../reference/requirements.md#dns)
+- [requirements.md: DNS, Browser demo](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dns)
 - [RFC 4343 §2](https://www.rfc-editor.org/rfc/rfc4343.html#section-2)
 - [RFC 1035 §5.1](https://www.rfc-editor.org/rfc/rfc1035.html#section-5.1)

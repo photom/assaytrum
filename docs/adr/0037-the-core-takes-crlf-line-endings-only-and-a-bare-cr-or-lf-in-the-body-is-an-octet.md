@@ -56,9 +56,9 @@ Negative:
 
 ## References
 
-- [requirements.md: Streaming](../reference/requirements.md#streaming) (STR-011, STR-012)
-- [requirements.md: Header parsing](../reference/requirements.md#header-parsing) (HDR-012)
-- [requirements.md: Browser demo](../reference/requirements.md#browser-demo) (DEM-008)
+- [requirements.md: Streaming](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#streaming) (STR-011, STR-012)
+- [requirements.md: Header parsing](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#header-parsing) (HDR-012)
+- [requirements.md: Browser demo](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#browser-demo) (DEM-008)
 - [RFC 5321 §2.3.8](https://www.rfc-editor.org/rfc/rfc5321.html#section-2.3.8)
 - [RFC 5322 §2.3](https://www.rfc-editor.org/rfc/rfc5322.html#section-2.3), [§4](https://www.rfc-editor.org/rfc/rfc5322.html#section-4) and [§4.1](https://www.rfc-editor.org/rfc/rfc5322.html#section-4.1)
 - [RFC 6376 §2.8](https://www.rfc-editor.org/rfc/rfc6376.html#section-2.8), [§3.4.3](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.4.3), [§3.4.4](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.4.4) and [§5.3](https://www.rfc-editor.org/rfc/rfc6376.html#section-5.3)

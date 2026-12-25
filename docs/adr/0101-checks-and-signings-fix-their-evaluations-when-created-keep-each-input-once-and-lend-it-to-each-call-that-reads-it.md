@@ -86,4 +86,4 @@ Negative:
 - [ADR 0062](0062-verification-and-signing-have-separate-entry-types.md), the two entry types
 - [ADR 0064](0064-rust-code-is-procedural-and-lints-types-and-size-limits-keep-it-efficient-and-reviewable.md), the procedural style and its rule on copies
 - [ADR 0100](0100-a-mail-from-or-rcpt-to-that-doesnt-parse-matches-no-path-of-a-dkim2-signature.md), the DKIM2 envelope
-- [requirements.md: Running a check](../reference/requirements.md#running-a-check)
+- [requirements.md: Running a check](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#running-a-check)

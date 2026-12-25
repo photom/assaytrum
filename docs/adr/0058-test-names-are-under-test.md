@@ -42,4 +42,4 @@ Negative:
 - [RFC 6761 §6.2, §6.4 and §6.5](https://www.rfc-editor.org/rfc/rfc6761.html#section-6.2)
 - [ADR 0039](0039-the-openspf-test-suite-is-copied-unchanged-into-a-test-crate-that-is-never-published.md), the conformance data and its names
 - [rust-milter testing ADR 0007](https://github.com/photom/rust-milter/blob/main/docs/testing/adr/0007-test-names-are-in-void-test-and-resolve-with-a-local-unbound.md)
-- [requirements.md: Quality and process](../reference/requirements.md#quality-and-process)
+- [requirements.md: Quality and process](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#quality-and-process)

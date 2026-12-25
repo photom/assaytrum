@@ -52,4 +52,4 @@ Negative:
 - [RFC 6376 §3.4.1](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.4.1), [§3.4.2](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.4.2) and [§5.3](https://www.rfc-editor.org/rfc/rfc6376.html#section-5.3)
 - [draft-ietf-dkim-dkim2-spec-09 §6.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-6.2), [§12.8](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-12.8) and [§17](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-17)
 - [ADR 0010](0010-header-parsers-follow-the-abnf-and-never-repair-input.md), [ADR 0037](0037-the-core-takes-crlf-line-endings-only-and-a-bare-cr-or-lf-in-the-body-is-an-octet.md)
-- [requirements.md: Header parsing](../reference/requirements.md#header-parsing)
+- [requirements.md: Header parsing](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#header-parsing)

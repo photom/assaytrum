@@ -92,5 +92,5 @@ Negative:
 - [RFC 7489 §6.6.2](https://www.rfc-editor.org/rfc/rfc7489.html#section-6.6.2)
 - [RFC 7208 §2.6.6](https://www.rfc-editor.org/rfc/rfc7208.html#section-2.6.6) and [§2.6.7](https://www.rfc-editor.org/rfc/rfc7208.html#section-2.6.7)
 - [RFC 6376 §6.1](https://www.rfc-editor.org/rfc/rfc6376.html#section-6.1) and [§6.1.2](https://www.rfc-editor.org/rfc/rfc6376.html#section-6.1.2)
-- [requirements.md: DMARC](../reference/requirements.md#dmarc), GEN-005 and DNS-002
+- [requirements.md: DMARC](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dmarc), GEN-005 and DNS-002
 - [Handle DMARC temporary errors](../how-to/handle-dmarc-temporary-errors.md)
