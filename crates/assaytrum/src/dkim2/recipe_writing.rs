@@ -6,8 +6,8 @@ use std::sync::Arc;
 use super::rebuild::Note;
 use super::recipe::{Body, LineForm, Recipes, Step, StepNumber};
 use crate::base64;
+use crate::dkim2::signing::options::{BodyRevision, EarlierLines, FieldRevision, Revision};
 use crate::json::write_string;
-use crate::sign::dkim2_signing::{BodyRevision, EarlierLines, FieldRevision, Revision};
 use crate::tags::number::Number;
 use crate::{FieldForm, LeadingSpace};
 
@@ -255,8 +255,8 @@ mod tests {
     use crate::dkim2::bodies::{Bodies, Reading};
     use crate::dkim2::recipe::{Recipes, read};
     use crate::dkim2::signing::open_line::OpenLine;
+    use crate::dkim2::signing::options::{BodyRevision, EarlierLines, FieldRevision, Revision};
     use crate::json::{Dialect, Json, read_as};
-    use crate::sign::dkim2_signing::{BodyRevision, EarlierLines, FieldRevision, Revision};
     use crate::{FieldForm, LeadingSpace, Limits, LineBreak};
 
     /// The changed field `name` with the earlier values `values`.

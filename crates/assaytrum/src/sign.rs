@@ -2,14 +2,11 @@
 //! its results.
 
 #[cfg(doc)]
-use crate::Check;
+use crate::{Check, DkimSigning};
 use crate::{ExpectedInput, RequestId, Signature, SignerFailure, SigningRequest, TraceRead};
 
 #[cfg(feature = "unstable-dkim2")]
 mod comparison;
-#[cfg(feature = "unstable-dkim2")]
-pub(crate) mod dkim2_signing;
-mod dkim_signing;
 mod inputs;
 mod options;
 mod requests;
@@ -29,11 +26,6 @@ use validation::validate;
 
 #[cfg(feature = "unstable-dkim2")]
 pub use comparison::{EarlierBody, RevisionError};
-pub use dkim_signing::{CanonAlgorithm, DkimCanonicalization, DkimSigning};
-#[cfg(feature = "unstable-dkim2")]
-pub use dkim2_signing::{
-    BodyRevision, Dkim2Flags, Dkim2Signer, Dkim2Signing, EarlierLines, FieldRevision, Revision,
-};
 pub use options::{SignaturePlace, SigningOptions, SigningOptionsError};
 pub use results::{SignatureError, SigningOutcome, SigningResults};
 
@@ -646,9 +638,8 @@ impl std::error::Error for SigningError {}
 #[cfg(test)]
 mod tests {
     use super::{
-        CanonAlgorithm, DkimCanonicalization, DkimSigning, SignatureError, SignaturePlace, Signing,
-        SigningError, SigningOptions, SigningOptionsError, SigningOutcome, SigningResults,
-        SigningWaiting, State,
+        SignaturePlace, Signing, SigningError, SigningOptions, SigningOptionsError, SigningOutcome,
+        SigningResults, SigningWaiting, State,
     };
     use crate::base64;
     use crate::crypto::rsa::secret::SecretKey as RsaKey;
@@ -658,6 +649,7 @@ mod tests {
     use crate::dkim::field::SigningAlgorithm;
     use crate::dkim::header_hash::tests::{RFC_8463, RFC_8463_BODY};
     use crate::dkim::signing::field::{EntryTags, FieldTags, KeyNames, NameForm};
+    use crate::dkim::signing::options::{CanonAlgorithm, DkimCanonicalization, DkimSigning};
     use crate::dkim::signing::tests::verified_hash;
     use crate::dkim::signing::{Header, Stop};
     use crate::tags::canon::Algorithm as Canon;
@@ -665,7 +657,8 @@ mod tests {
     use crate::{
         Algorithm, ExpectedInput, FieldForm, HeaderFieldError, HeaderFieldOut, HeaderLimit,
         LeadingSpace, Level, Limit, Limits, LimitsError, LineBreak, RequestId, Signature,
-        SignerFailure, SignerStatement, SigningKind, SigningRequest, VerificationTime,
+        SignatureError, SignerFailure, SignerStatement, SigningKind, SigningRequest,
+        VerificationTime,
     };
     use std::error::Error;
 

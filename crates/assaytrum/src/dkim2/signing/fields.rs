@@ -5,8 +5,8 @@
 use crate::FieldForm;
 use crate::base64::encode;
 use crate::dkim2::key::Algorithm;
+use crate::dkim2::signing::options::Dkim2Flags;
 use crate::header::lines::Lines;
-use crate::sign::dkim2_signing::Dkim2Flags;
 
 /// The values of the tags of a Message-Instance field to write.
 #[derive(Debug)]
@@ -228,7 +228,7 @@ mod tests {
     use crate::dkim2::fields::signature::{Custody, read};
     use crate::dkim2::key::Algorithm;
     use crate::dkim2::signatures::algorithm;
-    use crate::sign::dkim2_signing::Dkim2Flags;
+    use crate::dkim2::signing::options::Dkim2Flags;
     use crate::{FieldForm, LeadingSpace, Limits, LineBreak};
 
     /// The numbers of the scenarios.

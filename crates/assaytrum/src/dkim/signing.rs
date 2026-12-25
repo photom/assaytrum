@@ -1,9 +1,10 @@
 //! DKIM signing: the body hash, the names of `h=` and the signature to ask for of each
 //! DKIM-Signature field to write (SGN-002, DKS-003, DKS-006,
 //! [ADR 0105](https://github.com/photom/assaytrum/blob/main/docs/adr/0105-dkim-signing-oversigns-the-names-the-signing-caller-lists-and-signs-only-a-message-with-one-from-field.md)),
-//! and in [`field`] the value of the field.
+//! in [`field`] the value of the field, and in [`options`] what the signing caller chooses.
 
 pub(crate) mod field;
+pub(crate) mod options;
 
 use std::collections::BTreeSet;
 

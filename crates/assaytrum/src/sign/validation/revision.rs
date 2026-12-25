@@ -2,8 +2,8 @@
 //! out what no recipe can hold (draft-12 §5.1, §5.2).
 
 use crate::dkim2::header_hash::rule_for;
+use crate::dkim2::signing::options::{BodyRevision, EarlierLines, FieldRevision, Revision};
 use crate::header::is_field_name;
-use crate::sign::dkim2_signing::{BodyRevision, EarlierLines, FieldRevision, Revision};
 use crate::{LineBreak, SignaturePlace, SigningOptionsError};
 use std::collections::BTreeSet;
 
@@ -108,7 +108,7 @@ pub(in crate::sign) fn breaks_only_in_folds(value: &[u8], folds: LineBreak) -> b
 
 #[cfg(test)]
 mod tests {
-    use crate::sign::dkim2_signing::{
+    use crate::dkim2::signing::options::{
         BodyRevision, Dkim2Signer, Dkim2Signing, EarlierLines, FieldRevision, Revision,
     };
     use crate::{

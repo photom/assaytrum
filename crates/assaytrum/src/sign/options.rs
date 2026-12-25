@@ -1,7 +1,7 @@
 //! The options of a signing.
 
 #[cfg(feature = "unstable-dkim2")]
-use super::dkim2_signing::Dkim2Signing;
+use crate::dkim2::signing::options::Dkim2Signing;
 use crate::header::steps::Reader;
 #[cfg(doc)]
 use crate::{CheckOptions, Signing};

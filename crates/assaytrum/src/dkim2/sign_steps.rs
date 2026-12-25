@@ -248,7 +248,7 @@ mod tests {
     use crate::dkim2::field_steps::tests::{Events, at, has, has_step, holds};
     use crate::dkim2::fields::set::tests::{instance, null_instance, section, signature};
     use crate::dkim2::from_check::tests::{PAST, two_versions};
-    use crate::sign::dkim2_signing::{
+    use crate::dkim2::signing::options::{
         BodyRevision, Dkim2Signer, Dkim2Signing, EarlierLines, FieldRevision, Revision,
     };
     use crate::trace::{event_position, split_records};

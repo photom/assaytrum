@@ -235,6 +235,7 @@ pub use check::{
     DmarcSource, Envelope, EnvelopeField, ExpectedInput, Kind, Request, SpfSource, TraceRead,
     Waiting,
 };
+pub use dkim::signing::options::{CanonAlgorithm, DkimCanonicalization, DkimSigning};
 pub use dkim::{DkimFieldCheck, DkimKeyCheck};
 pub use dkim::{DkimKeyRecord, DkimOutcome, DkimReason, DkimResult, DkimResults};
 pub use dmarc::{
@@ -251,9 +252,8 @@ pub use keys::{KeyError, MemorySigner, RandomFailure, RandomSource, RsaPrimeWidt
 pub use limits::{DocumentLimits, HeaderLimit, Limit, Limits, LimitsError};
 pub use parse::ParseError;
 pub use sign::{
-    CanonAlgorithm, DkimCanonicalization, DkimSigning, SignatureError, SignaturePlace, Signing,
-    SigningError, SigningOptions, SigningOptionsError, SigningOutcome, SigningResults,
-    SigningWaiting,
+    SignatureError, SignaturePlace, Signing, SigningError, SigningOptions, SigningOptionsError,
+    SigningOutcome, SigningResults, SigningWaiting,
 };
 pub use signing::{
     Algorithm, RequestId, Signature, SignerFailure, SignerStatement, SigningKind, SigningRequest,
@@ -268,13 +268,13 @@ pub use trace::{Data, Event, EventKind, Level, Param, Parties, Place, Position};
 pub use trace::{TraceError, Value, Version, sort_trace};
 
 #[cfg(feature = "unstable-dkim2")]
-pub use sign::{
-    BodyRevision, Dkim2Flags, Dkim2Signer, Dkim2Signing, EarlierBody, EarlierLines, FieldRevision,
-    Revision, RevisionError,
+pub use dkim2::signing::options::{
+    BodyRevision, Dkim2Flags, Dkim2Signer, Dkim2Signing, EarlierLines, FieldRevision, Revision,
 };
-
 #[cfg(feature = "unstable-dkim2")]
 pub use dkim2::{Dkim2NullRecipe, Dkim2Reason, Dkim2Result, Dkim2State};
+#[cfg(feature = "unstable-dkim2")]
+pub use sign::{EarlierBody, RevisionError};
 
 #[cfg(test)]
 mod tests {

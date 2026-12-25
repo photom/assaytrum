@@ -191,11 +191,11 @@ mod tests {
     use crate::dkim2::signing::fields::{
         InstanceTags, Numbers, SignatureSet, write_instance, write_signature,
     };
-    use crate::dkim2::signing::{Plan, State};
-    use crate::header::section::split;
-    use crate::sign::dkim2_signing::{
+    use crate::dkim2::signing::options::{
         BodyRevision, Dkim2Signer, Dkim2Signing, EarlierLines, FieldRevision, Revision,
     };
+    use crate::dkim2::signing::{Plan, State};
+    use crate::header::section::split;
     use crate::trace::recorder::Recorder;
     use crate::{
         Algorithm, DkimSigning, FieldForm, HeaderFieldOut, HeaderLimit, LeadingSpace, Level, Limit,

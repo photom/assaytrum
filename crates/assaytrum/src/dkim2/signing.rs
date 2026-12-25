@@ -1,10 +1,11 @@
 //! DKIM2 signing: the values that the options fix (DK2-003), the plan of the fields to write, which
 //! has to pass a verifier's checks
 //! ([ADR 0125](https://github.com/photom/assaytrum/blob/main/docs/adr/0125-dkim2-signing-stops-when-the-earlier-fields-the-chain-of-custody-the-from-field-or-a-body-change-breaks-a-rule-hashes-with-sha-256-and-writes-its-tags-in-a-fixed-order.md)),
-//! and in [`fields`] the fields themselves.
+//! in [`fields`] the fields themselves, and in [`options`] what the signing caller chooses.
 
 pub(crate) mod fields;
 pub(crate) mod open_line;
+pub(crate) mod options;
 
 use super::authentic::{Change, Unauthentic};
 use super::bodies::{Bodies, OUTGOING, Reading};
