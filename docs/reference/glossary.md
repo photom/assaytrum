@@ -53,7 +53,7 @@ This page defines the words that assaytrum's documents, doc comments and test sc
 |---|---|---|---|
 | Trace | The record of a check or a signing. The code that makes each decision writes it as events while the check or the signing runs, and nothing rebuilds it afterwards | | [ADR 0031](../adr/0031-the-code-that-decides-writes-the-trace-as-events-with-tree-positions.md), [trace-format.md](trace-format.md) |
 | Step | One node of the trace's tree: what one piece of code checked, its inputs and its outcome. Each step goes out as one event | | [trace-format.md](trace-format.md#events) |
-| Event | One step written as one I-JSON text in the trace's JSON text sequence | `Event` | [ADR 0033](../adr/0033-trace-events-are-i-json-texts-in-a-json-text-sequence.md), [trace-format.md](trace-format.md#events) |
+| Event | One step written as one I-JSON text in the trace's JSON text sequence | `Event` | [ADR 0142](../adr/0142-trace-events-are-i-json-texts-in-a-json-text-sequence-and-two-reference-pages-describe-them.md), [trace-format.md](trace-format.md#events) |
 | Position | A step's place in the tree: the child numbers on the path from the root. It depends only on the inputs | `Position` | [trace-format.md](trace-format.md#positions) |
 | Root event | The event at the position `[]`, with the code `trace`. It gives the trace level, the number of other events, and whether the trace was cut short | | [trace-format.md](trace-format.md#the-root-event) |
 | Slot | One of the fixed positions under the root: one for each kind of check and of signing, and one for the header section | | [trace-codes.md](trace-codes.md#slots-under-the-root) |
