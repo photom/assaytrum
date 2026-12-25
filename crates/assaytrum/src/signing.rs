@@ -1,6 +1,8 @@
-//! The values that pass between a signing and the signing caller's signer.
+//! The values that pass between a signing and the signing caller's signer, and in [`error`] the
+//! error that stops a signing.
 
-// The doc comments link to these items, which aren't implemented yet.
+pub(crate) mod error;
+
 #[cfg(doc)]
 use crate::{DkimSigning, MemorySigner, SignatureError, Signing};
 

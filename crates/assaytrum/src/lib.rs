@@ -252,9 +252,10 @@ pub use keys::{KeyError, MemorySigner, RandomFailure, RandomSource, RsaPrimeWidt
 pub use limits::{DocumentLimits, HeaderLimit, Limit, Limits, LimitsError};
 pub use parse::ParseError;
 pub use sign::{
-    SignatureError, SignaturePlace, Signing, SigningError, SigningOptions, SigningOptionsError,
-    SigningOutcome, SigningResults, SigningWaiting,
+    SignaturePlace, Signing, SigningError, SigningOptions, SigningOptionsError, SigningOutcome,
+    SigningResults, SigningWaiting,
 };
+pub use signing::error::SignatureError;
 pub use signing::{
     Algorithm, RequestId, Signature, SignerFailure, SignerStatement, SigningKind, SigningRequest,
 };

@@ -2,7 +2,7 @@
 //! its results.
 
 #[cfg(doc)]
-use crate::{Check, DkimSigning};
+use crate::{Check, DkimSigning, SignatureError};
 use crate::{ExpectedInput, RequestId, Signature, SignerFailure, SigningRequest, TraceRead};
 
 #[cfg(feature = "unstable-dkim2")]
@@ -27,7 +27,7 @@ use validation::validate;
 #[cfg(feature = "unstable-dkim2")]
 pub use comparison::{EarlierBody, RevisionError};
 pub use options::{SignaturePlace, SigningOptions, SigningOptionsError};
-pub use results::{SignatureError, SigningOutcome, SigningResults};
+pub use results::{SigningOutcome, SigningResults};
 
 /// One run of DKIM signing, DKIM2 signing or both on one message: the type
 /// that a signing caller creates and feeds
