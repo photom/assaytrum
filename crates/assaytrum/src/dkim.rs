@@ -1,5 +1,6 @@
-//! The results of DKIM verification. DKIM-Signature fields, key records,
-//! verification and signing stay crate-private.
+//! The results of DKIM verification, and in [`signing::options`] the options of
+//! DKIM signing. DKIM-Signature fields, key records, verification and the rest
+//! of signing stay crate-private.
 
 pub(crate) mod body_steps;
 pub(crate) mod codes;

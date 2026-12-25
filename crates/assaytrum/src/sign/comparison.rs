@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::validation::revision::breaks_only_in_folds;
 use crate::canonical::header::write_relaxed;
 use crate::dkim2::header_hash::rule_for;
+use crate::dkim2::signing::options::{BodyRevision, FieldRevision, Revision};
 use crate::header::input::empty_line;
 use crate::header::section::{LineKind, split};
-use crate::sign::dkim2_signing::{BodyRevision, FieldRevision, Revision};
 use crate::{FieldForm, LeadingSpace, LineBreak};
 
 /// What [`Revision::between`] says about the earlier body when the body changed (draft-12 §5.2,

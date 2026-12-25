@@ -1,6 +1,7 @@
-//! The result of DKIM2 verification. The fields, recipes, key and policy
-//! records, verification, signing and revisions stay crate-private. The whole
-//! module exists only with the `unstable-dkim2` feature.
+//! The result of DKIM2 verification, and in [`signing::options`] the options of
+//! DKIM2 signing. The fields, recipes, key and policy records, verification and
+//! the rest of signing stay crate-private. The whole module exists only with the
+//! `unstable-dkim2` feature.
 
 pub(crate) mod authentic;
 pub(crate) mod bodies;

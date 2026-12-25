@@ -16,10 +16,10 @@ use crate::dkim2::key;
 use crate::dkim2::keys::key_name;
 use crate::dkim2::recipe_writing::described;
 use crate::dkim2::signing::fields::{CustodyTags, OptionTags};
+use crate::dkim2::signing::options::{Dkim2Signer, Dkim2Signing};
 use crate::dkim2::signing::{Checked, SignerTags};
 use crate::idna::lookup::lookup_form;
 use crate::limits::as_size;
-use crate::sign::dkim2_signing::{Dkim2Signer, Dkim2Signing};
 use crate::{Algorithm, Limits, SignaturePlace, SigningOptions, SigningOptionsError};
 use std::collections::BTreeSet;
 
@@ -365,7 +365,7 @@ mod tests {
     use crate::crypto::rsa::tests::key as rsa_key;
     use crate::dkim2::key;
     use crate::dkim2::signing::fields::{CustodyTags, OptionTags};
-    use crate::sign::dkim2_signing::{Dkim2Flags, Dkim2Signer, Dkim2Signing};
+    use crate::dkim2::signing::options::{Dkim2Flags, Dkim2Signer, Dkim2Signing};
     use crate::{
         Algorithm, SignaturePlace, SignerStatement, Signing, SigningOptions, SigningOptionsError,
         VerificationTime,
