@@ -57,7 +57,7 @@ flowchart LR
 | SPF | Identity, record, term, mechanism, modifier, macro | `spf` | Customer of Addresses |
 | DKIM | Signature, selector, key record, body hash, header hash | `dkim` | Customer of Message |
 | DKIM2 | Message-Instance, DKIM2-Signature, recipe, revision, chain of custody, Domain Policy Record | `dkim2` | Customer of Message and Addresses |
-| DMARC | Author domain, DMARC Policy Record, organizational domain, authenticated identifier, alignment, policy tag | `dmarc` | Gets authenticated identifiers only through Check (DMC-005) |
+| DMARC | Author domain, DMARC Policy Record, organizational domain, authenticated identifier, unfinished result, alignment, policy tag | `dmarc` | Gets authenticated identifiers and unfinished results only through Check (DMC-005, DMC-013) |
 | Authentication-Results | authserv-id, method, result, reason, property | `authres` | Reads results |
 | Trace | Step, event, position, slot, fact, caution, hint, code, data value | `trace`, `render` | Shared kernel that every context records into, each with its own codes ([ADR 0112](../../adr/0112-each-context-owns-its-trace-codes-and-a-table-of-their-english-texts-and-the-english-renderer-sits-in-the-application-layer.md)) |
 

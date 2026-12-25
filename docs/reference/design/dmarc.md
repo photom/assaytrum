@@ -10,6 +10,7 @@ The steps of a DMARC check in its two modes, RFC 9989 and RFC 7489 ([ADR 0040](.
 - [Policy discovery](#policy-discovery)
 - [Authenticated identifiers](#authenticated-identifiers)
 - [Alignment](#alignment)
+- [Unfinished results](#unfinished-results)
 - [Policy tag and test mode](#policy-tag-and-test-mode)
 - [Results](#results)
 - [Trace](#trace)
@@ -27,8 +28,10 @@ flowchart TD
     disc -->|"a record"| ids["Authenticated identifiers from SPF and DKIM"]
     ids --> align["Alignment of each identifier with the author domain"]
     align -->|"an aligned identifier passed"| pass["pass"]
-    align -->|"an organizational domain unknown, and no aligned pass"| temp2["temperror"]
-    align -->|"none aligned"| fail["fail"]
+    align -->|"no aligned pass"| open{"An SPF or DKIM result with a temporary error could align"}
+    open -->|"yes"| temp2["temperror"]
+    open -->|"an organizational domain unknown"| temp2
+    open -->|"no"| fail["fail"]
     pass --> tag["Policy tag, as published"]
     fail --> tag
     tag --> mode["Test mode"]
@@ -101,7 +104,7 @@ sequenceDiagram
 | SPF | The domain of the SPF MAIL FROM check when it gives `pass`. With MAIL FROM `<>`, that is the HELO name | Same check, an earlier result, or none (`dmarc_spf`) | DMC-005, RFC 9989 §4.4.2 |
 | DKIM | The `d=` of each signature that gives `success` | Same check, earlier results, or none (`dmarc_dkim`) | DMC-005, RFC 9989 §4.4.1 |
 
-A signature from a key with `t=y` counts like any other, and the result says when a pass rests only on such keys (DMC-008).
+A signature from a key with `t=y` counts like any other, and the result says when a pass rests only on such keys (DMC-008). An SPF result `temperror` for MAIL FROM and a signature with TEMPFAIL give no identifier. They are [unfinished results](#unfinished-results).
 
 ## Alignment
 
@@ -133,6 +136,35 @@ flowchart TD
 
 In RFC 7489 mode, the check asks a public suffix question for the author domain, and then for each identifier's domain that relaxed alignment looks up. Each alignment step names the identifier's result by its position, so a verifying caller that ran the checks one at a time can match them (DMC-005). An SPF failure next to an aligned DKIM pass adds the hint of DMC-009.
 
+## Unfinished results
+
+A temporary error can keep SPF or a DKIM signature from finishing. Without an aligned pass, DMARC looks at each such result, and gives `temperror` when one could align, because a later check of the same message might pass (RFC 9989 §5.3.6, RFC 7489 §6.6.2, [ADR 0134](../../adr/0134-dmarc-gives-temperror-when-spf-or-dkim-had-a-temporary-error-at-a-domain-that-could-align.md)).
+
+```mermaid
+flowchart TD
+    res["An unfinished SPF or DKIM result, with no aligned pass"] --> same{"Its domain is the author domain"}
+    same -->|"yes"| could["could_align"]
+    same -->|"no"| strict{"Strict mode"}
+    strict -->|"yes"| no0["not_aligned"]
+    strict -->|"no"| last{"The two domains end in the same label"}
+    last -->|"no"| no1["not_aligned, with the rule different_last_label"]
+    last -->|"yes"| aorg["The author domain's organizational domain"]
+    aorg -->|"unknown"| unk["unknown, with the rule author_unknown"]
+    aorg -->|"found"| below{"The result's domain is it or below it"}
+    below -->|"no"| no2["not_aligned, with the rule outside"]
+    below -->|"yes"| could
+```
+
+| Rule | Requirements |
+|---|---|
+| The first of these decides: an aligned identifier that passed, an unfinished result that could align, an organizational domain that is unknown and was needed, and otherwise `fail` | DMC-013 |
+| The check asks nothing about the domain of an unfinished result. A sender can't turn `fail` into `temperror` with a domain outside the author domain's organizational domain | DMC-013, DMC-012 |
+| When an identifier that passed has the author domain itself, the check asks nothing for the unfinished results | DMC-013 |
+| An SPF `permerror`, a signature with PERMFAIL and a limit of the check give no identifier and no unfinished result | DMC-013, SAF-002 |
+| Earlier results that the verifying caller passes follow the same rules as results of this check | DMC-013, GEN-001 |
+
+A sender can still name a subdomain of the author domain, or a selector below it, whose DNS doesn't answer, and get `temperror` in place of `fail`. [Handle DMARC temporary errors](../../how-to/handle-dmarc-temporary-errors.md) tells the verifying caller to defer such a message and never to treat it as a pass.
+
 ## Policy tag and test mode
 
 ```mermaid
@@ -147,7 +179,7 @@ flowchart TD
     exists -->|"temporary failure"| tf{"An aligned identifier passed"}
     tf -->|"yes"| und["pass, with the policy tag undetermined"]
     tf -->|"no"| temp["temperror"]
-    tf -->|"alignment can't tell"| unk["temperror from alignment, with the policy tag undetermined"]
+    tf -->|"alignment can't tell, or an unfinished result could align"| unk["temperror from alignment, with the policy tag undetermined"]
 ```
 
 | Rule | Requirements |
@@ -156,6 +188,7 @@ flowchart TD
 | A missing or invalid policy tag follows RFC 9989 §4.10.1: `none` if `rua` holds a valid URI, with the policy tag `InvalidTag`, otherwise not applied | REC-032, REC-033, ADR 0023 |
 | The A question goes out only when `np` can change the policy, as soon as the record is found | REC-032, [ADR 0076](../../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md) |
 | When the A question fails and an organizational domain that relaxed alignment needed is unknown, assaytrum can't tell whether the message fails, so the result doesn't rest on the A answer. The result is `temperror` with alignment's reason, and the policy tag is undetermined | RFC 9989 §5.3.6, [ADR 0076](../../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md) |
+| When the A question fails and an unfinished result could align, the result is `temperror` with that result as its reason, and the policy tag is undetermined | DMC-013, [ADR 0134](../../adr/0134-dmarc-gives-temperror-when-spf-or-dkim-had-a-temporary-error-at-a-domain-that-could-align.md) |
 | When DMARC isn't applied under RFC 9989 §4.10.1, the result lists the policy tags as published, and has no test mode and no alignment | REC-032, DMC-006, DMC-007 |
 | Test mode comes from `t=y`, or from `pct=0` in RFC 7489 mode. assaytrum samples nothing | DMC-007, [ADR 0020](../../adr/0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md) |
 | assaytrum computes no other policy. The verifying caller decides what to do with the message | DMC-006, GEN-006 |
@@ -165,14 +198,14 @@ flowchart TD
 | Outcome | When | Requirements |
 |---|---|---|
 | `pass` | An aligned SPF or DKIM identifier passed | RFC 9989 §5.3.5, DMC-006 |
-| `fail` | A record applies and no identifier aligned with a pass | RFC 9989 §5.3.5 |
+| `fail` | A record applies, no identifier aligned with a pass, and no unfinished result could align | RFC 9989 §5.3.5, DMC-013 |
 | `none` | No DMARC Policy Record | DMC-006 |
-| `temperror` | A question needed for the result failed, or a public suffix needed for it is unavailable | GEN-005, DMC-011, REC-032 |
+| `temperror` | A question needed for the result failed, a public suffix needed for it is unavailable, or SPF or DKIM had a temporary error at a domain that could align | GEN-005, DMC-011, DMC-013, REC-032 |
 | `permerror` | A step of DMARC reached a limit, such as `dns_question_count` | SAF-002 |
 | `threat` | The From fields give no single readable domain: more than one domain or From field, a literal, a domain with no lookup form, a field that doesn't parse, or a header limit | DMC-002, RFC 9989 §11.5, SAF-002 |
 | Not applied | No From field, a group with no mailbox, one From field with only domain literals, an invalid policy tag with no valid `rua`, or in RFC 7489 mode more than one record at a name | DMC-002, REC-030, REC-032 |
 
-Each result carries a `DmarcReason` that names the case of this table: the identifier that aligned and passed, the question that failed, the domain without a public suffix, the limit, the cases of a threat, or why DMARC wasn't applied (GEN-004). [Authentication-Results](authentication-results.md#dmarc) maps each reason to a result value.
+Each result carries a `DmarcReason` that names the case of this table: the identifier that aligned and passed, the question that failed, the domain without a public suffix, the unfinished SPF or DKIM result, the limit, the cases of a threat, or why DMARC wasn't applied (GEN-004). [Authentication-Results](authentication-results.md#dmarc) maps each reason to a result value.
 
 ## Trace
 
@@ -183,6 +216,7 @@ Each result carries a `DmarcReason` that names the case of this table: the ident
 | Policy discovery | `dmarc.discovery`, with `dmarc.suffix`, `dmarc.query`, `dns.txt` and `dmarc.txt_record` | Each question and answer, each public suffix question and answer, the records kept and dropped | TRC-008, DMC-011 |
 | The record | `dmarc.record` and `dmarc.tag` | Each tag as published, with its byte range, and why assaytrum ignored or rejected it | REC-031, REC-032, REC-033 |
 | Alignment | `dmarc.alignment`, with `dmarc.org_domain` and `dmarc.identifier` | Each identifier, its mode, its organizational domain and the result it came from | DMC-005 |
+| Unfinished results | `dmarc.unfinished`, under `dmarc.alignment` | Without an aligned pass, each unfinished result, its mode, and whether it could align | DMC-013 |
 | Policy | `dmarc.policy`, with `dns.a` and `dmarc.pct_ignored` | The tag that applied, the existence question, test mode, an ignored `pct` | DMC-006, DMC-007 |
 | Hints | `dmarc.hint.forwarded` | The forwarding hint of DMC-009 | DMC-009 |
 

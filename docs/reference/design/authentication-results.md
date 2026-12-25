@@ -115,6 +115,7 @@ One result (DMC-002).
 | `NoRecord` | `none` | `no DMARC policy record` |
 | `TemporaryFailure` | `temperror` | `DNS temporary failure` |
 | `SuffixUnavailable` | `temperror` | `public suffix unavailable` |
+| `UnfinishedResult` | `temperror` | `SPF or DKIM temporary error` |
 | `Limit` | `permerror` | `limit reached` |
 | `Threat` | `permerror` | `From field threat` |
 | `NotApplied` with `NoFrom` | `permerror` | `no From field` |
