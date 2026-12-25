@@ -1020,7 +1020,7 @@ Each `dkim2.header_hash` records its own whole input (HCN-009): the fields it to
 |---|---|---|
 | Kind | `fact` | `fact` |
 | Position | Child t of `dkim2.header_hash`, for the t-th field that the hash took | Child T + j of `dkim2.header_hash`, for the j-th line of the header section that the hash left out, counted from the top, where T is the count of fields taken |
-| Parameters | `source`: keyword, `header` for a field of the header section, or `recipe` for a field that a `d` or `u` step of a header recipe gave; `line`: count, with `header`, the field's line in the header section, from 1; `field`: data, from the sender, or from the caller for a field that the revision of a signing gave, the field in the `relaxed` form that the hash took | `line`: count, the line in the header section, from 1; `rule`: keyword, `unsigned` for a field that draft-12 §4.1 lists, `dkim2_field` for a Message-Instance or DKIM2-Signature field, `not_a_field` for a line that isn't a header field (HCN-006), or `recipe` for a field that header recipes replaced or removed, so an earlier version has no such field (draft-12 §5.1); `name`: data, from the sender, the field name as written, for every rule but `not_a_field` |
+| Parameters | `source`: keyword, `header` for a field of the header section, or `recipe` for a field that a `d` or `u` step of a header recipe gave; `line`: count, with `header`, the first line of the field in the header section, from 1, counting each line of a folded field; `field`: data, from the sender, or from the caller for a field that the revision of a signing gave, the field in the `relaxed` form that the hash took | `line`: count, the line in the header section, or the first line of a folded field, counted in the same way; `rule`: keyword, `unsigned` for a field that draft-12 §4.1 lists, `dkim2_field` for a Message-Instance or DKIM2-Signature field, `not_a_field` for a line that isn't a header field (HCN-006), or `recipe` for a field that header recipes replaced or removed, so an earlier version has no such field (draft-12 §5.1); `name`: data, from the sender, the field name as written, for every rule but `not_a_field` |
 | Outcomes | none | none |
 | Cites | `draft-ietf-dkim-dkim2-spec-12 §6.2`, and `draft-ietf-dkim-dkim2-spec-12 §5.1` for `recipe` | `draft-ietf-dkim-dkim2-spec-12 §4.1` for `unsigned`, `draft-ietf-dkim-dkim2-spec-12 §5.1` for `recipe`, and `draft-ietf-dkim-dkim2-spec-12 §6.2` for the other rules |
 | English | "The header hash took {field}" | "Line {line} stays out of the header hash by the rule {rule}." |
@@ -1646,7 +1646,7 @@ The steps of the header section that the checks or the signings of a call read, 
 |---|---|
 | Kind | `fact` |
 | Position | Child 2 of `header.section`, when the input ended inside the last line of the header section |
-| Parameters | `line`: count, the line, from 1 |
+| Parameters | `line`: count, the line, from 1, counting each line of a folded field |
 | Outcomes | none |
 | Cites | `RFC 5322 §2.2` |
 | English | "Line {line}, the last of the header section, has no line ending. Canonicalization ends it with CRLF." |
@@ -1670,7 +1670,7 @@ The steps of the header section that the checks or the signings of a call read, 
 |---|---|
 | Kind | `fact` |
 | Position | Child 3 + j of `header.section`, for the j-th malformed line |
-| Parameters | `raw`: data, from the sender, the line as it arrived; `line`: count, the line, from 1 |
+| Parameters | `raw`: data, from the sender, the line as it arrived; `line`: count, the line, from 1, counting each line of a folded field |
 | Outcomes | none |
 | Cites | `RFC 5322 §2.2` |
 | English | "Line {line} isn't a header field: {raw}" |

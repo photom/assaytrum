@@ -665,7 +665,7 @@ mod tests {
         let (_, events) = signed(null, &changed, mode, &answered());
         has(&events, &[7, 4], ("dkim2.instance", "passed"), number);
         assert!(at(&events, &[7, 4, 2]).is_none());
-        let taken = r#""source":"header","line":3,"field":{"text":"from:a@void.test\r\n","from":["sender"]}"#;
+        let taken = r#""source":"header","line":8,"field":{"text":"from:a@void.test\r\n","from":["sender"]}"#;
         holds(&events, &[7, 4, 1, 1], &[taken], &[]);
         let taken = r#""source":"recipe","field":{"text":"subject:Old\r\n","from":["caller"]}"#;
         holds(&events, &[7, 4, 1, 2], &[taken], &[]);

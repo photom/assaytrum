@@ -9,7 +9,7 @@ import { EXAMPLES } from '../src/examples.ts';
 import { highlight } from '../src/highlight.ts';
 import type { Highlight, Part, Source } from '../src/highlight.ts';
 import { splitMessage } from '../src/message.ts';
-import { stepAt } from '../src/trace.ts';
+import { stepAt, textOf } from '../src/trace.ts';
 import type { Step } from '../src/trace.ts';
 import { envelopeOf, named, octets, resultOf } from './support.ts';
 import type { Case } from './support.ts';
@@ -191,8 +191,9 @@ test('DEMO-055: a policy step highlights the From field of its own version', () 
   assert.equal(versions.length, 2);
   // The first version gets its From field from a recipe here, as after a list that changed it.
   const all = source.all.map((step) => {
+    const line = source.message.lines[Number(step.params['line']) - 1];
     const isFrom = step.code === 'dkim2.taken_field' && step.position.startsWith('4.5.1.')
-      && source.message.fields[Number(step.params['line']) - 1]?.name === 'from';
+      && line?.text.startsWith('From:') === true;
     return isFrom ? { ...step, params: { source: 'recipe' } } : step;
   });
   const notes = versions.map((version) => {
@@ -218,4 +219,8 @@ test('DEMO-037: a header line that is no field is found by its line in the messa
   const caution = source.all.find((step) => step.code === 'dkim2.caution.not_a_field');
   assert(caution !== undefined);
   assert.deepEqual(shown(source, highlight(caution, source)), ['No colon']);
+  const from = source.all.find((step) =>
+    step.code === 'dkim2.taken_field' && textOf(step, 'field')?.startsWith('from:'));
+  assert(from !== undefined);
+  assert.deepEqual(shown(source, highlight(from, source)), ['From: Alice ']);
 });
