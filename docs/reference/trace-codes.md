@@ -1789,7 +1789,7 @@ Each lookup code has these parameters first, then its records:
 
 | Parameter | Type | Present | Meaning |
 |---|---|---|---|
-| `name` | data | always | The name asked, from the parties of the value it was built from. A reverse name under `in-addr.arpa` or `ip6.arpa`, built from the client address, is from the sender |
+| `name` | data | always | The name asked, which has no final dot (DNS-008), from the parties of the value it was built from. A reverse name under `in-addr.arpa` or `ip6.arpa`, built from the client address, is from the sender |
 | `description` | data, from DNS | when the outcome is `tempfail` and the resolver described the failure | The resolver's description, as it gave it (DNS-009) |
 | `limit` | keyword | when the outcome is `tempfail` because the answer reached a limit | The limit, such as `answer_size` ([Limits](design/limits.md)) |
 

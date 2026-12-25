@@ -102,7 +102,7 @@ pub enum Answer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Record {
     /// A TXT record: its character-strings, in order and not joined (RFC 1035
-    /// §3.3.14).
+    /// §3.3.14). A record with no strings reads as the empty text.
     Txt(Vec<Vec<u8>>),
     /// An A record.
     #[expect(

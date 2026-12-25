@@ -37,7 +37,7 @@ pub(super) struct Pending {
     pub(super) record_type: QuestionType,
     /// The name asked, in lookup form without a final dot.
     pub(super) name: String,
-    /// The name as the trace gives it, after the cut, with its parties.
+    /// The name asked as the trace gives it, with its parties.
     pub(super) asked: Shown,
     /// The term's position in the trace.
     pub(super) position: Vec<u64>,
@@ -394,7 +394,6 @@ impl Evaluation {
             Ok(name) => name,
             Err(_) => macros::cut(&expanded),
         };
-        let asked = Shown::new(name, from, recorder.records());
         if recorder.records() {
             let mut params = vec![
                 (
@@ -424,6 +423,7 @@ impl Evaluation {
             Some(relative) => relative,
             None => name,
         };
+        let asked = Shown::new(lookup, from, recorder.records());
         // The name is ASCII, so it is UTF-8.
         match String::from_utf8(lookup.to_vec()) {
             Ok(text) => Target::Valid(text, asked),

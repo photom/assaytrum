@@ -848,12 +848,9 @@ fn read_records(
     Ok(records)
 }
 
-/// Reads the strings of a TXT record, at least one, each of at most 255 octets (RFC 1035
-/// §3.3.14, §3.3).
+/// Reads the strings of a TXT record, each of at most 255 octets (RFC 1035 §3.3). A record with no
+/// strings is one that a resolver can hand over, although §3.3.14 asks for one or more (RES-055).
 fn read_txt(strings: &[Json]) -> Result<Vec<Data>, DocumentError> {
-    if strings.is_empty() {
-        return Err(invalid("records"));
-    }
     let mut values = Vec::with_capacity(strings.len());
     for string in strings {
         let value = data_value(string, "records")?;
