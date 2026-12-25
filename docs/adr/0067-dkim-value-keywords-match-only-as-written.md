@@ -53,4 +53,4 @@ Negative:
 - [draft-ietf-dkim-dkim2-spec-09 §8](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-8)
 - [RFC 7405 §2.1](https://www.rfc-editor.org/rfc/rfc7405.html#section-2.1)
 - [ADR 0024](0024-dmarc-tag-names-keep-their-case-white-space-around-a-value-is-not-part-of-it-and-a-repeated-tag-is-invalid.md)
-- [requirements.md: Header parsing](../reference/requirements.md#header-parsing)
+- [requirements.md: Header parsing](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#header-parsing)

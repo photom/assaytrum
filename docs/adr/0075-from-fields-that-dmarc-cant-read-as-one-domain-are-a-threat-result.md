@@ -87,4 +87,4 @@ Negative:
 - [RFC 5891 §5.4](https://www.rfc-editor.org/rfc/rfc5891.html#section-5.4)
 - [Limits](../reference/design/limits.md)
 - [ADR 0056](0056-authentication-results-map-each-typed-reason-to-one-result-value.md)
-- [requirements.md: DMARC](../reference/requirements.md#dmarc)
+- [requirements.md: DMARC](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dmarc)

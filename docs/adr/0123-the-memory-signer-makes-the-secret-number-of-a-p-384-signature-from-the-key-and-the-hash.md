@@ -48,7 +48,7 @@ Negative:
 
 ## References
 
-- [requirements.md: Signers](../reference/requirements.md#signers)
+- [requirements.md: Signers](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#signers)
 - [draft-12 §3.4](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-12#section-3.4) and [§3.5](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-12#section-3.5)
 - [FIPS 186-5](https://csrc.nist.gov/pubs/fips/186-5/final) §6, §6.3 and Appendix A.3
 - RFC 6979 [§1](https://www.rfc-editor.org/rfc/rfc6979.html#section-1), [§3.2](https://www.rfc-editor.org/rfc/rfc6979.html#section-3.2), [§3.6](https://www.rfc-editor.org/rfc/rfc6979.html#section-3.6), [§4](https://www.rfc-editor.org/rfc/rfc6979.html#section-4) and [Appendix A.2.6](https://www.rfc-editor.org/rfc/rfc6979.html#appendix-A.2.6)

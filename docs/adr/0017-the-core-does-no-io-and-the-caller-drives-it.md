@@ -54,7 +54,7 @@ Negative:
 
 ## References
 
-- [requirements.md: I/O only through the caller, Running a check, DNS](../reference/requirements.md#io-only-through-the-caller)
+- [requirements.md: I/O only through the caller, Running a check, DNS](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#io-only-through-the-caller)
 - [ADR 0018](0018-signing-goes-through-a-signer-the-caller-supplies.md), signing through a signer
 - [ADR 0020](0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md), test modes and `pct`
 - [Architecture](../explanation/architecture.md)

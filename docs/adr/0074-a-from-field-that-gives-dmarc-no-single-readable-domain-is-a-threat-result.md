@@ -77,4 +77,4 @@ Negative:
 - [RFC 7489 §6.6.1 and §11.2](https://www.rfc-editor.org/rfc/rfc7489.html#section-6.6.1)
 - [RFC 5322 §3.4.1 and §3.6](https://www.rfc-editor.org/rfc/rfc5322.html#section-3.6)
 - [ADR 0056](0056-authentication-results-map-each-typed-reason-to-one-result-value.md)
-- [requirements.md: DMARC](../reference/requirements.md#dmarc)
+- [requirements.md: DMARC](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dmarc)

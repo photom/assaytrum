@@ -60,4 +60,4 @@ Negative:
 - [RFC 8020 §2](https://www.rfc-editor.org/rfc/rfc8020.html#section-2)
 - [RFC 9989 erratum 8995](https://www.rfc-editor.org/errata/eid8995) and [assaytrum#3](https://github.com/photom/assaytrum/issues/3)
 - [ADR 0023](0023-dmarc-follows-rfc-9989-section-4-10-1-for-invalid-policy-tags-and-section-4-7-for-nonexistent-subdomains.md)
-- [requirements.md: DMARC, DNS records](../reference/requirements.md#dns-records)
+- [requirements.md: DMARC, DNS records](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dns-records)

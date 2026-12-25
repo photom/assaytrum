@@ -53,4 +53,4 @@ Negative:
 - [draft-ietf-dkim-dkim2-spec-09](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09)
 - [draft-ietf-dkim-dkim2-dns-03](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03)
 - [draft-gondwana-dkim2-authres-02](https://datatracker.ietf.org/doc/html/draft-gondwana-dkim2-authres-02)
-- [requirements.md: DKIM2](../reference/requirements.md#dkim2)
+- [requirements.md: DKIM2](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dkim2)

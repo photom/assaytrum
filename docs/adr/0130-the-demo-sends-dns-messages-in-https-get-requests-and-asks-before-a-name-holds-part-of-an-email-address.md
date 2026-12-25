@@ -80,4 +80,4 @@ Negative:
 - [RFC 7208 §2.4](https://www.rfc-editor.org/rfc/rfc7208.html#section-2.4), [§7.2](https://www.rfc-editor.org/rfc/rfc7208.html#section-7.2) and [§11.6](https://www.rfc-editor.org/rfc/rfc7208.html#section-11.6)
 - [RFC 8484 §4](https://www.rfc-editor.org/rfc/rfc8484.html#section-4), [§6](https://www.rfc-editor.org/rfc/rfc8484.html#section-6) and [§8.2](https://www.rfc-editor.org/rfc/rfc8484.html#section-8.2)
 - [ADR 0017](0017-the-core-does-no-io-and-the-caller-drives-it.md), [ADR 0048](0048-the-resolver-the-suffix-source-and-the-signer-return-futures-that-are-send.md), [ADR 0127](0127-the-demo-lives-in-the-library-workspace-and-uses-typescript-preact-and-vite.md) and [ADR 0128](0128-the-page-of-the-demo-carries-a-content-security-policy-that-allows-only-its-own-site-and-the-dns-providers.md)
-- [Requirements: Browser demo](../reference/requirements.md#browser-demo)
+- [Requirements: Browser demo](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#browser-demo)

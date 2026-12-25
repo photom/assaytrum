@@ -52,5 +52,5 @@ Negative:
 - [ADR 0003](0003-rust-code-is-written-in-a-procedural-style.md), the procedural style that the declarations follow
 - [ADR 0004](0004-no-input-makes-assaytrum-panic.md), the panic rule for library code
 - [ADR 0005](0005-the-demo-lives-in-the-library-workspace.md), the demo in the library's workspace
-- [requirements.md: Repository and deliverables](../reference/requirements.md#repository-and-deliverables)
+- [requirements.md: Repository and deliverables](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#repository-and-deliverables)
 - [The rustdoc book](https://doc.rust-lang.org/rustdoc/)

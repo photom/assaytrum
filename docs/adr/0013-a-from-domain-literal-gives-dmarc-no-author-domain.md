@@ -42,4 +42,4 @@ Negative:
 - [RFC 9989 §4.10.1 and §5.3.1](https://www.rfc-editor.org/rfc/rfc9989.html#section-5.3.1)
 - [RFC 7489 §6.6.1](https://www.rfc-editor.org/rfc/rfc7489.html#section-6.6.1)
 - [draft-ietf-dkim-dkim2-spec-09 §11](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-11)
-- [requirements.md: Addresses and domain names](../reference/requirements.md#addresses-and-domain-names)
+- [requirements.md: Addresses and domain names](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#addresses-and-domain-names)

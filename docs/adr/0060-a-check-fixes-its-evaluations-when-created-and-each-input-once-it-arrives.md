@@ -60,4 +60,4 @@ Negative:
 - [ADR 0047](0047-one-check-type-runs-any-set-of-checks-and-shares-their-dns-answers.md), one check type for any set of checks
 - [ADR 0054](0054-the-public-api-follows-one-set-of-conventions.md), the public API conventions
 - [ADR 0059](0059-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers.md), the layers and contexts
-- [requirements.md: Running a check](../reference/requirements.md#running-a-check)
+- [requirements.md: Running a check](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#running-a-check)

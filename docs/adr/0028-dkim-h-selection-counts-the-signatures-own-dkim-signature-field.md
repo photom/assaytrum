@@ -51,4 +51,4 @@ Negative:
 ## References
 
 - [RFC 6376 §3.5](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.5), [§3.7](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.7), [§5.4](https://www.rfc-editor.org/rfc/rfc6376.html#section-5.4), [§5.4.2](https://www.rfc-editor.org/rfc/rfc6376.html#section-5.4.2), [§6.1.1](https://www.rfc-editor.org/rfc/rfc6376.html#section-6.1.1) and [§6.1.3](https://www.rfc-editor.org/rfc/rfc6376.html#section-6.1.3)
-- [requirements.md: DKIM verification, DKIM signing, Header canonicalization](../reference/requirements.md#header-canonicalization)
+- [requirements.md: DKIM verification, DKIM signing, Header canonicalization](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#header-canonicalization)

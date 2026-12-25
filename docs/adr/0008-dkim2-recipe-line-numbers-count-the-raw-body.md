@@ -38,4 +38,4 @@ Negative:
 
 - [draft-ietf-dkim-dkim2-spec-09, §5.2 and §6.1](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#name-body-recipes)
 - [assaytrum#1](https://github.com/photom/assaytrum/issues/1)
-- [requirements.md: DKIM2](../reference/requirements.md#dkim2)
+- [requirements.md: DKIM2](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dkim2)

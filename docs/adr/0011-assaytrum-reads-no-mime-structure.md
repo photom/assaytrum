@@ -48,4 +48,4 @@ Negative:
 - [RFC 2047 §5](https://www.rfc-editor.org/rfc/rfc2047.html#section-5)
 - [RFC 2045 §5.1](https://www.rfc-editor.org/rfc/rfc2045.html#section-5.1), [RFC 2046 §5.1.1](https://www.rfc-editor.org/rfc/rfc2046.html#section-5.1.1) and [RFC 6522](https://www.rfc-editor.org/rfc/rfc6522.html)
 - [RFC 8601 §2.2](https://www.rfc-editor.org/rfc/rfc8601.html#section-2.2)
-- [requirements.md: Header parsing](../reference/requirements.md#header-parsing)
+- [requirements.md: Header parsing](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#header-parsing)

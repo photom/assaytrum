@@ -47,6 +47,6 @@ Negative:
 
 ## References
 
-- [requirements.md: Browser demo](../reference/requirements.md#browser-demo)
+- [requirements.md: Browser demo](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#browser-demo)
 - [threat-model.md](../reference/design/threat-model.md)
 - [Content Security Policy Level 3](https://www.w3.org/TR/CSP3/)

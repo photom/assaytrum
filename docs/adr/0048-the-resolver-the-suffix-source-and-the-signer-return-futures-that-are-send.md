@@ -43,7 +43,7 @@ Negative:
 
 ## References
 
-- [requirements.md: Running a check, DNS, Streaming](../reference/requirements.md#running-a-check)
+- [requirements.md: Running a check, DNS, Streaming](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#running-a-check)
 - [ADR 0017](0017-the-core-does-no-io-and-the-caller-drives-it.md), the core does no I/O
 - [ADR 0042](0042-signing-goes-through-a-signer-the-caller-supplies-and-the-caller-can-have-each-signature-verified.md), signing through a signer
 - [ADR 0047](0047-one-check-type-runs-any-set-of-checks-and-shares-their-dns-answers.md), one check type

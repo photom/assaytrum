@@ -48,4 +48,4 @@ Negative:
 - [ADR 0039](0039-the-openspf-test-suite-is-copied-unchanged-into-a-test-crate-that-is-never-published.md), data outside the package
 - [RFC 5891 §5.4](https://www.rfc-editor.org/rfc/rfc5891.html#section-5.4), [RFC 5892](https://www.rfc-editor.org/rfc/rfc5892.html) and [RFC 5893](https://www.rfc-editor.org/rfc/rfc5893.html)
 - [Unicode License v3](https://www.unicode.org/license.txt)
-- [requirements.md: Stability and licensing](../reference/requirements.md#stability-and-licensing)
+- [requirements.md: Stability and licensing](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#stability-and-licensing)

@@ -43,4 +43,4 @@ Negative:
 - [RFC 5892 §2.6 and Appendix A](https://www.rfc-editor.org/rfc/rfc5892.html#appendix-A)
 - [ADR 0012](0012-assaytrum-converts-domain-names-to-a-labels-with-its-own-rfc-5891-code.md), assaytrum's own RFC 5891 code
 - [ADR 0055](0055-the-idna-tables-use-unicode-12-0-0.md), the Unicode version of the tables
-- [requirements.md: Addresses and domain names](../reference/requirements.md#addresses-and-domain-names)
+- [requirements.md: Addresses and domain names](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#addresses-and-domain-names)

@@ -40,4 +40,4 @@ Negative:
 - [RFC 7208 §4.1, §7.2 and §7.3](https://www.rfc-editor.org/rfc/rfc7208.html#section-7.2)
 - [RFC 5321 §4.1.2](https://www.rfc-editor.org/rfc/rfc5321.html#section-4.1.2)
 - [RFC 8616 §4](https://www.rfc-editor.org/rfc/rfc8616.html#section-4)
-- [requirements.md: Addresses and domain names](../reference/requirements.md#addresses-and-domain-names)
+- [requirements.md: Addresses and domain names](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#addresses-and-domain-names)

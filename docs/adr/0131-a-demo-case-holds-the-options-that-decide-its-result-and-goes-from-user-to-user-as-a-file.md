@@ -58,4 +58,4 @@ Negative:
 - [RFC 7493 §4.2](https://www.rfc-editor.org/rfc/rfc7493.html#section-4.2)
 - [ADR 0035](0035-dns-snapshots-and-demo-cases-are-documents-in-the-trace-formats-conventions.md)
 - [Trace format: Demo cases](../reference/trace-format.md#demo-cases)
-- [Requirements: Browser demo](../reference/requirements.md#browser-demo)
+- [Requirements: Browser demo](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#browser-demo)

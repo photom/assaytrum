@@ -81,7 +81,7 @@ Negative:
 
 ## References
 
-- [requirements.md: Signers, Private keys](../reference/requirements.md#signers)
+- [requirements.md: Signers, Private keys](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#signers)
 - [ADR 0017](0017-the-core-does-no-io-and-the-caller-drives-it.md), the core does no I/O
 - [ADR 0049](0049-assaytrum-depends-on-cryptography-crates-zeroize-and-thiserror-and-writes-everything-else-itself.md), the cryptography crates
 - [RFC 6376 §3.3.2](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.3.2), [RFC 8463 §3](https://www.rfc-editor.org/rfc/rfc8463.html#section-3), [RFC 8017 §8](https://www.rfc-editor.org/rfc/rfc8017.html#section-8) and [§9.2](https://www.rfc-editor.org/rfc/rfc8017.html#section-9.2), [RFC 8032 §5.1.6](https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1.6)

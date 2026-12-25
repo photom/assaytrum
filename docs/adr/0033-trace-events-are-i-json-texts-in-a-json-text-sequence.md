@@ -62,4 +62,4 @@ Negative:
 - [RFC 4648 §3.2](https://www.rfc-editor.org/rfc/rfc4648.html#section-3.2) and [§5](https://www.rfc-editor.org/rfc/rfc4648.html#section-5)
 - [RFC 8610](https://www.rfc-editor.org/rfc/rfc8610.html) and [RFC 9682](https://www.rfc-editor.org/rfc/rfc9682.html)
 - [Trace format](../reference/trace-format.md)
-- [requirements.md: Trace and reasoning](../reference/requirements.md#trace-and-reasoning)
+- [requirements.md: Trace and reasoning](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#trace-and-reasoning)

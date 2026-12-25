@@ -55,4 +55,4 @@ Negative:
 - [draft-ietf-dkim-dkim2-dns-03 §4.3](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-4.3)
 - [RFC 2045 §6.8](https://www.rfc-editor.org/rfc/rfc2045.html#section-6.8)
 - [RFC 4648 §3.2, §3.3, §3.5 and §4](https://www.rfc-editor.org/rfc/rfc4648.html#section-3.5)
-- [requirements.md: Header parsing](../reference/requirements.md#header-parsing)
+- [requirements.md: Header parsing](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#header-parsing)

@@ -43,5 +43,5 @@ Negative:
 
 ## References
 
-- [requirements.md: Quality and process](../reference/requirements.md#quality-and-process)
+- [requirements.md: Quality and process](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#quality-and-process)
 - [ADR 0036](0036-the-minimum-supported-rust-version-starts-at-1-88-and-rises-when-a-dependency-needs-it.md), the MSRV check that stays on the Ubuntu runner

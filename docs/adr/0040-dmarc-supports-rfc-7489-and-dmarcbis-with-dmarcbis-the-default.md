@@ -51,4 +51,4 @@ Negative:
 - [RFC 7489](https://www.rfc-editor.org/info/rfc7489), the previous DMARC specification, and its [§3.2](https://www.rfc-editor.org/rfc/rfc7489.html#section-3.2)
 - [ADR 0020](0020-test-modes-are-reported-and-the-caller-decides-what-they-mean.md), test modes
 - [ADR 0038](0038-in-rfc-7489-mode-the-caller-answers-public-suffix-questions.md), public suffix questions
-- [requirements.md: DMARC](../reference/requirements.md#dmarc)
+- [requirements.md: DMARC](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dmarc)

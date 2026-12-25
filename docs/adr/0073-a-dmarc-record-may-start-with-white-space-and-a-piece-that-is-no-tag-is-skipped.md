@@ -43,4 +43,4 @@ Negative:
 - [RFC 7489 §6.3](https://www.rfc-editor.org/rfc/rfc7489.html#section-6.3) and [§6.4](https://www.rfc-editor.org/rfc/rfc7489.html#section-6.4)
 - [RFC 6376 §3.2](https://www.rfc-editor.org/rfc/rfc6376.html#section-3.2) and [erratum 5070](https://www.rfc-editor.org/errata/eid5070)
 - [Issue #123](https://github.com/photom/assaytrum/issues/123), white space before the first tag
-- [requirements.md: DMARC, DNS records](../reference/requirements.md#dns-records)
+- [requirements.md: DMARC, DNS records](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dns-records)

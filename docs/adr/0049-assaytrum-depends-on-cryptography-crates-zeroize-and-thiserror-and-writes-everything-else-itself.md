@@ -67,6 +67,6 @@ Negative:
 
 ## References
 
-- [requirements.md: WebAssembly, Private keys, Stability and licensing](../reference/requirements.md#webassembly)
+- [requirements.md: WebAssembly, Private keys, Stability and licensing](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#webassembly)
 - [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html)
 - [ADR 0010](0010-header-parsers-follow-the-abnf-and-never-repair-input.md), [ADR 0012](0012-assaytrum-converts-domain-names-to-a-labels-with-its-own-rfc-5891-code.md), [ADR 0033](0033-trace-events-are-i-json-texts-in-a-json-text-sequence.md), [ADR 0036](0036-the-minimum-supported-rust-version-starts-at-1-88-and-rises-when-a-dependency-needs-it.md)

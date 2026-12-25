@@ -43,4 +43,4 @@ Negative:
 - [draft-ietf-dkim-dkim2-dns-03 §2.4](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-2.4), [§5](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-5) and [§5.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-dns-03#section-5.2)
 - [draft-ietf-dkim-dkim2-spec-09 §7](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-7), [§8](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-8), [§14.5](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-14.5) and [§14.8](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-14.8)
 - [ADR 0006](0006-dkim2-targets-draft-09-behind-an-unstable-feature.md), the drafts assaytrum targets
-- [requirements.md: DKIM2, DNS records](../reference/requirements.md#dns-records)
+- [requirements.md: DKIM2, DNS records](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dns-records)

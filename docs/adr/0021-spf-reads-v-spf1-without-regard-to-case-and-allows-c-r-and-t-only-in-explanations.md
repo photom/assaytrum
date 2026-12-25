@@ -45,4 +45,4 @@ Negative:
 
 - [RFC 7208 §4.5](https://www.rfc-editor.org/rfc/rfc7208.html#section-4.5), [§4.6](https://www.rfc-editor.org/rfc/rfc7208.html#section-4.6), [§4.6.1](https://www.rfc-editor.org/rfc/rfc7208.html#section-4.6.1), [§6.2](https://www.rfc-editor.org/rfc/rfc7208.html#section-6.2), [§7.1](https://www.rfc-editor.org/rfc/rfc7208.html#section-7.1) and [§7.2](https://www.rfc-editor.org/rfc/rfc7208.html#section-7.2)
 - [RFC 5234 §2.3](https://www.rfc-editor.org/rfc/rfc5234.html#section-2.3)
-- [requirements.md: SPF, DNS records](../reference/requirements.md#dns-records)
+- [requirements.md: SPF, DNS records](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dns-records)

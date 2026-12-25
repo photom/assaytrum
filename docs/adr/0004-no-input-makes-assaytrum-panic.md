@@ -36,6 +36,6 @@ Negative:
 
 ## References
 
-- [requirements.md: Hostile input](../reference/requirements.md#hostile-input)
+- [requirements.md: Hostile input](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#hostile-input)
 - [procedural-rust skill](../../.claude/skills/procedural-rust/SKILL.md)
 - [SECURITY.md](../../SECURITY.md), which counts a panic on any input as a vulnerability

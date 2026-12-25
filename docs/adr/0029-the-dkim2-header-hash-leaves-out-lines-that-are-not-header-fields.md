@@ -41,5 +41,5 @@ Negative:
 
 - [draft-ietf-dkim-dkim2-spec-09 §2.7](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-2.7), [§4](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-4), [§5.1](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-5.1), [§6.2](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-6.2) and [§14.7](https://datatracker.ietf.org/doc/html/draft-ietf-dkim-dkim2-spec-09#section-14.7)
 - [RFC 5322 §2.2](https://www.rfc-editor.org/rfc/rfc5322.html#section-2.2)
-- [requirements.md: Header parsing, Header canonicalization](../reference/requirements.md#header-canonicalization)
+- [requirements.md: Header parsing, Header canonicalization](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#header-canonicalization)
 - [ADR 0010](0010-header-parsers-follow-the-abnf-and-never-repair-input.md)

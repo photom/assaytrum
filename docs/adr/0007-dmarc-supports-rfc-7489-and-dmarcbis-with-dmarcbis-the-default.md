@@ -43,4 +43,4 @@ Negative:
 
 - [RFC 9989](https://www.rfc-editor.org/info/rfc9989), DMARC
 - [RFC 7489](https://www.rfc-editor.org/info/rfc7489), the previous DMARC specification
-- [requirements.md: DMARC](../reference/requirements.md#dmarc)
+- [requirements.md: DMARC](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#dmarc)
