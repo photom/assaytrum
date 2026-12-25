@@ -187,7 +187,7 @@ A record has the shape of its type (DNS-006):
 
 | Type | Record |
 |---|---|
-| `TXT` | A list of data values: the record's strings, in order and not joined |
+| `TXT` | A list of data values: the record's strings, in order and not joined. It is empty for a record with no strings |
 | `A`, `AAAA` | An address |
 | `MX` | An object with `preference`, a count, and `exchange`, a data value |
 | `PTR` | A data value: the name |

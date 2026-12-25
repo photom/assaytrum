@@ -126,6 +126,69 @@ fn path_047_the_domain_of_a_broken_mail_from_in_the_results() {
     assert!(!value.contains("a..b"), "{value}");
 }
 
+/// The sorted trace of an SPF check with `answers`. A replay from the snapshot of this trace gives
+/// the same results and the same trace.
+fn replayed(answers: &[(&str, Answer)]) -> String {
+    let (results, trace) = finished(enveloped(spf()), answers);
+    let limits = DocumentLimits::default();
+    let snapshot = Snapshot::from_trace(trace.as_bytes(), &limits).unwrap();
+    let resolver = SnapshotResolver::new(Snapshot::parse(&snapshot.to_bytes(), &limits).unwrap());
+    let mut replay = enveloped(spf());
+    loop {
+        let requests = replay.take_requests();
+        if requests.is_empty() {
+            break;
+        }
+        for request in requests {
+            let Request::Question(question) = request else {
+                panic!("a public suffix question");
+            };
+            let answer = resolver.answer(&question);
+            replay.answer(question.id, answer).unwrap();
+        }
+    }
+    assert_eq!(finished(replay, &[]), (results, trace.clone()));
+    trace
+}
+
+/// TRC-008, DNS-008, RFC 7208 §7.3: the step of a DNS question has the name asked, without the dot
+/// that ends the target.
+#[test]
+fn res_054_a_replay_of_targets_that_end_in_a_dot() {
+    let address = Answer::Records(vec![Record::A("192.0.2.1".parse().unwrap())]);
+    let cases = [
+        ("a:mail.void.test. -all", address.clone()),
+        ("exists:mail.void.test. -all", address),
+        ("mx:mail.void.test. -all", Answer::NoRecords),
+        ("ptr:mail.void.test. -all", Answer::NoRecords),
+        ("include:mail.void.test. -all", txt(&["v=spf1 -all"])),
+        ("redirect=mail.void.test.", txt(&["v=spf1 -all"])),
+        ("-all exp=mail.void.test.", txt(&["not allowed"])),
+    ];
+    for (terms, answer) in cases {
+        let record = txt(&[&format!("v=spf1 {terms}")]);
+        let trace = replayed(&[("void.test", record), ("mail.void.test", answer)]);
+        let target = events(&trace, "spf.target")[0];
+        assert!(target.contains("\"name\":{\"text\":\"mail.void.test.\""));
+        let asked = trace.contains("\"params\":{\"name\":{\"text\":\"mail.void.test\"");
+        assert_eq!(asked, !terms.starts_with("ptr"), "{trace}");
+    }
+}
+
+/// TRC-008, DNS-006, RFC 1035 §3.3.14: a TXT record with no strings, which a resolver can hand
+/// over, is an empty list in the trace and in the snapshot.
+#[test]
+fn res_055_a_replay_of_a_txt_record_with_no_strings() {
+    let records = vec![
+        Record::Txt(vec![b"v=spf1 -all".to_vec()]),
+        Record::Txt(Vec::new()),
+    ];
+    let trace = replayed(&[("void.test", Answer::Records(records))]);
+    let records = "\"records\":[[{\"text\":\"v=spf1 -all\",\"from\":[\"dns\"]}],[]]";
+    assert!(trace.contains(records), "{trace}");
+    assert!(trace.contains("\"code\":\"spf.record\",\"outcome\":\"dropped\""));
+}
+
 /// DNS-002, DNS-009, DNS-004: a snapshot keeps a temporary failure with its description and a name
 /// that doesn't exist, and a replay gets both.
 #[test]

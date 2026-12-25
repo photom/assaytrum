@@ -7,6 +7,7 @@ The changes in each release of the `assaytrum` crate. While the version is below
 - `Limits.key_record_count` no longer counts key records whose `v=` isn't `DKIM1`. A signature that got `permfail` because such records exceeded the limit can now verify.
 - An SPF explanation with a control character other than a tab is left out, so a caller can put `SpfResult::explanation` into an SMTP reply as it is.
 - SPF checks the domain of a MAIL FROM whose local part doesn't parse, such as `<a..b@void.test>` or `<@void.test>`. The result was `none` before.
+- `Snapshot::from_trace` reads the trace of a check whose SPF record names a target that ends in a dot, such as `a:mail.void.test.`, and of one that got a TXT record with no strings. It gave `document.trace_invalid` before.
 - The trace format is version 1.1. It adds the reason `control_character` to `spf.explanation`, and the parameters `rule` and `offset` to `spf.mail_from`. A reader of version 1.0 can read it.
 
 ## 0.1.1

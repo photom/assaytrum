@@ -52,7 +52,7 @@ Each type of record has one shape, whichever resolver the verifying caller uses 
 
 | Record | Shape |
 |---|---|
-| TXT | Its character-strings, in order and not joined (RFC 1035 §3.3 and §3.3.14) |
+| TXT | Its character-strings, in order and not joined (RFC 1035 §3.3 and §3.3.14). A record with no strings, which §3.3.14 doesn't allow, reads as the empty text |
 | A, AAAA | An address |
 | MX | A preference and an exchange name |
 | PTR | A name |
