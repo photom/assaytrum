@@ -1,6 +1,6 @@
 // The page: the check screen, the result screen after a check, and the sign screen.
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { AskDialog } from './ask-dialog.tsx';
 import { caseOf, openCase } from './cases.ts';
 import type { CaseFile } from './cases.ts';
@@ -131,8 +131,9 @@ export function App() {
   const { names, asked, status, look, stop } = useNetwork();
   const screen = address === 'result' && shown === undefined ? 'check' : address;
 
-  // The links at the top and the buttons of the browser change the address.
-  useEffect(() => {
+  // The links at the top and the buttons of the browser change the address. The page listens before
+  // the browser draws the first screen, so it misses no change.
+  useLayoutEffect(() => {
     const follow = (): void => setAddress(addressed());
     addEventListener('hashchange', follow);
     return () => removeEventListener('hashchange', follow);

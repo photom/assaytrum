@@ -224,6 +224,22 @@ test('DEMO-094: each screen keeps what the user left there', async ({ page }) =>
   await expect(page).toHaveTitle('Check a message - assaytrum');
 });
 
+// DEMO-102, DEM-014.
+test('DEMO-102: the page follows an address that changes as soon as it shows', async ({ page }) => {
+  await page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      if (document.title === 'Sign a message - assaytrum') {
+        observer.disconnect();
+        location.hash = '#check';
+      }
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
+  await page.goto('./#sign');
+  await expect(page).toHaveURL(/#check$/);
+  await expect(page).toHaveTitle('Check a message - assaytrum');
+});
+
 // DEMO-095, DEM-016.
 test('DEMO-095: a check stops when the user leaves its screen', async ({ page }) => {
   await prepare(page, example('mailing-list'), 'Cloudflare');
