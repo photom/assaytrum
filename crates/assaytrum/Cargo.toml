@@ -28,6 +28,11 @@ fuzzing = []
 [package.metadata.docs.rs]
 all-features = true
 
+# The benchmarks are a program on the standard library alone (ADR 0144).
+[[bench]]
+name = "hot_paths"
+harness = false
+
 [dependencies]
 # SHA-256, SHA-384 and SHA-512 (ADR 0121). The default features alloc and oid
 # aren't needed here: digests are fixed arrays. rsa turns on oid for the

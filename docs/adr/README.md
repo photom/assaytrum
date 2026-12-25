@@ -147,6 +147,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0141](0141-where-the-abnf-and-the-prose-of-a-specification-disagree-assaytrum-takes-the-stricter-reading.md) | Where the ABNF and the prose of a specification disagree, assaytrum takes the stricter reading | Accepted |
 | [0142](0142-trace-events-are-i-json-texts-in-a-json-text-sequence-and-two-reference-pages-describe-them.md) | Trace events are I-JSON texts in a JSON text sequence, and two reference pages describe them | Accepted |
 | [0143](0143-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers-and-ci-checks-what-each-one-uses.md) | The modules of the assaytrum crate are bounded contexts in five layers, and CI checks what each one uses | Accepted |
+| [0144](0144-the-benchmarks-are-a-program-on-the-standard-library-and-ci-fails-when-the-time-per-octet-grows-with-the-input.md) | The benchmarks are a program on the standard library, and CI fails when the time per octet grows with the input | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

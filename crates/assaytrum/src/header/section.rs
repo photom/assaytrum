@@ -451,6 +451,25 @@ mod tests {
         }
     }
 
+    /// SAF-004, TST-008: the splitter allocates the list of lines and nothing
+    /// else, however many fields or folds the header section has (FLD-082).
+    #[test]
+    fn fld_082_the_splitter_allocates_only_the_list_of_lines() {
+        let fields = "A: 1\r\n".repeat(10_000);
+        let before = assaytrum_test_alloc::allocations();
+        let section = split(fields.as_bytes());
+        let made = assaytrum_test_alloc::allocations() - before;
+        assert_eq!(section.lines().len(), 10_000);
+        assert!(made <= 20, "{made} allocations");
+
+        let folds = "A: 1\r\n".to_owned() + &" 2\r\n".repeat(10_000);
+        let before = assaytrum_test_alloc::allocations();
+        let section = split(folds.as_bytes());
+        let made = assaytrum_test_alloc::allocations() - before;
+        assert_eq!(section.lines().len(), 1);
+        assert_eq!(made, 1);
+    }
+
     /// SAF-002: each header limit stops the splitter, and the splitter names
     /// it (the splitter part of FLD-056).
     #[test]

@@ -131,6 +131,18 @@ jobs:
       - run: cargo test --workspace --all-features
       - run: cargo test --workspace --exclude assaytrum-wasm --no-default-features
 
+  # The time per octet of each hot path, with a small and a large input
+  # (TST-008). The runners differ, so no limit applies to the time itself.
+  benchmarks:
+    name: Benchmarks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo bench -p assaytrum --bench hot_paths
+
   msrv:
     name: MSRV (Rust 1.88, library only)
     runs-on: ubuntu-latest

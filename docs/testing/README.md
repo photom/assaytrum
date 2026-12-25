@@ -69,6 +69,7 @@ Byte strings in the tables use `\r`, `\n`, and `\t` for CR, LF, and HTAB. Hashes
 11. The test vectors of the RFCs, in RFC 6376 and RFC 8463, are part of the test suite (TST-003).
 12. The fuzz targets run in CI for a bounded time on every change, and for longer on a schedule (TST-005).
 13. CI runs the tests on Rocky Linux 9 and Debian 13, in containers on GitHub-hosted runners. The other CI jobs check tools and the code, and run on the runner itself (TST-007, [ADR 0053](../adr/0053-the-tests-run-on-rocky-linux-9-and-debian-13.md)).
+14. Code that reads every octet a sender writes, such as body canonicalization and the header section splitter, has a benchmark and a test that counts its allocations. CI runs the benchmarks on every change, and fails when the time per octet grows with the size of the input (TST-008, [ADR 0144](../adr/0144-the-benchmarks-are-a-program-on-the-standard-library-and-ci-fails-when-the-time-per-octet-grows-with-the-input.md)).
 14. A test can check the path that a check took through the trace, as well as its result. It compares step codes and positions in the sorted trace, so a change of wording breaks no test (TRC-009).
 
 ## Requirements checked outside tests
@@ -91,6 +92,7 @@ These requirements govern the repository, CI, the dependencies or how the code i
 | [TST-005](#rules) | The Fuzz workflow, which runs every target in `fuzz/` on each change and for longer every week ([ADR 0069](../adr/0069-fuzz-targets-run-with-cargo-fuzz-and-reach-the-internal-parsers-through-a-hidden-fuzzing-feature.md)) |
 | [TST-006](../reference/design/parsers.md#rules-of-every-parser) | Review of the code |
 | [TST-007](#rules) | The test job, whose matrix holds both systems |
+| [TST-008](#rules) | The Benchmarks job, and review of each change that adds such code. CAN-306 and FLD-082 count the allocations |
 | [WSM-001](../reference/design/crates.md#targets-and-rust-versions) | The WebAssembly build job |
 | [WSM-002](../reference/design/crates.md#targets-and-rust-versions) | Review of the manifest of `assaytrum` |
 | [WSM-003](../reference/design/crates.md#targets-and-rust-versions) | The WebAssembly build job |
