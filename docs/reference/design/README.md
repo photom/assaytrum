@@ -1,6 +1,6 @@
 # Detailed design
 
-The detailed design of assaytrum: its crates and modules, its domain model, the lifecycle of each object, its concurrency model, its limits, its threat model, the flows that parse and canonicalize a message, the flows of SPF, DKIM, DKIM2 and DMARC, the Authentication-Results field, and the browser demo. [Requirements](../requirements.md) say what assaytrum must do, [Architecture](../../explanation/architecture.md) explains why the parts fit together the way they do, in an external and an internal view, the [API reference](https://photom.github.io/assaytrum/api/assaytrum/) gives each method with its validation rules and error codes, and the [ADRs](../../adr/README.md) record each decision.
+The detailed design of assaytrum: its crates and modules, its domain model, the lifecycle of each object, its concurrency model, its limits, its threat model, its input and output, DNS and signers, the flows that parse and canonicalize a message, the flows of SPF, DKIM, DKIM2 and DMARC, the Authentication-Results field, and the browser demo. [Requirements](../requirements.md) say what assaytrum must do, [Architecture](../../explanation/architecture.md) explains why the parts fit together the way they do, in an external and an internal view, the [API reference](https://photom.github.io/assaytrum/api/assaytrum/) gives each method with its validation rules and error codes, and the [ADRs](../../adr/README.md) record each decision.
 
 ## Contents
 
@@ -18,7 +18,12 @@ The detailed design of assaytrum: its crates and modules, its domain model, the 
 | [concurrency.md](concurrency.md) | Threads, `Send` and `Sync`, parallel checks, the driver's concurrency, cancellation and memory | Flowchart, sequence diagram |
 | [limits.md](limits.md) | Every limit: its default, its range, where assaytrum checks it and what happens when input reaches it | Flowchart |
 | [threat-model.md](threat-model.md) | Assets, actors, trust boundaries, threats and their mitigations | Data flow diagram |
+| [input-and-output.md](input-and-output.md) | What a caller passes to a check or a signing, the verification time, what comes back, and how both stream | Flowchart |
+| [dns.md](dns.md) | DNS questions and their names, answers, temporary failures, the path from a TXT answer to a record, and the snapshot resolver | Flowchart |
+| [signers.md](signers.md) | The signer that a signing caller supplies, what it signs with each algorithm, the memory signer, and private keys | Sequence diagram |
+| [parsers.md](parsers.md) | The rules that every parser shares, and the fuzz targets | Flowchart |
 | [header-section.md](header-section.md) | The steps from the header input to header fields and malformed lines, fields from a milter, bare CR and LF, and the header limits | Flowcharts, state diagram |
+| [addresses.md](addresses.md) | The two address parsers, local parts, domain names and their lookup form, and the addresses in the trace | Flowchart |
 | [tag-lists.md](tag-lists.md) | The parse of a tag=value list, its value decoders, and the outcome of each error | Flowchart |
 | [canonicalization.md](canonicalization.md) | The body pipeline and its state machine, the `l=` cut, the places in the body, and the header forms of DKIM and DKIM2 | Flowcharts, state diagram |
 | [spf.md](spf.md) | `check_host()`, the terms, evaluation without recursion, the counters and limits, macros and results | Flowchart, state diagram |

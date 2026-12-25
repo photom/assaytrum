@@ -197,7 +197,7 @@ flowchart LR
 |---|---|---|
 | The selectors, algorithm names and the `:`, `,` and `\|` between them stay in the own field | HCN-007 | CAN-242 |
 | The signature values are found with the tag list parser | HCN-007 | CAN-242 |
-| The signer gets this input unhashed for `mldsa44`, its SHA-384 hash for `nistp384-sha384`, and its SHA-256 hash otherwise | SGN-002 | SIGN-003, SIGN-112 |
+| The signer gets this input or a hash of it, as [its algorithm](signers.md#algorithms) needs | SGN-002 | SIGN-003, SIGN-112 |
 | A verifier takes the fields that the DKIM2 fields reader read, each from its line of the header section: the Message-Instance fields up to the signature's `m=` and the DKIM2-Signature fields below its `i=`, wherever they stand | HCN-007 | CAN-250 |
 
 ## Trace
