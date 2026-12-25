@@ -66,6 +66,7 @@ fn dmarc_reason(reason: &DmarcReason) -> &'static str {
         DmarcReason::NoRecord => "no DMARC policy record",
         DmarcReason::TemporaryFailure { .. } => "DNS temporary failure",
         DmarcReason::SuffixUnavailable { .. } => "public suffix unavailable",
+        DmarcReason::UnfinishedResult { .. } => "SPF or DKIM temporary error",
         DmarcReason::Limit(_) => "limit reached",
         DmarcReason::Threat(_) => "From field threat",
         DmarcReason::NotApplied(NotApplied::NoFrom) => "no From field",
@@ -148,6 +149,7 @@ pub(super) mod tests {
         });
         let limit = DmarcReason::Limit(Limit::DnsQuestionCount);
         let pass = DmarcReason::AlignedPass { identifier: term() };
+        let unfinished = DmarcReason::UnfinishedResult { result: term() };
         let cases = [
             (
                 DmarcOutcome::Pass,
@@ -179,6 +181,12 @@ pub(super) mod tests {
                 "temperror",
                 "public suffix unavailable",
             ),
+            (
+                DmarcOutcome::Temperror,
+                unfinished,
+                "temperror",
+                "SPF or DKIM temporary error",
+            ),
             (DmarcOutcome::Permerror, limit, "permerror", "limit reached"),
             (
                 DmarcOutcome::Threat,
@@ -191,6 +199,11 @@ pub(super) mod tests {
             let expected = format!("dmarc={value} reason=\"{phrase}\" header.from=void.test");
             assert_eq!(line(dmarc(&dmarc_result(outcome, reason))), expected);
         }
+    }
+
+    /// RFC 9989 §9, AR-002 and ADR 0056.
+    #[test]
+    fn arh_046_each_case_in_which_dmarc_does_not_apply() {
         let cases = [
             (NotApplied::NoFrom, "no From field"),
             (NotApplied::NoMailbox, "no mailbox in From field"),

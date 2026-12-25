@@ -1288,11 +1288,11 @@ An answer that several steps read sits under each of them (TRC-008). In RFC 9989
 |---|---|
 | Kind | `fact` |
 | Position | Child 2 of `dmarc` |
-| Parameters | `domain`: data, from the sender, the author domain in lookup form, absent when there is none; `reason`: keyword, the case of `DmarcReason`: `aligned_pass`, `no_aligned_pass`, `no_record`, `temporary_failure`, `suffix_unavailable`, `limit` or `from_threat`, and for `not_applied` the case of `NotApplied`: `no_from`, `no_mailbox`, `domain_literal`, `several_records` or `no_valid_policy`; `identifier`: position, for `aligned_pass`, the SPF or DKIM result of the first identifier that aligned; `limit`: keyword, for `limit`, the limit reached, such as `dns_question_count` ([Limits](design/limits.md)); `testing_keys`: boolean, for `pass`, true when the pass rests only on DKIM keys with `t=y` (DMC-008) |
+| Parameters | `domain`: data, from the sender, the author domain in lookup form, absent when there is none; `reason`: keyword, the case of `DmarcReason`: `aligned_pass`, `no_aligned_pass`, `no_record`, `temporary_failure`, `suffix_unavailable`, `unfinished_result`, `limit` or `from_threat`, and for `not_applied` the case of `NotApplied`: `no_from`, `no_mailbox`, `domain_literal`, `several_records` or `no_valid_policy`; `identifier`: position, for `aligned_pass`, the SPF or DKIM result of the first identifier that aligned; `result`: position, for `unfinished_result`, the first SPF or DKIM result with a temporary error that could align (DMC-013); `limit`: keyword, for `limit`, the limit reached, such as `dns_question_count` ([Limits](design/limits.md)); `testing_keys`: boolean, for `pass`, true when the pass rests only on DKIM keys with `t=y` (DMC-008) |
 | Outcomes | `pass`, `fail`, `none`, `temperror`, `permerror`, `threat`, `not_applied` |
 | Cites | `RFC 9989 §5.3.5`, `RFC 7489 §6.6.2`, `RFC 9989 §5.3.6` for `temperror`, and `RFC 9989 §11.5` for `threat` |
 | English | "DMARC for {domain}: {outcome}, {reason}."; "DMARC: {outcome}, {reason}." |
-| Requirement | DMC-002, DMC-006, DMC-008, GEN-004 |
+| Requirement | DMC-002, DMC-006, DMC-008, DMC-013, GEN-004 |
 
 ### `dmarc.discovery`
 
@@ -1375,10 +1375,10 @@ A snapshot takes its suffix answers from these steps ([Trace format](trace-forma
 | Kind | `fact` |
 | Position | Child 3 of `dmarc.result`, when alignment ran |
 | Parameters | `aspf`: keyword, `relaxed` or `strict`; `adkim`: keyword, `relaxed` or `strict`; `identifiers`: count, the authenticated identifiers checked |
-| Outcomes | `aligned_pass`; `no_aligned_pass`; `unknown`, when an organizational domain that the result depends on is unknown and no identifier aligned |
+| Outcomes | `aligned_pass`; `unfinished`, when no identifier aligned and a result with a temporary error could align; `unknown`, when an organizational domain that the result depends on is unknown and neither holds; `no_aligned_pass` |
 | Cites | `RFC 9989 §4.4`, `RFC 9989 §5.3.4`, `RFC 7489 §3.1` |
 | English | "Alignment with aspf={aspf} and adkim={adkim}: {outcome}. Authenticated identifiers: {identifiers}." |
-| Requirement | DMC-005 |
+| Requirement | DMC-005, DMC-013 |
 
 ### `dmarc.org_domain`
 
@@ -1411,7 +1411,7 @@ A snapshot takes its suffix answers from these steps ([Trace format](trace-forma
 | Kind | `fact` |
 | Position | Child 4 of `dmarc.result`, when discovery found a record |
 | Parameters | `tag`: keyword, `p`, `sp` or `np`, the tag that applied, absent under the rule of RFC 9989 §4.10.1 and for `undetermined`, `temperror` and `limit`; `value`: data, from DNS, the tag's value as published, when `tag` is present; `policy`: keyword, `none`, `quarantine` or `reject`, when the outcome is `applied`: the tag's value in lowercase, or `none` under the rule of RFC 9989 §4.10.1; `rule`: keyword, `author_domain` for the author domain's own record, `subdomain` for a subdomain that exists or whose record has no `np` that applies, `nonexistent` for a subdomain that doesn't exist and whose record has a valid `np`, or `invalid_tag` for the rule of RFC 9989 §4.10.1, absent for `undetermined` and `temperror`; `test_mode`: keyword, `t` or `pct`, when the record asks for test mode; `limit`: keyword, `dns_question_count`, when the check refused the question whether the author domain exists, for the outcomes `limit` and `undetermined` ([Limits](design/limits.md)) |
-| Outcomes | `applied`; `undetermined`, when the question whether the author domain exists failed and the result doesn't rest on its answer: an identifier aligned and passed, or an organizational domain that relaxed alignment needed is unknown; `temperror`, when that question failed, no identifier aligned and passed, and every organizational domain that alignment needed is known; `limit`, in that case when the check refused that question, past `dns_question_count` ([ADR 0076](../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md)); `not_applied`, under the rule of RFC 9989 §4.10.1 with no valid `rua` |
+| Outcomes | `applied`; `undetermined`, when the question whether the author domain exists failed and the result doesn't rest on its answer: an identifier aligned and passed, a result with a temporary error could align, or an organizational domain that relaxed alignment needed is unknown; `temperror`, when that question failed and alignment has the outcome `no_aligned_pass`; `limit`, in that case when the check refused that question, past `dns_question_count` ([ADR 0076](../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md)); `not_applied`, under the rule of RFC 9989 §4.10.1 with no valid `rua` |
 | Cites | `RFC 9989 §4.10.1`, `RFC 7489 §6.6.3`, `RFC 9989 §3.2.13` for `nonexistent`, `RFC 9989 §5.3.6` for `undetermined` and `temperror`, and `RFC 9989 §4.7` for `test_mode` |
 | English | "The question whether the author domain exists got no answer, and the result doesn't rest on it: an identifier aligned and passed, or alignment can't tell whether one did." when the outcome is `undetermined`; "The question whether the author domain exists failed, and the result needs its answer, because no identifier aligned and passed." when the outcome is `temperror`; "The question whether the author domain exists reached the limit {limit}, and the result needs its answer, because no identifier aligned and passed." when the outcome is `limit`; "A policy tag of the record is missing or invalid, so the rule for an invalid policy tag applies: {outcome}." when `rule` is `invalid_tag`; "The policy {policy}, from {tag}={value} by the rule {rule}: {outcome}."; " The record asks for test mode with {test_mode}." |
 | Requirement | DMC-006, DMC-007, REC-032, [ADR 0023](../adr/0023-dmarc-follows-rfc-9989-section-4-10-1-for-invalid-policy-tags-and-section-4-7-for-nonexistent-subdomains.md), [ADR 0076](../adr/0076-dmarc-asks-whether-the-author-domain-exists-when-np-can-change-the-policy-and-needs-the-answer-only-when-the-result-rests-on-it.md) |

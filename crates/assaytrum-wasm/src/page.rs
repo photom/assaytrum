@@ -368,6 +368,9 @@ pub struct DmarcReport {
     pub reason: DmarcReasonWord,
     /// The name of the question that failed, or of the domain without a public suffix.
     pub reason_name: Option<String>,
+    /// The position of the SPF result or the signature that a temporary error kept from finishing,
+    /// when that is the reason.
+    pub reason_result: Option<String>,
     /// The limit that DMARC reached, when one is behind the result.
     pub limit: Option<String>,
     /// The cases of a threat, when the result is one.

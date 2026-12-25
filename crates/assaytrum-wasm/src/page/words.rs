@@ -193,6 +193,8 @@ pub enum DmarcReasonWord {
     TemporaryFailure = "temporary_failure",
     /// The public suffix of a domain is unknown.
     SuffixUnavailable = "suffix_unavailable",
+    /// A temporary error kept SPF or a DKIM signature from finishing.
+    UnfinishedResult = "unfinished_result",
     /// DMARC reached a limit.
     Limit = "limit",
     /// The From field is a threat (RFC 9989 §11.5).

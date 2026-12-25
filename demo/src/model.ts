@@ -53,6 +53,8 @@ export interface Dmarc {
   outcome: DmarcOutcomeWord;
   reason: DmarcReasonWord;
   reasonName: string | undefined;
+  /** The position of the SPF result or the signature that has to finish first (DMC-013). */
+  reasonResult: string | undefined;
   limit: string | undefined;
   threat: FromThreat | undefined;
   policyTag: string | undefined;

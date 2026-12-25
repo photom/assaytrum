@@ -65,6 +65,7 @@ impl Alignment {
             let decided = match &outcome {
                 Outcome::AlignedPass { first, .. } => place == *first,
                 Outcome::NoAlignedPass => true,
+                Outcome::Unfinished { .. } => false,
                 Outcome::Unknown(_) => status == Status::Unknown,
             };
             // The identifier at `place`, counted from 0, is the i-th, with i = place + 1.
@@ -223,6 +224,7 @@ impl Alignment {
         ];
         let outcome = match outcome {
             Outcome::AlignedPass { .. } => "aligned_pass",
+            Outcome::Unfinished { .. } => "unfinished",
             Outcome::NoAlignedPass => "no_aligned_pass",
             Outcome::Unknown(_) => "unknown",
         };

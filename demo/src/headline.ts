@@ -42,13 +42,31 @@ export function policyText(dmarc: Dmarc, domain: string): string {
   return testMode ? `${request}, but is still testing that policy` : request;
 }
 
-/** A sentence about a question without an answer that could change a DMARC result of `fail`. */
-function openText({ spf, dkim, all }: Result): string {
-  if (spf?.outcome === 'temperror' && hasSkipped(all, spf.position)) {
-    return ' A lookup that SPF needs was skipped, so a check with it can give another result.';
+/** Why DMARC can't decide yet. */
+function openText({ dmarc, spf, all }: Result, domain: string): Headline {
+  const position = dmarc.reasonResult;
+  switch (dmarc.reason) {
+    case 'suffix_unavailable':
+      return {
+        title: 'DMARC can\'t decide yet: a public suffix is unknown',
+        lead: `The check doesn't know where the organizational domain of ${visible(dmarc.reasonName ?? domain)} starts.`,
+      };
+    case 'unfinished_result':
+      return position !== undefined && hasSkipped(all, position)
+        ? {
+          title: 'DMARC can\'t decide yet: a lookup was skipped',
+          lead: `SPF needs that lookup and could still prove that this is from ${domain}. Check the message again and send the lookup.`,
+        }
+        : {
+          title: 'DMARC can\'t decide yet: DNS didn\'t answer',
+          lead: `${position === spf?.position ? 'SPF' : 'A DKIM signature'} could still prove that this is from ${domain}, so check the message again later. Until then, nothing proves it.`,
+        };
+    default:
+      return {
+        title: 'DMARC can\'t decide yet: DNS didn\'t answer',
+        lead: `The question about ${visible(dmarc.reasonName ?? domain)} got no answer. That says nothing about the message, so check it again later.`,
+      };
   }
-  return spf?.outcome === 'temperror' || dkim.some((each) => each.reason === 'key_temporary_failure')
-    ? ' DNS left a question open, so a later check can give another result.' : '';
 }
 
 /** Why neither SPF nor DKIM reaches the domain in From. */
@@ -101,16 +119,15 @@ export function headline(result: Result): Headline {
     }
     case 'fail': {
       const policy = policyText(dmarc, domain);
-      const open = openText(result);
       if (result.dkim2?.state === 'pass') {
         return {
           title: `DMARC fails, but DKIM2 leads back to ${domain}`,
-          lead: `SPF and DKIM don't reach the domain in From, and DMARC doesn't count DKIM2, so the policy applies: ${policy}.${open}`,
+          lead: `SPF and DKIM don't reach the domain in From, and DMARC doesn't count DKIM2, so the policy applies: ${policy}.`,
         };
       }
       return {
         title: `DMARC fails: nothing proves this is from ${domain}`,
-        lead: `SPF or DKIM has to lead back to the domain in From. ${stopText(result, policy)}.${open}`,
+        lead: `SPF or DKIM has to lead back to the domain in From. ${stopText(result, policy)}.`,
       };
     }
     case 'none':
@@ -119,15 +136,7 @@ export function headline(result: Result): Headline {
         lead: 'DMARC has nothing to apply. SPF and DKIM can still show who sent the message.',
       };
     case 'temperror':
-      return dmarc.reason === 'suffix_unavailable'
-        ? {
-          title: 'DMARC can\'t decide yet: a public suffix is unknown',
-          lead: `The check doesn't know where the organizational domain of ${visible(dmarc.reasonName ?? domain)} starts.`,
-        }
-        : {
-          title: 'DMARC can\'t decide yet: DNS didn\'t answer',
-          lead: `The question about ${visible(dmarc.reasonName ?? domain)} got no answer. That says nothing about the message, so check it again later.`,
-        };
+      return openText(result, domain);
     case 'permerror':
       return {
         title: 'DMARC stops: the check reached a limit',
