@@ -8,7 +8,9 @@ edition.workspace = true
 # which src/idna/unicode/UNICODE-LICENSE holds (ADR 0045, STB-002).
 license = "MIT AND Unicode-3.0"
 repository.workspace = true
-readme = "../../README.md"
+homepage = "https://photom.github.io/assaytrum/"
+# crates.io can't follow the relative links of the README at the root (REP-005).
+readme = "README.md"
 keywords = ["dkim", "spf", "dmarc", "email", "authentication"]
 categories = ["email", "authentication", "wasm"]
 

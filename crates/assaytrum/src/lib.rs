@@ -6,10 +6,9 @@
 //! a stream, the time, DNS answers and signatures. The same code runs natively
 //! and in WebAssembly.
 //!
-//! Some items aren't implemented yet. Each of them is a declaration that only
-//! rustdoc compiles
-//! ([ADR 0052](https://github.com/photom/assaytrum/blob/main/docs/adr/0052-the-api-reference-is-rustdoc-published-on-github-pages.md)),
-//! and the names are a first draft until the first release (STB-001).
+//! The version is below 1.0.0, so the API can still change. A release that
+//! breaks code outside `unstable-dkim2` raises the second number, such as from
+//! 0.1 to 0.2 (STB-001).
 //!
 //! # Overview
 //!

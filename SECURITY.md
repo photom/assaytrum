@@ -19,7 +19,7 @@ assaytrum reads messages and DNS answers from strangers, so these are vulnerabil
 - a result of `pass` that the specification does not allow, such as a DKIM signature accepted over changed content
 - private key material in a trace, an error, a log, `Debug` output, a DNS snapshot, or a saved demo case
 - a copy of a private key that assaytrum itself made and leaves in memory after it drops the key
-- a value of an Ed25519 or ML-DSA-44 key that stays on the stack after the memory signer has added the key or signed with it. What `rsa` leaves of an RSA key is a [known limit](docs/reference/design/threat-model.md#risks-left-to-the-caller)
+- a value of an Ed25519, P-384 or ML-DSA-44 key that stays on the stack after the memory signer has added the key or signed with it. What `rsa` leaves of an RSA key is a [known limit](docs/reference/design/threat-model.md#risks-left-to-the-caller)
 - a timing difference in signing that leaks information about a private key
 - a message or a pasted private key that the demo sends out of the browser, other than the DNS-over-HTTPS queries it names
 - a value from a message or a DNS record that runs as script or markup in the demo
