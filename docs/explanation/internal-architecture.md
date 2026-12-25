@@ -44,7 +44,7 @@ A check fixes most of what it holds. The options decide, when the verifying call
 
 ## How the protocols meet
 
-No protocol sees the values of another protocol, and none sees a question ID. DMARC gets authenticated identifiers from the check, which builds them from the SPF and DKIM results. A protocol asks for a DNS record by type and name, and the check's question table numbers the questions and hands the answers back. When two protocols need the same record, the table asks once and gives both the same answer.
+No protocol sees the values of another protocol, and none sees a question ID. DMARC gets authenticated identifiers from the check, which builds them from the SPF and DKIM results, and which also names the results that a temporary error kept from finishing. A protocol asks for a DNS record by type and name, and the check's question table numbers the questions and hands the answers back. When two protocols need the same record, the table asks once and gives both the same answer.
 
 ## Streaming without holding the body
 

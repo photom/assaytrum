@@ -35,6 +35,7 @@ assaytrum has no release yet, and its API can change until the first one. The tu
 - [Run a check again from its trace](docs/how-to/run-a-check-again.md): what another DNS record would have done for a message
 - [Handle DMARC test modes](docs/how-to/handle-dmarc-test-modes.md): what to do with a DMARC result when the domain is testing
 - [Handle DMARC threats](docs/how-to/handle-dmarc-threats.md): what to do with a message whose From fields give DMARC no single domain
+- [Handle DMARC temporary errors](docs/how-to/handle-dmarc-temporary-errors.md): what to do with a message when DNS kept DMARC from telling whether it passes or fails
 - [Build and test the demo](docs/how-to/build-the-demo.md): how to run the page on your own computer
 - [Architecture decision records](docs/adr/README.md)
 - [Test scenarios](docs/testing/README.md), written before the tests

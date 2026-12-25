@@ -289,4 +289,4 @@ DMARC still passes, because SPF passes for the domain in the From field.
 
 - [Trace codes](../reference/trace-codes.md): what each step of the trace means
 - [API reference](https://photom.github.io/assaytrum/api/assaytrum/): the types and methods in the two programs, such as [`Signing`](https://photom.github.io/assaytrum/api/assaytrum/struct.Signing.html) and [`Check`](https://photom.github.io/assaytrum/api/assaytrum/struct.Check.html)
-- [Handle DMARC threats](../how-to/handle-dmarc-threats.md) and [Handle DMARC test modes](../how-to/handle-dmarc-test-modes.md): what to do with a DMARC result
+- [Handle DMARC threats](../how-to/handle-dmarc-threats.md), [Handle DMARC temporary errors](../how-to/handle-dmarc-temporary-errors.md) and [Handle DMARC test modes](../how-to/handle-dmarc-test-modes.md): what to do with a DMARC result
