@@ -103,14 +103,14 @@ flowchart TB
 | `ip` | Supporting | Addresses and domain names | No | The IPv4 and IPv6 text forms of address literals, SPF and pasted records | ADS-005, REC-012, DNS-010 |
 | `dns` | Supporting | Exchange | Yes | `Question`, `QuestionId`, `QuestionType`, `Answer`, `Record`, the crate-private `QuestionKey`, the `dns` codes | DNS-001 to DNS-009 |
 | `suffix` | Supporting | Exchange | Yes | `SuffixQuestion`, `SuffixAnswer` | DMC-010, DMC-011 |
-| `signing` | Supporting | Exchange | Yes | `SignerStatement`, `Algorithm`, `SigningKind`, `SigningRequest`, `RequestId`, `Signature`, `SignerFailure` | SGN-001 to SGN-006 |
+| `signing` | Supporting | Exchange | Yes | `SignerStatement`, `Algorithm`, `SigningKind`, `SigningRequest`, `RequestId`, `Signature`, `SignerFailure`, and `SignatureError`, the error that stops DKIM or DKIM2 signing | SGN-001 to SGN-006 |
 | `crypto` | Supporting | Cryptography | No | Hashes, signature verification, key data decoding, and the private keys and signing of the memory signer | DKV-002, DK2-009, REC-051, SGN-005 |
 | `spf` | Protocol | SPF | Results | See [Inside a protocol context](#inside-a-protocol-context) | SPF-001 to SPF-007, REC-010 to REC-017 |
 | `dkim` | Protocol | DKIM | Results, signing options | See [Inside a protocol context](#inside-a-protocol-context) | DKV-001 to DKV-015, DKS-001 to DKS-006, HCN-003, HCN-004, HCN-009, REC-050 to REC-052, SGN-007, TIM-002 to TIM-004 |
 | `dkim2` | Protocol | DKIM2 | Results, signing options | See [Inside a protocol context](#inside-a-protocol-context) | DK2-001 to DK2-016, HCN-005 to HCN-007, HCN-009, REC-053, REC-054, SGN-007, TIM-002, TIM-004 |
 | `dmarc` | Protocol | DMARC | Results | See [Inside a protocol context](#inside-a-protocol-context) | DMC-001 to DMC-013, REC-030 to REC-033 |
 | `check` | Application | Check | Yes | `Check`, `CheckOptions`, `Kind`, `DmarcMode`, `Envelope`, `Request`, `Waiting`, `ExpectedInput`, `TraceRead`, `SpfSource`, `DkimSource`, `CheckResults`, `CheckError`, `EnvelopeField`, `CheckOptionsError`, `DmarcSource`, and the crate-private parts of [Inside the check](#inside-the-check) | GEN-001 to GEN-006, CHK-001 to CHK-005, TIM-006, AR-007 |
-| `sign` | Application | Signing | Yes | `Signing`, `SigningOptions`, `EarlierBody`, `RevisionError`, `SigningWaiting`, `SigningResults`, `SigningOutcome`, `SigningError`, `SigningOptionsError`, `SignaturePlace`, `SignatureError`, and the crate-private parts of [Inside the signing](#inside-the-signing) | CHK-006, DKS-001 to DKS-006, DK2-014 to DK2-016, SGN-002 to SGN-007 |
+| `sign` | Application | Signing | Yes | `Signing`, `SigningOptions`, `EarlierBody`, `RevisionError`, `SigningWaiting`, `SigningResults`, `SigningOutcome`, `SigningError`, `SigningOptionsError`, `SignaturePlace`, and the crate-private parts of [Inside the signing](#inside-the-signing) | CHK-006, DKS-001 to DKS-006, DK2-014 to DK2-016, SGN-002 to SGN-007 |
 | `authres` | Application | Authentication-Results | Yes | `AuthservId`, the generator, the parser, `AuthenticationResults` and `AuthResError` | AR-001 to AR-007, HDR-009, TIM-005 |
 | `canonicalizer` | Application | Message | Yes | `Canonicalizer`, `CanonicalizerMode`, `Rebuild`, `Progress`, `Finish` and `CanonicalizerError`, which join `canonical` with the recipe reading of `dkim2` | STR-012 |
 | `event` | Application | Trace | Yes | `Event::parse`, which reads the parameter types of every code owner ([ADR 0111](../../adr/0111-each-area-lists-the-parameter-types-of-its-trace-codes-and-event-parse-sits-in-the-application-layer.md)) | TRC-007, TRC-011 |
@@ -210,7 +210,7 @@ flowchart TB
 |---|---|---|---|
 | `sign` | `Signing`, its states, `SigningWaiting` and `SigningError` | The only module that takes the signing caller's input and gives signing requests and results | CHK-006 |
 | `sign::options` | `SigningOptions` with its own copy of the shared settings, which holds the options of DKIM and DKIM2 signing from `dkim` and `dkim2` | Public. The signing caller fills them, and the signing takes them by value (INV-015) | CHK-006 |
-| `sign::results` | `SigningResults`, `SigningOutcome`, `SignatureError` | Public | DKS-005, SGN-004 |
+| `sign::results` | `SigningResults`, `SigningOutcome` | Public | DKS-005, SGN-004 |
 | `sign::inputs` | `SigningInputs`: a write-once slot for the header section | A second end of the header fields is the slot's error, which the signing gives as `signing.out_of_order` | CHK-004, INV-017 |
 | `sign::signings` | `Signings`, with a field for DKIM signing and one for DKIM2 signing | The rules of `Evaluations` | INV-016 |
 | `sign::requests` | The table of signing requests | Each entry keeps its signature in a write-once slot, so a second signature is `signing.already_answered` and the first stays | CHK-004, INV-003 |

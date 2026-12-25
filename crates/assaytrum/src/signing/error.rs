@@ -1,0 +1,179 @@
+//! The error that stops a signing.
+
+use crate::{HeaderLimit, Limit};
+#[cfg(doc)]
+use crate::{SignerFailure, Signing, SigningOutcome, SigningRequest};
+
+/// The error that stopped DKIM or DKIM2 signing, held in
+/// [`SigningOutcome::Stopped`] (SGN-004).
+///
+/// The other kind of signing still finishes, and no header field of the
+/// stopped kind comes out. A signer is named by the domain and the selector
+/// of its [`SigningRequest`], in lookup form.
+///
+/// | Code | Variant | Raised at | Rules | Requirements | Scenario |
+/// |---|---|---|---|---|---|
+/// | `signature.signer_failed` | [`SignerFailed`](Self::SignerFailed) | [`Signing::answer`] | | SGN-004 | SIGN-008 |
+/// | `signature.wrong_size` | [`WrongSize`](Self::WrongSize) | [`Signing::answer`] | VAL-142 | SGN-004 | SIGN-007 |
+/// | `signature.not_verified` | [`NotVerified`](Self::NotVerified) | [`Signing::answer`], with `verify` on in the signing options | VAL-143 | SGN-006 | SIGN-016 |
+/// | `signature.header_limit` | [`HeaderLimit`](Self::HeaderLimit) | The end of the header section | | SAF-002 | SIGN-027 |
+/// | `signature.from_count` | [`FromCount`](Self::FromCount) | The end of the header section, for DKIM signing | | DKS-003, ADR 0105 | SIGN-043 |
+/// | `signature.first_line_folded` | [`FirstLineFolded`](Self::FirstLineFolded) | The end of the header section | | SGN-007, ADR 0129 | SIGN-094 |
+/// | `signature.dkim2_fields_invalid` | [`Dkim2FieldsInvalid`](Self::Dkim2FieldsInvalid) | The end of the header section | | DK2-015, DK2-016, ADR 0125 | SIGN-078, SIGN-095 |
+/// | `signature.custody_broken` | [`CustodyBroken`](Self::CustodyBroken) | The end of the header section | | DK2-015, ADR 0125 | SIGN-080, SIGN-081 |
+/// | `signature.from_not_authentic` | [`FromNotAuthentic`](Self::FromNotAuthentic) | The end of the header section, for DKIM2 signing | | DK2-015, ADR 0125 | SIGN-082, SIGN-084 |
+/// | `signature.from_unchanged` | [`FromUnchanged`](Self::FromUnchanged) | The end of the header section, for DKIM2 signing | | DK2-015, ADR 0125 | SIGN-116 |
+/// | `signature.limit` | [`Limit`](Self::Limit) | The end of the header section or of the message, for DKIM2 signing | | DK2-016 | SIGN-087, SIGN-104 |
+/// | `signature.exploded_first_signature` | [`ExplodedFirstSignature`](Self::ExplodedFirstSignature) | The end of the header section | | draft-12 §12.5 | SIGN-026 |
+/// | `signature.revision_mismatch` | [`RevisionMismatch`](Self::RevisionMismatch) | The end of the message, for DKIM2 signing | | DK2-014 | SIGN-022, SIGN-023, SIGN-097 to SIGN-099 |
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SignatureError {
+    /// `signature.signer_failed`: the signer answered with a
+    /// [`SignerFailure`]. Keeps its description.
+    SignerFailed {
+        /// The signer's domain, in lookup form.
+        domain: String,
+        /// The signer's selector, in lookup form.
+        selector: Vec<u8>,
+        /// The description from the [`SignerFailure`].
+        description: String,
+    },
+    /// `signature.wrong_size`: the signature doesn't have the size its
+    /// algorithm and key give.
+    WrongSize {
+        /// The signer's domain, in lookup form.
+        domain: String,
+        /// The signer's selector, in lookup form.
+        selector: Vec<u8>,
+        /// The size the algorithm and key give, in octets.
+        expected: usize,
+        /// The size of the signature, in octets.
+        actual: usize,
+    },
+    /// `signature.not_verified`: the signature doesn't verify with the stated
+    /// key.
+    NotVerified {
+        /// The signer's domain, in lookup form.
+        domain: String,
+        /// The signer's selector, in lookup form.
+        selector: Vec<u8>,
+    },
+    /// `signature.header_limit`: the header section reached a header limit.
+    HeaderLimit(HeaderLimit),
+    /// `signature.from_count`: a header section without exactly one From
+    /// field, which RFC 5322 §3.6 requires and DMARC needs, so DKIM signing
+    /// stops ([ADR 0105](https://github.com/photom/assaytrum/blob/main/docs/adr/0105-dkim-signing-oversigns-the-names-the-signing-caller-lists-and-signs-only-a-message-with-one-from-field.md)).
+    FromCount {
+        /// The From fields in the header section.
+        count: usize,
+    },
+    /// `signature.first_line_folded`: the first line of the header section
+    /// starts with a space or a tab, so it would become part of the new field
+    /// that the signing caller puts above it (RFC 5322 §2.2.3,
+    /// [ADR 0129](https://github.com/photom/assaytrum/blob/main/docs/adr/0129-signing-stops-and-a-check-says-so-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md)).
+    FirstLineFolded,
+    /// `signature.dkim2_fields_invalid`: a DKIM2 field of the message, or
+    /// their numbering, breaks a rule of draft-12 §14.2, so the message can't
+    /// become a Correctly Transported DKIM2 Message (draft-12 §13).
+    Dkim2FieldsInvalid {
+        /// The text that a check gives for the same fields, such as
+        /// `PERMERROR: DKIM2-Signature i=2 missing`.
+        text: String,
+    },
+    /// `signature.custody_broken`: a link of the chain of custody is broken,
+    /// between two earlier signatures or between the highest one and the new
+    /// one (draft-12 §7.1, §12.2).
+    CustodyBroken {
+        /// The text that a check gives for the message with the new
+        /// signature, such as
+        /// `FAIL: DKIM2-Signature i=2 mf= does not match the rt= of i=1`.
+        text: String,
+    },
+    /// `signature.from_not_authentic`: the From field can't be Authentic under
+    /// the signing domain, and the new signature has to make it so, because it
+    /// is `i=1` or the revision changes the From field (draft-12 §11, §12.4).
+    /// A signing domain that is a subdomain of the From domain doesn't give
+    /// this error, because the Domain Policy Record decides then.
+    FromNotAuthentic {
+        /// The text that a check gives for the message with the new
+        /// signature, such as
+        /// `FAIL: DKIM2-Signature i=1 matching From is not authentic`.
+        text: String,
+    },
+    /// `signature.from_unchanged`: the revision changes the body and keeps the
+    /// From field, which can't be Authentic under the signing domain (draft-12
+    /// §11.2, §12.1). Each `BodyRevision::Earlier` counts as a change, also one
+    /// that describes the same body. A signing domain that is a subdomain of
+    /// the From domain doesn't give this error, because the Domain Policy
+    /// Record decides then.
+    ///
+    /// The signing caller has these ways to sign the message:
+    ///
+    /// 1. Put an address of its own domain in the From field, and give the
+    ///    earlier value in `Revision::header_fields`.
+    /// 2. Sign with a domain that matches the From field, if it has a private
+    ///    key for that domain.
+    /// 3. Ask for a null body recipe with `BodyRevision::NullRecipe`. A check
+    ///    then gives LOCALPASS, which isn't a pass, and a receiver that doesn't
+    ///    know the signing domain may refuse the message. This suits only a
+    ///    next recipient that trusts the system of the signing caller with the
+    ///    whole body.
+    FromUnchanged {
+        /// The text that a check gives for the message with the new
+        /// signature, such as `PERMERROR: Message-Instance m=2 From header
+        /// field is unchanged`.
+        text: String,
+    },
+    /// `signature.limit`: a field that DKIM2 signing would write goes over
+    /// this limit, so a check with the same limits would refuse the message.
+    Limit(Limit),
+    /// `signature.exploded_first_signature`: the `exploded` flag on a message
+    /// with no DKIM2-Signature yet.
+    ExplodedFirstSignature,
+    /// `signature.revision_mismatch`: the earlier version rebuilt from the
+    /// revision has hashes other than those in the highest Message-Instance, or
+    /// the revision calls a line unchanged that the new body doesn't have. With
+    /// no revision, the message itself has other hashes.
+    RevisionMismatch,
+}
+
+impl SignatureError {
+    /// The error's code, such as `signature.signer_failed` (STB-001).
+    pub fn code(&self) -> &'static str {
+        match self {
+            SignatureError::SignerFailed { .. } => "signature.signer_failed",
+            SignatureError::WrongSize { .. } => "signature.wrong_size",
+            SignatureError::NotVerified { .. } => "signature.not_verified",
+            SignatureError::HeaderLimit(_) => "signature.header_limit",
+            SignatureError::FromCount { .. } => "signature.from_count",
+            SignatureError::FirstLineFolded => "signature.first_line_folded",
+            SignatureError::Dkim2FieldsInvalid { .. } => "signature.dkim2_fields_invalid",
+            SignatureError::CustodyBroken { .. } => "signature.custody_broken",
+            SignatureError::FromNotAuthentic { .. } => "signature.from_not_authentic",
+            SignatureError::FromUnchanged { .. } => "signature.from_unchanged",
+            SignatureError::Limit(_) => "signature.limit",
+            SignatureError::ExplodedFirstSignature => "signature.exploded_first_signature",
+            SignatureError::RevisionMismatch => "signature.revision_mismatch",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SignatureError;
+
+    /// SIGN-066 and TRC-013: the message escapes each octet of the selector
+    /// outside printable ASCII, and holds the domain and the description as
+    /// given.
+    #[test]
+    fn sign_066_the_message_holds_the_description_as_given() {
+        let failed = SignatureError::SignerFailed {
+            domain: "void.test".to_owned(),
+            selector: b"s\r\xff".to_vec(),
+            description: "HSM\r\noffline é".to_owned(),
+        };
+        let message = "signature.signer_failed: the signer of void.test and s\\r\\xff failed: HSM\r\noffline é";
+        assert_eq!(failed.to_string(), message);
+    }
+}
