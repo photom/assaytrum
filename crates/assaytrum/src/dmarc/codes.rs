@@ -34,6 +34,8 @@ pub(crate) enum DmarcCode {
     Alignment,
     /// `dmarc.identifier`: one authenticated identifier.
     Identifier,
+    /// `dmarc.unfinished`: one SPF or DKIM result with a temporary error.
+    Unfinished,
     /// `dmarc.hint.forwarded`: an SPF failure next to an aligned DKIM pass.
     HintForwarded,
     /// `dmarc.org_domain`: the organizational domain of a domain that
@@ -131,6 +133,7 @@ pub(crate) const DMARC_CODES: &[CodeEntry] = &[
             ("aspf", ParamType::Keyword),
             ("adkim", ParamType::Keyword),
             ("identifiers", ParamType::Count),
+            ("unfinished", ParamType::Count),
         ],
     },
     CodeEntry {
@@ -148,6 +151,15 @@ pub(crate) const DMARC_CODES: &[CodeEntry] = &[
             ("domain", ParamType::Data),
             ("mode", ParamType::Keyword),
             ("testing", ParamType::Boolean),
+            ("rule", ParamType::Keyword),
+        ],
+    },
+    CodeEntry {
+        code: "dmarc.unfinished",
+        params: &[
+            ("result", ParamType::Position),
+            ("domain", ParamType::Data),
+            ("mode", ParamType::Keyword),
             ("rule", ParamType::Keyword),
         ],
     },
@@ -195,12 +207,17 @@ pub(crate) const DMARC_TEXTS: &[Text] = &[
     Text("dmarc.tag", &[], "{value}: {outcome}."),
     Text("dmarc.tag", &[], " The tag takes its default, {default}."),
     Text("dmarc.alignment", &[], "Alignment with aspf={aspf} and adkim={adkim}: {outcome}. Authenticated identifiers: {identifiers}."),
+    Text("dmarc.alignment", &[], " Results with a temporary error: {unfinished}."),
     Text("dmarc.org_domain", &[("outcome", "found")], "The organizational domain of {domain} is {organizational}."),
     Text("dmarc.org_domain", &[], "The organizational domain of {domain} is unknown."),
     Text("dmarc.identifier", &[], "The identifier {domain} from {result}, in {mode} alignment: {outcome}."),
     Text("dmarc.identifier", &[("rule", "different_last_label")], " It and the author domain end in different labels, so they have different organizational domains."),
     Text("dmarc.identifier", &[("rule", "outside")], " It isn't the author domain's organizational domain or below it, so its own organizational domain is a different one."),
     Text("dmarc.identifier", &[("rule", "author_unknown")], " The author domain's organizational domain is unknown."),
+    Text("dmarc.unfinished", &[], "The result {result} for {domain} ended in a temporary error. In {mode} alignment: {outcome}."),
+    Text("dmarc.unfinished", &[("rule", "different_last_label")], " It and the author domain end in different labels, so they have different organizational domains."),
+    Text("dmarc.unfinished", &[("rule", "outside")], " It isn't the author domain's organizational domain or below it, so its own organizational domain is a different one."),
+    Text("dmarc.unfinished", &[("rule", "author_unknown")], " The author domain's organizational domain is unknown."),
     Text("dmarc.policy", &[("outcome", "undetermined")], "The question whether the author domain exists got no answer, and the result doesn't rest on it: an identifier aligned and passed, or alignment can't tell whether one did."),
     Text("dmarc.policy", &[("outcome", "temperror")], "The question whether the author domain exists failed, and the result needs its answer, because no identifier aligned and passed."),
     Text("dmarc.policy", &[("outcome", "limit")], "The question whether the author domain exists reached the limit {limit}, and the result needs its answer, because no identifier aligned and passed."),
@@ -226,6 +243,7 @@ impl Code for DmarcCode {
             DmarcCode::Tag => "dmarc.tag",
             DmarcCode::Alignment => "dmarc.alignment",
             DmarcCode::Identifier => "dmarc.identifier",
+            DmarcCode::Unfinished => "dmarc.unfinished",
             DmarcCode::HintForwarded => "dmarc.hint.forwarded",
             DmarcCode::OrgDomain => "dmarc.org_domain",
             DmarcCode::Policy => "dmarc.policy",

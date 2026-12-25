@@ -149,6 +149,8 @@ const UNREACHED = [
   // The page doesn't ask for these: the HELO identity, RFC 7489 mode, other limits, and a header
   // section that comes field by field.
   'dmarc.pct_ignored', 'dmarc.suffix', 'header.rebuilt', 'spf.helo', 'spf.limit.check',
+  // This needs a DNS question without an answer. Pasted records answer each question.
+  'dmarc.unfinished',
   // These need a message with a signature of its own.
   'dkim.caution.from_not_oversigned', 'dkim.caution.l_tag', 'dkim.caution.own_field',
   'dkim.caution.short_key', 'dkim2.added_line_ending', 'dkim2.policy', 'dkim2.policy_record',
@@ -180,6 +182,22 @@ test('DEMO-036: the page knows the part behind each code of the reference', () =
       position: '', kind: 'fact', code, outcome: undefined, params: {}, cites: [], text: '',
     };
     assert.notEqual(highlight(step, source).note, NO_RULE, code);
+  }
+});
+
+// DEMO-100, DEM-013, DMC-013.
+test('DEMO-100: the step of an unfinished result highlights the domain it could prove', () => {
+  const source = sourceOf(named('passes'));
+  const cases: [string, string[], RegExp][] = [
+    ['5.2.3.2', ['mailFrom', 'From: Alice '], /the domain that SPF could prove/],
+    ['5.2.3.3', ['DKIM-Signatu', 'From: Alice '], /the domain that DKIM could prove/],
+  ];
+  for (const [position, expected, note] of cases) {
+    const step = at(source, position);
+    assert.equal(step.code, 'dmarc.identifier');
+    const found = highlight({ ...step, code: 'dmarc.unfinished' }, source);
+    assert.deepEqual(shown(source, found), expected);
+    assert.match(found.note, note);
   }
 });
 

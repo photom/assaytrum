@@ -3,8 +3,13 @@
 //! message can't be said to fail (RFC 9989 §5.3.6, RFC 7489 §6.6.2). Alignment
 //! asks nothing about their domains.
 
-use super::{Alignment, Place, without_dot};
-use crate::Position;
+use super::steps::{mode_text, rule_cite, rule_text};
+use super::{Alignment, Outcome, Place, Rule, without_dot};
+use crate::dmarc::codes::{DmarcCode, step};
+use crate::dmarc::discovery::organizational::sender_data;
+use crate::dmarc::record::Mode;
+use crate::trace::recorder::Recorder;
+use crate::{Position, Value};
 
 /// Which check gave an unfinished result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,7 +78,67 @@ impl Alignment {
         }
         Some(open)
     }
+
+    /// Records a `dmarc.unfinished` step for each unfinished result under
+    /// `position`, unless an identifier aligned. It gives whether one needed
+    /// the author domain's organizational domain, and whether one that did
+    /// decided `outcome`.
+    pub(super) fn record_unfinished(
+        &self,
+        recorder: &mut Recorder,
+        position: &[u64],
+        outcome: &Outcome,
+    ) -> (bool, bool) {
+        let (mut needed, mut needed_decided) = (false, false);
+        for (place, result) in self.unfinished.iter().enumerate() {
+            let Some(found) = self.place_of_unfinished(result) else {
+                continue;
+            };
+            let decided = match outcome {
+                Outcome::AlignedPass { .. } => break,
+                Outcome::Unfinished { first } => place == *first,
+                Outcome::Unknown(_) => matches!(found, Place::Unknown),
+                Outcome::NoAlignedPass => true,
+            };
+            let (outcome, rule) = match found {
+                Place::Same | Place::Within => ("could_align", None),
+                Place::Apart(rule) => ("not_aligned", rule),
+                Place::Unknown => ("unknown", Some(Rule::AuthorUnknown)),
+            };
+            if matches!(found, Place::Within)
+                || matches!(rule, Some(Rule::Outside | Rule::AuthorUnknown))
+            {
+                needed = true;
+                needed_decided |= decided;
+            }
+            let strict = result.source.is_strict(self.record_strict);
+            let mut params = vec![
+                ("result", Value::Position(result.result.clone())),
+                ("domain", sender_data(without_dot(&result.domain))),
+                ("mode", Value::Keyword(mode_text(strict).to_owned())),
+            ];
+            let mut cites = vec![match self.mode {
+                Mode::Rfc9989 => "RFC 9989 §5.3.6",
+                Mode::Rfc7489 => "RFC 7489 §6.6.2",
+            }];
+            if let Some(rule) = rule {
+                params.push(("rule", Value::Keyword(rule_text(rule).to_owned())));
+                cites.push(rule_cite(self.mode));
+            }
+            // The result at `place`, counted from 0, is the i-th, with i = place + 1.
+            let i = crate::trace::wide(place) + 1;
+            let identifiers = crate::trace::wide(self.identifiers.len());
+            let child = [position, &[UNFINISHED_BASE + identifiers + i]].concat();
+            let code = &DmarcCode::Unfinished;
+            recorder.record(&step(&child, code, outcome, &params, &cites, decided));
+        }
+        (needed, needed_decided)
+    }
 }
+
+/// The base of `dmarc.unfinished`, child 2 + n + i of `dmarc.alignment` for the i-th unfinished
+/// result, counted from 1, where the step checked n identifiers ([Trace codes](https://github.com/photom/assaytrum/blob/main/docs/reference/trace-codes.md#the-dmarc-tree)).
+const UNFINISHED_BASE: u64 = 2;
 
 #[cfg(test)]
 mod tests {

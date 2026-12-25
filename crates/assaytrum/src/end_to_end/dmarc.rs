@@ -3,9 +3,9 @@
 use super::trace::two_signatures;
 use super::{answer, check, enveloped, events, finished, options, started, txt};
 use crate::{
-    Answer, CheckOptions, DkimSource, DmarcMode, DmarcOutcome, DmarcReason, DmarcResult, Kind,
-    Level, NotApplied, PolicyTag, PolicyTagName, QuestionType, Record, Request, SpfSource,
-    SuffixAnswer,
+    Answer, Check, CheckOptions, DkimSource, DmarcMode, DmarcOutcome, DmarcReason, DmarcResult,
+    Kind, Level, NotApplied, PolicyTag, PolicyTagName, Position, QuestionType, Record, Request,
+    SpfSource, SuffixAnswer,
 };
 
 /// The DMARC record name of the messages of this module.
@@ -214,4 +214,72 @@ fn pol_011_the_result_holds_no_verdict() {
     assert_eq!((test_mode, rests_on_testing_keys), (None, false));
     assert!(alignments.is_empty());
     assert_eq!(position.path, [5, 2]);
+}
+
+/// The outcome and the reason of the DMARC result that `check` has once it has the `answers`.
+fn concluded(mut check: Check, answers: &[(&str, Answer)]) -> (DmarcOutcome, DmarcReason) {
+    answer(&mut check, answers, false);
+    let result = check.take_results().unwrap().dmarc.unwrap();
+    (result.outcome, result.reason)
+}
+
+/// `temperror`, with the result at `path` as the unfinished one.
+fn unfinished(path: &[u64]) -> (DmarcOutcome, DmarcReason) {
+    let path = path.to_vec();
+    let result = Position { path };
+    let reason = DmarcReason::UnfinishedResult { result };
+    (DmarcOutcome::Temperror, reason)
+}
+
+/// A temporary failure without a description.
+fn failure() -> Answer {
+    Answer::TemporaryFailure(None)
+}
+
+/// DMC-013, GEN-005, RFC 9989 §5.3.6: a temporary DNS error of SPF or DKIM at the
+/// author domain gives `temperror`, and a permanent one `fail`.
+#[test]
+fn dmr_118_temporary_and_permanent_errors_in_one_check() {
+    let (message, _) = two_signatures();
+    let record = (RECORD_NAME, txt(&["v=DMARC1; p=reject"]));
+    let refused = ("void.test", txt(&["v=spf1 -all"]));
+    let cases = [
+        (vec![("void.test", failure())], unfinished(&[2])),
+        (
+            vec![refused, ("two._domainkey.void.test", failure())],
+            unfinished(&[3, 2]),
+        ),
+        (
+            vec![("void.test", txt(&["v=spf1 bogus"]))],
+            (DmarcOutcome::Fail, DmarcReason::NoAlignedPass),
+        ),
+    ];
+    for (mut answers, expected) in cases {
+        answers.push(record.clone());
+        let options = options(vec![Kind::SpfMailFrom, Kind::Dkim, Kind::Dmarc]);
+        let check = started(options, &message);
+        assert_eq!(concluded(check, &answers), expected);
+    }
+}
+
+/// DMC-013, GEN-001, RFC 9989 §5.3.6: a temporary error in the results of an earlier check gives
+/// `temperror`, as one in the same check does.
+#[test]
+fn run_051_temporary_errors_of_earlier_checks() {
+    let record = [(RECORD_NAME, txt(&["v=DMARC1; p=reject"]))];
+    let author = b"From: a@void.test\r\n\r\n";
+    let mut earlier = enveloped(options(vec![Kind::SpfMailFrom]));
+    answer(&mut earlier, &[("void.test", failure())], false);
+    let spf = earlier.take_results().unwrap().spf_mail_from.unwrap();
+    let mut options = dmarc();
+    options.dmarc_spf = SpfSource::Earlier(spf);
+    let found = concluded(started(options, author), &record);
+    assert_eq!(found, unfinished(&[2]));
+    let (message, _) = two_signatures();
+    let answers = [("two._domainkey.void.test", failure())];
+    let (results, _) = check(vec![Kind::Dkim], &message, &answers);
+    let mut options = dmarc();
+    options.dmarc_dkim = DkimSource::Earlier(results.dkim.unwrap().signatures);
+    let found = concluded(started(options, author), &record);
+    assert_eq!(found, unfinished(&[3, 2]));
 }

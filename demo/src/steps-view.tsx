@@ -17,7 +17,9 @@ const BAD = new Set([
   'fail', 'failed', 'permfail', 'permerror', 'softfail', 'mismatch', 'no_aligned_pass',
   'not_aligned', 'no_key', 'revoked', 'malformed', 'threat', 'from_threat', 'localpass', 'exceeds',
 ]);
-const WAIT = new Set(['temperror', 'tempfail', 'temporary_failure', 'unknown', 'awaiting']);
+const WAIT = new Set([
+  'temperror', 'tempfail', 'temporary_failure', 'unknown', 'awaiting', 'unfinished', 'could_align',
+]);
 
 interface Props {
   result: Result;
