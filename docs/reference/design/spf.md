@@ -1,15 +1,17 @@
 # SPF
 
-The steps of an SPF check (RFC 7208): `check_host()` from the identity to the result, the evaluation of each term, the counters and limits, macro expansion, and what the trace records. [Requirements](../requirements.md#spf-rfc-7208) give the rules, and [DNS records](../requirements.md#dns-records) the record grammar.
+The rules of an SPF check (RFC 7208): `check_host()` from the identity to the result, the record grammar, the evaluation of each term, the counters and limits, macro expansion, the explanation of a `fail`, and what the trace records.
 
 ## Contents
 
 - [Identities](#identities)
 - [check_host()](#check_host)
+- [Record grammar](#record-grammar)
 - [Terms](#terms)
 - [Evaluation without recursion](#evaluation-without-recursion)
 - [Counters and limits](#counters-and-limits)
 - [Macros](#macros)
+- [Explanation](#explanation)
 - [Results](#results)
 - [Trace](#trace)
 
@@ -54,21 +56,46 @@ flowchart TD
 |---|---|---|
 | Initial processing | A domain that isn't a valid multi-label domain name gives `none` | RFC 7208 §4.3, ADS-004, ADS-023 |
 | Record lookup | A temporary failure gives `temperror`. No name or no TXT records gives `none` | RFC 7208 §4.4, GEN-005 |
-| Record selection | `v=spf1` without regard to ASCII case, then a space or the end. More than one record gives `permerror` | SPF-007 |
-| Parse | The whole record, before the first term runs. A syntax error anywhere gives `permerror` | REC-010 to REC-013 |
+| Record selection | A TXT record is an SPF record only if it begins with `v=spf1`, without regard to ASCII case, followed by a space or the end of the record. So `v=spf10` is none. No SPF record gives `none`, and more than one gives `permerror` | SPF-007, RFC 7208 §4.5, [ADR 0021](../../adr/0021-spf-reads-v-spf1-without-regard-to-case-and-allows-c-r-and-t-only-in-explanations.md) |
+| Parse | The whole record, before the first term runs ([Record grammar](#record-grammar)) | REC-010 |
 | Evaluation | Mechanisms left to right. Modifiers act only after them | RFC 7208 §4.6.2, REC-011 |
 | Default | No match and no `redirect=` gives `neutral` | RFC 7208 §4.7 |
-| Explanation | Only for a `fail` that becomes the identity's result, from the `exp=` of the record whose mechanism gave it. After a `redirect`, that is the target's record, and the original's `exp=` doesn't apply. Under an `include`, a `fail` is no match, so an include target's `exp=` never applies. Any problem leaves the result without one | REC-016, RFC 7208 §6.2 |
+| Explanation | Only for a `fail` that becomes the identity's result ([Explanation](#explanation)) | REC-016 |
+
+## Record grammar
+
+The parser reads the whole record before the first term runs. A syntax error anywhere gives `permerror`, even in a term after `all` or after a term that would match (REC-010, RFC 7208 §4.6, §5.1).
+
+| Part | Rule | Requirements |
+|---|---|---|
+| Space between terms | One or more spaces, and the record may end with spaces. Any other byte between terms, such as a tab, is a syntax error | REC-010, RFC 7208 §4.5, §4.6.1 |
+| Byte that the grammar doesn't allow | A syntax error, such as a non-ASCII byte. It is no reason to drop the record | REC-001, RFC 7208 §3.1 |
+| Name of a term | Without regard to case | REC-011, RFC 7208 §4.6.1 |
+| Modifier | A term whose name is followed directly by `=` | REC-011, RFC 7208 §4.6.1 |
+| `redirect` and `exp` | Each takes a `domain-spec` and appears at most once. A second one gives `permerror` | REC-011, RFC 7208 §6 |
+| Other modifiers | Their value is a `macro-string`. They are ignored wherever and however often they appear, and the trace lists them. So `ip4=192.0.2.1` matches nothing and is no error | REC-011, RFC 7208 §4.6.1, §6 |
+| Mechanism | Any other term. It is one of the eight of §5, with an optional qualifier. A qualifier before a modifier is a syntax error | REC-011, RFC 7208 §4.6.2 |
+| `redirect=` beside `all` | No effect if the record has `all` anywhere | REC-011, RFC 7208 §5.1, §6.1 |
+| Address of `ip4` | A dotted quad whose numbers have no leading zeros. An address with parts left out, such as `192.0.2`, is a syntax error | REC-012, RFC 7208 §5.6 |
+| Address of `ip6` | A text form of RFC 4291 §2.2: `::` at most once, an optional dotted quad at the end, and no zone | REC-012, RFC 7208 §5.6 |
+| CIDR length | No leading zeros. A length over 32 for IPv4 or over 128 for IPv6 gives `permerror`. The ABNF gives these ranges only in comments, on purpose, as the notes on erratum 4453 explain. `a` and `mx` take both lengths, as in `a/24//64` | REC-012, PAR-003, RFC 7208 §5.6 |
+| `domain-spec` | It ends in a macro, or in a dot and a top label. A dot after the top label is accepted | REC-013, RFC 7208 §7.1, §7.3 |
+| Top label | Letters, digits and hyphens, with no hyphen at the start or the end, and not digits alone. So `a:localhost` and `a:192.0.2.1` are syntax errors | REC-013, RFC 7208 §7.1 |
+| `%` | Followed by `{`, `%`, `_` or `-`. Anything else after it is a syntax error | REC-013, RFC 7208 §7.3 |
+| Digit transformer | 0 is a syntax error. A number too large to hold counts as more parts than the value has | REC-013, PAR-003, RFC 7208 §7.3 |
+| Macro letters `c`, `r`, `t` | A syntax error in any term. They stand only in the text of an [explanation](#explanation) | REC-013, RFC 7208 §7.2, [ADR 0021](../../adr/0021-spf-reads-v-spf1-without-regard-to-case-and-allows-c-r-and-t-only-in-explanations.md) |
 
 ## Terms
+
+Every mechanism and modifier of RFC 7208 works (SPF-004).
 
 | Mechanism | Questions | Matches when | Counts toward the 10 | Requirements |
 |---|---|---|---|---|
 | `all` | None | Always | No | RFC 7208 §5.1 |
 | `include` | The questions of the inner `check_host()` | The inner result is `pass` | Yes | RFC 7208 §5.2 |
 | `a` | A or AAAA, by the client's family | An address is in the CIDR range | Yes | REC-017 |
-| `mx` | MX, then A or AAAA for each exchange, at most 10 | An address of an exchange is in the CIDR range | Yes | REC-017 |
-| `ptr` | PTR for the client, then A or AAAA for at most 10 names | A validated name is the target or below it. A DNS error on the PTR question matches nothing, and one on an address question skips that name. An answer over a limit such as `answer_size` counts as a DNS error here | Yes | REC-017, SPF-004 |
+| `mx` | MX, then A or AAAA for each exchange, at most 10 | An address of an exchange is in the CIDR range. A name with no MX records gets no implicit MX (RFC 7208 §5.4) | Yes | REC-017 |
+| `ptr` | PTR for the client, then A or AAAA for at most 10 names | A validated name is the target or below it. A DNS error on the PTR question matches nothing, and one on an address question skips that name. An answer over a limit such as `answer_size` counts as a DNS error here. RFC 7208 §5.5 tells domains not to publish `ptr`, and checks still have to support it | Yes | REC-017, SPF-004 |
 | `ip4`, `ip6` | None | The client is in the range | No | REC-012 |
 | `exists` | A, for either family | The answer has records | Yes | REC-017 |
 
@@ -79,7 +106,17 @@ flowchart TD
 | `temperror` | The outer result is `temperror` | RFC 7208 §5.2 |
 | `permerror`, `none` | The outer result is `permerror` | RFC 7208 §5.2 |
 
-A target name that macro expansion makes invalid matches nothing, and still counts toward the 10 terms ([ADR 0022](../../adr/0022-an-spf-target-name-that-macro-expansion-makes-invalid-matches-nothing.md), REC-015).
+### Target names
+
+A target name over 253 characters after macro expansion loses labels from the left until it fits (DNS-008, RFC 7208 §7.3). The name then has to keep the limits of ADS-004: no empty label other than the root after a final dot, and no label over 63 octets. A name outside them has these effects (REC-015):
+
+| Term | Effect | RFC 7208 |
+|---|---|---|
+| `a`, `mx`, `ptr`, `exists` | It matches nothing. It counts toward the 10 terms, and it is no void lookup, because no question goes out ([ADR 0022](../../adr/0022-an-spf-target-name-that-macro-expansion-makes-invalid-matches-nothing.md)) | §4.6.4 |
+| `include`, `redirect` | `permerror` | §4.3, §5.2, §6.1 |
+| `exp` | As if the record had no `exp=` | §6.2 |
+
+The trace records the name and the rule it broke.
 
 ## Evaluation without recursion
 
@@ -119,23 +156,41 @@ A question asked twice is answered once and counts once for each term that asks 
 
 ## Macros
 
+Macros expand as RFC 7208 §7 says (SPF-005).
+
 | Letter | Expands to | Requirements |
 |---|---|---|
 | `s`, `l`, `o` | The sender, its local part as written, its domain | ADS-023, [ADR 0015](../../adr/0015-spf-macros-expand-the-local-part-as-written.md) |
 | `d` | The current `<domain>` | RFC 7208 §7.3 |
 | `i` | The client address, IPv6 as dotted nibbles | RFC 7208 §7.3 |
-| `p` | A validated name for the client, or `unknown`. The first 10 names of the PTR answer are validated, as for `ptr`, and an address error skips a name. Every answer is in before the pick. In an explanation, the target and the fetched text each run their own lookups | REC-014 |
+| `p` | A validated name for the client: `<domain>` if it validated, otherwise the first validated subdomain of `<domain>`, otherwise the first validated name, in the order of the PTR answer. It is `unknown` if no name validated or the PTR question failed. The first 10 names of the PTR answer are validated, as for `ptr`, and an address error skips a name. Every answer is in before the pick. In an explanation, the target and the fetched text each run their own lookups | REC-014, RFC 7208 §5.5, §7.3 |
 | `v` | `in-addr` or `ip6` | RFC 7208 §7.3 |
 | `h` | The HELO name | RFC 7208 §7.3 |
-| `c`, `r`, `t` | In explanations only: the client address in text form, the receiving host, the verification time | REC-013, REC-014, [ADR 0021](../../adr/0021-spf-reads-v-spf1-without-regard-to-case-and-allows-c-r-and-t-only-in-explanations.md) |
+| `c` | In explanations only: the client address, IPv6 in the form of RFC 5952 §4, one of the forms that §7.3 allows | REC-014 |
+| `r` | In explanations only: the name of the receiving host that the verifying caller passes, or `unknown` without one | REC-014, RFC 7208 §7.3 |
+| `t` | In explanations only: the verification time (TIM-001), in seconds since 1970 | REC-014, RFC 7208 §7.3 |
 
-The `r` transformer reverses the parts, and a digit transformer then keeps that many parts from the right. An uppercase letter percent-encodes the expansion (REC-014). A target name is cut from the left to 253 characters (DNS-008).
+The `r` transformer reverses the parts, and a digit transformer then keeps that many parts from the right. An uppercase letter expands like the lowercase one, and each character outside the unreserved set of RFC 3986 §2.3 is then percent-encoded with uppercase hex digits (REC-014, RFC 3986 §2.1).
+
+## Explanation
+
+The explanation of a `fail` comes from the `exp=` of the record whose mechanism gave the `fail` (REC-016, RFC 7208 §6.2). After a `redirect`, that is the target's record, and the original's `exp=` doesn't apply. Under an `include`, a `fail` is no match, so an include target's `exp=` never applies.
+
+`exp=` asks for one TXT record. The macros of its text expand as in a term, and `c`, `r` and `t` are allowed too (REC-014). Any of these leaves the result without an explanation:
+
+- a DNS error, no record, or more than one record
+- a non-ASCII byte in the text or in its expansion
+- text that doesn't match `explain-string` (§7.1)
+
+The trace marks the explanation as text from a third party (TRC-013).
 
 ## Results
 
+Each identity gets one of the seven results of RFC 7208 §2.6 (SPF-003).
+
 | Result | Reason the result carries | Requirements |
 |---|---|---|
-| `pass`, `fail`, `softfail`, `neutral` | The mechanism that matched and its position, or the default | GEN-004, SPF-003 |
+| `pass`, `fail`, `softfail`, `neutral` | The mechanism that matched and its position, or the default | GEN-004 |
 | `none` | No valid domain, or no SPF record | RFC 7208 §4.3, §4.4, §4.5 |
 | `temperror` | The question that failed, and the resolver's description or the limit the answer went over | GEN-005, DNS-009, SAF-004 |
 | `permerror` | The syntax error and its offset, the limit and the term that reached it, or the include or redirect that gave it | REC-010, SPF-006 |
