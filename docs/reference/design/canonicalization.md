@@ -208,4 +208,4 @@ flowchart LR
 
 [Trace codes](../trace-codes.md#body) gives the parameters of the `body.*` steps. DKIM2 adds its codes with its verifier.
 
-Body content never enters the trace (TRC-010). Field contents are values the sender controls (TRC-013).
+Body content never enters the trace (TRC-010). In a check, the sender controls the contents of the fields. In a signing, the signing caller controls the names that it lists for `h=` and the earlier values that a revision gives. The trace marks each value with the parties that control it (TRC-013).

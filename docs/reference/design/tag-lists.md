@@ -1,6 +1,6 @@
 # Tag lists
 
-The parse of a tag=value list and the decoding of its values: where tag lists appear, the parse, the decoders, and the outcome of each error. One parser serves DKIM and DKIM2, because RFC 6376 §3.2 and draft-12 §8 define the same grammar (HDR-006).
+The parse of a tag=value list and the decoding of its values: where tag lists appear, the parse, the decoders, and the outcome of each error. One parser serves DKIM and DKIM2, because the grammars of RFC 6376 §3.2 and draft-12 §8 differ only in the white space around an empty value (HDR-006).
 
 ## Contents
 

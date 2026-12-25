@@ -19,7 +19,7 @@ The first release is 0.1.0, and the API can still change before 1.0.0. The [chan
 | Path | Contents |
 |---|---|
 | `crates/assaytrum` | The core library. It does no I/O of its own: its callers supply the message as a stream, the time, DNS answers and signatures. |
-| `crates/assaytrum-wasm` | WebAssembly bindings and a DNS-over-HTTPS resolver for the browser demo. Not published at first. |
+| `crates/assaytrum-wasm` | WebAssembly bindings for the browser demo, which also make its DNS-over-HTTPS messages and read the answers. Not published at first. |
 | `demo` | The browser demo: a page in TypeScript that checks a message and explains each step. |
 
 ## Documentation

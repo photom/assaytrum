@@ -1,6 +1,6 @@
 # External architecture
 
-What assaytrum looks like from outside: the systems around it, what a caller hands it and gets back, and the rules a caller can rely on. Each rule here holds within a major version (STB-001), except the DKIM2 rules, which can change in any release while the `unstable-dkim2` feature lasts (DK2-005). [Internal architecture](internal-architecture.md) explains how assaytrum meets these rules, and the [requirements](../reference/requirements.md) state each one with an ID.
+What assaytrum looks like from outside: the systems around it, what a caller hands it and gets back, and the rules a caller can rely on. Each rule here holds in every compatible release, such as 0.1.1 after 0.1.0 (STB-001), except the DKIM2 rules, which can change in any release while the `unstable-dkim2` feature lasts (DK2-005). [Internal architecture](internal-architecture.md) explains how assaytrum meets these rules, and the [requirements](../reference/requirements.md) state each one with an ID.
 
 ## Contents
 

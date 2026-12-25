@@ -163,4 +163,4 @@ Authentication-Results fields are parsed only when the verifying caller asks (AR
 
 [Trace codes](../trace-codes.md#header-section) gives the parameters of each code. The checks of a call, or the signings of a call, share one header section, so it has one slot of its own.
 
-Field contents are values the sender controls (TRC-013).
+The trace marks the contents of a field as values that the sender controls (TRC-013).

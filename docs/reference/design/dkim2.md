@@ -297,7 +297,7 @@ stateDiagram-v2
 
 | Rule | Requirements |
 |---|---|
-| Each rebuild keeps only its position in its recipe, never the body | DK2-006, STR-001 |
+| Each rebuild keeps its position in its recipe and one buffer of a fixed size, never the body | DK2-006, STR-001 |
 | Line numbers count the raw body, before draft-12 §6.1 drops empty lines at the end. A recipe that copies one of those lines gets a trace note | DK2-008, [ADR 0008](../../adr/0008-dkim2-recipe-line-numbers-count-the-raw-body.md) |
 | A recipe that breaks the order is hostile input, and gives PERMERROR with the string of draft-12 §14.2 that names it | DK2-007 |
 | A null body recipe in a Message-Instance numbered 2 or above ends the rebuilds. Nobody can rebuild the body that an instance below it hashes, so only the header hashes of those instances are compared, and [the result names the recipe](#null-body-recipes) | DK2-007, [ADR 0120](../../adr/0120-a-null-body-recipe-gives-localpass-and-the-result-names-each-one-with-its-signing-domain.md), draft-12 §5.2, §13 |
@@ -486,7 +486,7 @@ A state other than `PASS` carries the human-readable string of draft-12 §14 wit
 
 ## Null body recipes
 
-`Dkim2Result::null_recipes` has an entry for each Message-Instance with a null body recipe, `m=1` included, in ascending order of `m=` ([ADR 0120](../../adr/0120-a-null-body-recipe-gives-localpass-and-the-result-names-each-one-with-its-signing-domain.md)).
+For a `LOCALPASS`, and for a message that awaits the signature of the caller, `Dkim2Result::null_recipes` has an entry for each Message-Instance with a null body recipe, `m=1` included, in ascending order of `m=` ([ADR 0120](../../adr/0120-a-null-body-recipe-gives-localpass-and-the-result-names-each-one-with-its-signing-domain.md)).
 
 | Field | Value | Requirements |
 |---|---|---|
