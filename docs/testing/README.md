@@ -77,28 +77,28 @@ These requirements govern the repository, CI, the dependencies or how the code i
 
 | Requirement | Checked by |
 |------|------|
-| [REP-001](../reference/requirements.md#repository-and-deliverables) | The layout: `demo/` sits outside `crates/assaytrum`, the directory that the package is built from |
-| [REP-002](../reference/requirements.md#repository-and-deliverables) | The Pages workflow |
-| [REP-003](../reference/requirements.md#repository-and-deliverables) | Review of the demo's `package.json` and `package-lock.json` |
-| [REP-004](../reference/requirements.md#repository-and-deliverables) | The Pages workflow, and the link check in it and in the Rustdoc job |
-| [REP-005](../reference/requirements.md#repository-and-deliverables) | The Package job, and the link check in the Rustdoc job |
-| [STB-001](../reference/requirements.md#stability-and-licensing) | Review of the changes before each release |
-| [STB-002](../reference/requirements.md#stability-and-licensing) | Review of the workspace manifest, and the cargo-deny job for the licenses of the crates. DEMO-098 tests the licenses of the npm packages of the demo |
-| [STB-003](../reference/requirements.md#stability-and-licensing) | The MSRV job |
-| [TST-001](../reference/requirements.md#quality-and-process) | Review of each scenario and each test |
-| [TST-002](../reference/requirements.md#quality-and-process) | Review, and the table in [Third-party test data](#third-party-test-data) |
-| [TST-004](../reference/requirements.md#quality-and-process) | Review of each test |
-| [TST-005](../reference/requirements.md#quality-and-process) | The Fuzz workflow, which runs every target in `fuzz/` on each change and for longer every week ([ADR 0069](../adr/0069-fuzz-targets-run-with-cargo-fuzz-and-reach-the-internal-parsers-through-a-hidden-fuzzing-feature.md)) |
-| [TST-006](../reference/requirements.md#quality-and-process) | Review of the code |
-| [TST-007](../reference/requirements.md#quality-and-process) | The test job, whose matrix holds both systems |
-| [WSM-001](../reference/requirements.md#webassembly) | The WebAssembly build job |
-| [WSM-002](../reference/requirements.md#webassembly) | Review of the manifest of `assaytrum` |
-| [WSM-003](../reference/requirements.md#webassembly) | The WebAssembly build job |
-| [TIM-006](../reference/requirements.md#verification-time) | The WebAssembly build job, which builds the same `CheckOptions` and `SigningOptions` that the native tests use |
-| [IO-002](../reference/requirements.md#io-only-through-the-caller) | Review of the API reference |
-| [SEC-001](../reference/requirements.md#private-keys), for the zeroed memory | Review of the code that holds a private key. SIGN-012, SIGN-031, SIGN-034, SIGN-040 and SIGN-115 test what the key types print. SIGN-069 tests that the zeroed part of the stack covers what the cryptography crates use |
-| [SEC-003](../reference/requirements.md#private-keys) | The cargo-deny jobs, which report advisories, and an ADR for each timing advisory. API-413 and SIGN-032 test the RSA blinding of the memory signer |
-| [TRC-001](../reference/requirements.md#trace-and-reasoning) | Review of the code: the code that decides writes the step ([ADR 0031](../adr/0031-the-code-that-decides-writes-the-trace-as-events-with-tree-positions.md)) |
+| [REP-001](../reference/design/crates.md#crates-of-the-workspace) | The layout: `demo/` sits outside `crates/assaytrum`, the directory that the package is built from |
+| [REP-002](../reference/design/demo.md#tools-and-tests) | The Pages workflow |
+| [REP-003](../reference/design/demo.md#tools-and-tests) | Review of the demo's `package.json` and `package-lock.json` |
+| [REP-004](../reference/design/crates.md#public-interface) | The Pages workflow, and the link check in it and in the Rustdoc job |
+| [REP-005](../reference/design/crates.md#crates-of-the-workspace) | The Package job, and the link check in the Rustdoc job |
+| [STB-001](../reference/design/crates.md#public-interface) | Review of the changes before each release |
+| [STB-002](../reference/design/crates.md#crates-of-the-workspace) | Review of the workspace manifest, and the cargo-deny job for the licenses of the crates. DEMO-098 tests the licenses of the npm packages of the demo |
+| [STB-003](../reference/design/crates.md#targets-and-rust-versions) | The MSRV job |
+| [TST-001](#rules) | Review of each scenario and each test |
+| [TST-002](#third-party-test-data) | Review, and the table in [Third-party test data](#third-party-test-data) |
+| [TST-004](#rules) | Review of each test |
+| [TST-005](#rules) | The Fuzz workflow, which runs every target in `fuzz/` on each change and for longer every week ([ADR 0069](../adr/0069-fuzz-targets-run-with-cargo-fuzz-and-reach-the-internal-parsers-through-a-hidden-fuzzing-feature.md)) |
+| [TST-006](../reference/design/parsers.md#rules-of-every-parser) | Review of the code |
+| [TST-007](#rules) | The test job, whose matrix holds both systems |
+| [WSM-001](../reference/design/crates.md#targets-and-rust-versions) | The WebAssembly build job |
+| [WSM-002](../reference/design/crates.md#targets-and-rust-versions) | Review of the manifest of `assaytrum` |
+| [WSM-003](../reference/design/crates.md#targets-and-rust-versions) | The WebAssembly build job |
+| [TIM-006](../reference/design/input-and-output.md#the-verification-time) | The WebAssembly build job, which builds the same `CheckOptions` and `SigningOptions` that the native tests use |
+| [IO-002](../reference/design/input-and-output.md#all-io-goes-through-the-caller) | Review of the API reference |
+| [SEC-001](../reference/design/signers.md#private-keys), for the zeroed memory | Review of the code that holds a private key. SIGN-012, SIGN-031, SIGN-034, SIGN-040 and SIGN-115 test what the key types print. SIGN-069 tests that the zeroed part of the stack covers what the cryptography crates use |
+| [SEC-003](../reference/design/signers.md#private-keys) | The cargo-deny jobs, which report advisories, and an ADR for each timing advisory. API-413 and SIGN-032 test the RSA blinding of the memory signer |
+| [TRC-001](../reference/trace-format.md#events) | Review of the code: the code that decides writes the step ([ADR 0031](../adr/0031-the-code-that-decides-writes-the-trace-as-events-with-tree-positions.md)) |
 
 ## Third-party test data
 
