@@ -48,7 +48,7 @@ git pull
 cargo publish -p assaytrum --all-features --dry-run
 ```
 
-`cargo publish` stops if a file of the package has changes that aren't committed. If the dry run ends without an error, upload the package. `cargo login` asks for the token, and `cargo logout` removes it from your computer:
+`cargo publish` stops if a file of the package has changes that aren't committed. If the dry run ends without an error and its output names the new version, upload the package. `cargo login` asks for the token, and `cargo logout` removes it from your computer:
 
 ```sh
 cargo login

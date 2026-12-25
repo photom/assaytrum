@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "assaytrum"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "assaytrum-test-alloc",
  "crypto-bigint",
@@ -18,22 +18,22 @@ dependencies = [
 
 [[package]]
 name = "assaytrum-conformance"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "assaytrum-tables",
 ]
 
 [[package]]
 name = "assaytrum-tables"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "assaytrum-test-alloc"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "assaytrum-wasm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "assaytrum",
  "base64ct",

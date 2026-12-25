@@ -2,6 +2,14 @@
 
 The changes in each release of the `assaytrum` crate. While the version is below 1.0.0, a release that breaks the API outside `unstable-dkim2` raises the minor version ([STB-001](docs/reference/requirements.md#stability-and-licensing)).
 
+## 0.1.1
+
+The code is the same as in 0.1.0.
+
+- The links in the README work on crates.io.
+- The package holds the text of the MIT license.
+- The README no longer says that there is no release, and the API reference no longer says that some items aren't implemented.
+
 ## 0.1.0
 
 The first release. Its API differs from that of the pre-release 0.0.1-alpha.0.
