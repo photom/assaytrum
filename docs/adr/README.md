@@ -135,10 +135,11 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0129](0129-signing-stops-and-a-check-says-so-when-the-first-line-of-the-header-section-starts-with-a-space-or-a-tab.md) | Signing stops, and a check says so, when the first line of the header section starts with a space or a tab | Accepted |
 | [0130](0130-the-demo-sends-dns-messages-in-https-get-requests-and-asks-before-a-name-holds-part-of-an-email-address.md) | The demo sends DNS messages in HTTPS GET requests, and asks before a name holds part of an email address | Accepted |
 | [0131](0131-a-demo-case-holds-the-options-that-decide-its-result-and-goes-from-user-to-user-as-a-file.md) | A demo case holds the options that decide its result, and goes from user to user as a file | Accepted |
-| [0132](0132-the-demo-serves-a-copy-of-the-public-suffix-list-as-a-file-of-its-own-and-uses-all-of-its-rules.md) | The demo serves a copy of the Public Suffix List as a file of its own, and uses all of its rules | Accepted |
+| [0132](0132-the-demo-serves-a-copy-of-the-public-suffix-list-as-a-file-of-its-own-and-uses-all-of-its-rules.md) | The demo serves a copy of the Public Suffix List as a file of its own, and uses all of its rules | Superseded by ADR 0136 |
 | [0133](0133-the-page-makes-a-test-key-or-reads-a-pasted-one-and-keeps-it-in-memory.md) | The page makes a test key or reads a pasted one, and keeps it in memory | Accepted |
 | [0134](0134-dmarc-gives-temperror-when-spf-or-dkim-had-a-temporary-error-at-a-domain-that-could-align.md) | DMARC gives `temperror` when SPF or DKIM had a temporary error at a domain that could align | Accepted |
 | [0135](0135-a-public-function-gives-the-lookup-form-of-a-domain-name-and-its-error-names-the-broken-rule.md) | A public function gives the lookup form of a domain name, and its error names the broken rule | Accepted |
+| [0136](0136-the-demo-serves-a-copy-of-the-public-suffix-list-as-a-file-of-its-own-and-compares-all-of-its-rules-in-lookup-form.md) | The demo serves a copy of the Public Suffix List as a file of its own, and compares all of its rules in lookup form | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

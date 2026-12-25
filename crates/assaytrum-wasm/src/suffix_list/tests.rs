@@ -1,9 +1,9 @@
 //! Tests of the reader of the Public Suffix List. The scenarios are in docs/testing/demo.md.
 
-use assaytrum::SuffixAnswer;
+use assaytrum::{SuffixAnswer, lookup_form};
 use std::path::Path;
 
-use super::{SuffixList, unicode};
+use super::SuffixList;
 
 /// The last `count` labels of `domain`.
 fn tail(domain: &str, count: usize) -> String {
@@ -24,7 +24,8 @@ fn suffix(list: &SuffixList, domain: &str) -> String {
 }
 
 /// DEMO-073, DEM-009, TST-002: the test data of the list, whose second value is the public suffix
-/// and one more label. A question never has an empty label, as the lines with a leading dot do.
+/// and one more label, in any case. A question never has an empty label, as the lines with a leading
+/// dot do.
 #[test]
 fn demo_073_the_test_data_of_the_list() {
     let files = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../demo/public-suffix-list");
@@ -39,22 +40,22 @@ fn demo_073_the_test_data_of_the_list() {
             continue;
         };
         let values = Vec::from_iter(values.split('\''));
-        let domain = values[0].to_ascii_lowercase();
-        if domain.starts_with('.') {
+        if values[0].starts_with('.') {
             continue;
         }
+        let domain = lookup_form(values[0]).unwrap();
         let suffix = suffix(&list, &domain);
         let expected = match values.get(2) {
-            Some(registrable) => registrable.split_once('.').unwrap().1,
-            None => &domain,
+            Some(registrable) => lookup_form(registrable.split_once('.').unwrap().1).unwrap(),
+            None => domain,
         };
-        assert_eq!(suffix, expected, "{line}");
+        assert!(suffix.eq_ignore_ascii_case(&expected), "{line} {suffix}");
         checked += 1;
     }
     assert_eq!(checked, 73);
 }
 
-/// DEMO-074, DEM-009, ADR 0132: the rule with the most labels counts, unless an exception matches.
+/// DEMO-074, DEM-009, ADR 0136: the rule with the most labels counts, unless an exception matches.
 #[test]
 fn demo_074_the_rule_that_counts() {
     let text = "// VERSION: 7\n//skip.test\n\ntest\nlong.co.test\nco.test and more\n*.wild.test\t\n\
@@ -71,6 +72,7 @@ fn demo_074_the_rule_that_counts() {
         ("a.b.wild.test", "b.wild.test"),
         ("a.shop.not.wild.test", "wild.test"),
         ("a.xn--eqr.test", "xn--eqr.test"),
+        ("a.Void.CO.Test", "CO.Test"),
         ("a.b.other", "other"),
     ] {
         assert_eq!(suffix(&list, domain), expected, "{domain}");
@@ -92,34 +94,13 @@ fn demo_075_files_that_are_no_list() {
     }
 }
 
-/// DEMO-076, RFC 3492 §6.2 and §7.1: the samples (A), (B), (O) and (Q), and labels that don't
-/// decode: a number that breaks off, a digit that is none, and code points out of range.
+/// DEMO-101, DEM-009, ADR 0136: a rule with no lookup form is an error that names its line.
 #[test]
-fn demo_076_a_labels_in_unicode() {
-    for (label, expected) in [
-        (
-            "xn--egbpdaj6bu4bxfgehfvwxn",
-            "\u{644}\u{64a}\u{647}\u{645}\u{627}\u{628}\u{62a}\u{643}\u{644}\u{645}\u{648}\u{634}\
-             \u{639}\u{631}\u{628}\u{64a}\u{61f}",
-        ),
-        (
-            "xn--ihqwcrb4cv8a8dqg056pqjye",
-            "\u{4ed6}\u{4eec}\u{4e3a}\u{4ec0}\u{4e48}\u{4e0d}\u{8bf4}\u{4e2d}\u{6587}",
-        ),
-        (
-            "xn--2-u9tlzr9756bt3uc0v",
-            "\u{3072}\u{3068}\u{3064}\u{5c4b}\u{6839}\u{306e}\u{4e0b}2",
-        ),
-        (
-            "xn--de-jg4avhby1noc0d",
-            "\u{30d1}\u{30d5}\u{30a3}\u{30fc}de\u{30eb}\u{30f3}\u{30d0}",
-        ),
-        ("xn--de-jg4avhby1noc0", "xn--de-jg4avhby1noc0"),
-        ("xn--de-jg4avhby1no_0d", "xn--de-jg4avhby1no_0d"),
-        ("xn--99999a", "xn--99999a"),
-        ("xn--99999999999999999999", "xn--99999999999999999999"),
-        ("void", "void"),
-    ] {
-        assert_eq!(unicode(label), expected, "{label}");
-    }
+fn demo_101_a_rule_with_no_lookup_form() {
+    let text = "// VERSION: 7\ntest\n!Ü.test\n";
+    let error = SuffixList::parse(text.as_bytes()).unwrap_err();
+    assert_eq!(error.code, "demo.suffix_list");
+    let expected = "demo.suffix_list: the rule in line 3: domain.label_invalid: label 1 of the \
+        domain breaks the rule disallowed with U+00DC";
+    assert_eq!(error.text, expected);
 }

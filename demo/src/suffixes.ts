@@ -1,4 +1,4 @@
-// The page's copy of the Public Suffix List, which a check by RFC 7489 needs (DEM-009, ADR 0132).
+// The page's copy of the Public Suffix List, which a check by RFC 7489 needs (DEM-009, ADR 0136).
 
 import type { Failure, Request } from './run.ts';
 import { SuffixList } from './wasm/assaytrum_wasm.js';

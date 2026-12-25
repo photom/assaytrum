@@ -11,7 +11,7 @@ const copy = readFileSync(
   new URL('../public-suffix-list/public_suffix_list.dat', import.meta.url), 'utf8',
 );
 
-// DEMO-072, DEM-009, ADR 0132.
+// DEMO-072, DEM-009, ADR 0136.
 test('DEMO-072: the script knows a complete list', () => {
   assert.deepEqual(missingParts(copy), []);
   assert.match(dayOf(copy), /^20\d\d-\d\d-\d\d$/);

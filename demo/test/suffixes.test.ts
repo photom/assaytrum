@@ -27,7 +27,7 @@ async function named7489(request: Request): Promise<string | number> {
   return outcome.result.events.filter((event) => event.includes(name)).length;
 }
 
-// DEMO-079, DEM-009, ADR 0132.
+// DEMO-079, DEM-009, ADR 0136.
 test('DEMO-079: the page loads the list once, for a check that needs it', async () => {
   // The domains of SPF and From end in the same label, so DMARC asks for a public suffix.
   const current = requestOf(named('mailing-list'));
