@@ -104,6 +104,16 @@ function eleven(term: string): string {
   return `void.test. TXT "v=spf1 ${terms.join(' ')} -all"\n${records.join('')}`;
 }
 
+/** `message` with its first field `name` moved below its second one. */
+function outOfOrder(message: string, name: string): string {
+  const fields = message.split(/(?<=\r\n)(?![\t ])/);
+  const [first = -1, second = -1] = [...fields.keys()]
+    .filter((index) => fields[index]?.startsWith(`${name}:`));
+  assert(first >= 0 && second > first, name);
+  fields.splice(second, 0, ...fields.splice(first, 1));
+  return fields.join('');
+}
+
 /** The messages of the page and its tests, and changes of them that reach more codes. */
 function variants(): Case[] {
   const list = named('mailing-list');
@@ -139,6 +149,7 @@ function variants(): Case[] {
     { ...passes, rcptTo: 'eve@next.test' },
     { ...passes, time: passes.time + 90 * 86400 },
     { ...forwarder, message: forwarder.message.replace('See you', 'Meet you') },
+    { ...forwarder, message: outOfOrder(forwarder.message, 'DKIM2-Signature') },
     { ...list, message: 'Subject: Hi\r\n\r\nHello\r\n' },
     { ...list, message: 'Subject: Hi' },
   ];
@@ -224,6 +235,23 @@ test('DEMO-055: a policy step highlights the From field of its own version', () 
   });
   assert.match(notes[0] ?? '', /comes from a recipe/);
   assert.match(notes[1] ?? '', /^Highlighted: the From field/);
+});
+
+// DEMO-108, DEM-013, DK2-003, RFC 5322 §3.6.
+test('DEMO-108: the caution about the order of the DKIM2 fields highlights the kind it names', () => {
+  const forwarder = named('dkim2-forwarder');
+  for (const [name, line] of [
+    ['DKIM2-Signature', 'DKIM2-Signat'], ['Message-Instance', 'Message-Inst'],
+  ] as const) {
+    const source = sourceOf({ ...forwarder, message: outOfOrder(forwarder.message, name) });
+    const cautions = source.all.filter((step) => step.code === 'dkim2.caution.field_order');
+    assert.equal(cautions.length, 1);
+    const found = highlight(at(source, cautions[0]?.position ?? ''), source);
+    const starts = shown(source, found).filter((text) => !text?.startsWith('\t'));
+    assert.deepEqual(starts, [line, line]);
+    assert.match(found.note, new RegExp(`the ${name} fields, which are out of order`));
+  }
+  assert(!sourceOf(forwarder).all.some((step) => step.code === 'dkim2.caution.field_order'));
 });
 
 // DEMO-037, DEM-013, HDR-004, RFC 5322 §2.2.

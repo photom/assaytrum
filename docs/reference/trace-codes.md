@@ -697,6 +697,7 @@ flowchart TD
     verify["dkim2.verify"] --> fields["1: dkim2.fields"]
     fields --> field["k: dkim2.field for the k-th DKIM2 field"]
     field --> tag["t: dkim2.tag for the t-th tag"]
+    fields --> order["K + n: dkim2.caution.field_order for the n-th kind out of order"]
     verify --> times["2: dkim2.timestamps"]
     times --> time["k: dkim2.timestamp for the k-th lowest i="]
     verify --> custody["3: dkim2.custody"]
@@ -740,6 +741,7 @@ flowchart TD
 | `dkim2.verify` | 6 | `dkim2.from`, the From check of §14.8, each version with its policy question |
 | `dkim2.verify` | 7 | `dkim2.result`, the output state of §14.1 |
 | `dkim2.fields` | k | `dkim2.field` for the k-th DKIM2 field, Message-Instance or DKIM2-Signature, counted from the top of the header section |
+| `dkim2.fields` | K + n | `dkim2.caution.field_order` for the n-th kind of field that is out of order, Message-Instance before DKIM2-Signature, where K is the count of DKIM2 fields |
 | `dkim2.field` | t | `dkim2.tag` for the t-th tag, in the order of the field |
 | `dkim2.timestamps` | k | `dkim2.timestamp` for the DKIM2-Signature field with the k-th lowest `i=` |
 | `dkim2.custody` | 1 | `dkim2.envelope`, the envelope against the highest signature |
@@ -1193,6 +1195,7 @@ A caution never changes the result (TRC-003). Every caution goes into the summar
 
 | Code | Position | Parameters | Cites | English | Requirement |
 |---|---|---|---|---|---|
+| `dkim2.caution.field_order` | Child K + n of `dkim2.fields`, after its K `dkim2.field` steps, for the n-th kind whose fields don't stand in descending order of `m=` or `i=` from the top of the header section, when the outcome of `dkim2.fields` is `valid` | `kind`: keyword, `message_instance` or `signature` | `draft-ietf-dkim-dkim2-spec-12 §9` for `message_instance` or `draft-ietf-dkim-dkim2-spec-12 §10` for `signature`, which make the field a trace field, and `RFC 5322 §3.6` | "The {kind} fields don't stand in descending order from the top of the header section, although no system may reorder trace fields." | DK2-003 |
 | `dkim2.caution.not_a_field` | Child 1 of `dkim2.left_out_line`, when the line isn't a header field | `raw`: data, from the sender, the line as it arrived | `draft-ietf-dkim-dkim2-spec-12 §2.7`, `draft-ietf-dkim-dkim2-spec-12 §6.2` | "The line isn't a header field, so the DKIM2 header hash leaves it out: {raw}" | HCN-006, [ADR 0029](../adr/0029-the-dkim2-header-hash-leaves-out-lines-that-are-not-header-fields.md) |
 
 ## DMARC

@@ -138,8 +138,14 @@ impl Evaluation {
             return decide(recorder, decision, None);
         }
         let read = read(raw, section, limits);
-        let (fields, invalid) = ([SLOT, FIELDS], read.as_ref().err());
-        record_fields(recorder, &fields, (raw, section), limits, invalid);
+        let fields = match &read {
+            Ok(Some(fields)) => Some(Ok(fields)),
+            Ok(None) => None,
+            Err(invalid) => Some(Err(invalid)),
+        };
+        if let Some(fields) = fields {
+            record_fields(recorder, &[SLOT, FIELDS], (raw, section), limits, fields);
+        }
         let picked = pick(raw, section);
         let instances = picked.instances.len();
         let signatures = picked.signatures.len();

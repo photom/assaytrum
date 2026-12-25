@@ -128,7 +128,7 @@ A message with no Message-Instance and no DKIM2-Signature field gets NONE, with 
 | `i=` numbering | A number from 1 to the count of DKIM2-Signature fields that no field has, or that two have, so a field numbered 0 leaves one without a field, or `i=1` when the message has no DKIM2-Signature field | `PERMERROR: DKIM2-Signature i=<x> missing`, or `is duplicated` | draft-12 §10.1 |
 | Signed instances | A Message-Instance whose `m=` is higher than the `m=` of every DKIM2-Signature | `PERMERROR: Message-Instance m=<x> is not signed` | draft-12 §14.2 |
 
-Draft-12 names the fields by number and states no position for them, so fields out of order pass. RFC 5322 §3.6 says that trace fields aren't reordered, and the newest stands at the top, so the trace adds a caution when a kind doesn't stand in descending order from the top.
+Draft-12 names the fields by number and states no position for them, so fields out of order pass. Both kinds are trace fields (draft-12 §9, §10). RFC 5322 §3.6 forbids reordering them and has them prepended to the message, so the newest stands at the top. For each kind that doesn't stand in descending order from the top, the trace adds the caution `dkim2.caution.field_order` (DK2-003).
 
 ## The timestamps
 
