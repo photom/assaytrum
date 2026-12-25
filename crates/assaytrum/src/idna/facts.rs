@@ -16,9 +16,8 @@ pub(crate) struct RuleFacts {
     /// The label that broke it, counted from 1 at the left. `None` for
     /// `name_length`, which the whole name breaks.
     pub(crate) label: Option<usize>,
-    /// The scalar value of the first code point that broke it, for the rules
-    /// that name one.
-    pub(crate) code_point: Option<u32>,
+    /// The first code point that broke it, for the rules that name one.
+    pub(crate) code_point: Option<char>,
     /// The sections the rule applies.
     pub(crate) cites: &'static [&'static str],
 }
@@ -32,7 +31,7 @@ impl RuleFacts {
             params.push(("label", Value::Count(wide(label))));
         }
         if let Some(code_point) = self.code_point {
-            params.push(("code_point", Value::Count(u64::from(code_point))));
+            params.push(("code_point", Value::Count(code_point.into())));
         }
     }
 }
@@ -74,10 +73,6 @@ impl NoLookupForm {
             LabelRule::Label(Broken::Bidi) => ("bidi", None, &[U_LABEL, "RFC 5893 §2"]),
             LabelRule::EmptyLabel => ("empty_label", None, &[LENGTH]),
             LabelRule::LabelLength => ("label_length", None, &[LENGTH]),
-        };
-        let code_point = match code_point {
-            Some(character) => Some(u32::from(character)),
-            None => None,
         };
         RuleFacts {
             keyword,
@@ -131,7 +126,7 @@ mod tests {
     }
 
     /// Checks the facts of `rule` in label 2.
-    fn check(rule: LabelRule, keyword: &str, code_point: Option<u32>, cites: &[&str]) {
+    fn check(rule: LabelRule, keyword: &str, code_point: Option<char>, cites: &[&str]) {
         let found = facts(rule);
         assert_eq!(found.keyword, keyword);
         assert_eq!(found.label, Some(2), "{keyword}");
@@ -177,21 +172,21 @@ mod tests {
         check(
             LabelRule::Label(mark),
             "leading_combining_mark",
-            Some(0x301),
+            Some('\u{301}'),
             &[S54],
         );
         let disallowed = Broken::Disallowed('\u{2028}');
         check(
             LabelRule::Label(disallowed),
             "disallowed",
-            Some(0x2028),
+            Some('\u{2028}'),
             &[S54, "RFC 5892 §3"],
         );
         let unassigned = Broken::Unassigned('\u{378}');
         check(
             LabelRule::Label(unassigned),
             "unassigned",
-            Some(0x378),
+            Some('\u{378}'),
             &[S54, "RFC 5892 §2.10"],
         );
         let contexts = [
@@ -217,12 +212,12 @@ mod tests {
             check(
                 LabelRule::Label(broken),
                 keyword,
-                Some(value),
+                Some(character),
                 &[S54, &cite],
             );
         }
         // U+0041 has no rule of its own.
         let other = Broken::ContextO('A');
-        check(LabelRule::Label(other), "contexto", Some(0x41), &[S54]);
+        check(LabelRule::Label(other), "contexto", Some('A'), &[S54]);
     }
 }

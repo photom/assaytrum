@@ -52,6 +52,7 @@
 //! | [`sort_trace`], [`Event`] | Trace bytes |
 //! | [`Snapshot`], [`SnapshotResolver`], [`PastedRecords`] | DNS answers kept for replay |
 //! | [`MemorySigner`] | Keys held in memory |
+//! | [`lookup_form`] | The caller's own domain names, before it compares them with those of a check |
 //!
 //! # How to read an entry
 //!
@@ -148,6 +149,7 @@
 //! | [`TimeError`] | [`VerificationTime::from_unix_seconds`] | `time.` |
 //! | [`LimitsError`] | [`Limits::validate`] and [`DocumentLimits::validate`], and inside the `LimitsInvalid` variant of every API that takes limits | `limits.` |
 //! | [`HeaderFieldError`] | [`HeaderFieldOut::read_value`] | `header_field.` |
+//! | [`DomainError`] | [`lookup_form`] | `domain.` |
 //! | [`KeyError`] | The methods of [`MemorySigner`] that add a key | `key.` |
 //! | [`TraceError`] | [`sort_trace`], [`Event::parse`] | `trace.` |
 //! | [`CanonicalizerError`] | Every method of [`Canonicalizer`] | `canonicalizer.` |
@@ -244,6 +246,7 @@ pub use driver::{
     DriveError, NoSuffixSource, Resolver, Signer, SuffixSource, drive_check, drive_signing,
 };
 pub use header::{FieldForm, HeaderFieldError, HeaderFieldOut, LeadingSpace, LineBreak};
+pub use idna::public::{DomainError, lookup_form};
 pub use keys::{KeyError, MemorySigner, RandomFailure, RandomSource, RsaPrimeWidth};
 pub use limits::{DocumentLimits, HeaderLimit, Limit, Limits, LimitsError};
 pub use parse::ParseError;

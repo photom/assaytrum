@@ -8,6 +8,7 @@ Scenarios for the validation rules of the [API reference](https://photom.github.
 - [Signing](#signing)
 - [Options](#options)
 - [Header fields](#header-fields)
+- [Domain names](#domain-names)
 - [Memory signer](#memory-signer)
 - [Trace](#trace)
 - [Canonicalizer](#canonicalizer)
@@ -115,6 +116,13 @@ Scenarios for the validation rules of the [API reference](https://photom.github.
 |----|-------|-------|------|------|------|
 | API-301 | unit | A DKIM-Signature field that DKIM signing wrote | `read_value` runs with a buffer of 0 bytes at offset 0, then past the end of the value | `header_field.buffer_empty` both times, since VAL-301 comes before VAL-302 | [STR-002](../reference/requirements.md#streaming), [VAL-301](https://photom.github.io/assaytrum/api/assaytrum/struct.HeaderFieldOut.html#method.read_value) |
 | API-302 | unit | The field of API-301, whose value holds n octets | `read_value` runs in chunks of 1 byte from offset 0, then with a buffer of n + 8 bytes from offset 0, then at offset n, then at offset n + 1 | the chunks join to the bytes of `value`, the large buffer gets all n octets, offset n gives 0 bytes, and offset n + 1 gives `header_field.offset_out_of_range` | [STR-002](../reference/requirements.md#streaming), [VAL-302](https://photom.github.io/assaytrum/api/assaytrum/struct.HeaderFieldOut.html#method.read_value) |
+
+## Domain names
+
+| ID | Level | Given | When | Then | Spec |
+|----|-------|-------|------|------|------|
+| API-320 | unit | The names `ü.test`, `Foo_Bar.TEST.` and `XN--BCHER-KVA.Test`. Then `Ü.test`, `void.Bücher.test`, `xn--abc-.test`, `void..test`, an empty name, and `void.` with a label of 64 octets | `lookup_form` runs with each | the first three give `xn--tda.test`, `Foo_Bar.TEST.` and `xn--bcher-kva.Test`: ASCII labels keep their case, and the final dot stays. The others give `domain.label_invalid`: `disallowed` for label 1 with U+00DC and for label 2 with U+0042, `a_label` for label 1, `empty_label` for label 2 and for label 1, and `label_length` for label 2. The text of the error for `Ü.test` names the label, the rule and the code point | [ADS-009](../reference/requirements.md#addresses-and-domain-names), [RFC 5891 §5.4](https://www.rfc-editor.org/rfc/rfc5891.html#section-5.4), [RFC 5892 §2.2](https://www.rfc-editor.org/rfc/rfc5892.html#section-2.2), [VAL-320](https://photom.github.io/assaytrum/api/assaytrum/fn.lookup_form.html) |
+| API-321 | unit | A name of 253 characters, whose labels have at most 61, and the same name with one more character | `lookup_form` runs with each | the name as written, which takes 255 octets in DNS, then `domain.name_too_long` | [ADS-004](../reference/requirements.md#addresses-and-domain-names), [RFC 1035 §2.3.4](https://www.rfc-editor.org/rfc/rfc1035.html#section-2.3.4), [VAL-321](https://photom.github.io/assaytrum/api/assaytrum/fn.lookup_form.html) |
 
 ## Memory signer
 
