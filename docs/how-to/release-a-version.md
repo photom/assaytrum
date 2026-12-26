@@ -1,23 +1,23 @@
 # Release a version
 
-Use this guide to publish a new version of the `assaytrum` crate on crates.io. The other crates of the workspace aren't published.
+Use this guide to release a new version of the `assaytrum` crate, first on GitHub and then on crates.io. The other crates of the workspace aren't published.
 
-An upload is permanent. You can yank a version, which keeps new projects from using it, but you can't replace its contents or use its number again.
+An upload to crates.io is permanent. You can yank a version, which keeps new projects from using it, but you can't replace its contents or use its number again.
 
 ## Contents
 
 - [Before you start](#before-you-start)
 - [Choose the version](#choose-the-version)
 - [Prepare the release](#prepare-the-release)
+- [Create the GitHub release](#create-the-github-release)
 - [Upload the package](#upload-the-package)
-- [Tag the release](#tag-the-release)
 - [Check the release](#check-the-release)
 - [Withdraw a release](#withdraw-a-release)
 - [Related](#related)
 
 ## Before you start
 
-You need the crates.io account that owns `assaytrum`, and an API token from [its settings](https://crates.io/settings/tokens). Give the token the scope `publish-update`, limit it to the crate `assaytrum`, and let it expire soon.
+You need write access to the repository, the crates.io account that owns `assaytrum` and an API token from [its settings](https://crates.io/settings/tokens). Give the token the scope `publish-update`, limit it to the crate `assaytrum`, and let it expire soon.
 
 Anyone who has the token can publish in your name. Do the upload on a computer that only you use, and don't put the token in a file of the repository.
 
@@ -32,19 +32,36 @@ Compare `main` with the last release. While the version is below 1.0.0, use this
 
 ## Prepare the release
 
-Make these changes in one pull request:
+Make the changes of the first two steps in one pull request:
 
 1. Set `version` under `[workspace.package]` in `Cargo.toml`, and run `cargo check --workspace`, which updates `Cargo.lock`.
 2. Give the section "Unreleased" at the top of `CHANGELOG.md` the version as its heading, and check that it names every change that a user of the crate notices.
 3. Merge the pull request when CI passes. The Package job builds the package as crates.io would get it.
+4. Wait until all workflows of the merged commit have passed. Fuzz takes the longest, about eight minutes.
+
+## Create the GitHub release
+
+1. Open the [Release workflow](https://github.com/photom/assaytrum/actions/workflows/release.yml) and choose "Run workflow". Leave the branch at `main`, and start it.
+2. When it ends, open the [releases](https://github.com/photom/assaytrum/releases) and read the new one.
+
+The workflow tags the newest commit of `main` with `v` and the version. The release holds the section of `CHANGELOG.md`, and below it the list of merged pull requests that GitHub makes.
+
+If something isn't ready, the workflow stops before it creates anything, and its log names the cause ([REP-006](../reference/design/crates.md#crates-of-the-workspace)):
+
+| Cause | What to do |
+|---|---|
+| Another workflow of the commit failed or still runs | Start it again when all of them have passed |
+| `CHANGELOG.md` has no section for the version, or "Unreleased" lists changes | Correct the changelog in a pull request |
+| The tag exists | Raise the version, as in [Prepare the release](#prepare-the-release) |
+| It was started on another branch | Start it on `main` |
 
 ## Upload the package
 
-Get the merged commit, and do everything except the upload:
+Check out the tag, and do everything except the upload:
 
 ```sh
-git switch main
-git pull
+git fetch --tags
+git switch --detach v0.1.1
 cargo publish -p assaytrum --all-features --dry-run
 ```
 
@@ -54,18 +71,10 @@ cargo publish -p assaytrum --all-features --dry-run
 cargo login
 cargo publish -p assaytrum --all-features
 cargo logout
+git switch main
 ```
 
-## Tag the release
-
-Tag the commit that you published, before you pull again:
-
-```sh
-git tag -a v0.1.0 -m "assaytrum 0.1.0"
-git push origin v0.1.0
-```
-
-Then open [a new release on GitHub](https://github.com/photom/assaytrum/releases/new), choose the tag, and paste the section of `CHANGELOG.md`.
+If the dry run fails, crates.io doesn't have the version yet. Delete the release and its tag on GitHub, correct the fault in a pull request, and create the release again.
 
 ## Check the release
 

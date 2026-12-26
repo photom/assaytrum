@@ -43,6 +43,7 @@ The package of `assaytrum` follows these rules:
 | It holds the text of each license that covers it, the Unicode notice among them, and a README of its own | REP-005, STB-002 |
 | The links in that README are full addresses, because crates.io takes a relative link as a path below `crates/assaytrum/` | REP-005 |
 | CI builds the package on every change | REP-005 |
+| A new version gets a tag, `v` and the version, on the commit that its package comes from, and a GitHub release that holds its section of `CHANGELOG.md`. A workflow that the maintainer starts creates both from `main`, when the other workflows of that commit have passed. The maintainer uploads the package from the tag | REP-006, [ADR 0145](../../adr/0145-the-maintainer-starts-a-workflow-that-creates-the-tag-and-the-github-release-and-uploads-the-package-from-the-tag-by-hand.md) |
 
 ## Public interface
 

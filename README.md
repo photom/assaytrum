@@ -59,7 +59,7 @@ assaytrum leaves these out:
 - [Handle DMARC threats](docs/how-to/handle-dmarc-threats.md): what to do with a message whose From fields give DMARC no single domain
 - [Handle DMARC temporary errors](docs/how-to/handle-dmarc-temporary-errors.md): what to do with a message when DNS kept DMARC from telling whether it passes or fails
 - [Build and test the demo](docs/how-to/build-the-demo.md): how to run the page on your own computer
-- [Release a version](docs/how-to/release-a-version.md): how to publish the crate on crates.io
+- [Release a version](docs/how-to/release-a-version.md): how to create a GitHub release and publish the crate on crates.io
 - [Architecture decision records](docs/adr/README.md)
 - [Test scenarios](docs/testing/README.md), written before the tests
 
