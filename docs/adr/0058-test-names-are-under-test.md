@@ -10,7 +10,7 @@ assaytrum's tests make no network calls and answer DNS from snapshots (TST-004).
 
 RFC 2606 §2 reserves four top-level domains. It recommends `.test` "for use in testing of current or new DNS related code", and `.invalid` "for use in online construction of domain names that are sure to be invalid and which it is obvious at a glance are invalid". assaytrum is DNS-related code, and its tests don't build names that are meant to be invalid.
 
-rust-milter's interoperability stack answers DNS for its test names from a local Unbound, under `void.test` ([rust-milter testing ADR 0007](https://github.com/photom/rust-milter/blob/main/docs/testing/adr/0007-test-names-are-in-void-test-and-resolve-with-a-local-unbound.md)). RFC 6761 §6.2 items 5 and 6 let an administrator configure an authoritative server to give positive answers for `.test` names, and RFC 6761 §6.4 item 6 says that the data for `.invalid` names "cannot be modified by local configuration". With the same names in assaytrum, a message, its records and its snapshot can move between assaytrum's scenarios and a stack that resolves them.
+miltertrum's interoperability stack answers DNS for its test names from a local Unbound, under `void.test` ([miltertrum testing ADR 0007](https://github.com/photom/miltertrum/blob/main/docs/testing/adr/0007-test-names-are-in-void-test-and-resolve-with-a-local-unbound.md)). RFC 6761 §6.2 items 5 and 6 let an administrator configure an authoritative server to give positive answers for `.test` names, and RFC 6761 §6.4 item 6 says that the data for `.invalid` names "cannot be modified by local configuration". With the same names in assaytrum, a message, its records and its snapshot can move between assaytrum's scenarios and a stack that resolves them.
 
 ## Options considered
 
@@ -30,7 +30,7 @@ Option (a).
 Positive:
 - The names follow the use that RFC 2606 §2 recommends for testing DNS-related code.
 - A stack that answers DNS from local data can resolve the names of a scenario, which RFC 6761 §6.4 rules out for `.invalid`.
-- assaytrum and rust-milter share one test domain.
+- assaytrum and miltertrum share one test domain.
 
 Negative:
 - A `.test` name isn't invalid at a glance. A network whose servers answer for `.test` can resolve it (RFC 6761 §6.2 item 1), so a caller that copies a name from a scenario into a live setup may get an answer. assaytrum's own tests make no network calls.
@@ -41,5 +41,5 @@ Negative:
 - [RFC 2606 §2](https://www.rfc-editor.org/rfc/rfc2606.html#section-2)
 - [RFC 6761 §6.2, §6.4 and §6.5](https://www.rfc-editor.org/rfc/rfc6761.html#section-6.2)
 - [ADR 0039](0039-the-openspf-test-suite-is-copied-unchanged-into-a-test-crate-that-is-never-published.md), the conformance data and its names
-- [rust-milter testing ADR 0007](https://github.com/photom/rust-milter/blob/main/docs/testing/adr/0007-test-names-are-in-void-test-and-resolve-with-a-local-unbound.md)
+- [miltertrum testing ADR 0007](https://github.com/photom/miltertrum/blob/main/docs/testing/adr/0007-test-names-are-in-void-test-and-resolve-with-a-local-unbound.md)
 - [requirements.md: Quality and process](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#quality-and-process)

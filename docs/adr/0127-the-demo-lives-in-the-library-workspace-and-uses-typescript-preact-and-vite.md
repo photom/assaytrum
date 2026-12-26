@@ -10,7 +10,7 @@ The browser demo has two jobs: it shows what assaytrum does, and it works as a t
 
 The result screen shows one result in several forms at the same time: a sentence, a path to the From domain for each mechanism, the steps, and the message with the lines that the chosen step read. A choice in one part changes the others. Each value on the screen comes from a sender or a DNS publisher, so the page must show it as text and never as markup (DEM-010).
 
-assaytrum-milter is the other consumer of the library. It is a program that an administrator deploys, with its own dependencies (rust-milter, Tokio, configuration) and its own release schedule.
+assaytrum-milter is the other consumer of the library. It is a program that an administrator deploys, with its own dependencies (miltertrum, Tokio, configuration) and its own release schedule.
 
 ## Options considered
 

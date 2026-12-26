@@ -8,7 +8,7 @@
 
 STB-003 asks the core to state a minimum supported Rust version (MSRV) and to test it in CI. The workspace uses edition 2024, which needs Rust 1.85 or later. `rust-toolchain.toml` pins Rust 1.99, the current stable release, for development and for every CI job.
 
-rust-milter, the other library that assaytrum-milter depends on, declares Rust 1.85 with `rust-version`. A CI job checks its library with that version and leaves out the tests, which need a newer Rust. rust-milter's dependencies, such as Tokio, still build with 1.85.
+miltertrum, the other library that assaytrum-milter depends on, declares Rust 1.85 with `rust-version`. A CI job checks its library with that version and leaves out the tests, which need a newer Rust. miltertrum's dependencies, such as Tokio, still build with 1.85.
 
 assaytrum needs pure Rust cryptography that builds for WebAssembly (WSM-003). The crates aren't chosen yet, but the newest releases of the likely candidates need more than 1.85. On crates.io on 2026-11-15, `sha2` 0.11.1 declares Rust 1.88, and `rsa` 0.10.0 and `ml-dsa` 0.1.2 declare 1.87. `ed25519-dalek` 3.0.0, `zeroize` 1.9.1, `pkcs1` 0.8.0, `spki` 0.8.1 and `der` 0.8.3 declare 1.85. The workspace uses Cargo's resolver "3", which prefers the newest release that fits the declared `rust-version`. With 1.85, Cargo would resolve assaytrum's own lockfile to `sha2` 0.11.0 and `ml-dsa` 0.1.1, and no final release of `rsa` 0.10 builds with 1.85.
 
@@ -16,13 +16,13 @@ Rust 1.88 also made `let` chains stable in edition 2024. With them, the procedur
 
 ## Options considered
 
-- (a) Rust 1.85, as rust-milter declares. It is the lowest version the edition allows, and it holds the cryptography crates on older releases.
+- (a) Rust 1.85, as miltertrum declares. It is the lowest version the edition allows, and it holds the cryptography crates on older releases.
 - (b) Rust 1.88, raised when a release of a dependency needs a newer Rust.
 - (c) No stated version, so the library supports only the toolchain that `rust-toolchain.toml` pins. STB-003 asks for a stated version, and callers such as assaytrum-milter would have to follow each bump of that file.
 
 ## Decision
 
-Option (b), with the structure that rust-milter uses.
+Option (b), with the structure that miltertrum uses.
 
 - `crates/assaytrum` declares `rust-version = "1.88"`. `assaytrum-wasm` isn't published and declares none.
 - A CI job named MSRV installs Rust 1.88 and runs `cargo check` on the `assaytrum` library, with all features and with none. Tests may need a newer Rust, and the WebAssembly build keeps running on the pinned toolchain (WSM-001).
@@ -35,7 +35,7 @@ Positive:
 - The library can take the newest releases of the cryptography crates above, with their fixes.
 - Code can use `let` chains.
 - Clippy takes its MSRV from `rust-version`. Its `incompatible_msrv` lint, which warns by default, flags items of the standard library that are newer than 1.88, and the Clippy job turns that warning into an error. A contributor who runs Clippy on the pinned toolchain sees the problem without installing Rust 1.88.
-- assaytrum-milter needs Rust 1.88 or later. rust-milter's 1.85 lies below that, so the two libraries don't conflict.
+- assaytrum-milter needs Rust 1.88 or later. miltertrum's 1.85 lies below that, so the two libraries don't conflict.
 
 Negative:
 - A caller on a Rust older than 1.88, which came out in June 2025, can't build assaytrum.
@@ -49,4 +49,4 @@ Negative:
 - [requirements.md: WebAssembly](https://github.com/photom/assaytrum/blob/79ffebc94d50d0ef5700e25e166422262d6f8d88/docs/reference/requirements.md#webassembly) (WSM-001, WSM-003)
 - [ADR 0003: Rust code is written in a procedural style](0003-rust-code-is-written-in-a-procedural-style.md)
 - [Rust 1.88.0 release notes: Language](https://github.com/rust-lang/rust/blob/master/RELEASES.md#1.88.0-Language)
-- [rust-milter test environment: Toolchain](https://github.com/photom/rust-milter/blob/main/docs/reference/test-environment.md#toolchain)
+- [miltertrum test environment: Toolchain](https://github.com/photom/miltertrum/blob/main/docs/reference/test-environment.md#toolchain)
