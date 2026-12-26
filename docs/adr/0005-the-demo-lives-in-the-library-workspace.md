@@ -8,7 +8,7 @@
 
 The browser demo has two jobs: it shows what assaytrum does, and it works as a test bench for the library. It reads the trace, which will change often while the library is young. It needs WebAssembly bindings and a DNS-over-HTTPS resolver that the core must not contain, because the core depends on no browser crate (WSM-002).
 
-assaytrum-milter is the other consumer. It is a program you deploy, with its own dependencies (rust-milter, Tokio, configuration) and its own release schedule.
+assaytrum-milter is the other consumer. It is a program you deploy, with its own dependencies (miltertrum, Tokio, configuration) and its own release schedule.
 
 ## Options considered
 
