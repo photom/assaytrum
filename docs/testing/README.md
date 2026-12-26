@@ -83,6 +83,7 @@ These requirements govern the repository, CI, the dependencies or how the code i
 | [REP-003](../reference/design/demo.md#tools-and-tests) | Review of the demo's `package.json` and `package-lock.json` |
 | [REP-004](../reference/design/crates.md#public-interface) | The Pages workflow, and the link check in it and in the Rustdoc job |
 | [REP-005](../reference/design/crates.md#crates-of-the-workspace) | The Package job, and the link check in the Rustdoc job |
+| [REP-006](../reference/design/crates.md#crates-of-the-workspace) | The Release workflow, which stops before it creates anything when a check fails |
 | [STB-001](../reference/design/crates.md#public-interface) | Review of the changes before each release |
 | [STB-002](../reference/design/crates.md#crates-of-the-workspace) | Review of the workspace manifest, and the cargo-deny job for the licenses of the crates. DEMO-098 tests the licenses of the npm packages of the demo |
 | [STB-003](../reference/design/crates.md#targets-and-rust-versions) | The MSRV job |
