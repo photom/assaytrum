@@ -1,22 +1,27 @@
-"""Write the notes of a release from CHANGELOG.md, and print its version.
+"""Write the notes of a release from its pull request, and print its version.
 
-The version is the one in Cargo.toml. The script stops with an error when the
-repository isn't ready for a release of it (REP-006):
+The version is the one in Cargo.toml. The notes are the section "Release
+notes" in the description of the pull request that made COMMIT. The script
+stops with an error when the repository isn't ready for a release (REP-006):
 
 - The version isn't three numbers, such as 0.1.2.
-- CHANGELOG.md has no section for the version, or an empty one.
-- The section "Unreleased" lists changes. The commit then holds changes that
-  the notes of the version leave out.
+- No merged pull request made the commit.
+- The description has no section "Release notes", or an empty one. The newest
+  commit is then not the one that prepared the release.
 
-Usage: python3 -I .github/scripts/release-notes.py NOTES
+PULLS is the answer of GitHub to the question which pull requests belong to
+the commit.
+
+Usage: python3 -I .github/scripts/release-notes.py COMMIT PULLS NOTES
 """
 
+import json
 import re
 import sys
 import tomllib
 
 MANIFEST = "Cargo.toml"
-CHANGELOG = "CHANGELOG.md"
+SECTION = "Release notes"
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 HEADING = re.compile(r"^## (.+)$", re.MULTILINE)
 
@@ -27,26 +32,40 @@ def read_version():
         return tomllib.load(file)["workspace"]["package"]["version"]
 
 
-def read_sections():
-    """The text of each section of the changelog, by its heading."""
-    with open(CHANGELOG, encoding="utf-8") as file:
-        parts = HEADING.split(file.read())
-    return {name.strip(): text.strip() for name, text in zip(parts[1::2], parts[2::2])}
+def read_pull(commit, path):
+    """The pull request whose merge made the commit, or None."""
+    with open(path, encoding="utf-8") as file:
+        for pull in json.load(file):
+            if pull["merged_at"] and pull["merge_commit_sha"] == commit:
+                return pull
+    return None
+
+
+def read_notes(description):
+    """The text of the section with the notes, or None."""
+    # A description written on GitHub's page has CRLF line ends.
+    parts = HEADING.split(description.replace("\r\n", "\n"))
+    for name, text in zip(parts[1::2], parts[2::2]):
+        if name.strip() == SECTION:
+            return text.strip()
+    return None
 
 
 def main():
-    if len(sys.argv) != 2:
-        sys.exit("usage: release-notes.py NOTES")
+    if len(sys.argv) != 4:
+        sys.exit("usage: release-notes.py COMMIT PULLS NOTES")
+    commit, pulls, output = sys.argv[1:]
     version = read_version()
-    sections = read_sections()
     if not VERSION.fullmatch(version):
         sys.exit(f"{MANIFEST}: the version {version} isn't three numbers")
-    if not sections.get(version):
-        sys.exit(f"{CHANGELOG}: no changes in a section with the heading {version}")
-    if sections.get("Unreleased"):
-        sys.exit(f"{CHANGELOG}: the section Unreleased has changes that {version} leaves out")
-    with open(sys.argv[1], "w", encoding="utf-8") as file:
-        file.write(sections[version] + "\n")
+    pull = read_pull(commit, pulls)
+    if pull is None:
+        sys.exit(f"no merged pull request made the commit {commit}")
+    notes = read_notes(pull["body"] or "")
+    if not notes:
+        sys.exit(f"pull request {pull['number']} has no text under the heading '{SECTION}'")
+    with open(output, "w", encoding="utf-8") as file:
+        file.write(notes + "\n")
     print(version)
 
 

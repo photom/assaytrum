@@ -148,7 +148,8 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0142](0142-trace-events-are-i-json-texts-in-a-json-text-sequence-and-two-reference-pages-describe-them.md) | Trace events are I-JSON texts in a JSON text sequence, and two reference pages describe them | Accepted |
 | [0143](0143-the-modules-of-the-assaytrum-crate-are-bounded-contexts-in-five-layers-and-ci-checks-what-each-one-uses.md) | The modules of the assaytrum crate are bounded contexts in five layers, and CI checks what each one uses | Accepted |
 | [0144](0144-the-benchmarks-are-a-program-on-the-standard-library-and-ci-fails-when-the-time-per-octet-grows-with-the-input.md) | The benchmarks are a program on the standard library, and CI fails when the time per octet grows with the input | Accepted |
-| [0145](0145-the-maintainer-starts-a-workflow-that-creates-the-tag-and-the-github-release-and-uploads-the-package-from-the-tag-by-hand.md) | The maintainer starts a workflow that creates the tag and the GitHub release, and uploads the package from the tag by hand | Accepted |
+| [0145](0145-the-maintainer-starts-a-workflow-that-creates-the-tag-and-the-github-release-and-uploads-the-package-from-the-tag-by-hand.md) | The maintainer starts a workflow that creates the tag and the GitHub release, and uploads the package from the tag by hand | Superseded by ADR 0146 |
+| [0146](0146-the-maintainer-starts-a-workflow-that-creates-the-tag-and-the-github-release-with-the-notes-of-the-pull-request-and-uploads-the-package-by-hand.md) | The maintainer starts a workflow that creates the tag and the GitHub release with the notes of the pull request, and uploads the package by hand | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

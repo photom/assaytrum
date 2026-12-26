@@ -4,7 +4,7 @@ Email sender authentication for Rust: SPF, DKIM (v1 and DKIM2) and DMARC. assayt
 
 To try it without installing anything, open the [demo](https://photom.github.io/assaytrum/). It checks a message in your browser and shows each step.
 
-The first release is 0.1.0, and the API can still change before 1.0.0. The [changelog](CHANGELOG.md) lists what each release changes. The tutorial [Sign a message and check it](docs/tutorials/sign-and-check-a-message.md) takes you from an empty project to the trace of a failed check.
+The first release is 0.1.0, and the API can still change before 1.0.0. The [releases page](https://github.com/photom/assaytrum/releases) lists what each release changes. The tutorial [Sign a message and check it](docs/tutorials/sign-and-check-a-message.md) takes you from an empty project to the trace of a failed check.
 
 ## Contents
 

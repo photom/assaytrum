@@ -25,7 +25,7 @@ DKIM2 is still an IETF draft, so it sits behind the Cargo feature `unstable-dkim
 
 ## Versions
 
-The version is below 1.0.0, so the API can still change. A release that breaks code outside `unstable-dkim2` raises the second number, such as from 0.1 to 0.2. The [changelog](https://github.com/photom/assaytrum/blob/main/CHANGELOG.md) lists what each release changes.
+The version is below 1.0.0, so the API can still change. A release that breaks code outside `unstable-dkim2` raises the second number, such as from 0.1 to 0.2. The [releases page](https://github.com/photom/assaytrum/releases) lists what each release changes.
 
 ## Documentation
 
