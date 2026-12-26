@@ -1,6 +1,6 @@
 # ADR 0145: The maintainer starts a workflow that creates the tag and the GitHub release, and uploads the package from the tag by hand
 
-- Status: Accepted
+- Status: Superseded by ADR 0146
 - Date: 2026-12-26
 - Affects: `.github/workflows/release.yml`, the release guide, and the tags of the repository
 

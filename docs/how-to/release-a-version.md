@@ -32,26 +32,30 @@ Compare `main` with the last release. While the version is below 1.0.0, use this
 
 ## Prepare the release
 
-Make the changes of the first two steps in one pull request:
+1. Go through the commits that change the crate since the last release, and note every change that a user of the crate notices:
 
-1. Set `version` under `[workspace.package]` in `Cargo.toml`, and run `cargo check --workspace`, which updates `Cargo.lock`.
-2. Give the section "Unreleased" at the top of `CHANGELOG.md` the version as its heading, and check that it names every change that a user of the crate notices.
-3. Merge the pull request when CI passes. The Package job builds the package as crates.io would get it.
-4. Wait until all workflows of the merged commit have passed. Fuzz takes the longest, about eight minutes.
+   ```sh
+   git log v0.1.0..main -- crates/assaytrum
+   ```
+
+2. Set `version` under `[workspace.package]` in `Cargo.toml`, and run `cargo check --workspace`, which updates `Cargo.lock`.
+3. Open a pull request with this change. List your notes in its description, under the heading `## Release notes`.
+4. Merge the pull request when CI passes. The Package job builds the package as crates.io would get it.
+5. Wait until all workflows of the merged commit have passed, and merge nothing else until the GitHub release is there. Fuzz takes the longest, about eight minutes.
 
 ## Create the GitHub release
 
 1. Open the [Release workflow](https://github.com/photom/assaytrum/actions/workflows/release.yml) and choose "Run workflow". Leave the branch at `main`, and start it.
 2. When it ends, open the [releases](https://github.com/photom/assaytrum/releases) and read the new one.
 
-The workflow tags the newest commit of `main` with `v` and the version. The release holds the section of `CHANGELOG.md`, and below it the list of merged pull requests that GitHub makes.
+The workflow tags the newest commit of `main` with `v` and the version. The release holds the notes from the pull request, and below them GitHub's list of merged pull requests.
 
 If something isn't ready, the workflow stops before it creates anything, and its log names the cause ([REP-006](../reference/design/crates.md#crates-of-the-workspace)):
 
 | Cause | What to do |
 |---|---|
 | Another workflow of the commit failed or still runs | Start it again when all of them have passed |
-| `CHANGELOG.md` has no section for the version, or "Unreleased" lists changes | Correct the changelog in a pull request |
+| The pull request of the newest commit has no section "Release notes" | Add the section to the description of that pull request, and start the workflow again. If it was merged after the one with the version, copy the notes from there, and add what it changed itself |
 | The tag exists | Raise the version, as in [Prepare the release](#prepare-the-release) |
 | It was started on another branch | Start it on `main` |
 

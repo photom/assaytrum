@@ -1,8 +1,9 @@
 name: Release
 
 # Creates the tag and the GitHub release of the version in Cargo.toml, on the
-# newest commit of main (REP-006, ADR 0145). The maintainer starts it, and
-# uploads the package to crates.io by hand afterwards.
+# newest commit of main, with the notes of the pull request that made the commit
+# (REP-006, ADR 0146). The maintainer starts it, and uploads the package to
+# crates.io by hand afterwards.
 on:
   workflow_dispatch:
 
@@ -20,6 +21,7 @@ jobs:
     permissions:
       actions: read
       contents: write
+      pull-requests: read
     env:
       GH_REPO: ${{ github.repository }}
     steps:
@@ -46,8 +48,11 @@ jobs:
           persist-credentials: false
       - name: Read the version and its notes
         id: notes
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(python3 -I .github/scripts/release-notes.py "$RUNNER_TEMP/notes.md")
+          gh api "repos/$GH_REPO/commits/$GITHUB_SHA/pulls" > "$RUNNER_TEMP/pulls.json"
+          version=$(python3 -I .github/scripts/release-notes.py "$GITHUB_SHA" "$RUNNER_TEMP/pulls.json" "$RUNNER_TEMP/notes.md")
           echo "version=$version" >> "$GITHUB_OUTPUT"
           cat "$RUNNER_TEMP/notes.md"
       - name: Check that the version is new
