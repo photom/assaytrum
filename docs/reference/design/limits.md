@@ -8,6 +8,7 @@ Each limit's name ends in what it measures: `_count` for a number of items, such
 
 - [What reaching a limit does](#what-reaching-a-limit-does)
 - [Limits of a check or a signing](#limits-of-a-check-or-a-signing)
+- [DNS questions within the default limits](#dns-questions-within-the-default-limits)
 - [Limits outside a check or a signing](#limits-outside-a-check-or-a-signing)
 - [Rules between limits](#rules-between-limits)
 - [Limits the specifications fix](#limits-the-specifications-fix)
@@ -27,7 +28,7 @@ flowchart TD
 
 Each parser checks its limits as it reads (PAR-004). A limit never makes assaytrum panic (SAF-001), and every trace step for a limit names the limit.
 
-DKIM2 signing also holds the fields it writes to `recipe_step_count`, `recipe_size`, `recipe_depth`, `header_field_size`, `dkim2_signature_count` and `message_instance_count`, and stops with an error that names the limit (DK2-016). `Signing::new` holds the RCPT TO paths to `rcpt_to_count` and `rt_entry_count` (VAL-239). A new field doesn't count toward `header_field_count` or `header_section_size`, since later systems add fields of their own. With the default limits, base64 makes the field reach `header_field_size` at about 47,000 octets of recipe JSON, before the recipe reaches `recipe_size`.
+DKIM2 signing also holds the fields it writes to `recipe_step_count`, `recipe_size`, `recipe_depth`, `header_field_size`, `dkim2_signature_count`, `dkim2_sig_set_count` and `message_instance_count`, and stops with an error that names the limit (DK2-016). `Signing::new` holds the RCPT TO paths to `rcpt_to_count` and `rt_entry_count` (VAL-239). A new field doesn't count toward `header_field_count` or `header_section_size`, since later systems add fields of their own. With the default limits, base64 makes the field reach `header_field_size` at about 47,000 octets of recipe JSON, before the recipe reaches `recipe_size`.
 
 ## Limits of a check or a signing
 
@@ -48,9 +49,10 @@ The caller sets these in `Limits`, part of the options of each check and each si
 | `key_record_count` | 8 | 1 to 100 | Key records at one DKIM selector, without those dropped because their `v=` isn't `DKIM1`. A record that its `s=` drops later counts | DKIM | PERMFAIL before assaytrum tries any record | RFC 6376 §3.6.2.2 leaves several records at one selector undefined | REC-052 |
 | `rsa_key_bits` | 4,096 | 1,024 to 16,384 | Bits of an RSA modulus | Key decoding, signer statements | DKIM PERMFAIL, DKIM2 PERMERROR. A signer statement over the limit gives an error when the signing is created | RFC 8301 §3.2 requires verifiers to handle keys up to 4,096 bits | DKV-003 |
 | `rsa_exponent_bits` | 32 | 2 to 16,384 | Bits of an RSA public exponent in a DKIM key | Key decoding | PERMFAIL with a step that cites RFC 6376 §8.13 | Holds 65537 and any common exponent | REC-051, [ADR 0043](../../adr/0043-rsa-public-exponents-have-a-size-limit-in-dkim-and-must-be-65537-in-dkim2.md) |
-| `dns_question_count` | 512 | 1 to 100,000 | Distinct DNS questions in one check. Public suffix questions don't count | Question table | The kind that needed the question gives its permanent error: SPF `permerror`, PERMFAIL for the DKIM signature, DKIM2 PERMERROR, DMARC `permerror` | Above the most that mail within every other limit needs: two SPF evaluations of about 120 questions each, 16 DKIM keys, the keys and policies of DKIM2, and the DMARC walks | SAF-002 |
+| `dns_question_count` | 512 | 1 to 100,000 | Distinct DNS questions in one check. Public suffix questions don't count | Question table | The kind that needed the question gives its permanent error: SPF `permerror`, PERMFAIL for the DKIM signature, DKIM2 PERMERROR, DMARC `permerror` | Above the 492 questions that a message within the other default limits can need ([DNS questions within the default limits](#dns-questions-within-the-default-limits)), so a sender can't keep SPF or DMARC from asking theirs | SAF-002, [ADR 0147](../../adr/0147-a-limit-on-the-signatures-of-all-dkim2-signature-fields-leaves-spf-and-dmarc-their-dns-questions.md) |
 | `answer_size` | 65,535 | 512 to 16,777,216 | Octets of record data and description in one DNS answer, and of the description in one public suffix answer | Answer input | The check takes a DNS answer as a temporary failure that names the limit (GEN-005), and a public suffix answer as unavailable without its description, with a trace step that names the limit | The largest DNS message, whose length field has 16 bits (RFC 1035 §4.2.2) | SAF-004 |
 | `dkim2_signature_count` | 32 | 1 to 1,000 | DKIM2-Signature fields | DKIM2 | PERMERROR | Each hop adds one | SAF-002 |
+| `dkim2_sig_set_count` | 64 | 1 to 10,000 | Signatures in the `s=` tags of all DKIM2-Signature fields together. One field can hold several (draft-12 §10.9), and each can need a key of its own | DKIM2 | PERMERROR, before any key question goes out | Two for each of 32 DKIM2-Signature fields, such as an RSA signature and one with a newer algorithm | SAF-002, [ADR 0147](../../adr/0147-a-limit-on-the-signatures-of-all-dkim2-signature-fields-leaves-spf-and-dmarc-their-dns-questions.md) |
 | `message_instance_count` | 32 | 1 to 1,000 | Message-Instance fields | DKIM2 | PERMERROR | Each hop that changes the message adds one | SAF-002 |
 | `recipe_step_count` | 10,000 | 1 to 1,000,000 | Steps in one recipe | Recipe parser | PERMERROR, with `Message-Instance m=<x> JSON is unacceptably complex` | Draft-12 §20 sets no limit on recipes, and §14.2 lets a verifier refuse recipes that are too complex | SAF-002, DK2-007 |
 | `recipe_size` | 65,536 | 1 to 16,777,216 | Octets of one recipe's decoded JSON | `r=` decoder, before the JSON reader | As `recipe_step_count` | A recipe in a field within `header_field_size` stays under it | SAF-002 |
@@ -58,6 +60,21 @@ The caller sets these in `Limits`, part of the options of each check and each si
 | `spf_void_lookup_count` | 2 | 0 to 10 | Void lookups in one SPF evaluation | SPF | `permerror` | RFC 7208 §4.6.4 | SPF-006 |
 | `trace_size` | 1,048,576 | 1,024 to 268,435,456 | Octets of trace events other than the root event, written, read or not, or held back at the summary level | Recorder | At the full level the trace stops at the first event that doesn't fit. At the summary level that event is dropped and later events that fit are still held. The root event always goes out and says the trace was cut short. Results stay the same | Holds the header hash inputs of every signature within the other limits (HCN-009) | TRC-005 |
 | `trace_place_count` | 16 | 0 to 10,000 | Places listed for each kind of body change, and for bare CR and LF in the body and the header section | Body and header section steps | The count stays exact, the list stops and says it was cut short | Enough to find the first changes | TRC-010 |
+
+## DNS questions within the default limits
+
+A check asks each question once, and every kind counts toward `dns_question_count`. The table gives the most that each kind can ask of a message within the other default limits.
+
+| Kind | Most questions | Source |
+|---|---|---|
+| SPF | 235: 112 for each of the identities HELO and MAIL FROM, and 11 for the names of the client, which the two share | RFC 7208 §4.6.4. One identity has its record, ten terms with one question and ten names each, and the explanation. The client has one PTR question and ten names |
+| DKIM keys | 16 | `dkim_signature_count` |
+| DKIM2 keys | 64 | `dkim2_sig_set_count` |
+| Domain Policy Records of DKIM2 | 32, one for each version of the message | `message_instance_count` |
+| DMARC | 145: eight for each of 18 domains, and one for a domain that may not exist | RFC 9989 §4.10. The domains are the author domain, the domain of SPF and those of 16 DKIM signatures |
+| Together | 492 | |
+
+A caller that raises `dkim_signature_count`, `dkim2_sig_set_count` or `message_instance_count` raises `dns_question_count` by the questions this adds: nine for each DKIM signature, one for each DKIM2 signature and one for each Message-Instance field. Otherwise a sender can use up the questions, and SPF and DMARC give `permerror` in place of `fail` (THR-033).
 
 ## Limits outside a check or a signing
 

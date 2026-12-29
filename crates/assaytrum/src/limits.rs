@@ -60,6 +60,9 @@ pub struct Limits {
     pub answer_size: u32,
     /// The most DKIM2-Signature fields (SAF-002).
     pub dkim2_signature_count: u32,
+    /// The most signatures in the `s=` tags of all DKIM2-Signature fields
+    /// together (SAF-002).
+    pub dkim2_sig_set_count: u32,
     /// The most Message-Instance fields (SAF-002).
     pub message_instance_count: u32,
     /// The most steps in one recipe (DK2-007).
@@ -99,6 +102,7 @@ impl Default for Limits {
             dns_question_count: Limit::DnsQuestionCount.default_value(),
             answer_size: Limit::AnswerSize.default_value(),
             dkim2_signature_count: Limit::Dkim2SignatureCount.default_value(),
+            dkim2_sig_set_count: Limit::Dkim2SigSetCount.default_value(),
             message_instance_count: Limit::MessageInstanceCount.default_value(),
             recipe_step_count: Limit::RecipeStepCount.default_value(),
             recipe_size: Limit::RecipeSize.default_value(),
@@ -143,6 +147,7 @@ impl Limits {
             (Limit::DnsQuestionCount, self.dns_question_count),
             (Limit::AnswerSize, self.answer_size),
             (Limit::Dkim2SignatureCount, self.dkim2_signature_count),
+            (Limit::Dkim2SigSetCount, self.dkim2_sig_set_count),
             (Limit::MessageInstanceCount, self.message_instance_count),
             (Limit::RecipeStepCount, self.recipe_step_count),
             (Limit::RecipeSize, self.recipe_size),
@@ -303,6 +308,9 @@ pub enum Limit {
     AnswerSize,
     /// `dkim2_signature_count`: DKIM2-Signature fields.
     Dkim2SignatureCount,
+    /// `dkim2_sig_set_count`: signatures in the `s=` tags of all
+    /// DKIM2-Signature fields together.
+    Dkim2SigSetCount,
     /// `message_instance_count`: Message-Instance fields.
     MessageInstanceCount,
     /// `recipe_step_count`: steps in one recipe.
@@ -353,6 +361,7 @@ impl Limit {
             Limit::DnsQuestionCount => "dns_question_count",
             Limit::AnswerSize => "answer_size",
             Limit::Dkim2SignatureCount => "dkim2_signature_count",
+            Limit::Dkim2SigSetCount => "dkim2_sig_set_count",
             Limit::MessageInstanceCount => "message_instance_count",
             Limit::RecipeStepCount => "recipe_step_count",
             Limit::RecipeSize => "recipe_size",
@@ -388,6 +397,7 @@ impl Limit {
             Limit::DnsQuestionCount => (512, 1..=100_000),
             Limit::AnswerSize => (65_535, 512..=16_777_216),
             Limit::Dkim2SignatureCount => (32, 1..=1_000),
+            Limit::Dkim2SigSetCount => (64, 1..=10_000),
             Limit::MessageInstanceCount => (32, 1..=1_000),
             Limit::RecipeStepCount => (10_000, 1..=1_000_000),
             Limit::RecipeSize => (65_536, 1..=16_777_216),
@@ -537,6 +547,7 @@ mod tests {
             (limits.dns_question_count, 512),
             (limits.answer_size, 65_535),
             (limits.dkim2_signature_count, 32),
+            (limits.dkim2_sig_set_count, 64),
             (limits.message_instance_count, 32),
             (limits.recipe_step_count, 10_000),
             (limits.recipe_size, 65_536),
@@ -564,6 +575,23 @@ mod tests {
         assert!(text.contains("document_depth"));
         limits.document_depth = 64;
         assert_eq!(limits.validate(), Ok(()));
+    }
+
+    /// PRS-015, SAF-002 and ADR 0147: the questions that every kind can ask within the other
+    /// defaults stay within `dns_question_count`.
+    #[test]
+    fn prs_015_the_default_limits_leave_each_kind_its_questions() {
+        let limits = Limits::default();
+        // RFC 7208 §4.6.4: the record of an identity, ten terms with a question and ten names
+        // each, and the explanation. The names of the client serve both identities.
+        let spf = 2 * (1 + 10 * 11 + 1) + 11;
+        let dkim2 = limits.dkim2_sig_set_count + limits.message_instance_count;
+        // RFC 9989 §4.10: eight names for the author domain, the SPF domain and the domain of
+        // each signature, and one question for a domain that may not exist.
+        let dmarc = 8 * (2 + limits.dkim_signature_count) + 1;
+        let sum = spf + limits.dkim_signature_count + dkim2 + dmarc;
+        assert_eq!(sum, 492);
+        assert!(sum <= limits.dns_question_count);
     }
 
     #[test]
@@ -598,6 +626,7 @@ mod tests {
             (Limit::DnsQuestionCount, "dns_question_count"),
             (Limit::AnswerSize, "answer_size"),
             (Limit::Dkim2SignatureCount, "dkim2_signature_count"),
+            (Limit::Dkim2SigSetCount, "dkim2_sig_set_count"),
             (Limit::MessageInstanceCount, "message_instance_count"),
             (Limit::RecipeStepCount, "recipe_step_count"),
             (Limit::RecipeSize, "recipe_size"),

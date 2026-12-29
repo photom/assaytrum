@@ -1,12 +1,12 @@
 //! The scenarios of DKIM2.
 
-use super::{Fixed, below, check, encoded, events, sign, txt};
+use super::{Fixed, answer, below, check, encoded, events, options, sign, started, txt};
 use crate::crypto::nistp384::tests::secret_key;
 use crate::crypto::rsa::secret::tests::generate;
 use crate::crypto::rsa::tests::key as rsa_key;
 use crate::{
-    Answer, Dkim2Signer, Dkim2Signing, Dkim2State, Kind, MemorySigner, RsaPrimeWidth,
-    SignerStatement, SigningOptions, VerificationTime,
+    Answer, Dkim2Signer, Dkim2Signing, Dkim2State, DmarcOutcome, Kind, MemorySigner, Record,
+    RsaPrimeWidth, SignerStatement, SigningOptions, SpfOutcome, VerificationTime,
 };
 
 /// `message` below the DKIM2 fields of a signing for `void.test` with the selector `sel` and
@@ -174,4 +174,104 @@ fn step_012_the_string_of_a_syntax_error() {
         }
     }
     assert_eq!(found, 1, "{trace}");
+}
+
+/// A message from `author` with a DKIM2-Signature that names `count` selectors, each with a
+/// signature that doesn't verify, below the fields `above`.
+fn forged(above: &str, author: &str, count: usize) -> String {
+    let mut sets = Vec::new();
+    for number in 0..count {
+        sets.push(format!("s{number}:ed25519-sha256:AAAA"));
+    }
+    let (from, to) = (encoded(b"<a@void.test>"), encoded(b"<b@next.test>"));
+    let envelope = format!("mf={from}; rt={to}");
+    let sets = sets.join(",");
+    format!(
+        "{above}DKIM2-Signature: i=1; m=1; t=1000; d=void.test; {envelope}; s={sets}\r\n\
+         Message-Instance: m=1; h=sha256:AAAA:BBBB\r\nFrom: {author}\r\n\r\nHi\r\n"
+    )
+}
+
+/// SAF-002, THR-033, ADR 0147: a DKIM2-Signature with more signatures than `dkim2_sig_set_count`
+/// asks for no key, so SPF and DMARC still get every answer.
+#[test]
+fn run_053_many_signatures_leave_spf_and_dmarc_their_questions() {
+    let kinds = vec![Kind::SpfMailFrom, Kind::Dkim, Kind::Dkim2, Kind::Dmarc];
+    // SPF asks for the address of `mx.void.test` once the header section has ended.
+    let answers = [
+        ("void.test", txt(&["v=spf1 a:mx.void.test -all"])),
+        ("_dmarc.void.test", txt(&["v=DMARC1; p=reject"])),
+    ];
+    let absent = "PERMERROR: DKIM2-Signature i=1 public key s0 does not exist";
+    let over = "PERMERROR: more than 64 signatures in the DKIM2-Signature fields";
+    for (count, expected) in [(64, absent), (65, over), (520, over)] {
+        let message = forged("", "a@void.test", count);
+        let (results, _) = check(kinds.clone(), message.as_bytes(), &answers);
+        assert_eq!(results.spf_mail_from.unwrap().outcome, SpfOutcome::Fail);
+        assert_eq!(results.dmarc.unwrap().outcome, DmarcOutcome::Fail);
+        assert_eq!(results.dkim2.unwrap().text.as_deref(), Some(expected));
+    }
+}
+
+/// SAF-002, ADR 0147: SPF, DKIM and DKIM2 keys at their limits ask as many questions as
+/// `limits.md` counts, and DMARC still gets its answers.
+#[test]
+fn run_054_each_kind_at_its_limit_gets_its_questions() {
+    let mut names = Vec::new();
+    for identity in ["void.test", "mx.void.test"] {
+        let mut record = String::from("v=spf1");
+        for term in 0..10 {
+            record.push_str(&format!(" mx:m{term}.{identity}"));
+            let mut exchanges = Vec::new();
+            for number in 0..10 {
+                let exchange = format!("e{number}.m{term}.{identity}").into_bytes();
+                let preference = 10;
+                exchanges.push(Record::Mx {
+                    preference,
+                    exchange,
+                });
+            }
+            names.push((format!("m{term}.{identity}"), Answer::Records(exchanges)));
+        }
+        record.push_str(" -all exp=%{p}.%{d}");
+        names.push((identity.to_owned(), txt(&[&record])));
+    }
+    let mut clients = Vec::new();
+    for number in 0..10 {
+        clients.push(Record::Ptr(format!("c{number}.test").into_bytes()));
+    }
+    names.push((
+        "1.2.0.192.in-addr.arpa".to_owned(),
+        Answer::Records(clients),
+    ));
+    names.push((
+        "_dmarc.void.test".to_owned(),
+        txt(&["v=DMARC1; p=reject; np=reject"]),
+    ));
+    let mut answers = Vec::new();
+    for (name, answer) in &names {
+        answers.push((name.as_str(), answer.clone()));
+    }
+    let mut above = String::new();
+    for number in 0..16 {
+        above.push_str(&format!(
+            "DKIM-Signature: v=1; a=rsa-sha256; d=void.test; s=k{number}; h=from; bh=YWJj; b=YWJj\r\n"
+        ));
+    }
+    let message = forged(&above, "a@1.2.3.4.5.6.void.test", 64);
+    let kinds = vec![
+        Kind::SpfHelo,
+        Kind::SpfMailFrom,
+        Kind::Dkim,
+        Kind::Dkim2,
+        Kind::Dmarc,
+    ];
+    let mut check = started(options(kinds), message.as_bytes());
+    let asked = answer(&mut check, &answers, false);
+    let results = check.take_results().unwrap();
+    assert_eq!(results.spf_helo.unwrap().outcome, SpfOutcome::Fail);
+    assert_eq!(results.spf_mail_from.unwrap().outcome, SpfOutcome::Fail);
+    assert_eq!(results.dmarc.unwrap().outcome, DmarcOutcome::Fail);
+    // 235 for SPF, 16 keys of DKIM, 64 keys of DKIM2, and 9 for DMARC.
+    assert_eq!(asked.len(), 324);
 }

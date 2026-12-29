@@ -67,7 +67,7 @@ impl Fields {
 /// The first check that the DKIM2 fields of a message failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Invalid {
-    /// More fields of a kind than its limit (SAF-002).
+    /// More fields of a kind, or more signatures in them, than the limit (SAF-002).
     Limit(CountLimit),
     /// A Message-Instance field failed its own checks.
     Instance {
@@ -99,14 +99,16 @@ pub(crate) enum Invalid {
     NotSigned(u64),
 }
 
-/// A limit on the count of DKIM2 fields of a kind (SAF-002). Each variant is the [`Limit`] of
-/// the same name.
+/// A limit on the count of DKIM2 fields of a kind, or of the signatures in them (SAF-002). Each
+/// variant names its [`Limit`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CountLimit {
     /// `message_instance_count`: Message-Instance fields.
-    MessageInstanceCount,
+    Instances,
     /// `dkim2_signature_count`: DKIM2-Signature fields.
-    Dkim2SignatureCount,
+    Signatures,
+    /// `dkim2_sig_set_count`: sig-sets in the `s=` tags of all DKIM2-Signature fields together.
+    SigSets,
 }
 
 impl CountLimit {
@@ -115,21 +117,26 @@ impl CountLimit {
         self.limit().name()
     }
 
-    /// The [`Limit`] of the same name.
+    /// The [`Limit`] that this count is held to.
     pub(crate) fn limit(self) -> Limit {
         match self {
-            CountLimit::MessageInstanceCount => Limit::MessageInstanceCount,
-            CountLimit::Dkim2SignatureCount => Limit::Dkim2SignatureCount,
+            CountLimit::Instances => Limit::MessageInstanceCount,
+            CountLimit::Signatures => Limit::Dkim2SignatureCount,
+            CountLimit::SigSets => Limit::Dkim2SigSetCount,
         }
     }
 
-    /// The text for more fields than the limit, with the value that `limits` sets (ADR 0117).
+    /// The text for more than the limit, with the value that `limits` sets (ADR 0117).
     fn text(self, limits: &Limits) -> String {
-        let (count, kind) = match self {
-            CountLimit::MessageInstanceCount => (limits.message_instance_count, "Message-Instance"),
-            CountLimit::Dkim2SignatureCount => (limits.dkim2_signature_count, "DKIM2-Signature"),
+        let (count, counted) = match self {
+            CountLimit::Instances => (limits.message_instance_count, "Message-Instance fields"),
+            CountLimit::Signatures => (limits.dkim2_signature_count, "DKIM2-Signature fields"),
+            CountLimit::SigSets => (
+                limits.dkim2_sig_set_count,
+                "signatures in the DKIM2-Signature fields",
+            ),
         };
-        format!("PERMERROR: more than {count} {kind} fields")
+        format!("PERMERROR: more than {count} {counted}")
     }
 }
 
@@ -189,12 +196,12 @@ pub(crate) fn read(
 /// Reads the DKIM2 fields `picked`, one or more, with the limits of `limits`.
 pub(crate) fn numbered(picked: Picked<'_>, limits: &Limits) -> Result<Fields, Invalid> {
     let (instance_values, signature_values) = (picked.instances, picked.signatures);
-    // SAF-002: the counts are checked before any field is read.
+    // SAF-002: the counts of the fields are checked before any field is read.
     if instance_values.len() > size(limits.message_instance_count) {
-        return Err(Invalid::Limit(CountLimit::MessageInstanceCount));
+        return Err(Invalid::Limit(CountLimit::Instances));
     }
     if signature_values.len() > size(limits.dkim2_signature_count) {
-        return Err(Invalid::Limit(CountLimit::Dkim2SignatureCount));
+        return Err(Invalid::Limit(CountLimit::Signatures));
     }
     let mut instances = Vec::new();
     for (line, value, bytes) in instance_values {
@@ -224,7 +231,22 @@ pub(crate) fn numbered(picked: Picked<'_>, limits: &Limits) -> Result<Fields, In
             }
         }
     }
+    // SAF-002, ADR 0147: each signature can need a key question of its own.
+    if sig_sets(&signatures) > size(limits.dkim2_sig_set_count) {
+        return Err(Invalid::Limit(CountLimit::SigSets));
+    }
     numbering(instances, signatures)
+}
+
+/// How many sig-sets the `s=` tags of `signatures` hold together.
+fn sig_sets(signatures: &[Placed<Signature>]) -> usize {
+    let mut count = 0;
+    for signature in signatures {
+        for group in &signature.field.signatures {
+            count += 1 + group.rest.len();
+        }
+    }
+    count
 }
 
 /// Checks the numbering of fields that each passed their own checks: the `m=` numbering, the
@@ -568,10 +590,10 @@ pub(crate) mod tests {
             ..Limits::default()
         };
         let instances = header(&["3", "2", "1"], &[("1", "3")]);
-        let limit = Err(Invalid::Limit(CountLimit::MessageInstanceCount));
+        let limit = Err(Invalid::Limit(CountLimit::Instances));
         assert_eq!(outcome(&instances, &two), (limit, None));
         let signatures = header(&["1"], &[("3", "1"), ("2", "1"), ("1", "1")]);
-        let limit = Err(Invalid::Limit(CountLimit::Dkim2SignatureCount));
+        let limit = Err(Invalid::Limit(CountLimit::Signatures));
         assert_eq!(outcome(&signatures, &two), (limit, None));
     }
 
@@ -589,6 +611,7 @@ pub(crate) mod tests {
             Limit::HeaderFieldCount => limits.header_field_count = value,
             Limit::HeaderFieldSize => limits.header_field_size = value,
             Limit::Dkim2SignatureCount => limits.dkim2_signature_count = value,
+            Limit::Dkim2SigSetCount => limits.dkim2_sig_set_count = value,
             Limit::MessageInstanceCount => limits.message_instance_count = value,
             Limit::RecipeSize => limits.recipe_size = value,
             Limit::RecipeDepth => limits.recipe_depth = value,
@@ -641,6 +664,29 @@ pub(crate) mod tests {
         }
         let missing = header(&["1"], &[("1", "2")]);
         assert_eq!(limit_of(&missing, &Limits::default()), None);
+    }
+
+    /// DV2-081, SAF-002, DK2-013, ADR 0147: the signatures of all DKIM2-Signature fields count
+    /// together, across the groups of each field. The limit comes after the checks of each field
+    /// and before the numbering.
+    #[test]
+    fn dv2_081_the_limit_on_the_signatures_of_all_fields() {
+        let sets = "one:rsa-sha256:AAAA,two:ed25519-sha256:AAAA|three:unknown:AAAA";
+        let three = signature("2", "1").replace("one:rsa-sha256:AAAA", sets);
+        let fields = [three.clone(), signature("1", "1"), instance("1")];
+        let four = limited(Limit::Dkim2SigSetCount, 4);
+        assert!(outcome(&fields, &four).0.is_ok());
+        let limits = limited(Limit::Dkim2SigSetCount, 3);
+        let limit = Err(Invalid::Limit(CountLimit::SigSets));
+        assert_eq!(outcome(&fields, &limits), (limit.clone(), None));
+        assert_eq!(limit_of(&fields, &limits), Some(Limit::Dkim2SigSetCount));
+        let text = String::from("more than 3 signatures in the DKIM2-Signature fields");
+        assert_eq!(texts(&fields, &limits), (text, None));
+        let gap = [three.clone(), three.clone(), instance("1")];
+        assert_eq!(outcome(&gap, &limits), (limit, None));
+        let broken = [three, signature("1", "x"), instance("1")];
+        let text = String::from("DKIM2-Signature i=1 syntax error");
+        assert_eq!(texts(&broken, &limits).0, text);
     }
 
     /// DK2-003, draft-12 §9.1, RFC 5322 §3.6: fields out of order pass, and the fields say so.

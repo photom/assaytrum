@@ -6,7 +6,7 @@ use core::ops::Range;
 
 use super::codes::{Dkim2Code, SLOT, count, keyword, sender_data, step};
 use super::fields::instance::{self, Fault};
-use super::fields::set::{Fields, INSTANCE, Invalid, SIGNATURE};
+use super::fields::set::{CountLimit, Fields, INSTANCE, Invalid, SIGNATURE};
 use super::fields::signature::{self, Fault as SignatureFault, NumberTag, PathFault};
 use super::recipe;
 use crate::address::envelope::{PathError, Rule as PathRule};
@@ -60,9 +60,9 @@ enum Kind {
 
 /// Records `dkim2.fields` at `position` for the DKIM2 fields of `section`, which splits `raw`, and
 /// a `dkim2.field` for each of them, counted from the top of the header section. `read` holds the
-/// fields, or the rule that stopped reading them with `limits`. Within the limits, each field is
-/// read on its own, so its step says whether it passed, whichever field decided. Valid fields that
-/// are out of order get a caution.
+/// fields, or the rule that stopped reading them with `limits`. Within the limits on the counts of
+/// the fields, each field is read on its own, so its step says whether it passed, whichever field
+/// decided. Valid fields that are out of order get a caution.
 pub(crate) fn record_fields(
     recorder: &mut Recorder,
     position: &[u64],
@@ -76,8 +76,8 @@ pub(crate) fn record_fields(
     let mut params = Vec::new();
     let mut cite = vec![FIELDS_CITE];
     let failed = match read {
-        // SAF-002: the counts are checked before any field is read.
-        Err(Invalid::Limit(limit)) => {
+        // SAF-002: the counts of the fields are checked before any field is read.
+        Err(Invalid::Limit(limit @ (CountLimit::Instances | CountLimit::Signatures))) => {
             params.push(("limit", keyword(limit.name())));
             let outcome = Some("permerror");
             let limited = step(position, &Dkim2Code::Fields, outcome, &params, &cite, true);
@@ -120,6 +120,9 @@ pub(crate) fn record_fields(
             "valid"
         }
         Err(invalid) => {
+            if let Invalid::Limit(limit) = invalid {
+                params.push(("limit", keyword(limit.name())));
+            }
             if let Some((rule, number)) = together(invalid) {
                 params.push(("rule", keyword(rule)));
                 params.push(("number", Value::Number(number.to_string())));
@@ -810,6 +813,23 @@ pub(crate) mod tests {
         holds(&events, &[4, 1], &[limit], &["draft_text"]);
         // The root event and `dkim2.fields`.
         assert_eq!(events.len(), 2, "{events:?}");
+    }
+
+    /// SAF-002, DK2-013, ADR 0147: a count of signatures over its limit comes after the step of
+    /// each field (STEP-291).
+    #[test]
+    fn step_291_the_limit_on_signatures() {
+        let limits = Limits {
+            dkim2_sig_set_count: 1,
+            ..Limits::default()
+        };
+        let sets = "s=one:rsa-sha256:AAAA,two:rsa-sha256:AAAA;";
+        let signature = signature("1").replace("s=one:rsa-sha256:AAAA;", sets);
+        let events = steps_within(&[instance(" m=1; h=sha256:AAAA:BBBB"), signature], &limits);
+        holds(&events, &[4, 1, 1], &[r#""outcome":"valid""#], &[]);
+        holds(&events, &[4, 1, 2], &[r#""outcome":"valid""#], &[]);
+        let limit = r#""outcome":"permerror","params":{"limit":"dkim2_sig_set_count"}"#;
+        holds(&events, &[4, 1], &[limit], &["draft_text"]);
     }
 
     /// PAR-001, DK2-013, draft-12 §8, §9, §9.3: a Message-Instance field that fails names the
