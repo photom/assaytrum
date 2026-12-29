@@ -237,7 +237,7 @@ mod tests {
             decided: false,
         };
         let expected = concat!(
-            "\u{1e}{\"v\":[1,1],\"msg\":\"4XyZ12\",\"pos\":[2,1],\"kind\":\"caution\",",
+            "\u{1e}{\"v\":[1,2],\"msg\":\"4XyZ12\",\"pos\":[2,1],\"kind\":\"caution\",",
             "\"code\":\"spf.term\",\"outcome\":\"match\",\"params\":{\"count\":7,",
             "\"number\":\"123456789012345678901234567890\",\"keyword\":\"pass\",",
             "\"flag\":true,\"step\":[3,1],\"hash\":\"Zm9vYg==\",\"client\":\"2001:db8::1\",",
@@ -261,7 +261,7 @@ mod tests {
             cite: &[],
             decided: false,
         };
-        let expected = "\u{1e}{\"v\":[1,1],\"pos\":[],\"kind\":\"fact\",\"code\":\"trace\"}\n";
+        let expected = "\u{1e}{\"v\":[1,2],\"pos\":[],\"kind\":\"fact\",\"code\":\"trace\"}\n";
         assert_eq!(written(&step, None), expected);
         let place = Place {
             offset: 4,

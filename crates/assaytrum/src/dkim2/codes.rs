@@ -414,7 +414,7 @@ pub(crate) const DKIM2_TEXTS: &[Text] = &[
     Text("dkim2.fields", &[("outcome", "valid")], "The DKIM2 fields are valid."),
     Text("dkim2.fields", &[], "DKIM2 field {field} is invalid."),
     Text("dkim2.fields", &[], "The DKIM2 fields break {rule} at {number}."),
-    Text("dkim2.fields", &[], "The header section holds more DKIM2 fields than {limit} allows."),
+    Text("dkim2.fields", &[], "The DKIM2 fields go over {limit}."),
     Text("dkim2.field", &[], "The {kind} field {number}: {outcome}."),
     Text("dkim2.field", &[], "The {kind} field: {outcome}."),
     Text("dkim2.field", &[], " It lacks the tag {missing}."),
