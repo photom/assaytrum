@@ -291,6 +291,8 @@ impl AuthenticationResults {
     /// also gives the version of a field that breaks the grammar after it, or
     /// that another version of the specification defines
     /// ([ADR 0148](https://github.com/photom/assaytrum/blob/main/docs/adr/0148-a-function-gives-the-version-of-an-authentication-results-field-and-reads-nothing-after-it.md)).
+    /// Printable text in place of the digits, such as `v2`, breaks the grammar
+    /// and still counts as no version.
     ///
     /// A field whose beginning can't be read gives an error and never `None`.
     /// Its authserv-id or a comment before the version doesn't parse, or an
