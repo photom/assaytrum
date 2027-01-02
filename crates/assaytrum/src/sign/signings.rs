@@ -428,6 +428,7 @@ mod tests {
             (Limit::HeaderFieldSize, instance_octets),
             (Limit::MessageInstanceCount, 2),
             (Limit::Dkim2SignatureCount, 2),
+            (Limit::Dkim2SigSetCount, 2),
         ] {
             let stopped = Err(SignatureError::Limit(limit));
             for (value, expected) in [(fits, plan(2, 2, true)), (fits - 1, stopped)] {
