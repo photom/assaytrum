@@ -151,6 +151,7 @@ Decisions that shape assaytrum's design and specification, with their context an
 | [0145](0145-the-maintainer-starts-a-workflow-that-creates-the-tag-and-the-github-release-and-uploads-the-package-from-the-tag-by-hand.md) | The maintainer starts a workflow that creates the tag and the GitHub release, and uploads the package from the tag by hand | Superseded by ADR 0146 |
 | [0146](0146-the-maintainer-starts-a-workflow-that-creates-the-tag-and-the-github-release-with-the-notes-of-the-pull-request-and-uploads-the-package-by-hand.md) | The maintainer starts a workflow that creates the tag and the GitHub release with the notes of the pull request, and uploads the package by hand | Accepted |
 | [0147](0147-a-limit-on-the-signatures-of-all-dkim2-signature-fields-leaves-spf-and-dmarc-their-dns-questions.md) | A limit on the signatures of all DKIM2-Signature fields leaves SPF and DMARC their DNS questions | Accepted |
+| [0148](0148-a-function-gives-the-version-of-an-authentication-results-field-and-reads-nothing-after-it.md) | A function gives the version of an Authentication-Results field and reads nothing after it | Accepted |
 
 Conventions:
 - One file per decision, named `NNNN-short-title.md`, numbered in order.

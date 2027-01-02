@@ -248,3 +248,11 @@ An MTA has to delete the fields that carry its own authserv-id and didn't come f
 | An A-label counts as its U-label, as RFC 8601 §5 says for internationalized messages | AR-005 |
 | The case of ASCII letters doesn't count | AR-005 |
 | The field is read up to its authserv-id, so whatever follows doesn't matter | AR-005 |
+
+An MTA also has to remove the fields with a version that it doesn't support, unless the message comes from a trusted internal MTA (RFC 8601 §5). `AuthenticationResults::parse_version` gives the version of a field, whatever its authserv-id is, and the verifying caller decides which versions it supports (AR-008, GEN-006). It reads a field as [ADR 0148](../../adr/0148-a-function-gives-the-version-of-an-authentication-results-field-and-reads-nothing-after-it.md) says:
+
+| Beginning of the field | Answer | Requirements |
+|---|---|---|
+| The authserv-id, CFWS and digits | The digits as written. Whatever follows them doesn't matter | AR-008 |
+| The authserv-id, and then the end of the value, a `;` or other printable text | No version, which means version 1 (RFC 8601 §2.2) | AR-008 |
+| An authserv-id or a comment that doesn't parse, or an octet before the version that fits nowhere: a control character, an octet that isn't ASCII, or a digit without CFWS before it | A syntax error, because another reader may find a version there | AR-008 |
