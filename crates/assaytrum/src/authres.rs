@@ -9,7 +9,7 @@ mod spf;
 mod values;
 mod writer;
 
-use self::parser::{authserv_id, payload};
+use self::parser::{authserv_id, id_and_version, payload};
 use self::values::{reached, value};
 use self::writer::field;
 use crate::header::rebuild::{lf_offset, push_lf_value};
@@ -116,8 +116,8 @@ fn u_label(label: &str) -> String {
 }
 
 /// An Authentication-Results header field (RFC 8601): writing one from
-/// results, reading one, and telling whether one carries the verifying caller's
-/// authserv-id.
+/// results, reading one or only its version, and telling whether one carries the
+/// verifying caller's authserv-id.
 ///
 /// [`AuthenticationResults::parse`] builds the value, and the verifying caller
 /// reads its fields. Comments don't appear in these types.
@@ -136,7 +136,8 @@ fn u_label(label: &str) -> String {
 /// | [`generate`](Self::generate) puts the text of a DKIM2 result other than PASS and NONE in a comment, escaped, in ASCII and up to 400 characters | AR-004, [ADR 0117](https://github.com/photom/assaytrum/blob/main/docs/adr/0117-a-dkim2-result-other-than-pass-carries-a-text-and-its-authentication-results-comment-shows-it-in-ascii-up-to-400-characters.md) |
 /// | [`generate`](Self::generate) adds a comment that says time checks were off, when they were | TIM-005 |
 /// | [`carries_authserv_id`](Self::carries_authserv_id) compares after converting A-labels to U-labels, as RFC 8601 §5 asks for internationalized messages, and without regard to the case of ASCII letters, so a field that names the verifying caller's ID in any of these forms matches | AR-005, [ADR 0116](https://github.com/photom/assaytrum/blob/main/docs/adr/0116-an-authentication-results-field-carries-an-authserv-id-that-is-equal-without-regard-to-ascii-case-and-a-labels.md) |
-/// | assaytrum deletes no field. The verifying caller decides whether to delete a field that carries its authserv-id | AR-005, GEN-006 |
+/// | [`parse_version`](Self::parse_version) reads a field up to its version, so it also gives the version of a field that this version of the grammar doesn't match | AR-008, [ADR 0148](https://github.com/photom/assaytrum/blob/main/docs/adr/0148-a-function-gives-the-version-of-an-authentication-results-field-and-reads-nothing-after-it.md) |
+/// | assaytrum deletes no field. The verifying caller decides whether to delete a field that carries its authserv-id or has a version that the caller doesn't support | AR-005, AR-008, GEN-006 |
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct AuthenticationResults {
@@ -281,6 +282,49 @@ impl AuthenticationResults {
             Err(error) => Err(AuthResError::Syntax(as_given(error, value, form))),
         }
     }
+
+    /// Reads the version of one Authentication-Results field.
+    ///
+    /// The version stands after the authserv-id. This function gives its
+    /// digits as written, or `None` for a field without a version, which means
+    /// version 1 (RFC 8601 §2.2). It reads the field up to those digits, so it
+    /// also gives the version of a field that breaks the grammar after it, or
+    /// that another version of the specification defines
+    /// ([ADR 0148](https://github.com/photom/assaytrum/blob/main/docs/adr/0148-a-function-gives-the-version-of-an-authentication-results-field-and-reads-nothing-after-it.md)).
+    /// Printable text in place of the digits, such as `v2`, breaks the grammar
+    /// and still counts as no version.
+    ///
+    /// A field whose beginning can't be read gives an error and never `None`.
+    /// Its authserv-id or a comment before the version doesn't parse, or an
+    /// octet stands there that fits nowhere, such as a CR without LF. The
+    /// verifying caller decides what to do with the field (GEN-006). Keeping
+    /// such a field lets a sender hide a version that a more tolerant reader
+    /// finds.
+    ///
+    /// # Parameters
+    ///
+    /// - `value`, `form`: as for [`parse`](Self::parse).
+    /// - `limits`: the limits that apply: `header_field_size` and
+    ///   `comment_depth`.
+    ///
+    /// # Validation
+    ///
+    /// | ID | Input | Rule | Error code | Requirement | Scenario |
+    /// |---|---|---|---|---|---|
+    /// | VAL-721 | `limits`, `value` | The rules of VAL-709 and VAL-710, and those of VAL-711 and VAL-712 up to the version | [`authres.limits_invalid`](AuthResError::LimitsInvalid) or [`authres.syntax`](AuthResError::Syntax) | AR-008 | API-721 |
+    ///
+    /// Requirements: AR-008.
+    pub fn parse_version(
+        value: &[u8],
+        form: FieldForm,
+        limits: &Limits,
+    ) -> Result<Option<String>, AuthResError> {
+        let depth = depth_within(value, limits)?;
+        match id_and_version(&crlf_folds(value, form), depth) {
+            Ok((_, version, _)) => Ok(version),
+            Err(error) => Err(AuthResError::Syntax(as_given(error, value, form))),
+        }
+    }
 }
 
 /// The levels that comments may nest under `limits`, once `limits` hold their own rules and
@@ -348,14 +392,15 @@ pub struct Property {
     pub value: Vec<u8>,
 }
 
-/// The error of [`AuthservId::new`], [`AuthenticationResults::parse`] and
-/// [`AuthenticationResults::carries_authserv_id`] (AR-003, AR-005).
+/// The error of [`AuthservId::new`], [`AuthenticationResults::parse`],
+/// [`AuthenticationResults::carries_authserv_id`] and
+/// [`AuthenticationResults::parse_version`] (AR-003, AR-005, AR-008).
 ///
 /// | Code | Variant | Given by | Rules | Requirements |
 /// |---|---|---|---|---|
-/// | `authres.limits_invalid` | [`LimitsInvalid`](Self::LimitsInvalid) | [`AuthenticationResults::parse`], [`AuthenticationResults::carries_authserv_id`] | VAL-709, VAL-720 | PAR-004 |
+/// | `authres.limits_invalid` | [`LimitsInvalid`](Self::LimitsInvalid) | [`AuthenticationResults::parse`], [`AuthenticationResults::carries_authserv_id`], [`AuthenticationResults::parse_version`] | VAL-709, VAL-720, VAL-721 | PAR-004 |
 /// | `authres.authserv_id_invalid` | [`AuthservIdInvalid`](Self::AuthservIdInvalid) | [`AuthservId::new`] | VAL-701, VAL-702 | AR-001, AR-005 |
-/// | `authres.syntax` | [`Syntax`](Self::Syntax) | [`AuthenticationResults::parse`], [`AuthenticationResults::carries_authserv_id`] | VAL-710 to VAL-712, VAL-720 | HDR-009, PAR-001 |
+/// | `authres.syntax` | [`Syntax`](Self::Syntax) | [`AuthenticationResults::parse`], [`AuthenticationResults::carries_authserv_id`], [`AuthenticationResults::parse_version`] | VAL-710 to VAL-712, VAL-720, VAL-721 | HDR-009, PAR-001 |
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AuthResError {
@@ -500,7 +545,9 @@ mod tests {
         let id = AuthservId::new(b"mx.void.test").unwrap();
         let value = b"mx.void.test; none";
         let carries = AuthenticationResults::carries_authserv_id(value, MILTER, &id, &limits);
-        assert_eq!(carries, Err(expected));
+        assert_eq!(carries, Err(expected.clone()));
+        let version = AuthenticationResults::parse_version(value, MILTER, &limits);
+        assert_eq!(version, Err(expected));
         assert_eq!(error.code(), "authres.limits_invalid");
         let source = std::error::Error::source(&error).unwrap();
         assert!(source.to_string().contains("comment_depth"), "{source}");
@@ -637,6 +684,80 @@ mod tests {
             ),
         ] {
             assert_eq!(carries(value, "mx.void.test"), Err(expected));
+        }
+    }
+
+    /// The version of the field value `value` in the form of a milter, with `limits`.
+    fn version(value: &[u8], limits: &Limits) -> Result<Option<String>, AuthResError> {
+        AuthenticationResults::parse_version(value, MILTER, limits)
+    }
+
+    /// AR-008, RFC 8601 §2.2, §2.6 and §5: a version is the digits after the authserv-id and CFWS,
+    /// and what follows it makes no difference.
+    #[test]
+    fn arh_065_the_version_of_a_field() {
+        let limits = Limits::default();
+        let cases: [(&[u8], Option<&str>); 9] = [
+            (b"other.test 2; spf=pass", Some("2")),
+            (b"(a)\n \"other.test\" (b) 2 new=format", Some("2")),
+            (b"other.test 01; none", Some("01")),
+            (b"other.test 2x; none", Some("2")),
+            (b"other.test (\xFF) 2; \xFF", Some("2")),
+            (b"other.test", None),
+            (b"other.test; 2", None),
+            (b"other.test v2; none", None),
+            (b"spf=pass smtp.mailfrom=a.test", None),
+        ];
+        for (value, expected) in cases {
+            let shown = String::from_utf8_lossy(value);
+            let read = version(value, &limits).unwrap();
+            assert_eq!(read.as_deref(), expected, "{shown}");
+        }
+    }
+
+    /// AR-008, RFC 8601 §2.2 and RFC 5322 §2.2: an octet that fits nowhere before the version gives
+    /// an error, because another reader may still find a version there.
+    #[test]
+    fn arh_066_an_octet_that_hides_the_version() {
+        let cases: [(&[u8], usize); 5] = [
+            (b"\"other.test\"2; none", 12),
+            (b"other.test \r2; none", 11),
+            (b"other.test\r\n 2; none", 10),
+            (b"other.test \x002; none", 11),
+            ("other.test \u{A0}2; none".as_bytes(), 11),
+        ];
+        for (value, offset) in cases {
+            let expected = AuthResError::Syntax(broken("authres-payload", offset));
+            let shown = String::from_utf8_lossy(value);
+            assert_eq!(
+                version(value, &Limits::default()),
+                Err(expected),
+                "{shown:?}"
+            );
+        }
+    }
+
+    /// AR-008, SAF-002, HDR-011 and PAR-001: a field whose beginning can't be read gives an error,
+    /// and not the answer for a field without a version.
+    #[test]
+    fn api_721_a_field_whose_beginning_does_not_parse() {
+        let limits = Limits {
+            comment_depth: 1,
+            ..Limits::default()
+        };
+        let none = AuthResError::Syntax(broken("authserv-id", 0));
+        let open = AuthResError::Syntax(broken("comment", 24));
+        let size = reached("authres-payload", 65_536, Limit::HeaderFieldSize);
+        for (value, expected) in [
+            (&b"; none"[..], none),
+            (b"other.test (a\n b 2; none", open),
+            (
+                b"other.test (a (b)) 2; none",
+                reached("comment", 14, Limit::CommentDepth),
+            ),
+            (&[b'a'; 65_537], size),
+        ] {
+            assert_eq!(version(value, &limits), Err(expected));
         }
     }
 

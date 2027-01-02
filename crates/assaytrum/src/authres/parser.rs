@@ -11,16 +11,8 @@ pub(super) fn payload(input: &[u8], depth: usize) -> Result<AuthenticationResult
     if let Err(error) = core::str::from_utf8(input) {
         return Err(broken(Rule::Utf8.name(), error.valid_up_to()));
     }
-    let (authserv_id, end) = authserv_id(input, depth)?;
+    let (authserv_id, version, end) = id_and_version(input, depth)?;
     let mut at = skip(input, end, depth)?;
-    let mut version = None;
-    // The CFWS before the version is required.
-    if at > end
-        && let Some((digits, end)) = digits(input, at)
-    {
-        version = Some(digits);
-        at = skip(input, end, depth)?;
-    }
     if input.get(at) != Some(&b';') {
         return Err(broken("authres-payload", at));
     }
@@ -38,6 +30,25 @@ pub(super) fn payload(input: &[u8], depth: usize) -> Result<AuthenticationResult
         version,
         results,
     })
+}
+
+/// Reads `[CFWS] authserv-id [ CFWS authres-version ]` at the start of `input`, and gives the
+/// authserv-id, the version and the offset after what it read. `depth` is `comment_depth`. It reads
+/// nothing after the digits of the version, and gives no version when the input ends or printable
+/// text comes next (ADR 0148).
+pub(super) fn id_and_version(
+    input: &[u8],
+    depth: usize,
+) -> Result<(Vec<u8>, Option<String>, usize), ParseError> {
+    let (id, end) = authserv_id(input, depth)?;
+    let at = skip(input, end, depth)?;
+    match (digits(input, at), input.get(at)) {
+        // The CFWS before the version is required.
+        (Some((digits, end_of_digits)), _) if at > end => Ok((id, Some(digits), end_of_digits)),
+        (None, None | Some(b'!'..=b'~')) => Ok((id, None, at)),
+        // Another reader may still find a version here.
+        _ => Err(broken("authres-payload", at)),
+    }
 }
 
 /// Reads `[CFWS] authserv-id` at the start of `input`, and gives the authserv-id and the offset

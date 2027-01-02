@@ -12,13 +12,14 @@ use crate::{
 /// The limits of one check or one signing (SAF-002, PAR-004).
 ///
 /// [`CheckOptions::limits`] and [`SigningOptions::limits`] hold one, and
-/// [`Canonicalizer::new`], [`AuthenticationResults::parse`] and
-/// [`AuthenticationResults::carries_authserv_id`] take the limits that apply
-/// to them. A signing or a verifying caller starts from
-/// [`Limits::default`], which sets every limit to its default, and sets the
-/// fields it wants to change, in any order. `Limits` checks nothing while the
-/// caller sets them: each API that takes one checks every rule at once, as
-/// [`Limits::validate`] does, before it reads any input.
+/// [`Canonicalizer::new`], [`AuthenticationResults::parse`],
+/// [`AuthenticationResults::carries_authserv_id`] and
+/// [`AuthenticationResults::parse_version`] take the limits that apply to
+/// them. A signing or a verifying caller starts from [`Limits::default`],
+/// which sets every limit to its default, and sets the fields it wants to
+/// change, in any order. `Limits` checks nothing while the caller sets them:
+/// each API that takes one checks every rule at once, as [`Limits::validate`]
+/// does, before it reads any input.
 /// [Limits](https://github.com/photom/assaytrum/blob/main/docs/reference/design/limits.md#limits-of-a-check-or-a-signing) gives each limit's default,
 /// range and effect. Every value fits in `u32`.
 #[derive(Debug, Clone, PartialEq, Eq)]

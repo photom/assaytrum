@@ -153,7 +153,7 @@
 //! | [`KeyError`] | The methods of [`MemorySigner`] that add a key | `key.` |
 //! | [`TraceError`] | [`sort_trace`], [`Event::parse`] | `trace.` |
 //! | [`CanonicalizerError`] | Every method of [`Canonicalizer`] | `canonicalizer.` |
-//! | [`AuthResError`] | [`AuthservId::new`], [`AuthenticationResults::parse`], [`AuthenticationResults::carries_authserv_id`] | `authres.` |
+//! | [`AuthResError`] | [`AuthservId::new`], [`AuthenticationResults::parse`], [`AuthenticationResults::carries_authserv_id`], [`AuthenticationResults::parse_version`] | `authres.` |
 //! | [`DriveError`] | [`drive_check`], [`drive_signing`] | `driver.` |
 //! | [`io::StreamError`] | [`io::read_message`], [`io::read_message_to_sign`], [`io::write_trace`], [`io::write_signing_trace`] | `stream.` |
 //! | [`DocumentError`] | [`Snapshot::parse`], [`Snapshot::from_trace`], [`PastedRecords::parse`], [`DemoCase::parse`] | `document.` |

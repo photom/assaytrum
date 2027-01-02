@@ -252,24 +252,25 @@ pub fn ipv6_address(input: &[u8]) -> bool {
     kept
 }
 
-/// Runs the parser of Authentication-Results fields on `input`, as the value of a field with folds
-/// of CRLF, then of LF, and as an authserv-id (ARH-009). Returns whether each error names a rule and
-/// an offset within `input`, whether the parts of a field that parses are no longer than `input`
-/// together, and whether a field with each authserv-id that `AuthservId::new` accepts parses and
-/// carries it.
+/// Runs the parser of Authentication-Results fields and the reader of their version on `input`, as
+/// the value of a field with folds of CRLF, then of LF, and as an authserv-id (ARH-009). Returns
+/// whether each error names a rule and an offset within `input`, whether the parts of a field that
+/// parses are no longer than `input` together, whether the reader gives the version of such a field,
+/// and whether a field with each authserv-id that `AuthservId::new` accepts parses and carries it.
 pub fn authentication_results(input: &[u8]) -> bool {
     let limits = Limits::default();
     let mut kept = true;
     let mut form = FieldForm::default();
     for folds in [LineBreak::Crlf, LineBreak::Lf] {
         form.folds = folds;
+        let version = AuthenticationResults::parse_version(input, form, &limits);
         kept &= match AuthenticationResults::parse(input, form, &limits) {
-            Ok(read) => size_of_parts(&read) <= input.len(),
-            Err(AuthResError::Syntax(error)) => {
-                !error.rule.is_empty() && error.offset <= wide(input.len())
-            }
-            Err(_) => false,
+            Ok(read) => size_of_parts(&read) <= input.len() && version == Ok(read.version),
+            Err(error) => within(&error, input),
         };
+        if let Err(error) = &version {
+            kept &= within(error, input);
+        }
     }
     if let Ok(id) = AuthservId::new(input) {
         let mut field = id.as_bytes().to_vec();
@@ -284,6 +285,14 @@ pub fn authentication_results(input: &[u8]) -> bool {
         };
     }
     kept
+}
+
+/// Whether `error` names a rule and an offset within `input`.
+fn within(error: &AuthResError, input: &[u8]) -> bool {
+    match error {
+        AuthResError::Syntax(error) => !error.rule.is_empty() && error.offset <= wide(input.len()),
+        _ => false,
+    }
 }
 
 /// The octets of all parts of `read` together.
